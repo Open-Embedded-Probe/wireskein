@@ -1,9 +1,8 @@
 // What the sides, the details and the settings are drawn with, so that the same thing looks the same everywhere (the
 // desktop app's look.rs): a side's title, a name and its value, a line with a dot, an item of a list, a folded part
-// with what is in it said on its head, and the icons of the bar on the left.
+// with what is in it said on its head.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import type { Side } from './screen';
 
 export type Level = 'ok' | 'note' | 'warn' | 'fail' | 'dim';
 const DOT: Record<Level, string> = { ok: 'v-pass', note: 'v-likely', warn: 'v-doubt', fail: 'v-fail', dim: 'v-dim' };
@@ -111,26 +110,17 @@ export function Folded(p: { name: string; what?: string | null; open?: boolean; 
   );
 }
 
-/** An icon of the bar on the left ('settings': its foot's), in a square of 24 units. */
-export function Icon(p: { of: Side | 'settings' }) {
+/** An icon in a square of 24 units: the settings' wheel. */
+export function Icon(_p: { of: 'settings' }) {
   const spokes = Array.from({ length: 8 }, (_, i) => {
     const [c, s] = [Math.cos((Math.PI * i) / 4), Math.sin((Math.PI * i) / 4)];
     return `M${12 + 5.8 * c} ${12 + 5.8 * s}L${12 + 9 * c} ${12 + 9 * s}`;
   }).join('');
-  const PATHS: Record<Side | 'settings', { d?: string; ring?: [number, number, number]; dot?: number }> = {
-    capture: { ring: [12, 12, 8], dot: 3.6 },
-    results: { d: 'M4 12L9 17L20 6' },
-    channels: { d: 'M2 16H6V8H11V16H16V8H22' },
-    find: { ring: [10.5, 10.5, 6], d: 'M15 15L21 21' },
-    measure: { d: 'M3 17L17 3L21 7L7 21ZM8 12L10 14M11 9L13 11M14 6L16 8' },
-    settings: { ring: [12, 12, 5.4], dot: 1.8, d: spokes },
-  };
-  const x = PATHS[p.of];
   return (
     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-      {x.ring && <circle cx={x.ring[0]} cy={x.ring[1]} r={x.ring[2]} />}
-      {x.dot && <circle class="full" cx={12} cy={12} r={x.dot} />}
-      {x.d && <path d={x.d} />}
+      <circle cx={12} cy={12} r={5.4} />
+      <circle class="full" cx={12} cy={12} r={1.8} />
+      <path d={spokes} />
     </svg>
   );
 }

@@ -1,24 +1,23 @@
-// The bar at the top, as the desktop app's (crates/wireskein-gui topbar.rs): the menus, and at the right the capture
-// settings changed most (the core's `quick`: the device, the channels, how to capture, the trigger, each a list that
-// opens) beside "Capture" (while it captures, "Stop"). A command is in one menu, under a small head of what it is for;
-// the palette has them all. A menu within a menu unfolds in its place (a finger opens it as a pointer does).
+// The line at the top (docs/design.md §6), as the desktop app's (crates/wireskein-gui topbar.rs): "Menu" (every menu
+// under it; a command is in one menu, under a small head of what it is for; the palette has them all), the recordings'
+// tabs in what is left, and at the right what the next capture takes in a few words (as many of its parts as there is
+// room for, the device first; pressed: the Capture tab), "Capture" (while it captures, "Stop") and the settings. A menu
+// within a menu unfolds in its place (a finger opens it as a pointer does).
 
-import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { For, Show, createSignal } from 'solid-js';
 import { cmd, runId, st, t } from './core';
 import { deleteSaved, keepArrangement, arrange, layoutNames } from './dock';
 import { reloadFront } from './files';
-import { Hint, Item } from './look';
-import { ChannelGrid } from './start';
-import { detachList, fixed, keyNames, openTerminal, phone, resetScreen, setFixed, showPanel, showSettings, type Kind } from './screen';
+import { Icon } from './look';
+import { Pop, closePop, popIsOpen, togglePop } from './pop';
+import { captureNow } from './ribbon';
+import { change, detachList, fixed, keyNames, openTerminal, resetScreen, screenCmd, setFixed, shell, showPanel, showSettings, type Kind } from './screen';
 
 type Entry =
   | { sep: true }
   | { head: string }
   | { name: string; key?: string; can?: boolean; on?: boolean; mark?: 'radio' | 'check'; stay?: boolean; tip?: string; data?: Record<string, string>; run: () => void }
-  | { name: string; can?: boolean; sub: () => Entry[] };
-
-const menuOpen = createSignal<string | null>(null);
-const [open, setOpen] = menuOpen;
+  | { name: string; can?: boolean; data?: Record<string, string>; sub: () => Entry[] };
 
 /** A command by its id: its label, its first key. */
 const c = (id: string, can = true, name?: string): Entry => ({ name: name ?? t(id), key: keyNames()[id], can, data: { 'data-cmd': id }, run: () => void runId(id) });
@@ -158,40 +157,6 @@ const MENUS: [string, () => Entry[]][] = [
   ['menu.help', () => [...cs('app.palette', 'app.keys', 'app.settings'), { sep: true }, { name: t('menu.about'), run: () => showSettings('about') }]],
 ];
 
-/** What opens under a button of the bar: kept inside the window, closed by a press elsewhere or Escape. */
-function Pop(p: { cls: string; width?: number; children: unknown }) {
-  let el!: HTMLDivElement;
-  onSettled(() => {
-    const at = el.parentElement!.getBoundingClientRect();
-    const w = el.offsetWidth;
-    el.style.left = `${Math.max(4, Math.min(at.left, window.innerWidth - w - 4))}px`;
-    el.style.top = `${at.bottom + 2}px`;
-    el.style.maxHeight = `${window.innerHeight - at.bottom - 10}px`;
-    const away = (e: Event) => {
-      if (!(e.target as HTMLElement).closest?.('.has-pop.open')) setOpen(null);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      e.stopPropagation();
-      const b = el.parentElement?.querySelector('button');
-      setOpen(null);
-      b?.focus();
-    };
-    window.addEventListener('pointerdown', away, true);
-    window.addEventListener('keydown', esc, true);
-    return () => {
-      window.removeEventListener('pointerdown', away, true);
-      window.removeEventListener('keydown', esc, true);
-    };
-  });
-  return (
-    <div ref={el} class={`pop ${p.cls}`} style={{ width: p.width ? `min(${p.width}px, calc(100vw - 8px))` : undefined }}>
-      {p.children as never}
-    </div>
-  );
-}
-
 function Entries(p: { of: () => Entry[]; deep?: number }) {
   const [sub, setSub] = createSignal<string | null>(null);
   return (
@@ -213,7 +178,7 @@ function Entries(p: { of: () => Entry[]; deep?: number }) {
                 {...((x().data as Record<string, string>) ?? {})}
                 onClick={() => {
                   if (x().sub) return void setSub((s) => (s === x().name ? null : (x().name as string)));
-                  if (!x().stay) setOpen(null);
+                  if (!x().stay) closePop();
                   (x().run as () => void)();
                 }}
               >
@@ -239,176 +204,74 @@ function Entries(p: { of: () => Entry[]; deep?: number }) {
   );
 }
 
-/** Up and down go over an open menu's items, left and right to the menu beside. */
+/** Up and down go over the open menu's items. */
 function menuKeys(e: KeyboardEvent) {
-  const box = (e.currentTarget as HTMLElement).closest('.menus')!;
-  const items = [...box.querySelectorAll<HTMLButtonElement>('.pop button:not(:disabled)')];
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const items = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('.pop button:not(:disabled)')];
+  if (!items.length) return;
   const i = items.indexOf(document.activeElement as HTMLButtonElement);
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    if (!items.length) return;
-    items[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + items.length) % items.length].focus();
-  } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && open() && !phone()) {
-    const at = MENUS.findIndex(([k]) => k === open());
-    if (at < 0) return;
-    const k = MENUS[(at + (e.key === 'ArrowRight' ? 1 : MENUS.length - 1)) % MENUS.length][0];
-    setOpen(k);
-    box.querySelector<HTMLButtonElement>(`[data-menu="${k}"]`)?.focus();
-  } else return;
+  items[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + items.length) % items.length].focus();
   e.preventDefault();
   e.stopPropagation();
 }
 
-function MenuButton(p: { id: string; name: string; of: () => Entry[] }) {
-  const on = () => open() === p.id;
-  return (
-    <div class={['has-pop', { open: on() }]} onKeyDown={menuKeys}>
-      <button
-        type="button"
-        class={['mbutton', { on: on() }]}
-        data-menu={p.id}
-        aria-haspopup="menu"
-        aria-expanded={on() ? 'true' : 'false'}
-        onClick={() => setOpen(on() ? null : p.id)}
-        // one open: the pointer over another opens that
-        onPointerEnter={(e) => e.pointerType === 'mouse' && MENUS.some(([k]) => k === open()) && setOpen(p.id)}
-      >
-        {p.name}
-      </button>
-      <Show when={on()}>
-        <Pop cls="menu-pop">
-          <Entries of={p.of} />
-        </Pop>
-      </Show>
-    </div>
-  );
-}
-
-export function TopBar() {
+/** The line at the top. `children`: the recordings' tabs (main.tsx). */
+export function TopBar(p: { children?: unknown }) {
+  const on = () => popIsOpen('menu');
+  const capturing = () => !!st()?.setup?.capturing;
+  const sum = () => (st()?.capture_summary ?? { parts: [], said: '' }) as { parts: string[]; said: string };
+  const keys = () => (st()?.capture_keys ?? {}) as { start?: string; stop?: string };
+  const all = (): Entry[] => MENUS.map(([k, of]) => ({ name: t(k), data: { 'data-menu': k }, sub: of }) as Entry);
   return (
     <header class="top">
-      <div class="menus">
-        <Show when={!phone()} fallback={<MenuButton id="all" name="☰" of={() => MENUS.map(([k, of]) => ({ name: t(k), sub: of }))} />}>
-          <For each={MENUS}>{([k, of]) => <MenuButton id={k} name={t(k)} of={of} />}</For>
+      <div class={['has-pop', 'menus', { open: on() }]} data-pop="menu" onKeyDown={menuKeys}>
+        <button type="button" class={['mbutton', { on: on() }]} data-menu="all" aria-haspopup="menu" aria-expanded={on() ? 'true' : 'false'} onClick={() => togglePop('menu')}>
+          <span aria-hidden="true">☰</span> <span class="word">{t('rb.menu')}</span>
+        </button>
+        <Show when={on()}>
+          <Pop cls="menu-pop">
+            <Entries of={all} />
+          </Pop>
         </Show>
       </div>
-      <Quicks />
-    </header>
-  );
-}
-
-interface Quick {
-  kind: 'device' | 'channels' | 'how' | 'trigger';
-  name: string;
-  value: string;
-  enabled: boolean;
-  choices: { label: string; detail: string; on: boolean; cmd: unknown }[];
-  note: string | null;
-}
-
-/** The capture's settings and "Capture"; what does not fit is left to the side: first the settings' names, then the
- * settings. */
-function Quicks() {
-  const quick = (): Quick[] => st()?.quick ?? [];
-  const capturing = () => !!st()?.setup?.capturing;
-  let box!: HTMLDivElement;
-  let inner!: HTMLDivElement;
-  const fit = () => {
-    if (!box || !inner) return;
-    for (const k of ['0', '1', '2']) {
-      box.dataset.fit = k;
-      if (inner.offsetWidth <= box.clientWidth) return;
-    }
-  };
-  onSettled(() => {
-    const ro = new ResizeObserver(fit);
-    ro.observe(box);
-    return () => ro.disconnect();
-  });
-  createEffect(
-    () => [quick().map((q) => q.name + q.value).join(), phone(), capturing(), t('quick.capture')],
-    () => queueMicrotask(fit),
-  );
-  const start = () => {
-    if (capturing()) return void runId('capture.stop');
-    // with nothing to capture from yet, or something wrong: the settings
-    if (!st()?.quick_ready) return void cmd({ NewCapture: { source: null, preset: null } });
-    void cmd({ Capture: 'Shown' });
-    void cmd({ Capture: 'Start' });
-  };
-  return (
-    <div class="quick" ref={box}>
-      <div class="quick-in" ref={inner}>
-        <For each={quick()} keyed={(q) => q.kind}>
-          {(q) => <Setting q={q()} busy={capturing()} />}
-        </For>
-        <button
-          type="button"
-          class={capturing() ? 'stop' : 'go'}
-          data-capture
-          title={keyNames()[capturing() ? 'capture.stop' : 'capture.start']}
-          onClick={start}
-        >
+      {p.children as never}
+      <div class="top-right">
+        {/* what the next capture takes: the parts that fit, whole (those that do not are left out, from the last) */}
+        <Show when={sum().parts.length}>
+          <button
+            type="button"
+            class="csum"
+            data-capture-summary
+            title={t('rb.summary_tip')}
+            aria-label={sum().said}
+            onClick={() => {
+              change((s) => (s.settings = null));
+              void screenCmd({ Tab: 'capture' });
+              void screenCmd({ Fold: false });
+            }}
+          >
+            <span class="dim small">{t('rb.summary')}</span>
+            <span class="csum-parts">
+              <For each={sum().parts} keyed={false}>{(x) => <span class="csum-part">{x()}</span>}</For>
+            </span>
+          </button>
+        </Show>
+        <button type="button" class={capturing() ? 'stop' : 'go'} data-capture title={capturing() ? keys().stop : keys().start} onClick={captureNow}>
           {capturing() ? `■ ${t('quick.stop')}` : `● ${t('quick.capture')}`}
         </button>
+        <button
+          type="button"
+          class={['quiet', 'gear', { on: !!shell().settings }]}
+          data-open-settings
+          aria-pressed={shell().settings ? 'true' : 'false'}
+          aria-label={t('side.settings')}
+          title={`${t('side.settings')} ${keyNames()['app.settings'] ?? ''}`.trim()}
+          onClick={() => change((x) => (x.settings = x.settings ? null : 'general'))}
+        >
+          <Icon of="settings" />
+          <span class="word">{t('side.settings')}</span>
+        </button>
       </div>
-    </div>
-  );
-}
-
-/** A setting of the bar: its value, a list under it that opens, the way to all of them at its foot. */
-function Setting(p: { q: Quick; busy: boolean }) {
-  const id = () => `quick.${p.q.kind}`;
-  const on = () => open() === id();
-  const width = () => (p.q.kind === 'channels' ? 330 : p.q.kind === 'how' ? 380 : 260);
-  const press = () => {
-    // (the devices are looked for as the list opens)
-    if (!on() && p.q.kind === 'device') void cmd({ Capture: 'Refresh' });
-    setOpen(on() ? null : id());
-  };
-  return (
-    <div class={['has-pop', 'setting', { open: on() }]}>
-      <button
-        type="button"
-        class="set"
-        data-quick={p.q.kind}
-        aria-haspopup="true"
-        aria-expanded={on() ? 'true' : 'false'}
-        aria-label={`${p.q.name} ${p.q.value}`}
-        title={p.q.enabled ? p.q.name : `${p.q.name}: ${p.q.note ?? ''}`}
-        disabled={!p.q.enabled || p.busy}
-        onClick={press}
-      >
-        <span class="dim small qname">{p.q.name}</span>
-        <span class="qvalue">{p.q.value}</span>
-        <span class="dim tri">▼</span>
-      </button>
-      <Show when={on()}>
-        <Pop cls="quick-pop" width={width()}>
-          <Show when={p.q.kind !== 'channels'} fallback={<ChannelGrid />}>
-            <For each={p.q.choices} keyed={false}>
-              {(x) => (
-                <Item
-                  radio
-                  on={x().on}
-                  name={x().label}
-                  detail={x().detail}
-                  onClick={() => {
-                    setOpen(null);
-                    void cmd({ Capture: x().cmd } as never);
-                    // its settings are on the bar now: F5 starts
-                    if (p.q.kind === 'device') void cmd({ Capture: 'Shown' });
-                  }}
-                />
-              )}
-            </For>
-            <Show when={p.q.note}>
-              <Hint>{p.q.note}</Hint>
-            </Show>
-          </Show>
-          <hr />
-          <a href="#" data-quick-more onClick={(e) => (e.preventDefault(), setOpen(null), showPanel('capture'))}>{t('quick.more')}</a>
-        </Pop>
-      </Show>
-    </div>
+    </header>
   );
 }

@@ -326,20 +326,36 @@ table.grid tr.link:hover td {
   max-width: 34em;
   color: var(--dim);
 }
-/* the start screen (start.tsx): its three buttons, then the devices and the presets */
+/* the start screen (start.tsx): one "Capture" and what it captures with, the two other ways in, then the devices and
+   the presets */
 .start {
   justify-content: flex-start;
   overflow: auto;
+  padding: 0 12px 12px;
+}
+:root .start-go {
+  width: min(26em, 100%);
+  min-height: 64px;
+  font-size: 1.25em;
+}
+.start-said {
+  max-width: 34em;
+  text-align: center;
 }
 .start-buttons {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
-  min-width: 18em;
 }
 .start-buttons button {
   font-size: 1.1em;
-  padding: 6px 12px;
+  padding: 6px 14px;
+}
+.start-buttons .keys {
+  margin-left: 8px;
+  color: var(--dim);
+  font-size: 11.5px;
 }
 .start-cols {
   display: flex;
@@ -940,43 +956,14 @@ table.pattern button {
   padding: 0 8px;
   font-size: 12px;
 }
-/* ---- the screen's structure (shell.tsx), as the desktop app's: the bar on the left, a side, the waveform with what
-   is under it, the details ---- */
+/* ---- the screen's structure (shell.tsx; docs/design.md §6), as the desktop app's: the ribbon, the line of results,
+   the waveform, the lists below it with what is chosen at their right. No part has a width made for its text: each
+   is as wide as what is in it, and what does not fit is folded, left out or scrolled ---- */
 .screen {
   flex: 1;
   min-height: 0;
   display: flex;
   position: relative;
-}
-.rail {
-  width: 74px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 4px;
-  background: var(--panel);
-  border-right: 1px solid var(--line);
-}
-.rail button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 7px 0 5px;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--dim);
-  font-size: 11px;
-  line-height: 1.2;
-}
-.rail button:hover {
-  background: var(--raise);
-}
-.rail button.on {
-  background: var(--on);
-  color: var(--text);
 }
 .icon {
   width: 22px;
@@ -991,42 +978,30 @@ table.pattern button {
   fill: currentColor;
   stroke: none;
 }
-.room {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-}
 .under-cover {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
 }
 .arranged {
   flex: 1;
-  min-width: 0;
+  min-height: 0;
   display: flex;
+  flex-direction: column;
   position: relative;
 }
-aside.side,
 aside.details {
   flex: none;
   overflow: auto;
   background: var(--panel);
   overflow-wrap: anywhere;
-}
-aside.side {
-  width: clamp(240px, var(--w), min(760px, 100% - 260px));
-}
-aside.details {
   width: clamp(230px, var(--w), min(640px, 50%));
   padding: 8px 12px 14px;
 }
-aside.side .pad {
-  padding: 8px 12px 16px;
-}
 .mid {
   flex: 1;
-  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -1044,6 +1019,630 @@ aside.side .pad {
 .waves > .wave + .wave {
   border-top: 1px solid var(--line);
 }
+
+/* ---- the ribbon (ribbon.tsx): the tabs, the band of the one shown, what drops from it ---- */
+.ribbon {
+  flex: none;
+  position: relative;
+  z-index: 20;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.rtabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+}
+.rtabs-in {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.rtab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 4px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+}
+.rtab.now {
+  color: var(--text);
+}
+.rtab.on {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+/* what is chosen belongs to this tab: said on it */
+.rmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: normal;
+  color: var(--accent);
+}
+.v-accent {
+  background: var(--accent);
+}
+.rfoldall {
+  flex: none;
+  white-space: nowrap;
+  color: var(--dim);
+}
+.band-wrap {
+  position: relative;
+  border-top: 1px solid var(--line);
+}
+/* the band of a folded ribbon, dropped over the waveform for the moment */
+.band-wrap.popped {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  box-shadow: 0 8px 24px #0006;
+}
+.band {
+  position: relative;
+  padding: 5px 8px 3px;
+  /* (the copy that is only measured is as wide as all the groups: not part of the page's width) */
+  overflow: hidden;
+}
+.band-row {
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+}
+/* every group as it would be drawn and as its button: only measured */
+.band-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 0;
+  width: max-content;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* (between two groups: 17 px, a line in the middle - ribbon.tsx's GAP; not part of a group's own width) */
+.band-row > * + * {
+  margin-left: 17px;
+  position: relative;
+}
+.band-row > * + *::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: 3px;
+  bottom: 3px;
+  width: 1px;
+  background: var(--line);
+}
+.rgroup {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+.band-measure > *,
+.rl-measure > * {
+  flex: none;
+}
+/* a group's items: three rows high, the next column when they are full */
+.rbody {
+  flex: 1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, auto);
+  gap: 3px 10px;
+  align-content: center;
+  align-items: center;
+  justify-items: start;
+}
+.rbody.one {
+  display: flex;
+  align-items: center;
+  max-width: 24em;
+  white-space: normal;
+}
+.rbody.off {
+  opacity: 0.45;
+}
+.rbody > .rfield.tall {
+  grid-row: span 3;
+}
+.rcap {
+  padding-top: 3px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.rfield {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.rfield.tall {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+}
+.rfield.off > .rlabel {
+  opacity: 0.6;
+}
+.rlabel {
+  font-size: 12px;
+}
+.ritem {
+  white-space: nowrap;
+}
+.rvalue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 22em;
+}
+.rvalue-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tri {
+  font-size: 8px;
+  color: var(--dim);
+}
+.rline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.rnote {
+  max-width: 26em;
+  white-space: normal;
+}
+.rtext {
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rradios {
+  display: flex;
+  flex-direction: column;
+}
+.rradio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 5px;
+  border: none;
+  background: none;
+  text-align: left;
+}
+.rradio .ring {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--dim);
+}
+.rradio.on .ring {
+  border-color: var(--accent);
+  background: radial-gradient(var(--accent) 45%, transparent 50%);
+}
+.go.big,
+.stop.big {
+  height: auto;
+  min-height: 58px;
+  padding: 6px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 1.1em;
+}
+.go.big .small,
+.stop.big .small {
+  font-weight: normal;
+  opacity: 0.85;
+}
+.rnames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  max-width: 16em;
+  white-space: normal;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.rheadline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 24em;
+  white-space: normal;
+}
+.rseg {
+  display: inline-flex;
+}
+.rsegb {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.rsegb:first-child {
+  margin-left: 0;
+  border-radius: 4px 0 0 4px;
+}
+.rsegb:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.rsegb.on {
+  position: relative;
+  background: var(--on);
+  color: var(--text);
+}
+.rswatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+:root .swatch {
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+.swatch.on {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.rcheck {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.rcheck.off {
+  opacity: 0.5;
+}
+/* (the rows differ: neither ticked nor not) */
+.rcheck.mixed input,
+input.mixed {
+  opacity: 0.55;
+  outline: 1px dashed var(--dim);
+}
+.rtyped {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rtyped input.num {
+  width: 5.5em;
+}
+/* a group folded: its caption and its value now */
+.rfold-box,
+.rmore-box {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+}
+.rfold {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 4px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+.rfold-cap {
+  font-size: 11px;
+  color: var(--dim);
+}
+.rfold-val {
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rmore {
+  padding: 0 9px;
+  font-size: 16px;
+}
+.has-pop.open > .rfold,
+.has-pop.open > .rvalue,
+.has-pop.open > .rmore {
+  background: var(--on);
+}
+.group-pop {
+  padding: 10px 12px;
+  max-width: calc(100vw - 8px);
+}
+.group-pop .rcap {
+  display: none;
+}
+/* (several under "»": each under its caption) */
+.more-pop .rgroup {
+  flex-direction: column-reverse;
+}
+.more-pop .rcap {
+  display: block;
+  text-align: left;
+  padding: 0 0 4px;
+}
+.more-pop .rgroup + .rgroup {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.field-pop {
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 6px;
+}
+/* the panel dropped below the band from a group, over the waveform, where the group is along the band */
+.rdrop {
+  --dw: min(430px, 100%);
+  position: absolute;
+  top: 100%;
+  left: clamp(0px, var(--x), 100% - var(--dw));
+  width: var(--dw);
+  max-height: min(72vh, 100vh - 210px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 10px 28px #0007;
+  overflow-wrap: anywhere;
+}
+.rdrop.wide {
+  --dw: min(580px, 100%);
+}
+.rdrop-head {
+  flex: none;
+  padding: 5px 8px 5px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.rdrop-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 12px 14px;
+}
+/* a phone's sheet from below: a group of the band, or the panel a group asks for */
+.sheet-back {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: #0007;
+}
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 41;
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-top: 1px solid var(--edge);
+  border-radius: 12px 12px 0 0;
+  box-shadow: 0 -8px 28px #0007;
+  overflow-wrap: anywhere;
+}
+.sheet-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px 18px;
+}
+.sheet .rcap {
+  display: none;
+}
+.sheet .rbody {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.sheet .rfield,
+.group-pop .rfield {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+/* ---- the one line of results (resultline.tsx); while a capture runs, how it goes ---- */
+.rline-bar {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 2px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rl-found {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+.rl-head {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rl-head.cut {
+  flex: 0 1 var(--head);
+  min-width: 0;
+}
+.rl-headline {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+/* quiet when all is well: only a problem has a colour that stands out */
+.rl-head.loud[data-headline='warn'] .rl-headline {
+  color: var(--warn);
+}
+.rl-head.loud[data-headline='fail'] .rl-headline {
+  color: var(--err);
+}
+.rline-bar .chip {
+  flex: none;
+  border-color: var(--line);
+  border-radius: 12px;
+  padding: 1px 9px;
+  font-size: inherit;
+  background: var(--panel);
+}
+.rline-bar .rl-problem {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.rline-bar .rl-problem[data-level='fail'] {
+  color: var(--err);
+  border-color: var(--err);
+}
+.rl-facts {
+  flex: none;
+  font-size: 12px;
+}
+.rl-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 0;
+  width: max-content;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.rl-fixed {
+  display: inline-flex;
+  gap: 6px;
+}
+.spin {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--edge);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.live-facts {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  overflow: hidden;
+}
+.fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+meter.backlog {
+  width: 64px;
+}
+.live-facts progress {
+  width: 90px;
+}
+
+/* ---- the channels' and the buses' tables (tables.tsx): a column as wide as what is in it, the table scrolled
+   sideways where the window is narrower ---- */
+.tablepanel {
+  padding: 6px 10px 12px;
+}
+.tscroll {
+  overflow-x: auto;
+}
+.ctable {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.ctable th {
+  padding: 3px 14px 3px 2px;
+  text-align: left;
+  font-weight: 600;
+}
+.ctable tr.sections th {
+  padding-bottom: 0;
+  font-weight: normal;
+}
+.ctable td {
+  padding: 2px 14px 2px 2px;
+  vertical-align: middle;
+}
+.ctable tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+.ctable tbody tr.on {
+  background: var(--on);
+}
+.ctable tr.bulk {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.ctable input.cell {
+  padding: 1px 5px;
+}
+.ctable input.num {
+  width: 5em;
+}
+.ctable select.mark.on {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.ckey {
+  padding: 1px 5px;
+  font-weight: 600;
+}
+.ckey.on {
+  background: var(--on);
+}
+.row.tight {
+  gap: 5px;
+}
+
 /* the edge dragged to size what is beside it: a line, wider to hit */
 .edge {
   flex: none;
@@ -1112,10 +1711,17 @@ aside.side .pad {
 .utab.on {
   border-bottom-color: var(--accent);
 }
+.utab {
+  flex: none;
+}
 .utab button {
   border: none;
   background: none;
   color: var(--dim);
+}
+.under-head > button {
+  flex: none;
+  white-space: nowrap;
 }
 .utab.on button:first-child {
   color: var(--text);
@@ -1154,10 +1760,10 @@ aside.side .pad {
 }
 .jobs-window {
   position: absolute;
-  left: 82px;
+  left: 8px;
   bottom: 8px;
   z-index: 30;
-  width: min(460px, calc(100% - 90px));
+  width: min(460px, calc(100% - 16px));
   max-height: 60%;
   overflow: auto;
   padding: 8px 12px 12px;
@@ -1185,12 +1791,13 @@ aside.side .pad {
   text-align: right;
 }
 
-/* ---- the bar at the top (topbar.tsx): the menus, the capture's settings and "Capture" ---- */
+/* ---- the line at the top (topbar.tsx): "Menu", the recordings' tabs, what the next capture takes, "Capture", the
+   settings ---- */
 .top {
   flex: none;
-  min-height: 42px;
-  padding: 4px 8px;
-  gap: 12px;
+  min-height: 40px;
+  padding: 3px 8px;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
@@ -1202,47 +1809,77 @@ aside.side .pad {
   border: none;
   background: none;
   padding: 5px 9px;
+  white-space: nowrap;
 }
 .mbutton:hover,
 .mbutton.on {
   background: var(--raise);
   color: var(--text);
 }
-.quick {
-  flex: 1;
+/* (the tabs keep room for one of them at least; the capture's summary gives way) */
+.top nav.tabs {
+  flex: 1 0 150px;
+  min-width: 0;
+  align-self: flex-end;
+  padding: 0;
+  border-bottom: none;
+  background: none;
+  scrollbar-width: none;
+}
+.top-right {
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+.top-right > button {
+  flex: none;
+}
+:root .top-right > .csum {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: none;
+  white-space: nowrap;
   overflow: hidden;
 }
-.quick-in {
-  flex: none;
+/* the parts that fit, whole: one that does not goes to a line that is not seen */
+.csum-parts {
+  min-width: 0;
+  height: 1.5em;
+  line-height: 1.5em;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  overflow: hidden;
 }
-.set {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 9px;
-  white-space: nowrap;
-}
-.set .qvalue {
-  max-width: 24em;
+.csum-part {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.set .tri {
-  font-size: 8px;
+.csum-part + .csum-part::before {
+  content: '\00a0·\00a0';
+  color: var(--dim);
 }
-.has-pop.open > .set {
+.gear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+.gear.on {
   background: var(--on);
 }
-.quick[data-fit='1'] .qname,
-.quick[data-fit='2'] .setting {
-  display: none;
+.gear .icon {
+  width: 18px;
+  height: 18px;
 }
 .go,
 .stop {
@@ -1272,9 +1909,6 @@ aside.side .pad {
   flex-direction: column;
   min-width: 250px;
   max-width: calc(100vw - 8px);
-}
-.quick-pop {
-  padding: 8px 10px;
 }
 .pop hr {
   width: 100%;
@@ -1482,22 +2116,8 @@ select.grow {
 .acts {
   margin: 4px 0;
 }
-aside.side .pad {
-  position: relative;
-}
-.side-close {
-  position: absolute;
-  right: 4px;
-  top: 2px;
-  font-size: 16px;
-}
 a {
   color: color-mix(in srgb, #4a9be8 85%, var(--text));
-}
-.back {
-  display: inline-block;
-  margin-bottom: 4px;
-  text-decoration: none;
 }
 .detail textarea {
   margin: 4px 0;
@@ -1625,40 +2245,64 @@ a {
   max-width: 60%;
 }
 
-/* ---- a phone's screen: the bar on the left at the bottom, a side a sheet over the lower part, what is under the
-   waveform with the details one of it ---- */
-.screen.phone {
-  flex-direction: column-reverse;
-}
-.phone .rail {
-  width: auto;
-  flex-direction: row;
-  padding: 3px 4px;
-  border-right: none;
-  border-top: 1px solid var(--line);
-}
-:root .screen.phone .rail button {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 0 3px;
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-.phone .rail > .grow,
+/* ---- a phone's screen: the same from top to bottom; every group of the band a button of its caption and its value
+   that opens a sheet from below, the lists below folded to their head or open, what is chosen one of them; what is
+   pressed a finger's size ---- */
 .phone .edge.upright {
   display: none;
 }
-.phone aside.side {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 10;
-  width: auto;
-  height: 66%;
-  border-top: 1px solid var(--edge);
-  border-radius: 12px 12px 0 0;
-  box-shadow: 0 -8px 28px #0006;
+.ribbon.narrow .band-row {
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+}
+.ribbon.narrow .band-row > * + * {
+  margin-left: 0;
+}
+.ribbon.narrow .band-row > * + *::before {
+  display: none;
+}
+.ribbon.narrow .rfold-box {
+  flex: 1 1 auto;
+}
+.ribbon.narrow .rfold {
+  flex: 1;
+  min-height: 46px;
+}
+.ribbon.narrow .rfold-val {
+  max-width: 44vw;
+}
+.phone .rtab,
+.phone .utab button,
+.phone .top button,
+.phone .rfoldall,
+.phone .under-head > button,
+.sheet button,
+.sheet select,
+.sheet input:not([type='checkbox']):not([type='color']) {
+  min-height: 40px;
+}
+.phone .rfoldall .word,
+.phone .mbutton .word,
+.phone .gear .word,
+.phone .csum {
+  display: none;
+}
+.phone .under-head,
+.phone .under.shut {
+  height: 44px;
+}
+.sheet input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+}
+.phone .rline-bar {
+  min-height: 40px;
+}
+.phone .start-cols {
+  flex-direction: column;
+  gap: 0.5em;
 }
 .phone .settings {
   flex-direction: column;
@@ -1700,11 +2344,6 @@ a {
 /* (the keys are on their buttons too) */
 .phone .settings[data-settings='keys'] .prefs tr > :nth-child(2) {
   display: none;
-}
-.phone .jobs-window {
-  left: 8px;
-  bottom: 60px;
-  width: calc(100% - 16px);
 }
 @media (max-width: 759px) {
   .top {

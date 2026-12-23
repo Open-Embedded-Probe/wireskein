@@ -70,6 +70,8 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
     [0, a.lanes_top, a.plot_l - 2, h],
     [0, 0, w, h],
     [a.plot_l, a.ruler_t, w, h],
+    // a lane's label up to its marks (the trigger's, the eye)
+    [0, a.lanes_top, a.label_r ?? a.plot_l - 2, h],
   ];
   let font = '';
   let clip = -1;
@@ -276,6 +278,13 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     const p = pos(e);
     const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, t: e.timeStamp });
     if (o.menu) waveMenu(e.clientX, e.clientY, o.claim ?? null);
+    // the trigger's mark on a label pressed: the marks the device has, to choose from
+    if (o.trigger)
+      showMenu(
+        e.clientX,
+        e.clientY,
+        o.trigger.marks.map((m) => ({ label: `${m.on ? '✓ ' : ''}${m.label}`, run: () => void cmd(m.cmd as never) })),
+      );
   };
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();

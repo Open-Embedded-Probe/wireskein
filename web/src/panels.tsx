@@ -222,7 +222,9 @@ export function MarkersPanel() {
 /** "Channels": a line each (shown or not, its colour, its name, the bus role found), a click chooses it (its details:
  * detail.tsx), Ctrl+click picks several to move, group or read as a bus; a row dragged by its handle. Then the groups,
  * a math line added, and how the values read are written. */
-export function ChannelsPanel() {
+/** Under the channels' table: the lanes in their order (a row dragged by its handle; the buses of values among
+ * them), what is done with the lines picked, a math line added, the groups, how values are written. */
+export function ChannelsMore() {
   // the channels picked are the core's (Ctrl+click on a name beside the waves picks too)
   const picked = (): string[] => st()?.picked ?? [];
   const setPicked = (keys: string[]) => cmd({ PickChannels: { keys } });
@@ -277,9 +279,7 @@ export function ChannelsPanel() {
   const move = (row: Row, to: number) => cmd({ MoveRow: { row, to: Math.max(0, to) } });
   return (
     <>
-      <Title>{t('side.channels')}</Title>
-      <Show when={st()?.doc} fallback={<None />}>
-        <Hint>{t('channels.hint')}</Hint>
+      <Show when={st()?.doc}>
         <div class="channels">
           <For each={(lay()?.order ?? []) as Row[]} keyed={(r) => JSON.stringify(r)}>
             {(row, i) => {
@@ -396,7 +396,7 @@ interface ClaimRow {
 }
 
 /** The compared recording's claims (its analysis, run apart on its bytes): read only, shown on the waveform or not. */
-function RefClaims() {
+export function RefClaims() {
   const r = () => st()?.reference;
   return (
     <Show when={r()}>
@@ -464,7 +464,7 @@ export function claimMenuItems(i: number, title: string): MenuItem[] {
 }
 
 /** The hints in use as chips (× lets one go, the part read again). */
-function HintChips() {
+export function HintChips() {
   return (
     <Show when={st()?.doc}>
       <div class="chips">
@@ -596,15 +596,6 @@ export function SummaryPanel() {
         </Show>
       </Show>
     </div>
-  );
-}
-
-/** The buses found, the compared recording's under its name (a panel of its own where the panels are moved). */
-export function ClaimsPanel() {
-  return (
-    <Show when={st()?.doc} fallback={<None />}>
-      <Buses />
-    </Show>
   );
 }
 

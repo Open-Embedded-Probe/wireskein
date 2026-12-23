@@ -350,7 +350,8 @@ function frame(req: FrameRequest) {
 }
 
 function handle(m: ToCore) {
-  if (m.t !== 'frame') stateDirty = true;
+  // (a frame and a question of what fits change nothing of the state)
+  if (m.t !== 'frame' && m.t !== 'fit') stateDirty = true;
   const reply = (v: unknown, t: Transferable[] = []) => {
     if (m.id !== undefined) post({ t: 'res', id: m.id, v }, t);
   };
@@ -372,6 +373,15 @@ function handle(m: ToCore) {
       break;
     case 'key':
       replyOutcome(core.key(m.ctrl, m.shift, m.alt, m.key));
+      break;
+    case 'typed':
+      replyOutcome(core.typed(m.edit, m.text));
+      break;
+    case 'stretch':
+      core.stretch(m.percent);
+      break;
+    case 'fit':
+      reply(JSON.parse(core.fit(JSON.stringify(m.asked))));
       break;
     case 'open': {
       const t0 = performance.now();

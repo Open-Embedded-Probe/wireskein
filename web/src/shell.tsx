@@ -1,9 +1,10 @@
-// The window's structure, as the desktop app's (crates/wireskein-gui shell.rs): the bar on the left (Capture, Results,
-// Channels, Find, Measure; Settings at its foot), one side beside it, the waveform in the middle, the results list,
-// the text and the tools opened under it, and the details of what is chosen (a column at the right of a wide window,
-// else at the right of what is under the waveform). On a phone's screen the bar is at the bottom, a side a sheet over
-// the lower part, and the details one of what is under the waveform. With "Fixed arrangement" off the same panels are
-// the dock's (dock.tsx); the bar on the left then brings them forward.
+// The window's structure (docs/design.md §6), as the desktop app's (crates/wireskein-gui shell.rs): the ribbon, the one
+// line of results, the waveform, and the lists below it (the results' list, the channels' and the buses' tables, the
+// text, the tools opened; what is chosen at their right), their height dragged, folded to their head. Nothing is at
+// the waveform's sides. Which of the lists is in front and whether they are folded is the core's (`state.screen`), so
+// a command brings one forward here as on the desktop. On a phone's screen the same from top to bottom, what is
+// chosen one of the lists. With "Fixed arrangement" off the ribbon is over the dock (dock.tsx), and the panels are the
+// dock's.
 
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -13,10 +14,11 @@ import { DetailPanel } from './detail';
 import { runProgress } from './files';
 import { PANELS, type Single } from './kinds';
 import { ListPanel } from './list';
-import { Icon, Title } from './look';
 import { JobsPanel } from './panels';
 import { Settings } from './prefs';
-import { SIDES, SIDE_KIND, SIZES, TITLE, change, dev, dockFront, fixed, onDetachList, openTerminal, phone, setSizes, shell, showPanel, sizes, wide, type Kind, type Side } from './screen';
+import { ResultLine } from './resultline';
+import { Ribbon } from './ribbon';
+import { KINDS, SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, openTerminal, phone, place, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
 import { TerminalPanel } from './terminal';
 import { watchTouch } from './touch';
 import { WavePanel } from './wave';
@@ -26,56 +28,17 @@ export function Screen() {
   const covered = () => !!shell().settings;
   return (
     <div class={['screen', { phone: phone() }]}>
-      <Rail />
-      <div class="room">
-        <Show when={fixed()} fallback={<div class="under-cover" inert={covered()}><DockArea /></div>}>
-          <div class="under-cover" inert={covered()}>
-            <Arranged />
-          </div>
-        </Show>
-        <Show when={covered()}>
-          <Settings />
+      <div class="under-cover" inert={covered()}>
+        <Ribbon />
+        <Show when={fixed()} fallback={<DockArea />}>
+          <Arranged />
         </Show>
       </div>
+      <Show when={covered()}>
+        <Settings />
+      </Show>
       <JobsWindow />
     </div>
-  );
-}
-
-/** The bar on the left. In the fixed arrangement the item shown pressed again folds its side away. */
-function Rail() {
-  const on = (s: Side) => {
-    const x = shell();
-    if (x.settings) return false;
-    return fixed() ? x.side_open && x.side === s : dockFront().includes(SIDE_KIND[s]);
-  };
-  const press = (s: Side) => {
-    if (on(s) && fixed() && !shell().page) change((x) => (x.side_open = false));
-    else showPanel(SIDE_KIND[s]);
-  };
-  return (
-    <nav class="rail">
-      <For each={SIDES}>
-        {(s) => (
-          <button type="button" class={{ on: on(s) }} data-side={s} aria-pressed={on(s) ? 'true' : 'false'} onClick={() => press(s)}>
-            <Icon of={s} />
-            <span>{t(`side.${s}`)}</span>
-          </button>
-        )}
-      </For>
-      <span class="grow" />
-      <button
-        type="button"
-        class={{ on: !!shell().settings }}
-        data-side="settings"
-        aria-pressed={shell().settings ? 'true' : 'false'}
-        title="Ctrl+,"
-        onClick={() => change((x) => (x.settings = x.settings ? null : 'general'))}
-      >
-        <Icon of="settings" />
-        <span>{t('side.settings')}</span>
-      </button>
-    </nav>
   );
 }
 
@@ -104,23 +67,17 @@ function Edge(p: { upright: boolean; name: string; begin: () => number; to: (fro
 
 const widthOf = (sel: string) => document.querySelector<HTMLElement>(sel)?.offsetWidth ?? 0;
 
-/** The fixed arrangement: the side, the waveforms, what is under them, the details. */
+/** The fixed arrangement under the ribbon: the line of results, the waveforms, the lists below. */
 function Arranged() {
   const open = () => !!st()?.doc;
-  // with nothing open only the start screen (and the side, once asked for)
+  // with nothing open only the start screen
   const views = () => {
     const v = (st()?.views ?? [{ id: 1 }]) as { id: number }[];
     return open() ? v : v.slice(0, 1);
   };
-  const column = () => wide() && open() && shell().detail_open;
   return (
     <div class="arranged">
-      <Show when={shell().side_open}>
-        <aside class="side" style={{ '--w': `${sizes().side}px` }}>
-          <SideContent />
-        </aside>
-        <Edge upright name="side" begin={() => widthOf('.arranged > .side')} to={(w, d) => setSizes({ side: w + d })} reset={() => setSizes({ side: SIZES.side })} />
-      </Show>
+      <ResultLine />
       <div class="mid">
         <div class="waves">
           <For each={views()} keyed={(v) => v.id}>
@@ -130,41 +87,8 @@ function Arranged() {
             }}
           </For>
         </div>
-        {/* (with nothing open, a tool asked for all the same: a definition written before there is a recording) */}
-        <Show when={open() || shell().tools.length > 0}>
-          <Under />
-        </Show>
+        <Under />
       </div>
-      <Show when={column()}>
-        <Edge upright name="detail" begin={() => widthOf('.arranged > .details')} to={(w, d) => setSizes({ detail: w - d })} reset={() => setSizes({ detail: SIZES.detail })} />
-        <aside class="details" style={{ '--w': `${sizes().detail}px` }}>
-          <DetailPanel />
-        </aside>
-      </Show>
-    </div>
-  );
-}
-
-/** The side's content: the way back from a page and its title, and the panel. */
-function SideContent() {
-  const kind = () => (shell().page ?? SIDE_KIND[shell().side]) as Single;
-  return (
-    <div class="pad" data-panel={kind()}>
-      <Show when={phone()}>
-        <button class="quiet side-close" title={t('settings.close')} onClick={() => change((s) => (s.side_open = false))}>×</button>
-      </Show>
-      <Show when={shell().page}>
-        <a href="#" class="back" title={t('side.back')} onClick={(e) => (e.preventDefault(), change((s) => (s.page = null)))}>
-          ‹ {t(`side.${shell().side}`)}
-        </a>
-        <Title>{t(TITLE[kind()])}</Title>
-      </Show>
-      <Show when={kind()} keyed>
-        {(k: Single) => {
-          const C = PANELS[k];
-          return <C />;
-        }}
-      </Show>
     </div>
   );
 }
@@ -172,28 +96,66 @@ function SideContent() {
 /** The lists shown in windows of their own (not under the waveform meanwhile). */
 const [away, setAway] = createSignal<number[]>([]);
 
-/** What is under the waveform: its head (each panel there, its × where it can go), the panel in front, and in a
- * narrower window the details at its right. The panels behind stay as they are (their scrolling, what was typed). */
+/** What is chosen is shown at the lists' right: a result's row, a marker, a range or a bus by itself; the recording
+ * and a channel (whose settings are the ribbon's) only when asked for (shell.rs `detail_wanted`). */
+const detailWanted = () => {
+  const s = shell();
+  if (!st()?.doc || !s.detail_open) return false;
+  const sub = st()?.detail?.subject;
+  return s.detail_always || !(sub === 'Recording' || (sub && typeof sub === 'object' && 'Channel' in sub));
+};
+
+/** The lists below the waveform: their head (each list, table and tool there, its × where it can go), the one in
+ * front, and what is chosen at its right. The panels behind stay as they are (their scrolling, what was typed). */
 function Under() {
+  const has = () => !!st()?.doc;
   const lists = () => ((st()?.lists ?? []) as { id: number }[]).filter((l) => !away().includes(l.id)).map((l) => l.id);
   const terms = () => ((st()?.terminals ?? []) as { id: number }[]).map((x) => x.id);
-  const all = () => [...lists().map((l) => `list-${l}`), ...terms().map((x) => `terminal-${x}`), ...shell().tools, ...(phone() ? ['detail'] : [])];
-  const front = () => (all().includes(shell().under ?? '') ? shell().under! : all()[0]);
-  const open = () => shell().under_open;
-  const isTool = () => !/^(list|terminal|detail)/.test(front() ?? '');
+  const all = () => [...lists().map((l) => `list-${l}`), 'channels', 'claims', ...terms().map((x) => `terminal-${x}`), ...shell().tools, ...(phone() && has() ? ['detail'] : [])];
+  // the one in front: the core's (`screen.bottom`), among several lists or texts the one pressed last
+  const front = () => {
+    const [a, u, b] = [all(), shell().under, coreScreen().bottom];
+    const of = (kind: string) => (u?.startsWith(kind) && a.includes(u) ? u : a.find((k) => k.startsWith(kind)));
+    const want = typeof b === 'object' ? b.tool : b === 'results' ? of('list-') : b === 'channels' ? 'channels' : b === 'buses' ? 'claims' : of('terminal-');
+    // with nothing open the channels' table (the device's lines) is what there is to see
+    if (!has() && !(want && a.includes(want) && !/^(list-|claims)/.test(want))) return 'channels';
+    return want && a.includes(want) ? want : a[0];
+  };
+  // a tool brought to the front by a command (the palette, the automation API): among those opened
+  createEffect(
+    () => JSON.stringify(coreScreen().bottom),
+    (j) => {
+      const b = JSON.parse(j);
+      const k = typeof b === 'object' ? (b.tool as Kind) : null;
+      if (k && KINDS.includes(k) && place(k).at === 'under' && k !== 'channels' && k !== 'claims' && !shell().tools.includes(k)) change((s) => (s.tools = [...s.tools, k]));
+    },
+  );
+  const heads = () => (terms().length ? all() : [...all().slice(0, lists().length + 2), 'terminal', ...all().slice(lists().length + 2)]);
+  const open = () => coreScreen().bottom_open;
+  const isTool = () => !/^(list|terminal|detail|channels|claims)/.test(front() ?? '');
   const share = () => (isTool() ? sizes().tool : sizes().list);
   const nameOf = (k: string) => {
     const [kind, id] = k.split('-');
     const n = kind === 'list' ? lists() : kind === 'terminal' ? terms() : [];
-    return `${t(TITLE[kind as Kind])}${n.length > 1 ? ` ${n.indexOf(Number(id)) + 1}` : ''}`;
+    const picked = kind === 'channels' ? ((st()?.picked ?? []) as string[]).length : 0;
+    return `${t(TITLE[kind as Kind])}${n.length > 1 ? ` ${n.indexOf(Number(id)) + 1}` : ''}${picked ? `  ${picked}` : ''}`;
+  };
+  const press = (k: string) => {
+    change((s) => (s.under = k));
+    void screenCmd({ Bottom: bottomOf(k) });
+    if (!open()) void screenCmd({ BottomOpen: true });
   };
   const close = (k: string) => {
     const [kind, id] = k.split('-');
     if (kind === 'list') void cmd({ CloseList: Number(id) });
     else if (kind === 'terminal') void cmd({ CloseTerminal: Number(id) });
-    else change((s) => (s.tools = s.tools.filter((x) => x !== k)));
+    else {
+      change((s) => (s.tools = s.tools.filter((x) => x !== k)));
+      if (front() === k) void screenCmd({ Bottom: 'results' });
+    }
   };
-  const goes = (k: string) => (k.startsWith('list-') ? lists().length > 1 : k !== 'detail');
+  const goes = (k: string) => (k.startsWith('list-') ? lists().length > 1 : !['detail', 'channels', 'claims'].includes(k));
+  const can = (k: string) => has() || !/^(list-|claims)/.test(k);
   const popOut = (id: number) => {
     const w = window.open('./popout.html', '', `popup,width=640,height=760,left=${window.screenX + window.outerWidth - 40},top=${window.screenY + 40}`);
     if (!w) return;
@@ -244,7 +206,12 @@ function Under() {
     () => [front(), open()],
     () => requestDraw(),
   );
-  const details = () => !wide() && !phone() && shell().detail_open && open() && !!st()?.doc;
+  const details = () => !phone() && open() && detailWanted();
+  const toggleDetail = () => {
+    const on = details();
+    change((s) => (s.detail_open = s.detail_always = !on));
+    if (!on && !open()) void screenCmd({ BottomOpen: true });
+  };
   return (
     <>
       <Show when={open()} fallback={<div class="edge still" />}>
@@ -259,45 +226,33 @@ function Under() {
           reset={() => setSizes(isTool() ? { tool: SIZES.tool } : { list: SIZES.list })}
         />
       </Show>
-      <section class={['under', { shut: !open() }]} style={{ '--h': `${share() * 100}%` }}>
+      <section class={['under', { shut: !open() }]} style={{ '--h': `${share() * 100}%` }} data-under-front={front()}>
         <div class="left">
           <div class="under-head">
-            <div class="under-tabs">
-              <For each={all()} keyed={(k) => k}>
+            <div class="under-tabs" role="tablist">
+              <For each={heads()} keyed={(k) => k}>
                 {(k) => (
-                  <span class={['utab', { on: open() && front() === k() }]}>
-                    <button type="button" data-under={k()} onClick={() => change((s) => ([s.under, s.under_open] = [k(), true]))}>{nameOf(k())}</button>
-                    <Show when={goes(k())}>
-                      <button type="button" class="quiet" data-under-close={k()} title={t('settings.close')} onClick={() => close(k())}>×</button>
-                    </Show>
-                  </span>
+                  // the text on a bus, where its tab stands: a terminal made at the first press
+                  <Show when={k() !== 'terminal'} fallback={<TextTab can={has()} />}>
+                    <span class={['utab', { on: open() && front() === k() }]}>
+                      <button type="button" role="tab" aria-selected={open() && front() === k() ? 'true' : 'false'} data-under={k()} disabled={!can(k())} onClick={() => press(k())}>
+                        {k() === 'detail' ? t('bottom.detail_of') : nameOf(k())}
+                      </button>
+                      <Show when={goes(k())}>
+                        <button type="button" class="quiet" data-under-close={k()} title={t('settings.close')} aria-label={`${t('settings.close')} ${nameOf(k())}`} onClick={() => close(k())}>×</button>
+                      </Show>
+                    </span>
+                  </Show>
                 )}
               </For>
-              {/* the text on a bus: a terminal made at the first click */}
-              <Show when={!terms().length}>
-                <span class="utab">
-                  <button type="button" data-under="terminal" onClick={() => void openTerminal(null)}>{t('bottom.text')}</button>
-                </span>
-              </Show>
             </div>
-            <Show when={!phone()}>
-              <button
-                type="button"
-                class={['toggle', { on: shell().detail_open }]}
-                data-detail-toggle
-                title={t(shell().detail_open ? 'detail.close' : 'detail.open')}
-                onClick={() =>
-                  change((s) => {
-                    s.detail_open = !s.detail_open;
-                    if (s.detail_open) s.under_open = true;
-                  })
-                }
-              >
+            <Show when={!phone() && has()}>
+              <button type="button" class={['toggle', { on: details() }]} data-detail-toggle aria-pressed={details() ? 'true' : 'false'} title={t(details() ? 'detail.close' : 'detail.open')} onClick={toggleDetail}>
                 {t('panel.detail')}
               </button>
             </Show>
-            <button type="button" class="quiet" data-under-toggle title={t(open() ? 'bottom.hide' : 'bottom.show')} onClick={() => change((s) => (s.under_open = !s.under_open))}>
-              {open() ? '▼' : '▲'}
+            <button type="button" data-under-toggle aria-expanded={open() ? 'true' : 'false'} onClick={() => void screenCmd({ BottomOpen: !open() })}>
+              {t(open() ? 'bottom.fold' : 'bottom.unfold')} {open() ? '▼' : '▲'}
             </button>
           </div>
           <div class="under-body">
@@ -306,7 +261,7 @@ function Under() {
                 const k = k0();
                 const [kind, id] = k.split('-');
                 return (
-                  <div class={['upanel', { front: front() === k, tool: kind !== 'list' && kind !== 'terminal' }]} data-upanel={k} inert={front() !== k || !open()}>
+                  <div class={['upanel', { front: front() === k, tool: kind !== 'list' && kind !== 'terminal' }]} data-upanel={k} data-panel={kind} inert={front() !== k || !open()}>
                     {kind === 'list' ? <ListPanel list={Number(id)} onDetach={() => popOut(Number(id))} /> : kind === 'terminal' ? <TerminalPanel term={Number(id)} /> : (() => {
                       const C = PANELS[k as Single];
                       return <C />;
@@ -319,12 +274,23 @@ function Under() {
         </div>
         <Show when={details()}>
           <Edge upright name="detail" begin={() => widthOf('.under > .details')} to={(w, d) => setSizes({ detail: w - d })} reset={() => setSizes({ detail: SIZES.detail })} />
-          <aside class="details" style={{ '--w': `${sizes().detail}px` }}>
+          <aside class="details" style={{ '--w': `${sizes().detail}px` }} data-panel="detail">
             <DetailPanel />
           </aside>
         </Show>
       </section>
     </>
+  );
+}
+
+/** "Text" while there is no terminal: one made of the first source at a press. */
+function TextTab(p: { can: boolean }) {
+  return (
+    <span class="utab">
+      <button type="button" role="tab" aria-selected="false" data-under="terminal" disabled={!p.can} onClick={() => void openTerminal(null)}>
+        {t(TITLE.terminal)}
+      </button>
+    </span>
   );
 }
 

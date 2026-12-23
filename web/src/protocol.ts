@@ -32,6 +32,12 @@ export interface FrameRequest {
 export type ToCore = { id?: number } & (
   | { t: 'cmd'; cmd: Cmd }
   | { t: 'run'; cmd: string }
+  // a text typed into a field of the ribbon (the core makes its command: `Core::typed`)
+  | { t: 'typed'; edit: string; text: string }
+  // how what was measured fits its room (`Core::fit`: the band's groups, the line of results)
+  | { t: 'fit'; asked: unknown }
+  // every text made longer by so many percent of its length (a screen tried for a language of longer words)
+  | { t: 'stretch'; percent: number }
   | { t: 'key'; ctrl: boolean; shift: boolean; alt: boolean; key: string }
   | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number; origin?: string }
   | { t: 'runCapture'; capture: number; name: string; bytes: ArrayBuffer; part: number; origin: string }
@@ -96,6 +102,8 @@ export interface Outcome {
   menu?: [number, number];
   /** a callout's text to edit in place (a double click on its box): its id, its box in the panel's pixels, its text */
   edit_callout?: { id: number; box: [number, number, number, number]; text: string };
+  /** the trigger's mark on a channel's label pressed: where (the panel's pixels), the line, the marks to choose from */
+  trigger?: { at: [number, number]; line: string; marks: { label: string; on: boolean; cmd: unknown }[] };
 }
 
 /** A wave panel's frame: its areas and texts (paint.rs). */
@@ -103,6 +111,8 @@ export interface Areas {
   w: number;
   h: number;
   plot_l: number;
+  /** where a channel's name ends on its label (its marks from there to the plot) */
+  label_r: number;
   mm_t: number;
   mm_b: number;
   strip_b: number;

@@ -1,103 +1,88 @@
-// What the screen shows, apart from how it draws it: the desktop app's arrangement (crates/wireskein-gui shell.rs).
-// A tab's screen is its `Shell` (which side is open beside the bar on the left, a page in it, the settings, what is
-// under the waveform); how large the parts are, the theme, the language and whether the arrangement is fixed are every
-// tab's, kept in this browser. `showPanel` brings any panel forward wherever it belongs, in the fixed arrangement or
-// in the dock of the user's own (dock.tsx, `setDock`).
+// What the screen shows, apart from how it draws it: the arrangement docs/design.md §6 has, the same as the desktop
+// app's (crates/wireskein-gui shell.rs). The ribbon's tab, whether its band is folded, which of the lists below is in
+// front and whether they are folded are the core's (`state.screen`, changed by `Screen` commands: the same on the
+// desktop); where a panel is, too (`state.places`: the core's `ribbon::place_of`). A tab's `Shell` keeps what is this
+// frontend's alone: the settings open, the tools opened below, the panel dropped below the band, the band dropped for
+// the moment, the sheet open on a phone. How large the parts are, the theme, the language and whether the
+// arrangement is fixed are every tab's, kept in this browser. `showPanel` brings any panel forward wherever it
+// belongs, in the fixed arrangement or in the dock of the user's own (dock.tsx, `setDock`).
 
 import { createSignal } from 'solid-js';
 import { activeKey, cmd, setDark, st, stateNow, tabKeyAt } from './core';
 
-/** The items of the bar on the left. */
-export const SIDES = ['capture', 'results', 'channels', 'find', 'measure'] as const;
-export type Side = (typeof SIDES)[number];
-export const SIDE_KIND: Record<Side, Kind> = { capture: 'capture', results: 'summary', channels: 'channels', find: 'search', measure: 'tools' };
+/** The ribbon's tabs (the core's `ribbon::RibbonTab`). */
+export const RTABS = ['capture', 'channels', 'analysis', 'tools', 'view'] as const;
+export type RTab = (typeof RTABS)[number];
 
 /** The settings' pages that mean something in a browser (the desktop app has the sigrok-cli programs, the automation
  * API and the file types too). */
 export const PAGES = ['general', 'analysis', 'keys', 'dev', 'about'] as const;
 export type Page = (typeof PAGES)[number];
 
+/** The panels, by the names the core and the automation API have for them ("claims": the buses' table). */
 export const KINDS = ['wave', 'list', 'summary', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist', 'auto', 'detail', 'tools', 'drafts'] as const;
 export type Kind = (typeof KINDS)[number];
 export const TITLE: Record<Kind, string> = {
-  wave: 'panel.wave', list: 'bottom.list', summary: 'side.results', measure: 'panel.measure', markers: 'panel.markers', channels: 'side.channels',
-  claims: 'panel.claims', search: 'side.find', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
+  wave: 'panel.wave', list: 'bottom.list', summary: 'side.results', measure: 'panel.measure', markers: 'panel.markers', channels: 'rb.channels',
+  claims: 'bt.title', search: 'side.find', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
   keys: 'panel.keys', capture: 'side.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
   stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist', auto: 'panel.auto',
-  terminal: 'bottom.text', analysis: 'panel.analysis_settings', detail: 'panel.detail', tools: 'side.measure', drafts: 'panel.drafts',
+  terminal: 'bt.text', analysis: 'panel.analysis_settings', detail: 'panel.detail', tools: 'side.measure', drafts: 'panel.drafts',
 };
 
-/** Where a panel is in the fixed arrangement (shell.rs `place`). */
+/** Where a panel is in the fixed arrangement (the core's `ribbon::Place`, as the state gives it for every kind). */
 export type Place =
   | { at: 'middle' }
-  | { at: 'side'; side: Side }
-  | { at: 'page'; side: Side }
+  | { at: 'drop'; of: RTab }
   | { at: 'under' }
   | { at: 'detail' }
-  | { at: 'settings'; page: Page }
+  | { at: 'settings'; of: string }
   | { at: 'jobs' };
-export function place(k: Kind): Place {
-  switch (k) {
-    case 'wave':
-      return { at: 'middle' };
-    case 'capture':
-      return { at: 'side', side: 'capture' };
-    case 'summary':
-    case 'claims':
-      return { at: 'side', side: 'results' };
-    case 'channels':
-      return { at: 'side', side: 'channels' };
-    case 'search':
-      return { at: 'side', side: 'find' };
-    case 'tools':
-      return { at: 'side', side: 'measure' };
-    case 'auto':
-      return { at: 'page', side: 'capture' };
-    case 'decode':
-    case 'analysis':
-      return { at: 'page', side: 'results' };
-    case 'markers':
-      return { at: 'page', side: 'find' };
-    case 'compare':
-      return { at: 'page', side: 'measure' };
-    case 'measure':
-    case 'info':
-    case 'detail':
-      return { at: 'detail' };
-    case 'keys':
-      return { at: 'settings', page: 'keys' };
-    case 'perf':
-      return { at: 'settings', page: 'dev' };
-    case 'jobs':
-      return { at: 'jobs' };
-    default:
-      return { at: 'under' };
-  }
-}
+export const place = (k: Kind): Place => (st()?.places?.[k] as Place | undefined) ?? { at: 'under' };
 
-/** What a tab's screen shows. What is under the waveform: `list-ID`, `terminal-ID`, a tool's kind, or (a phone)
- * `detail`; null: the first list. */
+/** The core's part of the screen (`ribbon::Screen`). `bottom`: 'results', 'channels', 'buses', 'text' or a tool. */
+export type Bottom = 'results' | 'channels' | 'buses' | 'text' | { tool: string };
+export interface CoreScreen {
+  tab: RTab;
+  folded: boolean;
+  bottom: Bottom;
+  bottom_open: boolean;
+}
+const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true };
+export const coreScreen = (): CoreScreen => (st()?.screen as CoreScreen | undefined) ?? FIRST;
+/** A change of the core's part (`Command::Screen`). */
+export const screenCmd = (c: { Tab: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean }) => cmd({ Screen: c } as never);
+/** The list below a panel there is, as the core names it (`ribbon::bottom_of`). */
+export const bottomOf = (k: string): Bottom =>
+  k.startsWith('list') ? 'results' : k === 'channels' ? 'channels' : k === 'claims' ? 'buses' : k.startsWith('terminal') ? 'text' : { tool: k };
+
+/** What a tab's screen shows beyond the core's part. What is under the waveform: `list-ID`, `terminal-ID`, a
+ * panel's kind; null: the first there is. */
 export interface Shell {
-  side: Side;
-  side_open: boolean;
-  page: Kind | null;
   settings: Page | null;
   tools: Kind[];
   under: string | null;
-  under_open: boolean;
+  /** the panel dropped below the band from a group, over the waveform, until closed; where along the band */
+  drop: Kind | null;
+  drop_x: number;
+  /** the band, folded, dropped for the moment by a tab pressed */
+  popped: boolean;
+  /** what is chosen shown at the right of the lists; `detail_always`: for the recording and a channel too */
   detail_open: boolean;
+  detail_always: boolean;
   jobs: boolean;
+  /** a phone's sheet from below: the group of the band opened from its button (its id) */
+  sheet: string | null;
 }
-const newShell = (): Shell => ({ side: 'results', side_open: false, page: null, settings: null, tools: [], under: null, under_open: true, detail_open: true, jobs: false });
+const newShell = (): Shell => ({ settings: null, tools: [], under: null, drop: null, drop_x: 0, popped: false, detail_open: true, detail_always: false, jobs: false, sheet: null });
 
 /** How large the parts are: CSS px, and shares of the height for what is under the waveform (a list's and a tool's). */
 export interface Sizes {
-  side: number;
   detail: number;
   list: number;
   tool: number;
 }
-export const SIZES: Sizes = { side: 334, detail: 300, list: 0.31, tool: 0.48 };
+export const SIZES: Sizes = { detail: 300, list: 0.31, tool: 0.48 };
 
 export type Theme = 'dark' | 'light' | 'system';
 
@@ -135,7 +120,6 @@ export const keptDock = () => kept.dock;
 
 const num = (v: unknown, def: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
 const sizesOf = (v: Partial<Sizes> | undefined): Sizes => ({
-  side: num(v?.side, SIZES.side, 240, 760),
   detail: num(v?.detail, SIZES.detail, 230, 640),
   list: num(v?.list, SIZES.list, 0.1, 0.85),
   tool: num(v?.tool, SIZES.tool, 0.1, 0.85),
@@ -182,13 +166,11 @@ export function setDev(on: boolean) {
 
 // ------------------------------------------------------------------------------------------------ the window's size
 
-/** The details are a column of their own from this width on. */
-const WIDE = 1500;
-/** Under this width: a phone's screen (the bar at the bottom, a side as a sheet over the lower part). */
+/** Under this width: a phone's screen (every group of the band a button that opens a sheet from below, the lists
+ * below folded to their head or open under the waveform, what is chosen one of them). */
 const NARROW = 760;
 const [winW, setWinW] = createSignal(window.innerWidth);
 window.addEventListener('resize', () => setWinW(window.innerWidth));
-export const wide = () => winW() >= WIDE;
 export const phone = () => winW() < NARROW;
 
 // ------------------------------------------------------------------------------------------------ a tab's screen
@@ -219,7 +201,7 @@ export interface Dock {
 }
 let dock: Dock | null = null;
 export const setDock = (d: Dock | null) => void (dock = d);
-/** The kinds in front in the dock (the bar on the left marks them). */
+/** The kinds in front in the dock (a band's item of a panel shown is marked). */
 export const [dockFront, setDockFront] = createSignal<Kind[]>([]);
 
 const [fixedNow, setFixedNow] = createSignal(kept.fixed !== false);
@@ -231,47 +213,70 @@ export function setFixed(on: boolean, keepIt = true) {
   if (keepIt) keep({ fixed: on });
 }
 
-/** A panel brought forward, where it belongs in the arrangement there is (shell.rs `show_in`). */
-export function showPanel(k: Kind | string) {
+/** A panel brought forward, where it belongs in the arrangement there is (shell.rs `show_in`). `x`: where along
+ * the band the group it drops from is (a panel that drops). */
+export function showPanel(k: Kind | string, x?: number) {
   const kind = k as Kind;
   if (!KINDS.includes(kind)) return;
   const p = place(kind);
-  if (p.at === 'settings') return change((s) => (s.settings = p.page));
+  if (p.at === 'settings') return change((s) => (s.settings = PAGES.includes(p.of as Page) ? (p.of as Page) : 'general'));
   if (!isFixed) {
     change((s) => (s.settings = null));
     return dock?.show(kind);
   }
-  const narrow = window.innerWidth < NARROW;
+  const folded = coreScreen().folded;
   change((s) => {
     s.settings = null;
     switch (p.at) {
-      case 'side':
-        [s.side, s.side_open, s.page] = [p.side, true, null];
-        break;
-      case 'page':
-        [s.side, s.side_open, s.page] = [p.side, true, kind];
+      case 'drop':
+        [s.drop, s.popped] = [kind, folded];
+        if (x !== undefined) s.drop_x = x;
+        s.sheet = null;
         break;
       case 'under':
         if (kind === 'list') s.under = null;
         else if (kind === 'terminal') s.under = (st()?.terminals ?? []).length ? `terminal-${st().terminals[0].id}` : null;
         else {
-          if (!s.tools.includes(kind)) s.tools = [...s.tools, kind];
+          if (kind !== 'channels' && kind !== 'claims' && !s.tools.includes(kind)) s.tools = [...s.tools, kind];
           s.under = kind;
         }
-        s.under_open = true;
-        // (a phone's side lies over what is under the waveform)
-        if (narrow) s.side_open = false;
+        s.sheet = null;
         break;
       case 'detail':
-        s.detail_open = s.under_open = true;
-        if (narrow) [s.under, s.side_open] = ['detail', false];
+        s.detail_open = s.detail_always = true;
+        s.sheet = null;
         break;
       case 'jobs':
         s.jobs = true;
         break;
     }
   });
+  if (p.at === 'drop' && coreScreen().tab !== p.of) void screenCmd({ Tab: p.of });
+  if (p.at === 'under' || p.at === 'detail') {
+    // (on a phone's screen what is chosen is one of the lists)
+    if (p.at === 'under' || window.innerWidth < NARROW) void screenCmd({ Bottom: bottomOf(p.at === 'detail' ? 'detail' : kind) });
+    if (!coreScreen().bottom_open) void screenCmd({ BottomOpen: true });
+  }
   if (kind === 'info') void cmd({ Choose: 'Recording' });
+}
+
+/** Whether a panel is one that can be seen now, in front in its place (shell.rs `shown`). */
+export function panelShown(kind: Kind): boolean {
+  const s = shell();
+  const p = place(kind);
+  if (s.settings) return p.at === 'settings' && s.settings === p.of;
+  if (!isFixed) return dockFront().includes(kind);
+  const c = coreScreen();
+  switch (p.at) {
+    case 'drop':
+      return s.drop === kind && c.tab === p.of && (!c.folded || s.popped);
+    case 'under':
+      return c.bottom_open && s.tools.includes(kind) && s.under === kind;
+    case 'jobs':
+      return s.jobs;
+    default:
+      return false;
+  }
 }
 
 export const showSettings = (page: Page = 'general') => change((s) => (s.settings = page));
@@ -285,9 +290,9 @@ export async function openTerminal(source: unknown) {
   change((x) => {
     x.settings = null;
     x.under = `terminal-${id}`;
-    x.under_open = true;
-    if (window.innerWidth < NARROW) x.side_open = false;
   });
+  void screenCmd({ Bottom: 'text' });
+  if (!coreScreen().bottom_open) void screenCmd({ BottomOpen: true });
 }
 
 /** The list in front of another window's ways (main.tsx asks; shell.tsx or the dock does it). */
@@ -295,8 +300,8 @@ let detach: (() => void) | null = null;
 export const onDetachList = (f: (() => void) | null) => void (detach = f);
 export const detachList = () => (isFixed ? detach?.() : dock?.detachList());
 
-/** Whether the results come forward by themselves for a recording opened (in a dock: only where they are there). */
-export const bringsResults = () => isFixed || !!dock?.has('summary');
+/** Whether the results' list comes forward by itself for a recording opened (in a dock: only where one is there). */
+export const bringsResults = () => isFixed || !!dock?.has('list');
 
 /** The optional part of the capture side to be unfolded (the results' "Set conditions"). */
 export const [unfoldOptional, setUnfoldOptional] = createSignal(false);
@@ -307,20 +312,22 @@ export const [keyNames, setKeyNames] = createSignal<Record<string, string>>({});
 /** The arrangement as it is kept by a name, while it is fixed. */
 export const fixedKept = () => {
   const s = shellOf(tabKeyAt() ?? 0);
-  return { fixed: { side: s.side, side_open: s.side_open, under_open: s.under_open, detail_open: s.detail_open }, sizes: { ...sizesOf(kept.sizes) } };
+  return { fixed: { screen: coreScreen(), detail_open: s.detail_open }, sizes: { ...sizesOf(kept.sizes) } };
 };
-/** One kept so put in place again (what it does not say, or says wrongly, as at first). */
-export function fixedAgain(v: { fixed?: Partial<Shell>; sizes?: Partial<Sizes> }) {
+/** One kept so put in place again (what it does not say, or says wrongly, as at first; one kept by the arrangement
+ * before this one, with its bar on the left, gives its sizes and what was folded). */
+export function fixedAgain(v: { fixed?: { screen?: Partial<CoreScreen>; under_open?: boolean; detail_open?: boolean }; sizes?: Partial<Sizes> }) {
   const f = v.fixed ?? {};
   setFixed(true);
   setSizes(sizesOf(v.sizes));
   change((s) => {
-    s.side = SIDES.includes(f.side as Side) ? (f.side as Side) : 'results';
-    s.side_open = f.side_open !== false;
-    s.under_open = f.under_open !== false;
     s.detail_open = f.detail_open !== false;
-    s.page = null;
+    s.drop = null;
   });
+  const c = f.screen ?? {};
+  if (RTABS.includes(c.tab as RTab)) void screenCmd({ Tab: c.tab as RTab });
+  void screenCmd({ Fold: c.folded === true });
+  void screenCmd({ BottomOpen: (c.bottom_open ?? f.under_open) !== false });
 }
 
 /** An arrangement of the app's (app.rs `preset`): the sizes and the views it needs. */
@@ -339,7 +346,9 @@ export async function resetScreen() {
   setSizes(SIZES);
   change((s) => {
     const settings = s.settings;
-    Object.assign(s, newShell(), { side_open: true, settings });
+    Object.assign(s, newShell(), { settings });
   });
+  await screenCmd({ Fold: false });
+  await screenCmd({ Bottom: 'results' });
   await preset('standard');
 }

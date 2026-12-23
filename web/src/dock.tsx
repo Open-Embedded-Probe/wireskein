@@ -2,7 +2,7 @@
 // tabs, sizes, floating groups, several of a kind, a group popped out to a browser window of its own (dockview moves
 // the elements; Solid's delegated events are on each panel's root, so they go with it). It begins as the fixed
 // arrangement is, so nothing jumps, and is kept in this browser as it is left. The arrangements kept by a name are
-// here too: a dock's (dockview's JSON, those of the versions before included) or a fixed one's sizes and sides. A wave
+// here too: a dock's (dockview's JSON, those of the versions before included) or a fixed one's sizes and what is folded. A wave
 // panel shows a view of the session and a list panel a list of it: a new one takes one not shown yet or asks the core
 // for another (`AddView`, `AddList`).
 
@@ -14,7 +14,7 @@ import { ListPanel, listForPanel, listShown } from './list';
 import { TerminalPanel, termForPanel } from './terminal';
 import { cmd, dark, st, t } from './core';
 import { PANELS, type Single } from './kinds';
-import { KINDS, SIDES, SIDE_KIND, TITLE, fixed, fixedAgain, fixedKept, keep, keptDock, preset, setDock, setDockFront, setFixed, shell, sizes, type Kind } from './screen';
+import { KINDS, TITLE, coreScreen, fixed, fixedAgain, fixedKept, keep, keptDock, preset, setDock, setDockFront, setFixed, shell, sizes, type Kind } from './screen';
 import dockviewCss from 'virtual:dockview-css';
 import { watchTouch } from './touch';
 
@@ -110,8 +110,8 @@ function addPanel(kind: Kind, params: object = {}, position?: object) {
   } as Parameters<DockviewApi['addPanel']>[0]);
 }
 
-/** The dock that shows what the fixed arrangement does (shell.rs `to_dock`): the sides' panels in one group, the
- * waveforms, what is under them, the details. */
+/** The dock that shows what the fixed arrangement does (shell.rs `to_dock`): the panels that drop from the band in
+ * one group at the left, the waveforms, what is under them, the details. */
 function asFixed() {
   const api = dockApi!;
   switching = true;
@@ -126,23 +126,31 @@ function asFixed() {
   const views = ids('views');
   const first = addPanel('wave', { view: views[0] ?? 1 })!;
   const detail = addPanel('detail', {}, { referencePanel: first.id, direction: 'right' })!;
-  const kinds = SIDES.map((s) => SIDE_KIND[s]);
-  const front = sh.page ?? SIDE_KIND[sh.side];
+  const kinds: Kind[] = ['capture', 'summary', 'search', 'tools'];
+  if (sh.drop && !kinds.includes(sh.drop)) kinds.push(sh.drop);
+  const tab = coreScreen().tab;
+  const front = sh.drop ?? (tab === 'capture' ? 'capture' : tab === 'tools' ? 'tools' : 'summary');
   const side = addPanel(kinds[0], {}, { referencePanel: first.id, direction: 'left' })!;
-  for (const k of [...kinds.slice(1), ...(sh.page ? [sh.page] : [])]) addPanel(k, {}, { referenceGroup: side.group });
+  for (const k of kinds.slice(1)) addPanel(k, {}, { referenceGroup: side.group });
   const lists = ids('lists');
   const under = addPanel('list', { list: lists[0] ?? 1 }, { referencePanel: first.id, direction: 'below' })!;
   for (const l of lists.slice(1)) addPanel('list', { list: l }, { referenceGroup: under.group });
+  for (const k of ['channels', 'claims'] as const) addPanel(k, {}, { referenceGroup: under.group });
   for (const x of ids('terminals')) addPanel('terminal', { term: x }, { referenceGroup: under.group });
   for (const k of sh.tools) addPanel(k, {}, { referenceGroup: under.group });
   let last = first;
   for (const v of views.slice(1)) last = addPanel('wave', { view: v }, { referencePanel: last.id, direction: 'below' })!;
-  side.group.api.setSize({ width: Math.min(z.side, w * 0.5) });
+  side.group.api.setSize({ width: Math.min(SIDE_W, w * 0.5) });
   detail.group.api.setSize({ width: Math.min(z.detail, w * 0.4) });
   under.group.api.setSize({ height: h * Math.min(0.7, Math.max(0.15, z.list)) });
-  under.api.setActive();
+  // in front under the waveform what is in front in the fixed arrangement
+  const b = coreScreen().bottom;
+  const bottom = typeof b === 'object' ? b.tool : b === 'channels' ? 'channels' : b === 'buses' ? 'claims' : b === 'text' ? 'terminal' : 'list';
+  (api.panels.find((p) => kindOf(p.id) === bottom) ?? under).api.setActive();
   api.panels.find((p) => kindOf(p.id) === front)?.api.setActive();
 }
+/** The group at the left as the dock begins: CSS px. */
+const SIDE_W = 334;
 
 // ------------------------------------------------------------------------------------------------ kept by a name
 

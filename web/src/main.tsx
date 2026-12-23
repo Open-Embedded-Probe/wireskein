@@ -1,11 +1,11 @@
 // WireSkein's web app: a frontend of the GUI core (crates/wireskein-view, in a Web Worker through wasm-bindgen). The
-// screen keeps only how it looks (its structure: shell.tsx, the same as the desktop app's; the theme): every change is a
+// screen keeps only how it looks (its structure: shell.tsx, docs/design.md §6, the same as the desktop app's; the theme): every change is a
 // core command, every panel shows the core's state, every string is the core's catalogue (English and Japanese), the
 // keys are the core's keymap and the palette its command list.
 //
 // URL parameters: file=URL (a recording to fetch), part=K, ref=URL (a second recording beside it, compared), run=DIR
 // (a test run, served by `wireskein gui`), synth=1e8 (a made-up recording; lines=16), lang=CODE (ja, en),
-// light=1, layout=standard|list|two|a name an arrangement is kept by, gpu=webgl2, bench=1 (the bench on the first view), report=1,
+// light=1, stretch=50 (every text half as long again: the screen tried for a language of longer words), layout=standard|list|two|a name an arrangement is kept by, gpu=webgl2, bench=1 (the bench on the first view), report=1,
 // summaryWorkers=N (the workers that build made-up lines' summaries; 0: the core worker steps them itself).
 
 import './style.css';
@@ -14,7 +14,7 @@ import { render } from '@solidjs/web';
 import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { arrange, openedFixed } from './dock';
-import { bringsResults, change, detachList, fixed, keptLang, openTerminal, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
+import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
@@ -392,17 +392,21 @@ function App() {
       if (!go) return;
       const before = summarySeen.get(tab) ?? null;
       summarySeen.set(tab, now);
-      // (in a dock of the user's own only where they are there)
-      if (!bringsResults() || !now || !(!before || (before[0] !== now[0] && before[1] !== now[1]))) return;
-      showPanel('summary');
-      // the list under the waveform in front of a tool opened for the recording before
-      change((s) => ([s.under, s.under_open] = [null, true]));
+      if (!now || !(!before || (before[0] !== now[0] && before[1] !== now[1]))) return;
+      if (!bringsResults()) return;
+      if (!fixed()) return showPanel('list');
+      // the line of results says how it went; the list under the waveform in front of a tool opened for the
+      // recording before (the lists folded stay folded: the line of results is there)
+      change((s) => (s.under = null));
+      const open = coreScreen().bottom_open;
+      void screenCmd({ Bottom: 'results' }).then(() => void (open || screenCmd({ BottomOpen: false })));
     },
   );
   return (
     <div class="app">
-      <TopBar />
-      <TabBar />
+      <TopBar>
+        <TabBar />
+      </TopBar>
       {/* the file of the recording in front changed on the server's disk: read it again, or keep this one */}
       <Show when={diskChanged()}>
         <div class="disk-changed row">

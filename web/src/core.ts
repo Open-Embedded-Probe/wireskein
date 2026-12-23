@@ -121,6 +121,8 @@ const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
 const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles', 'SetDrafts', 'SetAutoReload']);
 
+const STRETCH = Math.min(300, Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('stretch') ?? 0) || 0)));
+
 function makeTab(): Tab {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });
   void wasmModule.then((m) => sendWasm(w, m));
@@ -129,6 +131,8 @@ function makeTab(): Tab {
   const tab: Tab = { key: nextTab++, worker: w, ready: false, whenReady, setReadyTab, state: null };
   w.onmessage = (e: MessageEvent) => onMessage(tab, e);
   w.onerror = (e) => console.error('core worker:', e.message);
+  // (stretch=50 in the URL: every text half as long again, to try the screen for a language of longer words)
+  if (STRETCH > 0) w.postMessage({ t: 'stretch', percent: STRETCH });
   // the shared settings first (the keys bound, in order; the language)
   for (const [k, c] of shared) if (k !== 'BindKey' && k !== 'UnbindKey') w.postMessage({ t: 'cmd', cmd: c });
   for (const c of keyLog) w.postMessage({ t: 'cmd', cmd: c });
@@ -364,6 +368,23 @@ export const cmd = (c: Cmd) => {
   return request<Outcome>({ t: 'cmd', cmd: c }).then(took);
 };
 export const runId = (id: string) => request<Outcome>({ t: 'run', cmd: id }).then(took);
+/** A text typed into a field of the ribbon, sent as the command the core makes of it (`fields::Typed::edit`). */
+export const typed = (edit: string, text: string) => request<Outcome>({ t: 'typed', edit, text }).then(took);
+/** How each group of a band is shown in its room: 'open', 'folded' (a button of its caption and value) or 'over'
+ * (under » at the band's end); `narrow`: all folded (the core's `ribbon::folds`, the same as the desktop app's). */
+export type Fit = 'open' | 'folded' | 'over';
+export const fitBand = (band: { groups: { open: number; folded: number; last: boolean }[]; room: number; gap: number; more: number; narrow?: boolean }) =>
+  request<{ band: Fit[] | null }>({ t: 'fit', asked: { band } }).then((r) => r.band ?? []);
+/** What the line of results shows in its room (the core's `results::fit_line`). */
+export interface LineFit {
+  facts: boolean;
+  head_cut: number | null;
+  problems: number[];
+  buses: number[];
+  hidden: number;
+}
+export const fitLine = (line: { total: number; head: number; fixed: number; facts: number; problems: number[]; buses: number[] }) =>
+  request<{ line: LineFit | null }>({ t: 'fit', asked: { line } }).then((r) => r.line);
 export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
   request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
 /** A recording's bytes opened, in a tab of its own (the one in front when it holds none; `inPlace`: in the one in

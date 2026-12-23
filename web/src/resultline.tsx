@@ -1,0 +1,212 @@
+// The one line of results over the waveform (docs/design.md §6; the core's `results::ResultLine`, `state.result_line`),
+// as the desktop app draws it (crates/wireskein-gui resultline.rs): the headline, the buses found (a press goes to
+// one), the problems only when there are any, "Add a bus" and "Analyze again", and at the right the recording in a few
+// words. Quiet when all is well: only a problem has a colour that stands out. While a capture runs it says, in the
+// results' place, the time run, the rate, what was taken, the backlog, and has "Stop".
+//
+// What the line leaves out when it has no room is the core's to say (`fitLine`: `results::fit_line`), from the widths
+// measured here on a copy not seen.
+
+import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { cmd, fitLine, runId, st, t, type LineFit } from './core';
+import { levelDot, type Level } from './look';
+import { showPanel } from './screen';
+
+interface BusRow {
+  claim: number;
+  level: Level;
+  name: string;
+  lines: string;
+  value: string;
+  warn: string | null;
+}
+interface Problem {
+  level: Level;
+  text: string;
+  go: unknown;
+}
+interface Live {
+  state: string;
+  elapsed: string;
+  rate: string;
+  taken: string;
+  backlog: string;
+  backlog_fraction: number;
+  fraction: number | null;
+  losses: number;
+  can_force: boolean;
+  stopping: boolean;
+}
+interface Line {
+  level: Level;
+  headline: string;
+  buses: BusRow[];
+  problems: Problem[];
+  facts: string;
+  live: Live | null;
+}
+
+const line = (): Line | null => st()?.result_line ?? null;
+const fill = (key: string, n: number | string) => t(key).replace('{n}', String(n));
+/** A bus as a chip: "SPI 7.69 MHz · 8 transfers" (the core's `BusRow::chip`). */
+const chip = (b: BusRow) => {
+  const at = b.lines.lastIndexOf(' · ');
+  return at < 0 ? `${b.name} ${b.value}` : `${b.name} ${b.lines.slice(at + 3)} · ${b.value}`;
+};
+
+export function ResultLine() {
+  return (
+    <div class="rline-bar" data-result-line={line()?.live ? 'live' : (line()?.level ?? '')}>
+      <Show when={line()}>
+        <Show when={line()!.live} fallback={<Found l={line()!} />}>
+          <Capturing l={line()!.live!} />
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
+/** A capture running: how it goes, and "Stop". */
+function Capturing(p: { l: Live }) {
+  const Fact = (q: { name: string; value: string }) => (
+    <span class="fact">
+      <Show when={q.name}>
+        <span class="dim small">{q.name}</span>
+      </Show>
+      <span class="mono">{q.value}</span>
+    </span>
+  );
+  return (
+    <>
+      <i class="spin" aria-hidden="true" />
+      <b class="live-state" data-live-state>{p.l.state}</b>
+      <div class="live-facts">
+        <Fact name={t('cap.elapsed')} value={p.l.elapsed} />
+        <Fact name="" value={p.l.rate} />
+        <Fact name={t('rl.taken')} value={p.l.taken} />
+        <Fact name={t('rl.backlog')} value={p.l.backlog} />
+        <meter class="backlog" min={0} max={1} value={p.l.backlog_fraction} aria-label={t('rl.backlog')} />
+        <Show when={p.l.fraction !== null}>
+          <progress max={1} value={p.l.fraction ?? 0} />
+        </Show>
+        <Show when={p.l.losses > 0}>
+          <b class="err" data-live-lost>{fill('rl.lost', p.l.losses)}</b>
+        </Show>
+        <Show when={p.l.stopping}>
+          <span class="dim">{t('cap.stopping')}</span>
+        </Show>
+      </div>
+      <span class="grow" />
+      <Show when={p.l.can_force}>
+        <button type="button" data-live-force onClick={() => void cmd({ Capture: 'ForceTrigger' })}>
+          {t('rl.trigger_now')}
+        </button>
+      </Show>
+      <button type="button" class="stop" data-live-stop aria-label={`${t('quick.stop')} (${p.l.state})`} onClick={() => void cmd({ Capture: 'Stop' })}>
+        ■ {t('quick.stop')}
+      </button>
+    </>
+  );
+}
+
+/** What was found, in a line. */
+function Found(p: { l: Line }) {
+  const has = () => !!st()?.doc;
+  const [fit, setFit] = createSignal<LineFit | null>(null);
+  let bar!: HTMLDivElement;
+  let meas!: HTMLDivElement;
+  let last = '';
+  const refit = () => {
+    if (!bar?.isConnected || !meas) return;
+    const w = (sel: string) => [...meas.querySelectorAll<HTMLElement>(sel)].map((e) => e.offsetWidth + 6);
+    const one = (sel: string) => w(sel).reduce((a, b) => a + b, 0);
+    const asked = {
+      total: bar.clientWidth,
+      head: one('.rl-head'),
+      fixed: has() ? one('.rl-fixed') : 0,
+      facts: p.l.facts ? one('.rl-facts') : 0,
+      problems: w('.rl-problem'),
+      buses: w('.rl-bus'),
+    };
+    const key = JSON.stringify(asked);
+    if (key === last) return;
+    last = key;
+    void fitLine(asked).then((f) => key === last && setFit(f));
+  };
+  onSettled(() => {
+    const ro = new ResizeObserver(refit);
+    ro.observe(bar);
+    ro.observe(meas);
+    return () => ro.disconnect();
+  });
+  createEffect(
+    () => JSON.stringify(p.l),
+    () => queueMicrotask(refit),
+  );
+  const goBus = async (b: BusRow) => {
+    const o = await cmd({ ShowSummaryTarget: { Bus: { claim: b.claim } } });
+    if (o.ok) showPanel('list');
+  };
+  const quiet = () => ['ok', 'dim', 'note'].includes(p.l.level);
+  const Head = () => (
+    <span class={['rl-head', { loud: !quiet() }]} data-level={p.l.level}>
+      <i class={`dot ${levelDot(p.l.level)}`} />
+      <b class="rl-headline" title={p.l.headline}>{p.l.headline}</b>
+    </span>
+  );
+  const shownBuses = () => (fit()?.buses ?? []).map((i) => p.l.buses[i]).filter(Boolean);
+  const shownProblems = () => (fit()?.problems ?? []).map((i) => p.l.problems[i]).filter(Boolean);
+  return (
+    <>
+      <div class="rl-found" ref={bar} style={{ '--head': fit()?.head_cut != null ? `${fit()!.head_cut}px` : undefined }}>
+        <span class={['rl-head', { loud: !quiet(), cut: fit()?.head_cut != null }]} data-headline={p.l.level}>
+          <i class={`dot ${levelDot(p.l.level)}`} />
+          <b class="rl-headline" title={p.l.headline}>{p.l.headline}</b>
+        </span>
+        <Show when={has()}>
+          <For each={shownBuses()} keyed={false}>
+            {(b) => (
+              <button type="button" class="chip rl-bus" data-line-bus={b().claim} title={b().lines} onClick={() => void goBus(b())}>
+                {chip(b())}
+              </button>
+            )}
+          </For>
+          <For each={shownProblems()} keyed={false}>
+            {(x) => (
+              <button type="button" class="chip rl-problem" data-line-problem data-level={x().level} onClick={() => x().go && void cmd({ ShowSummaryTarget: x().go } as never)}>
+                ⚠ {x().text}
+              </button>
+            )}
+          </For>
+          <Show when={(fit()?.hidden ?? 0) > 0}>
+            <button type="button" class="small" data-line-more onClick={() => showPanel('summary')}>
+              {fill('rl.more_problems', fit()!.hidden)}
+            </button>
+          </Show>
+          <button type="button" data-line-add onClick={(e) => showPanel('decode', e.currentTarget.getBoundingClientRect().left)}>
+            ＋ {t('rl.add_bus')}
+          </button>
+          <button type="button" data-line-again onClick={() => void runId('analysis.run')}>
+            {t('analysis.run')}
+          </button>
+        </Show>
+        <span class="grow" />
+        <Show when={fit()?.facts && p.l.facts}>
+          <span class="mono dim rl-facts" data-line-facts>{p.l.facts}</span>
+        </Show>
+      </div>
+      {/* every part as it would be drawn: not seen, only measured */}
+      <div class="rl-measure" ref={meas} inert aria-hidden="true">
+        <Head />
+        <span class="rl-fixed">
+          <button type="button" class="small">{fill('rl.more_problems', 99)}</button>
+          <button type="button">＋ {t('rl.add_bus')}</button>
+          <button type="button">{t('analysis.run')}</button>
+        </span>
+        <span class="mono rl-facts">{p.l.facts}</span>
+        <For each={p.l.buses} keyed={false}>{(b) => <button type="button" class="chip rl-bus">{chip(b())}</button>}</For>
+        <For each={p.l.problems} keyed={false}>{(x) => <button type="button" class="chip rl-problem">⚠ {x().text}</button>}</For>
+      </div>
+    </>
+  );
+}

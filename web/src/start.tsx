@@ -1,12 +1,13 @@
-// The start screen and the capture side (docs/tutorial.md §4.1-4.2, the desktop app's capture.rs), drawn from the
-// core's models (state.rs: `start` = start::start_view, `setup` = start::setup_view); every change goes back as the
-// core's command (`Capture: ...`). In the browser the demo device stands in for hardware (wireskein_capture::demo_now:
-// its samples made at once): the same flow, Try the demo -> the side -> Capture -> the results.
+// The start screen and the capture's settings in full (docs/tutorial.md §4.1-4.2, the desktop app's capture.rs), drawn
+// from the core's models (state.rs: `start` = start::start_view, `setup` = start::setup_view); every change goes back
+// as the core's command (`Capture: ...`). In the browser the demo device stands in for hardware
+// (wireskein_capture::demo_now: its samples made at once): the same flow, Try the demo -> Capture -> the results.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { cmd, runId, st, t } from './core';
 import { Folded, Hint, Item, Said, Title } from './look';
-import { setUnfoldOptional, showPanel, unfoldOptional } from './screen';
+import { captureNow } from './ribbon';
+import { keyNames, setUnfoldOptional, showPanel, unfoldOptional } from './screen';
 
 type Setup = {
   unavailable: string | null;
@@ -71,19 +72,28 @@ const parseSi = (s: string) => {
   return Number.isFinite(v) && v > 0 ? v : null;
 };
 
-/** Where the waveform goes while no recording is open: New capture, Open a file, Try the demo; the devices, the
- * presets (the web keeps no recent files). */
+/** Where the waveform goes while no recording is open: one "Capture" that starts with what the band above shows (said
+ * under it), Open a file, Try the demo; the devices, the presets (the web keeps no recent files). */
 export function StartScreen() {
   const v = () => st()?.start;
+  const key = (id: string) => keyNames()[id] ?? '';
   return (
     <div class="empty start" data-start>
       <h2>{t('start.title')}</h2>
+      {/* one press from the start to a capture */}
+      <button type="button" class="go big start-go" data-start-new disabled={!!st()?.setup?.capturing} aria-label={`${t('start.new')} ${key('capture.start')}`.trim()} onClick={captureNow}>
+        <span>● {t('quick.capture')}</span>
+        <span class="small">{key('capture.start')}</span>
+      </button>
+      <p class="dim start-said" data-start-said>{st()?.start_said}</p>
+      <Show when={v()?.unavailable}>
+        <p class="dim small">{v().unavailable}</p>
+      </Show>
       <div class="start-buttons">
-        <button data-start-new onClick={() => cmd({ NewCapture: { source: null, preset: null } })}>
-          ● {t('start.new')} (F5)
+        <button type="button" data-start-open onClick={() => runId('app.open')}>
+          {t('start.open')} <span class="keys">{key('app.open')}</span>
         </button>
-        <button data-start-open onClick={() => runId('app.open')}>{t('start.open')} (Ctrl+O)</button>
-        <button data-start-demo onClick={() => C('Demo')} title={t('start.demo_hint')}>{t('start.demo')}</button>
+        <button type="button" data-start-demo onClick={() => C('Demo')} title={t('start.demo_hint')}>{t('start.demo')}</button>
       </div>
       <p class="dim small">{t('start.web')}</p>
       <div class="start-cols">
@@ -164,9 +174,9 @@ export function ChannelGrid() {
   );
 }
 
-/** The capture side, in the order it is used: the device; its channels; how to capture (by itself, with what each way
+/** The capture's settings in full (dropped below the band from "More"), in the order they are used: the device; its channels; how to capture (by itself, with what each way
  * comes to; by hand, the mode, the rate and the length), the trigger, the rest folded; what is optional, folded; the
- * presets; what is done after a capture. "Capture" itself is on the bar at the top. */
+ * presets; what is done after a capture. "Capture" itself is on the line at the top and on the band. */
 export function SetupPanel() {
   const s = setup;
   const [preset, setPreset] = createSignal('');

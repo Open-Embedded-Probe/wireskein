@@ -104,6 +104,11 @@ impl WebCore {
     pub fn typed(&mut self, edit: &str, text: &str) -> String {
         self.core.typed(edit, text).to_string()
     }
+    /// Every text made longer by `percent` of its length (0: as written), in this worker: what the screen is tried
+    /// with for a language whose words are longer (`text::stretch`; the page's `stretch=50`).
+    pub fn stretch(&self, percent: u32) {
+        wireskein_view::text::stretch(percent);
+    }
     /// How what was measured fits its room (JSON, `Core::fit`).
     pub fn fit(&self, asked: &str) -> String {
         self.core.fit(asked).to_string()
