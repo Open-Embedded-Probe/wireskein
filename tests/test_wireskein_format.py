@@ -224,6 +224,49 @@ def _channel_problems(z, c, tick_hz, ends, logic_starts) -> list[str]:
     return bad
 
 
+def test_what_a_viewer_keeps_in_the_entries_is_passed_over_and_kept(tmp_path):
+    """What WireSkein's GUI keeps in the entries beyond what this reader uses: a marker's `hidden` (§5.2), the range
+    shown among view/analysis.json's `ranges` (`"shown": true`, §5.9) and view/layout.json's `markers_hidden` (§5.5).
+    Read without complaint, kept when the markers are rewritten by a tool, and carried into a range written out."""
+    from wireskein._engine.csvio import shown_of_layout
+    p = synthetic(tmp_path / "v.wireskein")
+    fileformat.set_markers(p, [
+        {"t": 20, "label": "a", "by": "viewer", "hidden": True, "part": 0},
+        {"t": 30, "end": 60, "label": "b", "by": "viewer", "part": 0},
+        {"t": 5, "label": "c", "by": "viewer", "hidden": True, "part": 1}])
+    assert [(m["label"], m.get("hidden")) for m in fileformat.markers(p)] == [("a", True), ("b", None), ("c", True)]
+    # a tool's markers put beside them: the viewer's as they were, their hiding with them
+    fileformat.add_markers(p, [{"t": 40, "label": "tool", "part": 0}], "tool")
+    assert [(m["label"], m.get("hidden")) for m in fileformat.markers(p)] == [
+        ("a", True), ("b", None), ("c", True), ("tool", None)]
+    ranges = {"format": fileformat.VIEW_ANALYSIS_FORMAT, "ranges": [
+        {"part": 0, "t": 10, "end": 50},
+        {"part": 0, "t": 15, "end": 90, "shown": True},
+        {"part": 1, "t": 0, "end": 40, "shown": True}]}
+    fileformat.put(p, fileformat.VIEW_ANALYSIS, ranges)
+    layout = {"format": "wireskein-view-layout/1", "layout": {"channels": [], "markers_hidden": True}}
+    fileformat.put(p, "view/layout.json", layout)
+    ex = fileformat.extras(p)
+    assert json.loads(ex[fileformat.VIEW_ANALYSIS]) == ranges
+    assert json.loads(ex["view/layout.json"]) == layout
+    # the layout read for what this reader uses of it: nothing here, and no complaint about the key it does not know
+    assert shown_of_layout(ex["view/layout.json"]) == {}
+    # ticks 25 to 70 of part 0 written out: the markers there with their hiding, both ranges cut to it (the one
+    # shown still marked so), the layout as it was
+    cut = fileformat.cut_extras(ex, 0, 25, 70)
+    assert [(m["label"], m["t"], m.get("end"), m.get("hidden")) for m in json.loads(cut[fileformat.MARKERS])["markers"]] == [
+        ("b", 5, 35, None), ("tool", 15, None, None)]
+    assert json.loads(cut[fileformat.VIEW_ANALYSIS])["ranges"] == [
+        {"part": 0, "t": 0, "end": 25},
+        {"part": 0, "t": 0, "end": 45, "shown": True}]
+    assert cut["view/layout.json"] == ex["view/layout.json"]
+    # part 1 alone: its hidden marker and its range shown
+    cut = fileformat.cut_extras(ex, 1, 0, 100)
+    assert [(m["label"], m["t"], m.get("hidden"), m["part"]) for m in json.loads(cut[fileformat.MARKERS])["markers"]] == [
+        ("c", 5, True, 0)]
+    assert json.loads(cut[fileformat.VIEW_ANALYSIS])["ranges"] == [{"part": 0, "t": 0, "end": 40, "shown": True}]
+
+
 def _markers_problems(doc, n_parts) -> list[str]:
     bad = [] if doc.get("format") == "wireskein-markers/1" else ["markers format (§5.2)"]
     for m in doc.get("markers", []):
