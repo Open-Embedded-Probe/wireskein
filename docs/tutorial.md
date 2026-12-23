@@ -207,7 +207,7 @@ A long capture taken without a trigger has long quiet stretches around what you 
 - **D. Hand over or keep only what matters.** Select a range, then *Range* → *Save as…*: a `.wireskein` of that range alone. The recording open does not change.
 - **E. Look into a part beside the original.** Select a range, then *Range* → *Open in a new tab*: a recording of that range alone opens in the next tab, and the original's tab stays.
 - **F. Throw away what is not needed.** Select a range, then *Range* → *Keep only the selection* (the menu also has *Delete before*, *Delete after* and *Keep only what the view shows*). The recording open becomes that range. `Ctrl+Z` brings it back. The original file does not change, and a save asks where.
-- **G. Split a long recording into its scenes.** Put a marker where each scene starts (span markers too), then *Save a file per marker…* in the markers' table and choose a folder: a file per marker (named after the marker; a point marker reaches to the next marker).
+- **G. Split a long recording into its scenes.** Put a marker where each scene starts (span markers too), then *Save a file per marker…* in the markers' table and choose a folder: a file per marker (named after the marker; a point marker reaches to the next marker; where a file of that name is already there, nothing is written and it says so). In the web app each is a download, in place of a folder.
 
 The selection and the markers turn into each other: `Alt+M` with a range selected makes a span marker; *Select* in the markers' table selects that marker's range (choose the first, then *Select* on a second with Shift: the stretch between the two). While you drag a range, its ends snap to a marker nearby.
 
