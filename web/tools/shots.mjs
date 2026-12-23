@@ -163,7 +163,7 @@ for (const size of sizes)
     }
 
     // a recording: each tab of the ribbon, the band folded and unfolded by a tab, the menus, what drops below the band
-    if (want('tabs') || want('lists') || want('settings') || want('free')) {
+    if (want('tabs') || want('lists') || want('lanes') || want('settings') || want('free')) {
       const p = await open('&file=files/examples/mixed-1.wireskein', true);
       if (want('tabs')) {
         for (const name of ['capture', 'channels', 'analysis', 'tools', 'view']) {
@@ -234,6 +234,23 @@ for (const size of sizes)
         await press(p, '[data-under-toggle]');
         await shot(p, 'lists-folded');
         await press(p, '[data-under-toggle]');
+      }
+      // lanes hidden (thin lanes of their names, the eye drawn closed), the thin lanes left out (said on the line of
+      // results), and more lanes than the view holds (said at the top and the foot of the labels, a bar at the right)
+      if (want('lanes')) {
+        await tab(p, 'view');
+        const keys = await p.evaluate(() => window.__wsk.state().lane_marks.slice(1, 3).map((m) => m.key));
+        await core(p, { EditChannels: { keys, edit: { Shown: false } } });
+        await shot(p, 'lanes-thin');
+        await core(p, { OmitHidden: true });
+        await shot(p, 'lanes-hidden-out');
+        await core(p, { OmitHidden: false });
+        await core(p, { EditChannels: { keys, edit: { Shown: true } } });
+        await core(p, { SetLaneScale: { scale: 4 } });
+        await shot(p, 'lanes-more-below');
+        await press(p, '[data-lanes-more="below"]');
+        await shot(p, 'lanes-more-above');
+        await core(p, { SetLaneScale: { scale: null } });
       }
       if (want('settings')) {
         await press(p, '.top [data-open-settings]');

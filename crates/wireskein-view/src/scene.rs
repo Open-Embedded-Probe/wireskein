@@ -86,6 +86,8 @@ pub enum LaneContent {
     Group {
         collapsed: bool,
     },
+    /// a hidden channel's thin lane (`Lane::thin`): nothing of its data, a hairline where its waveform would be
+    Thin,
 }
 
 /// A lane of the scene: where it is (y from the top of the lanes) and what it draws.
@@ -217,6 +219,26 @@ pub struct Scene {
     pub ring_kept: Option<(f32, f32)>,
     /// the callouts whose tip or box is in view, in the order they were made (the last on top)
     pub callouts: Vec<CalloutShape>,
+}
+
+/// What of a view's lanes is above and below what it shows (`Session::lanes_more`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct LanesMore {
+    /// lanes out of sight above, below
+    pub above: usize,
+    pub below: usize,
+    /// "▲ 3 more", "▼ 12 more" (empty: none): written at the top and the foot of the labels' column; a press
+    /// scrolls by `page` (`Command::ScrollLanes`)
+    pub above_text: String,
+    pub below_text: String,
+    /// as read out: "12 more lanes below: show them"
+    pub above_said: String,
+    pub below_said: String,
+    /// the pixels a press scrolls: a view's height less a little, so a lane seen before is still there
+    pub page: f32,
+    /// where the view is among all its lanes, as fractions (top, bottom) of the whole: a scroll bar's thumb.
+    /// None: all fit, no bar
+    pub thumb: Option<(f32, f32)>,
 }
 
 /// The item of an annotation lane under the pointer at x (the plot's pixels): the box x is in, else the nearest
@@ -474,6 +496,8 @@ impl Session {
         for lane in lanes {
             let h = lane.height;
             let content = match &lane.kind {
+                // a hidden channel's thin lane: its name alone
+                _ if lane.thin => LaneContent::Thin,
                 LaneKind::Digital(i) => {
                     let g = self.glitch_ticks(doc, *i);
                     if g > 1 {
@@ -760,6 +784,49 @@ impl Session {
             .collect();
     }
 
+    /// What of view `id`'s lanes is out of sight when the frontend shows them `room` high: how many above and
+    /// below, in words, and where the view is among them (a scroll bar's thumb). A lane counts as out of sight when
+    /// its middle is (one cut at the edge by less than its half is seen); the slivers of what a claim did not read
+    /// are not counted.
+    pub fn lanes_more(&self, id: ViewId, room: f32) -> LanesMore {
+        let scroll = self.lanes_scroll(id, room);
+        let (mut above, mut below, mut top) = (0, 0, 0.0);
+        for lane in self.lanes() {
+            let mid = top + lane.height / 2.0;
+            top += lane.height;
+            if matches!(lane.kind, LaneKind::Unread { .. } | LaneKind::RefUnread { .. }) {
+                continue;
+            }
+            if mid < scroll {
+                above += 1;
+            } else if mid > scroll + room {
+                below += 1;
+            }
+        }
+        let said = |key: &'static str, n: usize| {
+            if n == 0 {
+                String::new()
+            } else {
+                crate::plan::fill(crate::text::tr(key, self.lang), &[("n", n.to_string())])
+            }
+        };
+        // all that scrolls: the lanes and the room kept below the last one (`lanes_scroll_max`)
+        let max = self.lanes_scroll_max(room);
+        let all = (max + room).max(1.0);
+        // (lanes that fit still move by the room kept below them: no bar for that, unless they are moved)
+        let scrolls = room > 0.0 && (max > 20.5 || scroll > 0.5);
+        LanesMore {
+            above,
+            below,
+            above_text: said("ll.more_above", above),
+            below_text: said("ll.more_below", below),
+            above_said: said("ll.more_above_said", above),
+            below_said: said("ll.more_below_said", below),
+            page: (room * 0.85).max(20.0),
+            thumb: scrolls.then(|| (scroll / all, ((scroll + room) / all).min(1.0))),
+        }
+    }
+
     /// The lane under a y of a view's lanes, and the main recording's line it shows (to send `Hover` with; the
     /// reference's lanes give none: `hover_at` tells them apart).
     pub fn lane_at(&self, y: f32) -> Option<(Lane, Option<usize>)> {
@@ -767,7 +834,7 @@ impl Session {
         for lane in self.lanes() {
             if y >= top && y < top + lane.height {
                 let line = match lane.kind {
-                    LaneKind::Digital(i) => Some(i),
+                    LaneKind::Digital(i) if !lane.thin => Some(i),
                     _ => None,
                 };
                 return Some((lane, line));
@@ -891,6 +958,9 @@ impl Session {
         for lane in self.lanes() {
             if y >= top && y < top + lane.height {
                 let LaneKind::Analog(i) = lane.kind else { return None };
+                if lane.thin {
+                    return None;
+                }
                 let h = (lane.height - 8.0).max(1.0);
                 let frac = ((top + lane.height - 4.0 - y) / h) as f64;
                 return Some((d.analog.get(i)?.name.clone(), frac, h));
@@ -918,6 +988,7 @@ fn header_of(r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Op
         ),
         color: Rgba::rgb(0x90, 0x90, 0x90),
         tag: String::new(),
+        thin: false,
     }
 }
 

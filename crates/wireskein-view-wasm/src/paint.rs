@@ -1012,6 +1012,9 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 // a picked channel's name in the accent (Ctrl+click: picked; dragged with the others)
                 let col = if is_picked(s, &l.lane.kind) {
                     pal::ACCENT
+                } else if l.lane.thin {
+                    // a hidden channel's thin lane: its name, dimmer
+                    pal::DIM
                 } else {
                     pal::TEXT
                 };
@@ -1065,13 +1068,24 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     if h >= MARKS_MIN_H {
                         let right = plot_l - 4.0;
                         p.with_clip(label_clip, |p| {
-                            // the eye: the lane hidden (shown again in the channels' table)
+                            // the eye: the lane made a thin one of its name (hidden); a thin lane's eye, drawn
+                            // closed (the lid's line and its lashes), brings it back
                             let (ex, d) = (right - MARK_W / 2.0, theme(pal::DIM));
-                            p.seg(ex - 6.0, cy, ex, cy - 3.6, d, 1.0, 1.2);
-                            p.seg(ex, cy - 3.6, ex + 6.0, cy, d, 1.0, 1.2);
-                            p.seg(ex - 6.0, cy, ex, cy + 3.6, d, 1.0, 1.2);
-                            p.seg(ex, cy + 3.6, ex + 6.0, cy, d, 1.0, 1.2);
-                            p.rect(ex - 1.5, cy - 1.5, ex + 1.5, cy + 1.5, d, 1.0);
+                            if mark.hidden {
+                                p.seg(ex - 6.0, cy - 1.5, ex - 3.0, cy + 1.0, d, 1.0, 1.2);
+                                p.seg(ex - 3.0, cy + 1.0, ex, cy + 2.0, d, 1.0, 1.2);
+                                p.seg(ex, cy + 2.0, ex + 3.0, cy + 1.0, d, 1.0, 1.2);
+                                p.seg(ex + 3.0, cy + 1.0, ex + 6.0, cy - 1.5, d, 1.0, 1.2);
+                                p.seg(ex - 3.5, cy + 1.2, ex - 4.8, cy + 3.8, d, 1.0, 1.2);
+                                p.seg(ex, cy + 2.2, ex, cy + 5.0, d, 1.0, 1.2);
+                                p.seg(ex + 3.5, cy + 1.2, ex + 4.8, cy + 3.8, d, 1.0, 1.2);
+                            } else {
+                                p.seg(ex - 6.0, cy, ex, cy - 3.6, d, 1.0, 1.2);
+                                p.seg(ex, cy - 3.6, ex + 6.0, cy, d, 1.0, 1.2);
+                                p.seg(ex - 6.0, cy, ex, cy + 3.6, d, 1.0, 1.2);
+                                p.seg(ex, cy + 3.6, ex + 6.0, cy, d, 1.0, 1.2);
+                                p.rect(ex - 1.5, cy - 1.5, ex + 1.5, cy + 1.5, d, 1.0);
+                            }
                             // the trigger's mark, where the device open has the line
                             if let Some(t) = mark.trigger {
                                 let tx = right - MARK_W * 1.5;
@@ -1274,6 +1288,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 p.text(14.0, cy, tr(s, "flag.unread"), theme(pal::DIM), LEFT + MIDDLE, 8.5, 2);
             }
             LaneContent::Group { .. } => {}
+            // a hidden channel's thin lane: a hairline where its waveform would be
+            LaneContent::Thin => p.rect(plot_l, cy.round(), w, cy.round() + 1.0, c, ca * 0.3),
         });
     }
 }

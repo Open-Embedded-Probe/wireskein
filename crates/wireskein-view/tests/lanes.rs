@@ -263,3 +263,155 @@ fn an_instant_a_mark_its_text_beside_it_in_the_scene() {
     assert_eq!((r[1].0, r[1].2), (100.0 - MARK_HALF, 100.0 + MARK_HALF));
     assert!(r.iter().all(|q| q.1 >= 10.0 && q.3 <= 40.0 && q.0 < q.2));
 }
+
+/// A channel hidden is a thin lane of its name (no waveform, the layers read on it folded with it) that its eye
+/// brings back; the thin lanes left out altogether are said in words, with both ways back.
+#[test]
+fn a_hidden_channel_is_a_thin_lane_and_is_never_gone_without_a_word() {
+    use wireskein_view::chantable::ChanEdit;
+    use wireskein_view::layout::{RowKey, THIN_H};
+    use wireskein_view::range::NoteKind;
+    use wireskein_view::scene::LaneContent;
+    let mut s = demo();
+    let i2c = claim(&s, "i2c", "SDA");
+    let sda = s.doc.as_ref().unwrap().line_index("SDA").unwrap();
+    let is_sda = |l: &wireskein_view::layout::Lane| l.kind == LaneKind::Digital(sda);
+    let of_i2c = |s: &Session| {
+        s.lanes()
+            .iter()
+            .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } | LaneKind::Unread { claim } if claim == i2c))
+            .count()
+    };
+    let before = s.lanes();
+    let full = before.iter().find(|l| is_sda(l)).unwrap().height;
+    assert!(of_i2c(&s) > 0 && full > THIN_H);
+    let edit = |s: &mut Session, shown: bool| {
+        s.apply(Command::EditChannels {
+            keys: vec!["SDA".into()],
+            edit: ChanEdit::Shown(shown),
+        })
+        .unwrap()
+    };
+    edit(&mut s, false);
+    // the lane is still there, in its place, a line of text high at any scale; its bus's layers folded with it
+    let lanes = s.lanes();
+    let at = lanes.iter().position(is_sda).unwrap();
+    assert_eq!(at, before.iter().position(is_sda).unwrap());
+    assert!(lanes[at].thin && lanes[at].height == THIN_H && lanes[at].label == "SDA");
+    assert_eq!(of_i2c(&s), 0);
+    s.apply(Command::SetLaneScale { scale: Some(3.0) }).unwrap();
+    assert_eq!(s.lanes()[at].height, THIN_H);
+    assert!(s.lanes().iter().filter(|l| !l.thin).all(|l| l.height != THIN_H));
+    s.apply(Command::SetLaneScale { scale: None }).unwrap();
+    // nothing of its data is drawn, and the pointer over it is over no line
+    let view = s.focus;
+    let scene = s.scene(view, 7.0).unwrap();
+    let drawn = scene.lanes.iter().find(|l| is_sda(&l.lane)).unwrap();
+    assert_eq!(drawn.content, LaneContent::Thin);
+    let (lane, line) = s.lane_at(drawn.y + 2.0).unwrap();
+    assert!(lane.thin && line.is_none());
+    // the table's "shown", the label's eye and the file's `hidden` are the one thing
+    let table = s.chan_table();
+    assert!(!table.rows.iter().find(|r| r.key == "SDA").unwrap().shown);
+    let mark = s.lane_marks(&table).into_iter().find(|m| m.key == "SDA").unwrap();
+    assert!(mark.hidden && mark.hide == "Show SDA");
+    assert!(s.layout.style("SDA").unwrap().hidden);
+    // a row dragged onto the thin lane's upper half goes before it, as on any lane
+    assert_eq!(
+        s.rows_dropped(&RowKey::Channel("TX".into()), drawn.y + 2.0),
+        Some(Command::MoveRowsBefore {
+            rows: vec![RowKey::Channel("TX".into())],
+            before: Some(RowKey::Channel("SDA".into()))
+        })
+    );
+    assert!(s.line_notes().iter().all(|n| n.kind != NoteKind::Rows));
+    // the eye again: as it was
+    edit(&mut s, true);
+    assert_eq!(s.lanes(), before);
+
+    // very many channels: the thin lanes left out, said in words with both ways back
+    edit(&mut s, false);
+    let lanes_item = |s: &Session| {
+        let band = s.band(wireskein_view::ribbon::RibbonTab::View);
+        let g = band.groups.iter().find(|g| g.id == "hidden").unwrap();
+        g.items
+            .iter()
+            .find(|i| i.kind == wireskein_view::ribbon::ItemKind::Command("view.hidden_out"))
+            .unwrap()
+            .label
+            .clone()
+    };
+    assert_eq!(lanes_item(&s), "Leave them out");
+    let c = s.command_for("view.hidden_out").unwrap();
+    assert_eq!(c, Command::OmitHidden(true));
+    s.apply(c).unwrap();
+    assert_eq!(lanes_item(&s), "Show them thin");
+    assert!(!s.lanes().iter().any(is_sda) && of_i2c(&s) == 0);
+    let notes = s.line_notes();
+    let rows = notes.iter().find(|n| n.kind == NoteKind::Rows).unwrap();
+    assert_eq!(
+        (rows.text.as_str(), rows.action.as_str()),
+        ("Hidden lanes left out: 1", "Show them all")
+    );
+    let thin = notes.iter().find(|n| n.kind == NoteKind::RowsThin).unwrap();
+    assert_eq!(
+        (thin.action.as_str(), thin.command),
+        ("Show them thin", "view.hidden_out")
+    );
+    // "show them thin": the switch back, the channel still hidden
+    s.apply(s.command_for(thin.command).unwrap()).unwrap();
+    assert!(s.lanes().iter().any(|l| is_sda(l) && l.thin));
+    assert!(s.line_notes().iter().all(|n| n.kind != NoteKind::Rows));
+    // "show them all": every hidden channel shown, the switch as it is (nothing to say while none is hidden)
+    s.apply(Command::OmitHidden(true)).unwrap();
+    s.apply(s.command_for(rows.command).unwrap()).unwrap();
+    assert!(s.layout.omit_hidden && s.layout.hidden_keys().is_empty());
+    assert!(s.line_notes().iter().all(|n| n.kind != NoteKind::Rows));
+    s.apply(Command::OmitHidden(false)).unwrap();
+    assert_eq!(s.lanes(), before);
+    // the switch is kept with the layout only when set
+    let j = serde_json::to_value(&s.layout).unwrap();
+    assert!(j.get("omit_hidden").is_none());
+}
+
+/// More lanes than the view holds: how many are above and below is counted, a press scrolls a view's height, and
+/// where the view is among them is a scroll bar's thumb.
+#[test]
+fn lanes_out_of_sight_are_counted_above_and_below() {
+    let mut s = demo();
+    let view = s.focus;
+    let total: f32 = s.lanes().iter().map(|l| l.height).sum();
+    // all in sight: nothing to say, no bar
+    let m = s.lanes_more(view, total + 100.0);
+    assert_eq!((m.above, m.below, m.thumb), (0, 0, None));
+    assert!(m.above_text.is_empty() && m.below_text.is_empty());
+    // a view 120 pixels high
+    let room = 120.0;
+    let m = s.lanes_more(view, room);
+    assert!(m.above == 0 && m.below > 0, "{m:?}");
+    assert_eq!(m.below_text, format!("▼ {} more", m.below));
+    assert_eq!(m.below_said, format!("{} more lanes below: show them", m.below));
+    let (a, b) = m.thumb.unwrap();
+    assert!(a == 0.0 && b > 0.0 && b < 1.0, "{m:?}");
+    assert!(m.page > 0.0 && m.page < room);
+    let counted = s
+        .lanes()
+        .iter()
+        .filter(|l| !matches!(l.kind, LaneKind::Unread { .. }))
+        .count();
+    // a press at the foot: a page down, some above now, fewer below
+    s.apply(Command::ScrollLanes { view, dy: m.page, room }).unwrap();
+    let m2 = s.lanes_more(view, room);
+    assert!(m2.above > 0 && m2.below < m.below, "{m2:?}");
+    assert!(m2.above + m2.below < counted);
+    assert_eq!(m2.above_text, format!("▲ {} more", m2.above));
+    assert!(m2.thumb.unwrap().0 > 0.0);
+    // to the end: none below, the thumb at the foot
+    s.apply(Command::ScrollLanes { view, dy: 1e6, room }).unwrap();
+    let m3 = s.lanes_more(view, room);
+    assert!(m3.below == 0 && m3.above > 0 && m3.below_text.is_empty(), "{m3:?}");
+    assert!((m3.thumb.unwrap().1 - 1.0).abs() < 1e-3);
+    // in Japanese
+    s.lang = Lang::Ja;
+    assert_eq!(s.lanes_more(view, room).above_text, format!("▲ ほか {} 行", m3.above));
+}

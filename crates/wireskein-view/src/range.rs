@@ -52,6 +52,10 @@ pub enum NoteKind {
     Offer,
     /// markers are hidden: how many
     Hidden,
+    /// hidden channels' lanes are left out (`Layout::omit_hidden`): how many, and all of them shown again
+    Rows,
+    /// (beside `Rows`, no text of its own) the lanes left out shown thin again
+    RowsThin,
 }
 
 /// Something the line of results always says in words, with the way back (or on) beside it.
@@ -325,6 +329,22 @@ impl Session {
                 text: fill(tr("range.hidden", lang), &[("n", hidden.to_string())]),
                 action: tr("mk.show_all", lang).to_string(),
                 command: "marker.show_all",
+            });
+        }
+        // hidden channels' lanes left out: never without a word of it, and both ways back
+        let rows = self.layout.hidden_keys().len();
+        if self.layout.omit_hidden && rows > 0 {
+            out.push(LineNote {
+                kind: NoteKind::Rows,
+                text: fill(tr("range.rows_out", lang), &[("n", rows.to_string())]),
+                action: tr("range.rows_show", lang).to_string(),
+                command: "view.show_hidden",
+            });
+            out.push(LineNote {
+                kind: NoteKind::RowsThin,
+                text: String::new(),
+                action: tr("range.rows_thin", lang).to_string(),
+                command: "view.hidden_out",
             });
         }
         out

@@ -135,4 +135,19 @@ export interface FrameJson {
   scroll?: number;
   height?: number;
   moving?: boolean;
+  /** what of the lanes is out of sight, in words, and where the view is among them (the core's `LanesMore`) */
+  more?: LanesMore;
+  /** the height the lanes are shown in (`ScrollLanes`'s `room`) */
+  room?: number;
+}
+
+export interface LanesMore {
+  above: number;
+  below: number;
+  above_text: string;
+  below_text: string;
+  above_said: string;
+  below_said: string;
+  page: number;
+  thumb: [number, number] | null;
 }

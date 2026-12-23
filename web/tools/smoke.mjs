@@ -1244,7 +1244,7 @@ process.on('uncaughtException', (e) => {
     await press('[data-rtab="view"]');
     check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: the tab shown pressed again folds the band');
     await press('[data-rtab="view"]');
-    check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('[data-band="view"]'))), 'ribbon: and unfolds it again');
+    check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('[data-band="view"]')))), 'ribbon: and unfolds it again');
     await press('[data-ribbon-fold]');
     check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: folded by its button');
   }
@@ -1299,16 +1299,46 @@ process.on('uncaughtException', (e) => {
     });
     check(await until(async () => (await order()).length === lanes.length), 'table: every row again');
   }
-  // a lane's eye hides it (the first lane's, at the label's right end)
+  // a lane's eye hides it (the first lane's, at the label's right end): the lane stays as a thin one of its name,
+  // and the thin lane's eye, pressed where it was hidden, brings it back
   {
     const a = await S(() => window.__wsk.areas(1));
     const r = await (await page.$('.canvas-box')).boundingBox();
-    const n0 = await S(() => window.__wsk.state().layout.channels.filter((c) => c.hidden).length);
-    await page.mouse.click(r.x + a.plot_l - 12, r.y + a.lanes_top + 10);
-    const hid = await until(() => S((n0) => window.__wsk.state().layout.channels.filter((c) => c.hidden).length === n0 + 1, n0), 4000);
+    const first = await S(() => window.__wsk.state().lane_marks[0].key);
+    const isHidden = () => S((k) => ({ layout: !!window.__wsk.state().layout.channels.find((c) => c.key === k)?.hidden, mark: window.__wsk.state().lane_marks.find((m) => m.key === k)?.hidden === true, marks: window.__wsk.state().lane_marks.length }), first);
+    const marks0 = (await isHidden()).marks;
+    await page.mouse.click(r.x + a.plot_l - 12, r.y + a.lanes_top + 9);
+    const hid = await until(async () => { const h = await isHidden(); return h.layout && h.mark; }, 4000);
     check(hid && a.label_r < a.plot_l, `label: the eye hides its lane (label_r ${a.label_r}, plot_l ${a.plot_l})`);
-    await S(() => { const s = window.__wsk.state(); return window.__wsk.cmd({ EditChannels: { keys: s.layout.channels.filter((c) => c.hidden).map((c) => c.key), edit: { Shown: true } } }); });
+    check((await isHidden()).marks === marks0, `label: the hidden lane is still there, a thin one of its name (${JSON.stringify(await isHidden())})`);
+    // (hidden lanes left out: said on the line of results, with both ways back)
+    await S(() => window.__wsk.cmd({ OmitHidden: true }));
+    check(await until(() => S(() => !!document.querySelector('[data-line-note="rows"]') && !!document.querySelector('[data-note-action="rows_thin"]'))), 'label: hidden lanes left out are said on the line of results');
+    await press('[data-note-action="rows_thin"]');
+    check(await until(() => S(() => !window.__wsk.state().layout.omit_hidden && !document.querySelector('[data-line-note="rows"]'))), 'label: "show them thin" brings the thin lanes back');
+    // (the press is read by the core against its lanes as they stand: the state above is all it waits for)
+    await page.mouse.click(r.x + a.plot_l - 12, r.y + a.lanes_top + 9);
+    check(await until(async () => { const h = await isHidden(); return !h.layout && !h.mark; }, 4000), 'label: the thin lane\'s eye shows it again');
+    await S(() => { const s = window.__wsk.state(); const keys = s.layout.channels.filter((c) => c.hidden).map((c) => c.key); return keys.length ? window.__wsk.cmd({ EditChannels: { keys, edit: { Shown: true } } }) : null; });
     check((await S(() => window.__wsk.state().lane_marks?.length ?? 0)) > 0, 'label: each lane\'s marks in the state');
+  }
+  // more lanes than the view holds (made taller for it): "▼ N more" at the foot of the labels, a press scrolls a
+  // view's height and "▲ N more" is at their top; a bar at the right says where the view is
+  {
+    await S(() => window.__wsk.cmd({ SetLaneScale: { scale: 5 } }));
+    const more = (k) => S((k) => { const e = document.querySelector(`[data-lanes-more="${k}"]`); if (!e) return null; const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: e.textContent.trim(), front: e.contains(top) }; }, k);
+    const below = await until(() => more('below'), 5000);
+    check(!!below && /^▼ .*\d/.test(below.text) && below.front && !(await more('above')), `lanes: those below the view are said at the foot of the labels (${JSON.stringify(below)})`);
+    check(await S(() => { const b = document.querySelector('[data-lanes-bar] i'); return !!b && b.getBoundingClientRect().height > 0; }), 'lanes: a bar at the right for where the view is');
+    const n0 = Number(below?.text.match(/\d+/)?.[0] ?? 0);
+    await press('[data-lanes-more="below"]');
+    const above = await until(() => more('above'), 5000);
+    const after = await more('below');
+    check(!!above && /^▲ .*\d/.test(above.text) && above.front && Number(after?.text.match(/\d+/)?.[0] ?? 0) < n0, `lanes: a press scrolls a view's height (${JSON.stringify(above)}, below ${JSON.stringify(after)})`);
+    await press('[data-lanes-more="above"]');
+    check(await until(async () => !(await more('above'))), 'lanes: and back to the top');
+    await S(() => window.__wsk.cmd({ SetLaneScale: { scale: null } }));
+    check(await until(async () => !(await more('below')) && !(await more('above'))), 'lanes: all in sight again, nothing said');
   }
   // the buses' table; the lists folded to their head and open again
   await press('[data-under="claims"]');

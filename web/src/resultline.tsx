@@ -40,7 +40,7 @@ interface Live {
 /** What the line always says in words, with its button (the core's `range::LineNote`): the view narrowed and the
  * way back, the analysis of a range only, the active part offered, markers hidden. */
 interface Note {
-  kind: 'shown' | 'analyzed' | 'offer' | 'hidden';
+  kind: 'shown' | 'analyzed' | 'offer' | 'hidden' | 'rows' | 'rows_thin';
   text: string;
   action: string;
   command: string;
@@ -124,12 +124,15 @@ function Notes(p: { l: Line; live?: boolean }) {
     <For each={p.l.notes ?? []} keyed={false}>
       {(n) => (
         <span class="rl-note" data-line-note={p.live ? n().kind : undefined} data-kind={n().kind}>
-          <span class="rl-note-text">{n().text}</span>
+          {/* (a second way back beside a note has no words of its own: the core's `rows_thin`) */}
+          <Show when={n().text}>
+            <span class="rl-note-text">{n().text}</span>
+          </Show>
           <button
             type="button"
             class="small"
             data-note-action={p.live ? n().kind : undefined}
-            aria-label={`${n().action} (${n().text})`}
+            aria-label={n().text ? `${n().action} (${n().text})` : n().action}
             onClick={() => void runId(n().command)}
           >
             {n().action}

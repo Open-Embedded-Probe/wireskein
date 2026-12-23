@@ -168,6 +168,28 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ll.show", "Show {line}", "{line} を表示"),
     ("ll.hide", "Hide {line}", "{line} を隠す"),
     ("ll.drag", "Drag to reorder", "ドラッグで並べ替え"),
+    // how a results list is told what to show (`listpick`)
+    ("pick.sure", "Confirmed", "確定"),
+    ("pick.candidates", "Candidates", "候補"),
+    ("pick.more", "{n} more", "ほか {n} 件"),
+    ("pick.filter", "Bus name", "バスの名前で絞り込み"),
+    ("pick.buses", "Bus", "バス"),
+    ("pick.layers", "Layer", "層"),
+    ("pick.all", "Every bus", "すべてのバス"),
+    ("pick.none", "No bus matches", "当てはまるバスはありません"),
+    // lanes above or below what the view shows (`Session::lanes_more`)
+    ("ll.more_above", "▲ {n} more", "▲ ほか {n} 行"),
+    ("ll.more_below", "▼ {n} more", "▼ ほか {n} 行"),
+    (
+        "ll.more_above_said",
+        "{n} more lanes above: show them",
+        "上にほか {n} 行: 送って表示",
+    ),
+    (
+        "ll.more_below_said",
+        "{n} more lanes below: show them",
+        "下にほか {n} 行: 送って表示",
+    ),
     // the channels' table
     ("ct.look", "Look and role", "見た目・役割"),
     ("ct.role", "Role (correct it if wrong)", "役割（違えば直す）"),

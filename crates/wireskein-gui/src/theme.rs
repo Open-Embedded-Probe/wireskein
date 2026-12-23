@@ -266,6 +266,10 @@ pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
         ]
         .into();
         s.spacing.item_spacing.y = 5.0;
+        // a list that goes on below says so: its bar's handle stays in sight, thin, while the pointer is elsewhere
+        // (it was shown under the pointer only: a table cut at its foot looked like its end)
+        s.spacing.scroll.dormant_handle_opacity = 0.55;
+        s.spacing.scroll.floating_width = 3.0;
         s.spacing.interact_size.y = 24.0;
         s.spacing.button_padding = egui::vec2(8.0, 2.0);
     });

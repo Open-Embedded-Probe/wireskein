@@ -589,6 +589,12 @@ const VIEW: &[Shape] = &[
         ],
     ),
     ("lanes", "rb.lanes", &[F(Field::LaneScale, "")]),
+    // the hidden channels' lanes: thin (each with its name) or left out, and all of them shown again
+    (
+        "hidden",
+        "rb.hidden_lanes",
+        &[C("view.hidden_out"), C("view.show_hidden")],
+    ),
     ("bands", "bands.title", &[F(Field::Bands, "")]),
     (
         "add",
@@ -676,7 +682,10 @@ impl Session {
                 .map(|e| match *e {
                     C(cmd) => Item {
                         kind: ItemKind::Command(cmd),
-                        label: short_label(cmd, lang)
+                        // (a switch says what a press does now)
+                        label: (cmd == "view.hidden_out" && self.layout.omit_hidden)
+                            .then(|| t("rb.hidden_thin"))
+                            .or_else(|| short_label(cmd, lang))
                             .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
                         why: cut_why(cmd).unwrap_or_default(),
                         enabled: cut_why(cmd).is_none()
@@ -685,6 +694,7 @@ impl Session {
                                     self.selection.is_some_and(|(a, b)| a != b)
                                 }
                                 "range.whole" => self.doc.as_ref().is_some_and(|d| d.shown.is_some()),
+                                "view.show_hidden" => self.layout.channels.iter().any(|c| c.hidden),
                                 "range.narrow" | "range.open_tab" => self
                                     .range_of(crate::range::RangeFrom::Auto)
                                     .is_ok_and(|r| r != self.bounds()),
@@ -727,6 +737,11 @@ impl Session {
                 (RibbonTab::Capture, "trigger") => quick_value(3),
                 (RibbonTab::Channels, "target") => Some(self.chan_target_text()),
                 (RibbonTab::View, "values") => Some(t(self.layout.radix.text_key())),
+                // how many are hidden, on its folded button too
+                (RibbonTab::View, "hidden") => {
+                    let n = self.layout.channels.iter().filter(|c| c.hidden).count();
+                    (n > 0).then(|| n.to_string())
+                }
                 // a view narrowed says so on its folded button too
                 (RibbonTab::View, "range") => self.doc.as_ref().and_then(|d| d.shown).map(|(a, b)| {
                     let x = self.axis();

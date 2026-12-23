@@ -426,8 +426,10 @@ fn layout_groups_buses_and_hidden_channels() {
         hidden: true,
     })
     .unwrap();
+    // (a hidden channel: a thin lane of its name)
     let lanes = s.layout.lanes(s.doc.as_ref().unwrap());
-    assert!(!lanes.iter().any(|l| matches!(l.kind, LaneKind::Digital(_))));
+    assert!(!lanes.iter().any(|l| matches!(l.kind, LaneKind::Digital(_)) && !l.thin));
+    assert!(lanes.iter().any(|l| l.kind == LaneKind::Digital(0) && l.thin));
     s.apply(Command::MoveRow {
         row: RowKey::Channel("g".into()),
         to: 0,

@@ -1216,6 +1216,115 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
             .count(),
         1
     );
+    // the hidden lane is still there, a thin one of its name: its eye says what a press does now and brings it back
+    assert_eq!(s["lane_marks"][3]["hidden"], json!(true));
+    let scene = c.s.scene(wireskein_view::command::ViewId(1), 6.6).unwrap();
+    let d3 = scene.lanes.iter().find(|l| l.lane.label == "D3").unwrap();
+    assert!(d3.lane.thin && d3.lane.height == wireskein_view::layout::THIN_H);
+    assert_eq!(d3.content, wireskein_view::scene::LaneContent::Thin);
+    let (_, j) = frame(&mut c);
+    assert!(j["texts"].as_array().unwrap().iter().any(|t| t[2] == json!("D3")));
+    let y = lane(&mut c, "D3");
+    let r = c.pointer(1, &json!({"k": "move", "x": pl - 4.0 - 10.0, "y": y}).to_string());
+    assert_eq!(r["tip"], json!("Show D3"), "{r}");
+    assert_eq!(press(&mut c, pl - 4.0 - 10.0, y), json!({"ok": true}));
+    let s = state(&c);
+    assert!(
+        s["chan_table"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["shown"] == true)
+    );
+    assert_eq!(s["lane_marks"][3]["hidden"], json!(false));
+    // the thin lanes left out: the line of results says how many, with both ways back
+    press(&mut c, pl - 4.0 - 10.0, y);
+    assert_eq!(c.apply_json(r#"{"OmitHidden":true}"#)["ok"], json!(true));
+    let s = state(&c);
+    let notes = s["result_line"]["notes"].as_array().unwrap();
+    let rows = notes.iter().find(|n| n["kind"] == "rows").expect("said");
+    assert_eq!(rows["text"], json!("Hidden lanes left out: 1"));
+    assert_eq!(rows["command"], json!("view.show_hidden"));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n["kind"] == "rows_thin" && n["command"] == "view.hidden_out")
+    );
+    assert_eq!(s["layout"]["omit_hidden"], json!(true));
+    assert_eq!(c.run_id("view.show_hidden")["ok"], json!(true));
+    let s = state(&c);
+    assert!(
+        s["chan_table"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["shown"] == true)
+    );
+    assert!(
+        s["result_line"]["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["kind"] != "rows")
+    );
+}
+
+/// Lanes out of sight are in the frame (how many above and below, in words, the room they are shown in and where
+/// the view is among them), and a press on what says so is `ScrollLanes` by its page.
+#[test]
+fn the_frame_says_the_lanes_out_of_sight() {
+    let mut c = demo_captured();
+    let (_, j) = frame(&mut c);
+    let room = j["room"].as_f64().unwrap();
+    assert!(room > 0.0);
+    let m = &j["more"];
+    assert_eq!(m["above"], json!(0));
+    // (the frame's height decides whether all fit: both ways are the core's to say)
+    let below = m["below"].as_u64().unwrap();
+    if below == 0 {
+        assert_eq!((m["below_text"].clone(), m["thumb"].clone()), (json!(""), Value::Null));
+        // taller lanes: more than the view holds
+        assert_eq!(c.apply_json(r#"{"SetLaneScale":{"scale":5.0}}"#)["ok"], json!(true));
+    }
+    let (_, j) = frame(&mut c);
+    let m = j["more"].clone();
+    let below = m["below"].as_u64().unwrap();
+    assert!(below > 0, "{m}");
+    assert_eq!(m["below_text"], json!(format!("▼ {below} more")));
+    assert!(m["thumb"][0] == json!(0.0) && m["thumb"][1].as_f64().unwrap() < 1.0);
+    let cmd = json!({"ScrollLanes": {"view": 1, "dy": m["page"], "room": room}});
+    assert_eq!(c.apply_json(&cmd.to_string())["ok"], json!(true));
+    let (_, j) = frame(&mut c);
+    assert!(j["more"]["above"].as_u64().unwrap() > 0, "{}", j["more"]);
+    assert!(j["scroll"].as_f64().unwrap() > 0.0);
+}
+
+/// A tab's name pressed is the core's (`ScreenCmd::Press`): folded, the band unfolds at it; the one shown folds it.
+#[test]
+fn a_tab_pressed_unfolds_or_folds_the_band() {
+    let mut c = Core::new();
+    let press = |c: &mut Core, tab: &str| {
+        assert_eq!(
+            c.apply_json(&json!({"Screen": {"Press": tab}}).to_string())["ok"],
+            json!(true)
+        );
+        let s = state(c);
+        (
+            s["screen"]["tab"].as_str().unwrap().to_string(),
+            s["screen"]["folded"] == true,
+        )
+    };
+    assert_eq!(press(&mut c, "view"), ("view".to_string(), false));
+    assert_eq!(press(&mut c, "view"), ("view".to_string(), true));
+    assert_eq!(press(&mut c, "tools"), ("tools".to_string(), false));
+    assert_eq!(press(&mut c, "capture"), ("capture".to_string(), false));
+    assert_eq!(c.apply_json(r#"{"Screen":{"Fold":true}}"#)["ok"], json!(true));
+    assert_eq!(c.apply_json(r#"{"Screen":{"Show":"analysis"}}"#)["ok"], json!(true));
+    let s = state(&c);
+    assert_eq!(
+        s["screen"],
+        json!({"tab": "analysis", "folded": false, "bottom": "results", "bottom_open": true})
+    );
 }
 
 /// Ranges and markers as the page is told them (docs/design.md §6.1): the markers' rows, the view narrowed (the

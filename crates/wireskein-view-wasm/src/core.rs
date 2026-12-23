@@ -476,6 +476,9 @@ impl Core {
             "open": true,
             "scroll": ptr.scroll_y,
             "height": scene.height,
+            // what of the lanes is out of sight, and where the view is among them (`Session::lanes_more`)
+            "more": self.s.lanes_more(id, h - a.lanes_top),
+            "room": h - a.lanes_top,
             "moving": self.waves.get(&view).is_some_and(|w| w.vel != 0.0),
         })
         .to_string();

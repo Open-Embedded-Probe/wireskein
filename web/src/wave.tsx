@@ -6,7 +6,7 @@
 import { For, Show, createSignal, onSettled } from 'solid-js';
 import { addWave, cmd, dark, perf, pointer, requestDraw, runId, setLastError, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
-import type { FrameJson, Text } from './protocol';
+import type { FrameJson, LanesMore, Text } from './protocol';
 import { showMenu } from './menu';
 import { download } from './files';
 import { screenshot } from './shot';
@@ -144,6 +144,13 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   let size = { w: 0, h: 0 };
   const view = () => (st()?.views ?? []).find((v: { id: number }) => v.id === id);
   const doc = () => st()?.doc;
+  // what of the lanes is out of sight (the frame's `more`, kept when it changed): "▲ N more" and "▼ N more" over
+  // the labels' column, and a thin bar at the right for where the view is among all its lanes
+  const [more, setMore] = createSignal<{ m: LanesMore; top: number; left: number; room: number } | null>(null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const page = (dir: 1 | -1) => {
+    const x = more();
+    if (x) void cmd({ ScrollLanes: { view: id, dy: dir * x.m.page, room: x.room } });
+  };
 
   const resize = () => {
     const r = box.getBoundingClientRect();
@@ -181,6 +188,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
           const dpr = window.devicePixelRatio || 1;
           c.setTransform(dpr, 0, 0, dpr, 0, 0);
           drawTexts(c, fj, size.w, size.h);
+          setMore(fj.open && fj.more ? { m: fj.more, top: fj.areas.lanes_top, left: fj.areas.plot_l, room: fj.room ?? 0 } : null);
           perf.last.shapes = n;
           perf.last.draw = performance.now() - t0;
           if (fj.open && perf.firstPaint === null) perf.firstPaint = performance.now();
@@ -353,7 +361,9 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
           value={tbValue()}
           onChange={(e) => cmd({ SetTimeBase: JSON.parse(e.currentTarget.value) })}
         >
-          <For each={timeBases()}>{([k, v]) => <option value={JSON.stringify(v)}>{t(k)}</option>}</For>
+          {/* (the options are made anew at each state: each says itself whether it is the one chosen, or the select
+              would show its first) */}
+          <For each={timeBases()}>{([k, v]) => <option value={JSON.stringify(v)} selected={JSON.stringify(v) === tbValue()}>{t(k)}</option>}</For>
         </select>
         <label title={t('ui.linked_tip')}>
           <input type="checkbox" checked={view()?.linked ?? true} onChange={(e) => cmd({ LinkView: { view: id, linked: e.currentTarget.checked } })} />
@@ -421,6 +431,29 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
               }}
               onBlur={(e) => editDone(e.currentTarget.value)}
             />
+          )}
+        </Show>
+        <Show when={doc() && more()}>
+          {(x) => (
+            <>
+              <Show when={x().m.thumb}>
+                {(th) => (
+                  <div class="lanes-bar" data-lanes-bar style={{ top: `${x().top}px` }} aria-hidden="true">
+                    <i style={{ top: `${th()[0] * 100}%`, height: `${Math.max(2, (th()[1] - th()[0]) * 100)}%` }} />
+                  </div>
+                )}
+              </Show>
+              <Show when={x().m.above > 0}>
+                <button type="button" class="lanes-more up" data-lanes-more="above" style={{ top: `${x().top + 1}px`, width: `${x().left - 2}px` }} aria-label={x().m.above_said} title={x().m.above_said} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(-1)}>
+                  <span>{x().m.above_text}</span>
+                </button>
+              </Show>
+              <Show when={x().m.below > 0}>
+                <button type="button" class="lanes-more down" data-lanes-more="below" style={{ width: `${x().left - 2}px` }} aria-label={x().m.below_said} title={x().m.below_said} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(1)}>
+                  <span>{x().m.below_text}</span>
+                </button>
+              </Show>
+            </>
           )}
         </Show>
         <Show when={st() && !doc()}>

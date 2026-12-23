@@ -162,14 +162,22 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
             for n in &line.notes {
                 ui.add_space(4.0);
                 let offer = n.kind == wireskein_view::range::NoteKind::Offer;
-                let text = RichText::new(&n.text);
-                ui.add(egui::Label::new(if offer { text.color(pal.dim) } else { text.strong() }).extend());
+                // (a second way back beside a note has no words of its own: `NoteKind::RowsThin`)
+                if !n.text.is_empty() {
+                    let text = RichText::new(&n.text);
+                    ui.add(egui::Label::new(if offer { text.color(pal.dim) } else { text.strong() }).extend());
+                }
                 let r = ui.add(
                     egui::Button::new(&n.action)
                         .stroke(Stroke::new(1.0, pal.accent))
                         .corner_radius(10.0),
                 );
-                crate::panels::read_as(ui, &r, format!("{} ({})", n.action, n.text));
+                let said = if n.text.is_empty() {
+                    n.action.clone()
+                } else {
+                    format!("{} ({})", n.action, n.text)
+                };
+                crate::panels::read_as(ui, &r, said);
                 if r.clicked()
                     && let Some(c) = cx.s.command_for(n.command)
                 {

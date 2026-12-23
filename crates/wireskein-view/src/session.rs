@@ -463,11 +463,11 @@ impl Session {
 
     /// How far a view's lanes can scroll down when the frontend shows them `room` high (the last lane's bottom
     /// with 20 pixels below it).
-    fn lanes_scroll_max(&self, room: f32) -> f32 {
+    pub(crate) fn lanes_scroll_max(&self, room: f32) -> f32 {
         let total: f32 = self
             .doc
             .as_ref()
-            .map(|d| self.layout.lanes(d).iter().map(|l| l.height).sum())
+            .map(|_| self.lanes().iter().map(|l| l.height).sum())
             .unwrap_or(0.0);
         (total - room + 20.0).max(0.0)
     }
@@ -481,12 +481,15 @@ impl Session {
             return false;
         }
         let Some(d) = self.doc.as_ref() else { return false };
-        let total: f32 = self.layout.lanes_at_one(d).iter().map(|l| l.height).sum();
+        // (the hidden channels' thin lanes keep their height: the room they take is not the others')
+        let lanes = self.layout.lanes_at_one(d);
+        let thin: f32 = lanes.iter().filter(|l| l.thin).map(|l| l.height).sum();
+        let total: f32 = lanes.iter().filter(|l| !l.thin).map(|l| l.height).sum();
         if total <= 0.0 {
             return false;
         }
         // a little room left below the last lane, so the view does not scroll by a pixel
-        let k = ((room - 8.0) / total).clamp(1.0, crate::layout::FIT_MAX);
+        let k = ((room - 8.0 - thin) / total).clamp(1.0, crate::layout::FIT_MAX);
         let k = (k * 20.0).floor() / 20.0;
         if (k - self.layout.fit_scale).abs() < 1e-3 {
             return false;
@@ -1141,6 +1144,11 @@ impl Session {
                 scale: Some(self.layout.scale() / crate::layout::LANE_STEP),
             },
             "view.lanes_fit" => Command::SetLaneScale { scale: None },
+            "view.hidden_out" => Command::OmitHidden(!self.layout.omit_hidden),
+            "view.show_hidden" => Command::EditChannels {
+                keys: self.layout.hidden_keys(),
+                edit: crate::chantable::ChanEdit::Shown(true),
+            },
             "view.autoset" => Command::Autoset,
             "view.back" => Command::ViewBack,
             "view.pan_left" => Command::Pan {
@@ -4267,6 +4275,7 @@ impl Session {
             C::HideChannel { key, hidden } => {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.hidden = hidden
             }
+            C::OmitHidden(on) => self.layout.omit_hidden = on,
             C::SetGlitchFilter { key, width } => {
                 let w = width.trim();
                 let s = if w.is_empty() || w == "0" {
@@ -4813,7 +4822,8 @@ impl Session {
         let range = self.selection.or_else(|| self.view_range());
         let doc = self.doc.as_ref().ok_or("no recording open")?;
         let (a, b) = range.unwrap_or(doc.bounds());
-        let lanes = self.layout.lanes(doc);
+        let mut lanes = self.layout.lanes(doc);
+        lanes.retain(|l| !l.thin);
         let names: Vec<(usize, String)> = lanes
             .iter()
             .filter_map(|l| match l.kind {

@@ -17,6 +17,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "前後の {p}% は動きなし",
     ),
     ("range.hidden", "{n} markers hidden", "マーカー {n} 個を非表示"),
+    (
+        "range.rows_out",
+        "Hidden lanes left out: {n}",
+        "隠した {n} 行を出していません",
+    ),
+    ("range.rows_show", "Show them all", "すべて表示"),
+    ("range.rows_thin", "Show them thin", "細い行で出す"),
+    // the View tab's group of the hidden channels' lanes
+    ("rb.hidden_lanes", "Hidden lanes", "隠した行"),
+    ("rb.short.view.hidden_out", "Leave them out", "出さない"),
+    ("rb.hidden_thin", "Show them thin", "細く出す"),
+    ("rb.short.view.show_hidden", "Show them all", "すべて表示"),
     // the ribbon's group
     ("rb.range", "Range", "範囲"),
     // the commands' names under that caption (`ribbon::short_label`)

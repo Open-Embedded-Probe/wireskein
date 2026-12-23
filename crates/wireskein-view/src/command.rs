@@ -611,10 +611,14 @@ pub enum Command {
     SetLaneScale {
         scale: Option<f32>,
     },
+    /// a channel hidden: its lane a thin one of its name (`Lane::thin`: no waveform, the layers read on it folded
+    /// with it), or shown again at its height; kept in the file's layout (`hidden`)
     HideChannel {
         key: String,
         hidden: bool,
     },
+    /// the hidden channels' lanes left out altogether (false: thin lanes; `Layout::omit_hidden`)
+    OmitHidden(bool),
     /// a line's pulses shorter than `width` (a time: "50ns", "2us"; empty: none) left out of the waveform drawn,
     /// the data as it is (`ChannelStyle::glitch_s`)
     SetGlitchFilter {
@@ -1177,6 +1181,18 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "Lanes fitted to the view's height",
         "行の高さを表示に合わせる",
         Some("Alt+0"),
+    ),
+    c(
+        "view.hidden_out",
+        "Leave hidden lanes out, or show them thin",
+        "隠した行を出さない／細く出す",
+        None,
+    ),
+    c(
+        "view.show_hidden",
+        "Show every hidden lane",
+        "隠した行をすべて表示",
+        None,
     ),
     c(
         "view.autoset",

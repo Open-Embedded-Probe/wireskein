@@ -465,8 +465,10 @@ pub struct LaneMark {
     pub said: String,
     /// "⚠ rate too low?" (None: nothing)
     pub warn: Option<String>,
-    /// what the eye is read out as: "Hide D1"
+    /// what the eye is read out as: "Hide D1"; of a hidden channel's thin lane, "Show D1"
     pub hide: String,
+    /// the channel is hidden (its lane a thin one: the eye is drawn closed and brings it back)
+    pub hidden: bool,
 }
 
 impl Session {
@@ -519,7 +521,11 @@ impl Session {
                         ],
                     ),
                     warn: r.warn.as_ref().map(|w| format!("⚠ {w}")),
-                    hide: fill(tr("ll.hide", lang), &[("line", r.name.clone())]),
+                    hide: fill(
+                        tr(if r.shown { "ll.hide" } else { "ll.show" }, lang),
+                        &[("line", r.name.clone())],
+                    ),
+                    hidden: !r.shown,
                 }
             })
             .collect()

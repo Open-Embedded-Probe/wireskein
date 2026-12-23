@@ -284,3 +284,99 @@ fn ranges_and_markers_on_the_screen() {
         assert!(h.state().s.shown_text().is_none());
     }
 }
+
+/// A lane's eye makes it a thin lane of its name, and the thin lane's eye brings it back; thin lanes left out are
+/// said on the line of results with both ways back; lanes out of sight are counted at the top and the foot of the
+/// labels' column, and a press there scrolls.
+#[test]
+fn hidden_lanes_are_thin_and_lanes_out_of_sight_are_said() {
+    use wireskein_view::layout::THIN_H;
+    use wireskein_view::plan::fill;
+    use wireskein_view::text::tr;
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        let said = |key: &'static str, line: &str| fill(tr(key, lang), &[("line", line.to_string())]);
+        let thin = |h: &Harness<'static, App>, key: &str| {
+            let d = h.state().s.doc.as_ref().unwrap();
+            let i = d.line_index(key).unwrap();
+            h.state()
+                .s
+                .lanes()
+                .into_iter()
+                .find(|l| l.kind == wireskein_view::layout::LaneKind::Digital(i))
+                .map(|l| (l.thin, l.height))
+        };
+        let lanes_before = h.state().s.lanes().len();
+        // the eye of D2's label
+        h.get_by_label(said("ll.hide", "D2").as_str()).click();
+        h.run_steps(3);
+        assert_eq!(thin(&h, "D2"), Some((true, THIN_H)));
+        assert!(h.state().s.lanes().len() <= lanes_before);
+        h.get_by_label(said("ll.hide", "D5").as_str()).click();
+        h.run_steps(3);
+        keep(&mut h, "40-lanes-thin", lang);
+        // the thin lane's eye: back as it was
+        h.get_by_label(said("ll.show", "D5").as_str()).click();
+        h.run_steps(3);
+        assert!(matches!(thin(&h, "D5"), Some((false, x)) if x > THIN_H));
+        // the hidden ones left out: said in words, with both ways back
+        run(&mut h, Command::Screen(ScreenCmd::Tab(RibbonTab::View)));
+        // (its group is on the band, or folded to a button at this language's width: then as a key asks for it)
+        let leave_out = |h: &mut Harness<'static, App>| {
+            let c = h.state().s.command_for("view.hidden_out").unwrap();
+            let pressed = h
+                .query_by_label(tr("rb.short.view.hidden_out", lang))
+                .map(|b| b.click())
+                .is_some();
+            if !pressed {
+                h.state_mut().s.apply(c).unwrap();
+            }
+            h.run_steps(3);
+        };
+        leave_out(&mut h);
+        assert!(h.state().s.layout.omit_hidden && thin(&h, "D2").is_none());
+        let note = fill(tr("range.rows_out", lang), &[("n", "1".to_string())]);
+        let _ = h.get_all_by_label(note.as_str()).next().expect("said on the screen");
+        keep(&mut h, "41-hidden-lanes-out", lang);
+        h.get_all_by_label_contains(tr("range.rows_thin", lang))
+            .next()
+            .unwrap()
+            .click();
+        h.run_steps(3);
+        assert!(!h.state().s.layout.omit_hidden && thin(&h, "D2") == Some((true, THIN_H)));
+        leave_out(&mut h);
+        h.get_all_by_label_contains(tr("range.rows_show", lang))
+            .next()
+            .unwrap()
+            .click();
+        h.run_steps(3);
+        assert!(h.state().s.layout.hidden_keys().is_empty());
+        run(&mut h, Command::OmitHidden(false));
+
+        // a low window: more lanes than it holds
+        let mut h = captured(lang, W, 520.0, "demo:buses?type=memory&pace=fast");
+        let view = h.state().s.focus;
+        let more = |h: &Harness<'static, App>| {
+            // (the room the lanes are drawn in is the frontend's: any height near it counts the same way)
+            let s = &h.state().s;
+            let total: f32 = s.lanes().iter().map(|l| l.height).sum();
+            (s.view_by(view).unwrap().scroll_y, total)
+        };
+        let (y0, _) = more(&h);
+        assert_eq!(y0, 0.0);
+        keep(&mut h, "42-lanes-more-below", lang);
+        let below = h
+            .query_all_by_label_contains(tr("ll.more_below_said", lang).split("{n}").last().unwrap())
+            .next()
+            .expect("the lanes below are said");
+        below.click();
+        h.run_steps(3);
+        let (y1, _) = more(&h);
+        assert!(y1 > 0.0, "a press scrolls the lanes");
+        let _ = h
+            .query_all_by_label_contains(tr("ll.more_above_said", lang).split("{n}").last().unwrap())
+            .next()
+            .expect("the lanes above are said");
+        keep(&mut h, "43-lanes-more-above", lang);
+    }
+}

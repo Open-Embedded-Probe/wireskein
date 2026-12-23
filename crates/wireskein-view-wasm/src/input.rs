@@ -515,9 +515,11 @@ impl WaveInput {
             });
             match part {
                 Some((crate::paint::LabelPart::Eye, key)) if !double => {
+                    // (a hidden channel's thin lane: its eye brings it back)
+                    let thin = lane.as_ref().is_some_and(|l| l.thin);
                     cmds.push(Command::EditChannels {
                         keys: vec![key],
-                        edit: wireskein_view::chantable::ChanEdit::Shown(false),
+                        edit: wireskein_view::chantable::ChanEdit::Shown(thin),
                     });
                     return;
                 }

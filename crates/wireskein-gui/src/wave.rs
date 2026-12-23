@@ -789,6 +789,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let t_lanes = Instant::now();
     let shapes = draw_lanes(&painter, cx, &scene, &st, rect, plot, lanes_rect, char_px);
     lane_marks(ui, cx, view, &scene, &st, rect, plot, lanes_rect);
+    lanes_more(ui, cx, view, rect, plot, lanes_rect);
     let _ = t_lanes;
 
     // the selection being dragged
@@ -1320,6 +1321,9 @@ fn draw_lanes(
                     FontId::proportional(crate::theme::px(12.5)),
                     if dragging || picked(s, &l.lane.kind) {
                         pal.accent
+                    } else if l.lane.thin {
+                        // a hidden channel's thin lane: its name, dimmer
+                        pal.dim
                     } else {
                         pal.text
                     },
@@ -1531,6 +1535,11 @@ fn draw_lanes(
                 );
             }
             LaneContent::Group { .. } => {}
+            // a hidden channel's thin lane: a hairline where its waveform would be
+            LaneContent::Thin => {
+                let cy = pr.center().y.round();
+                rect_x(&mut mesh, pr.left(), pr.right(), cy, cy + 1.0, c.gamma_multiply(0.3));
+            }
         }
     }
     cx.u.perf.wave_vertices = mesh.vertices.len();
@@ -1591,23 +1600,39 @@ fn lane_marks(
         );
         ui.interact(grip.intersect(clip), id.with("grip"), Sense::hover())
             .on_hover_text(cx.s.tr("ll.drag"));
-        // the eye: the lane hidden (shown again in the channels' table)
+        // the eye: the lane made a thin one of its name (hidden); a thin lane's eye, drawn closed, brings it back
+        let thin = l.lane.thin;
         let eye = Rect::from_center_size(pos2(right - 9.0, cy), egui::vec2(18.0, 18.0));
         let r = ui.interact(eye.intersect(clip), id.with("eye"), Sense::click());
-        let said = fill(cx.s.tr("ll.hide"), &[("line", l.lane.label.clone())]);
+        let said = fill(
+            cx.s.tr(if thin { "ll.show" } else { "ll.hide" }),
+            &[("line", l.lane.label.clone())],
+        );
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
         let c = if r.hovered() { pal.text } else { pal.dim };
         if r.hovered() {
             painter.rect_filled(eye, 3.0, pal.lane_alt);
         }
-        painter.add(egui::epaint::EllipseShape::stroke(
-            eye.center(),
-            egui::vec2(6.0, 3.6),
-            Stroke::new(1.2, c),
-        ));
-        painter.circle_filled(eye.center(), 1.8, c);
+        if thin {
+            // closed: the lid's line and its lashes
+            let (o, pen) = (eye.center(), Stroke::new(1.2, c));
+            let lid = [(-6.0, -1.5), (-3.0, 1.0), (0.0, 2.0), (3.0, 1.0), (6.0, -1.5)];
+            for w in lid.windows(2) {
+                painter.line_segment([o + egui::vec2(w[0].0, w[0].1), o + egui::vec2(w[1].0, w[1].1)], pen);
+            }
+            for (x0, y0, x1, y1) in [(-3.5, 1.2, -4.8, 3.8), (0.0, 2.2, 0.0, 5.0), (3.5, 1.2, 4.8, 3.8)] {
+                painter.line_segment([o + egui::vec2(x0, y0), o + egui::vec2(x1, y1)], pen);
+            }
+        } else {
+            painter.add(egui::epaint::EllipseShape::stroke(
+                eye.center(),
+                egui::vec2(6.0, 3.6),
+                Stroke::new(1.2, c),
+            ));
+            painter.circle_filled(eye.center(), 1.8, c);
+        }
         if r.on_hover_text(said.clone()).clicked() {
-            edits.push((key.clone(), ChanEdit::Shown(false)));
+            edits.push((key.clone(), ChanEdit::Shown(thin)));
         }
         // the trigger's mark, where the device open has the line
         let Some(row) = row else { continue };
@@ -1674,6 +1699,60 @@ fn lane_marks(
     }
     for (key, edit) in edits {
         cx.run(Command::EditChannels { keys: vec![key], edit });
+    }
+}
+
+/// What of the lanes is out of sight (the core's `Session::lanes_more`): "▲ N more" at the top of the labels'
+/// column and "▼ N more" at its foot, each scrolling a view's height when pressed, and a thin bar at the plot's
+/// right edge for where the view is among all its lanes.
+fn lanes_more(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId, rect: Rect, plot: Rect, lanes_rect: Rect) {
+    let room = plot.height();
+    let m = cx.s.lanes_more(view, room);
+    let pal = cx.u.pal;
+    let painter = ui.painter().with_clip_rect(lanes_rect);
+    if let Some((a, b)) = m.thumb {
+        let track = Rect::from_min_max(
+            pos2(rect.right() - 5.0, plot.top()),
+            pos2(rect.right() - 1.0, plot.bottom()),
+        );
+        painter.rect_filled(track, 2.0, pal.line.gamma_multiply(0.5));
+        let thumb = Rect::from_min_max(
+            pos2(track.left(), track.top() + a * track.height()),
+            pos2(
+                track.right(),
+                (track.top() + b * track.height()).max(track.top() + a * track.height() + 8.0),
+            ),
+        );
+        painter.rect_filled(thumb, 2.0, pal.dim);
+    }
+    let font = FontId::proportional(crate::theme::px(11.0));
+    let label_w = plot.left() - rect.left() - 2.0;
+    for (text, said, up) in [
+        (&m.above_text, &m.above_said, true),
+        (&m.below_text, &m.below_said, false),
+    ] {
+        if text.is_empty() {
+            continue;
+        }
+        let g = painter.layout_no_wrap(text.clone(), font.clone(), pal.text);
+        let size = egui::vec2((g.size().x + 14.0).min(label_w), 18.0);
+        let x = rect.left() + ((label_w - size.x) / 2.0).max(0.0);
+        let y = if up {
+            lanes_rect.top() + 1.0
+        } else {
+            rect.bottom() - size.y - 1.0
+        };
+        let at = Rect::from_min_size(pos2(x, y), size);
+        let id = ui.scope_id().with(("lanes-more", view, up));
+        let r = ui.interact(at, id, Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, said));
+        painter.rect_filled(at, 9.0, if r.hovered() { pal.on } else { pal.panel });
+        painter.rect_stroke(at, 9.0, Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
+        painter.galley(at.center() - g.size() / 2.0, g, pal.text);
+        if r.on_hover_text(said.as_str()).clicked() {
+            let dy = if up { -m.page } else { m.page };
+            cx.run(Command::ScrollLanes { view, dy, room });
+        }
     }
 }
 

@@ -58,6 +58,9 @@ pub const ANN_H: f32 = 24.0;
 pub const UNREAD_H: f32 = 6.0;
 pub const GROUP_H: f32 = 22.0;
 pub const BUS_H: f32 = 28.0;
+/// A hidden channel's lane: a line of text high (its name and the mark that brings it back), whatever the lanes'
+/// scale.
+pub const THIN_H: f32 = 18.0;
 /// The lanes' scale as fitted to a view's height (`Layout::lane_scale` None): never below 1, at most this.
 pub const FIT_MAX: f32 = 2.5;
 /// The lanes' scale set by hand: from `LANE_MIN` to `LANE_MAX`, a step `LANE_STEP`.
@@ -213,6 +216,9 @@ pub struct Lane {
     /// written after the label, dimmer: the roles the analysis gave a channel's line ("(I2C SCL)",
     /// `lane_info::tag`); empty for none
     pub tag: String,
+    /// a hidden channel's lane (`ChannelStyle::hidden`): `THIN_H` high at any scale, its name and the mark that
+    /// brings it back, no waveform
+    pub thin: bool,
 }
 
 /// The layout of a recording's channels.
@@ -238,6 +244,10 @@ pub struct Layout {
     /// every lane's height times this (None: fitted to the view's height, `fit_scale`): taller or lower by hand
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_scale: Option<f32>,
+    /// the hidden channels' lanes left out altogether (false: each a thin lane with its name, `Lane::thin`); for
+    /// recordings of very many channels. How many are out is said in words (`Session::line_notes`)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub omit_hidden: bool,
     /// the scale that fits the lanes to the view's height as last drawn (`Session::fit_lanes`; 0: none yet, 1)
     #[serde(skip)]
     pub fit_scale: f32,
@@ -426,6 +436,15 @@ impl Layout {
         self.buses.iter_mut().find(|b| b.id == id)
     }
 
+    /// The channels hidden (their keys, in the layout's order of styles).
+    pub fn hidden_keys(&self) -> Vec<String> {
+        self.channels
+            .iter()
+            .filter(|c| c.hidden)
+            .map(|c| c.key.clone())
+            .collect()
+    }
+
     /// The scale every lane's height is drawn at: the one set by hand, else the fitted one.
     pub fn scale(&self) -> f32 {
         self.lane_scale
@@ -437,7 +456,7 @@ impl Layout {
         let k = self.scale();
         let mut v = self.lanes_at_one(doc);
         if (k - 1.0).abs() > 1e-6 {
-            for l in &mut v {
+            for l in v.iter_mut().filter(|l| !l.thin) {
                 l.height = (l.height * k).round();
             }
         }
@@ -460,6 +479,7 @@ impl Layout {
                     label,
                     color: ann_color,
                     tag: String::new(),
+                    thin: false,
                 });
             }
             if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
@@ -469,6 +489,7 @@ impl Layout {
                     label: String::new(),
                     color: ann_color,
                     tag: String::new(),
+                    thin: false,
                 });
             }
         };
@@ -486,6 +507,7 @@ impl Layout {
                                 label: g.name.clone(),
                                 color: st.color,
                                 tag: String::new(),
+                                thin: false,
                             });
                         }
                         if g.collapsed {
@@ -493,6 +515,23 @@ impl Layout {
                         }
                     }
                     if st.hidden {
+                        // a hidden channel: a thin lane of its name (the layers read on it folded with it), or
+                        // none at all (`omit_hidden`)
+                        let kind = if st.analog {
+                            doc.analog.iter().position(|a| a.name == *key).map(LaneKind::Analog)
+                        } else {
+                            doc.lines.iter().position(|l| l.name == *key).map(LaneKind::Digital)
+                        };
+                        if let (false, Some(kind)) = (self.omit_hidden, kind) {
+                            out.push(Lane {
+                                kind,
+                                height: THIN_H,
+                                label: st.shown_name().into(),
+                                color: st.color,
+                                tag: String::new(),
+                                thin: true,
+                            });
+                        }
                         continue;
                     }
                     if st.analog {
@@ -503,6 +542,7 @@ impl Layout {
                                 label: st.shown_name().into(),
                                 color: st.color,
                                 tag: String::new(),
+                                thin: false,
                             });
                         }
                         continue;
@@ -520,6 +560,7 @@ impl Layout {
                             .as_ref()
                             .map(|a| crate::lane_info::tag(&crate::lane_info::roles_of(a, key), st.shown_name()))
                             .unwrap_or_default(),
+                        thin: false,
                     });
                     for (ci, c) in claims.iter().enumerate() {
                         if c.anchor == Some(i) && shown(ci) {
@@ -535,17 +576,20 @@ impl Layout {
                             label: b.name.clone(),
                             color: b.color,
                             tag: String::new(),
+                            thin: false,
                         });
                     }
                 }
             }
         }
+        // the claims with no line of their own on the screen, at the end: no anchor, or one in a folded group. One
+        // whose line is hidden is folded with it (not shown: the line's eye brings both back)
         for (ci, c) in claims.iter().enumerate() {
-            let anchored = c.anchor.is_some_and(|i| {
+            let placed = c.anchor.is_some_and(|i| {
                 let key = &doc.lines[i].name;
-                self.style(key).is_some_and(|s| !s.hidden) && self.group_of(key).is_none_or(|g| !g.collapsed)
+                self.style(key).is_some() && self.group_of(key).is_none_or(|g| !g.collapsed)
             });
-            if !anchored && shown(ci) {
+            if !placed && shown(ci) {
                 add_claim(&mut out, ci);
             }
         }
