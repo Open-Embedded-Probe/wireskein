@@ -444,7 +444,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
                 )}
               </Show>
               <Show when={x().m.above > 0}>
-                <button type="button" class="lanes-more up" data-lanes-more="above" style={{ top: `${x().top + 1}px`, width: `${x().left - 2}px` }} aria-label={x().m.above_said} title={x().m.above_said} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(-1)}>
+                <button type="button" class="lanes-more up" data-lanes-more="above" style={{ top: `${Math.max(0, x().top - 21)}px`, width: `${x().left - 2}px` }} aria-label={x().m.above_said} title={x().m.above_said} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(-1)}>
                   <span>{x().m.above_text}</span>
                 </button>
               </Show>

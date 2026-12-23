@@ -1293,8 +1293,10 @@ process.on('uncaughtException', (e) => {
     }
     // the table below says there is more of it: its scroll bar has a width of its own (not one laid over the rows
     // that shows only while they move)
-    const bar = await S(() => { const b = document.querySelector('.upanel.front .lbody'); return b ? { bar: b.offsetWidth - b.clientWidth, more: b.scrollHeight > b.clientHeight + 1 } : null; });
-    check(!!bar && (!bar.more || bar.bar > 0), `lists: a table with more rows than its room shows a scroll bar (${JSON.stringify(bar)})`);
+    // (a headless Chrome is started with --hide-scrollbars: a bar takes no width there whatever the page asks for,
+    // so what is looked at is the width the page gives its bar)
+    const bar = await S(() => { const b = document.querySelector('.upanel.front .lbody'); return b ? { bar: parseFloat(getComputedStyle(b, '::-webkit-scrollbar').width) || 0, thin: getComputedStyle(b).scrollbarWidth, more: b.scrollHeight > b.clientHeight + 1 } : null; });
+    check(!!bar && (bar.bar > 0 || bar.thin === 'thin'), `lists: a table below has a scroll bar of its own, in sight while there is more (${JSON.stringify(bar)})`);
   }
   // the lists below: the channels' table, two rows ticked changed together, the tab of the ribbon marked
   await press('[data-under="channels"]');
@@ -1443,9 +1445,10 @@ process.on('uncaughtException', (e) => {
   // narrowed by words typed, and one pressed there is shown
   {
     await press('[data-under="results"]');
-    const narrow = await until(() => S(() => { const box = document.querySelector('.upanel.front [data-listpick]'); const m = box?.querySelector('[data-pick-more]'); return m ? { more: m.textContent.trim(), on: box.querySelectorAll('[data-pick-bus].on').length, wide: box.scrollWidth <= box.clientWidth + 1 } : null; }), 5000);
-    check(!!narrow && /\d/.test(narrow.more) && narrow.on === 1, `pick: narrow, the chips with no room are under "N more", the one chosen stays (${JSON.stringify(narrow)})`);
-    if (narrow) {
+    const narrow = await until(() => S(() => { const box = document.querySelector('.upanel.front [data-listpick]'); const m = box?.querySelector('[data-pick-more]'); return box ? { more: m?.textContent.trim() ?? '', on: box.querySelectorAll('[data-pick-bus].on').length, chips: box.querySelectorAll('[data-pick-bus]').length, buses: window.__wsk.state().lists[0]?.pick?.buses?.length ?? 0, wide: box.scrollWidth <= box.clientWidth + 1 } : null; }), 5000);
+    // (a recording of two buses has room for both chips on a phone's width: then none is under "N more")
+    check(!!narrow && narrow.on === 1 && (/\d/.test(narrow.more) || narrow.chips === narrow.buses), `pick: narrow, the chips with no room are under "N more", the one chosen stays (${JSON.stringify(narrow)})`);
+    if (narrow?.more) {
       await press('.upanel.front [data-pick-more]');
       const all = await until(() => S(() => (document.querySelector('[data-pick-filter]') ? document.querySelectorAll('[data-pick-any]').length : 0)), 5000);
       const buses = await S(() => window.__wsk.state().lists[0].pick.buses.map((b) => ({ claim: b.claim, chip: b.chip, on: b.on })));

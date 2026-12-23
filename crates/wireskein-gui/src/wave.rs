@@ -1748,8 +1748,10 @@ fn lanes_more(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId, rect: Rect, plot: R
         let g = painter.layout_no_wrap(text.clone(), font.clone(), pal.text);
         let size = egui::vec2((g.size().x + 14.0).min(label_w), 18.0);
         let x = rect.left() + ((label_w - size.x) / 2.0).max(0.0);
+        // (the one for above beside the ruler, where the labels' column is empty: over the first lane's label it
+        // hid the name of a line in full view)
         let y = if up {
-            lanes_rect.top() + 1.0
+            (lanes_rect.top() - size.y - 2.0).max(rect.top())
         } else {
             rect.bottom() - size.y - 1.0
         };
@@ -1757,9 +1759,11 @@ fn lanes_more(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId, rect: Rect, plot: R
         let id = ui.scope_id().with(("lanes-more", view, up));
         let r = ui.interact(at, id, Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, said));
-        painter.rect_filled(at, 9.0, if r.hovered() { pal.on } else { pal.panel });
-        painter.rect_stroke(at, 9.0, Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
-        painter.galley(at.center() - g.size() / 2.0, g, pal.text);
+        let over = ui.painter().with_clip_rect(rect);
+        let p = if up { &over } else { &painter };
+        p.rect_filled(at, 9.0, if r.hovered() { pal.on } else { pal.panel });
+        p.rect_stroke(at, 9.0, Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
+        p.galley(at.center() - g.size() / 2.0, g, pal.text);
         if r.on_hover_text(said.as_str()).clicked() {
             let dy = if up { -m.page } else { m.page };
             cx.run(Command::ScrollLanes { view, dy, room });
