@@ -440,6 +440,30 @@ function handle(m: ToCore) {
       }
       break;
     }
+    case 'tabRange': {
+      // the range asked to be opened in a tab of its own, once (no bytes: none was asked)
+      try {
+        const bytes = core.take_tab_bytes(m.capId);
+        if (bytes.length) reply({ ok: true, name: core.range_name(), bytes: bytes.buffer }, [bytes.buffer]);
+        else reply({ ok: false });
+      } catch (e) {
+        reply({ ok: false, error: String((e as Error).message ?? e) });
+      }
+      break;
+    }
+    case 'markerFile': {
+      // "a file per marker": how many (i < 0), or the i-th
+      try {
+        if (m.i < 0) reply({ ok: true, n: core.marker_files() });
+        else {
+          const bytes = core.marker_file_bytes(m.i, m.capId);
+          reply({ ok: true, name: core.range_name(), bytes: bytes.buffer }, [bytes.buffer]);
+        }
+      } catch (e) {
+        reply({ ok: false, error: String((e as Error).message ?? e) });
+      }
+      break;
+    }
     case 'state':
       if (m.take) {
         // the screen keeps this one: what the frames tell next is told against it

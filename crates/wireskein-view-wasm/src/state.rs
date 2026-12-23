@@ -164,27 +164,16 @@ fn measure(s: &Session) -> Value {
     })
 }
 
+/// The markers as the table below lists them (`Session::marker_rows`: time, stretch, hidden, out of the range shown).
 fn markers(s: &Session) -> Value {
-    let Some(d) = s.doc.as_ref() else { return json!([]) };
-    let axis = s.axis();
-    let zero = match s.time_base {
-        TimeBase::Marker(id) => Some(id),
-        _ => None,
-    };
-    d.markers
-        .iter()
-        .map(|m| {
-            json!({
-                "id": m.id,
-                "name": m.name,
-                "note": m.note,
-                "color": m.color.map(|c| c.hex()),
-                "at": axis.label(m.t as f64),
-                "span": m.end.map(|e| axis.duration((e - m.t) as f64)),
-                "zero": zero == Some(m.id),
-            })
-        })
-        .collect()
+    serde_json::to_value(s.marker_rows()).unwrap_or_default()
+}
+
+/// The range the view is narrowed to (None: the whole recording): its ticks and "Showing 12.3 s – 12.9 s of 40 s".
+fn shown(s: &Session) -> Value {
+    let Some(text) = s.shown_text() else { return Value::Null };
+    let (t0, t1) = s.bounds();
+    json!({"t0": t0, "t1": t1, "text": text})
 }
 
 fn claims(s: &Session) -> Value {
@@ -539,6 +528,8 @@ pub fn state(s: &Session) -> Value {
         })).collect::<Vec<_>>(),
         "time_base": time_base(s.time_base),
         "markers": markers(s),
+        "markers_hidden": {"all": s.markers_hidden, "n": s.n_markers_hidden()},
+        "shown": shown(s),
         "callouts": callouts(s),
         // the channels picked (`Command::PickChannels`)
         "picked": s.picked,

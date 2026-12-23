@@ -37,7 +37,16 @@ interface Live {
   can_force: boolean;
   stopping: boolean;
 }
+/** What the line always says in words, with its button (the core's `range::LineNote`): the view narrowed and the
+ * way back, the analysis of a range only, the active part offered, markers hidden. */
+interface Note {
+  kind: 'shown' | 'analyzed' | 'offer' | 'hidden';
+  text: string;
+  action: string;
+  command: string;
+}
 interface Line {
+  notes: Note[];
   level: Level;
   headline: string;
   buses: BusRow[];
@@ -109,6 +118,28 @@ function Capturing(p: { l: Live }) {
   );
 }
 
+/** The line's notes, each with its button (`live`: the ones seen; the others are the copy measured). */
+function Notes(p: { l: Line; live?: boolean }) {
+  return (
+    <For each={p.l.notes ?? []} keyed={false}>
+      {(n) => (
+        <span class="rl-note" data-line-note={p.live ? n().kind : undefined} data-kind={n().kind}>
+          <span class="rl-note-text">{n().text}</span>
+          <button
+            type="button"
+            class="small"
+            data-note-action={p.live ? n().kind : undefined}
+            aria-label={`${n().action} (${n().text})`}
+            onClick={() => void runId(n().command)}
+          >
+            {n().action}
+          </button>
+        </span>
+      )}
+    </For>
+  );
+}
+
 /** What was found, in a line. */
 function Found(p: { l: Line }) {
   const has = () => !!st()?.doc;
@@ -123,6 +154,7 @@ function Found(p: { l: Line }) {
     const asked = {
       total: bar.clientWidth,
       head: one('.rl-head'),
+      // (the notes are never left out for room: counted with what is always there)
       fixed: has() ? one('.rl-fixed') : 0,
       facts: p.l.facts ? one('.rl-facts') : 0,
       problems: w('.rl-problem'),
@@ -164,6 +196,7 @@ function Found(p: { l: Line }) {
           <b class="rl-headline" title={p.l.headline}>{p.l.headline}</b>
         </span>
         <Show when={has()}>
+          <Notes l={p.l} live />
           <For each={shownBuses()} keyed={false}>
             {(b) => (
               <button type="button" class="chip rl-bus" data-line-bus={b().claim} title={b().lines} onClick={() => void goBus(b())}>
@@ -199,6 +232,7 @@ function Found(p: { l: Line }) {
       <div class="rl-measure" ref={meas} inert aria-hidden="true">
         <Head />
         <span class="rl-fixed">
+          <Notes l={p.l} />
           <button type="button" class="small">{fill('rl.more_problems', 99)}</button>
           <button type="button">＋ {t('rl.add_bus')}</button>
           <button type="button">{t('analysis.run')}</button>

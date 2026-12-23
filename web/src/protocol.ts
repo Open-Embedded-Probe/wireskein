@@ -51,6 +51,8 @@ export type ToCore = { id?: number } & (
   | { t: 'draft_templates' }
   | { t: 'draft_text'; path: string; text: string; cursor: number }
   | { t: 'range'; capId: string }
+  | { t: 'tabRange'; capId: string }
+  | { t: 'markerFile'; i: number; capId: string }
   // (take: the screen keeps it, so the frames after it tell the state only when it changed from this one)
   | { t: 'state'; take?: boolean }
   | { t: 'periodRows'; first: number; count: number }

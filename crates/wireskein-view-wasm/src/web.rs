@@ -241,6 +241,31 @@ impl WebCore {
     pub fn range_name(&self) -> String {
         self.range_name.clone()
     }
+    /// The range asked to be opened in a tab of its own, once, as a WireSkein file's bytes (its name in
+    /// `range_name`); empty when none was asked; throws its error.
+    pub fn take_tab_bytes(&mut self, id: &str) -> Result<Vec<u8>, JsError> {
+        match self.core.take_tab_bytes((!id.is_empty()).then(|| id.to_string())) {
+            None => Ok(vec![]),
+            Some(Err(e)) => Err(JsError::new(&e)),
+            Some(Ok((name, bytes))) => {
+                self.range_name = name;
+                Ok(bytes)
+            }
+        }
+    }
+    /// How many files "a file per marker" makes.
+    pub fn marker_files(&self) -> u32 {
+        self.core.marker_files() as u32
+    }
+    /// The `i`-th of them as a WireSkein file's bytes (its name in `range_name`); throws its error.
+    pub fn marker_file_bytes(&mut self, i: u32, id: &str) -> Result<Vec<u8>, JsError> {
+        let (name, bytes) = self
+            .core
+            .marker_file_bytes(i as usize, (!id.is_empty()).then(|| id.to_string()))
+            .map_err(|e| JsError::new(&e))?;
+        self.range_name = name;
+        Ok(bytes)
+    }
     pub fn summary_bytes(&self) -> f64 {
         self.core.summary_bytes() as f64
     }

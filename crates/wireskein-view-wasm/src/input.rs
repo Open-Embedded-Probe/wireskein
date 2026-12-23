@@ -155,7 +155,7 @@ impl WaveInput {
         let (x, y) = (ev.x, ev.y);
         let mut cmds: Vec<Command> = vec![];
         let lane_y = |y: f32| y - a.lanes_top + self.ptr.scroll_y;
-        let mm_t = |x: f32| ((x - a.plot_l) as f64 / a.plot_w() as f64 * n as f64).clamp(0.0, n as f64);
+        let mm_t = |x: f32| s.overview_fit(a.plot_w()).t_of(x - a.plot_l).clamp(0.0, n as f64);
         match ev.k.as_str() {
             "leave" => {
                 self.ptr.at = None;
@@ -305,7 +305,8 @@ impl WaveInput {
                         let x1 = x - a.plot_l;
                         if (x1 - x0).abs() > DRAG_PX {
                             let (t0, t1) = (vp.t_of(x0.min(x1)).round() as Tick, vp.t_of(x0.max(x1)).round() as Tick);
-                            cmds.push(Command::SelectRange { t0, t1 });
+                            // a drag's ends on a marker close by (`Session::snap_to_marker`)
+                            cmds.push(Command::DragRange { t0, t1 });
                             if zoom {
                                 cmds.push(Command::ZoomToRange);
                             }
@@ -467,7 +468,7 @@ impl WaveInput {
         let n = s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
         let lane_y = y - a.lanes_top + self.ptr.scroll_y;
         if a.on_overview(x, y) {
-            let t = ((x - a.plot_l) as f64 / a.plot_w() as f64 * n as f64).clamp(0.0, n as f64);
+            let t = s.overview_fit(a.plot_w()).t_of(x - a.plot_l).clamp(0.0, n as f64);
             cmds.push(Command::CenterOn { t });
         } else if y >= a.sect_t && y < a.sect_b && x >= a.plot_l {
             let px = x - a.plot_l;

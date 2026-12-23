@@ -1901,7 +1901,6 @@ fn a_copy_over_another_recording_is_the_one_read() {
 
 #[test]
 fn a_recording_cut_down_to_the_selection() {
-    use wireskein_view::session::Answer;
     let mut s = open(clock_and_glitch());
     s.apply(Command::AddMarker {
         t: Some(5001),

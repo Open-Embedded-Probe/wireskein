@@ -2038,6 +2038,65 @@ function check(ok, what) {
   await page.close();
 }
 
+// 3z. ranges and markers by what is wanted (docs/design.md §6.1): a cut in place undone (F), markers in the table
+// below (B), the view narrowed to a marker's stretch and back with the recording as it is, said in words on the line
+// of results (A, C), a marker hidden and shown, a range in a tab of its own (E), saved under another name (D)
+{
+  // (a recording of a file: a made-up one has no lines to cut a range from)
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'ranges');
+  check(await until(async () => (await colours(page)) > 4), 'ranges: the waveform is drawn');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  const n = await S(() => window.__wsk.state().doc.n_ticks);
+  const [a, b] = [Math.round(n * 0.3), Math.round(n * 0.6)];
+  // F. a cut in place, then undone: the recording as it was (nothing unsaved yet: no question)
+  await S((a, b) => window.__wsk.cmd({ SelectRange: { t0: a, t1: b } }), a, b);
+  await S(() => window.__wsk.cmd('CropToRange'));
+  check(await until(() => S((len) => window.__wsk.state()?.doc?.n_ticks === len, b - a)), 'ranges: cut in place to the selection');
+  check(!!(await S(() => window.__wsk.state()?.edits?.undo)), 'ranges: the cut can be undone');
+  await S(() => window.__wsk.cmd('Undo'));
+  check(await until(() => S((n) => window.__wsk.state()?.doc?.n_ticks === n, n)), 'ranges: undone, the whole recording back');
+  // B. two markers, listed in the table below with their time and length
+  await S((a, b) => window.__wsk.cmd({ AddMarker: { t: a, name: 'first' } }).then(() => window.__wsk.cmd({ AddMarker: { t: b, name: 'second' } })), a, b);
+  await S(() => window.__wsk.showPanel('markers'));
+  check(await until(() => S(() => document.querySelectorAll('[data-markers-table] tr[data-marker-row]').length === 2)), 'ranges: the markers in the table');
+  const first = await S(() => window.__wsk.state().markers.find((m) => m.name === 'first'));
+  check(first && first.t === a && first.end === b && !first.span && first.length, `ranges: a point's stretch reaches to the next marker (${JSON.stringify(first)})`);
+  // A / C. the row's "Narrow": the view, the overview and the lists of that stretch only; the recording as it is
+  await S((id) => document.querySelector(`tr[data-marker-row="${id}"] [data-marker-act="narrow"]`).click(), first.id);
+  check(await until(() => S((a, b) => window.__wsk.state()?.shown?.t0 === a && window.__wsk.state()?.shown?.t1 === b, a, b)), 'ranges: narrowed to the marker\'s stretch');
+  check((await S(() => window.__wsk.state().doc.n_ticks)) === n, 'ranges: the recording as it is');
+  const said = await until(() => S(() => document.querySelector('[data-line-note="shown"] .rl-note-text')?.textContent));
+  check(/^Showing .* of /.test(said ?? ''), `ranges: the line of results says so in words (${said})`);
+  check(await S(() => [...document.querySelectorAll('.wave .bar select option')].some((o) => o.value === '"Shown"')), 'ranges: time from the start of the range offered');
+  // the way back on the line
+  await S(() => document.querySelector('[data-note-action="shown"]').click());
+  check(await until(() => S(() => window.__wsk.state()?.shown === null && !document.querySelector('[data-line-note="shown"]'))), 'ranges: back to the whole recording');
+  // B. a marker hidden (not removed), said with its count, and shown again from the line
+  await S((id) => document.querySelector(`tr[data-marker-row="${id}"] [data-marker-act="hide"]`).click(), first.id);
+  check(await until(() => S(() => window.__wsk.state()?.markers_hidden?.n === 1 && window.__wsk.state().markers.length === 2)), 'ranges: a marker hidden, not removed');
+  check(await until(() => S(() => /1/.test(document.querySelector('[data-line-note="hidden"] .rl-note-text')?.textContent ?? ''))), 'ranges: the line says a marker is hidden');
+  await S(() => document.querySelector('[data-note-action="hidden"]').click());
+  check(await until(() => S(() => window.__wsk.state()?.markers_hidden?.n === 0)), 'ranges: shown again from the line');
+  // E. the stretch in a tab of its own; the tab it came from as it was
+  const tab0 = await S(() => window.__wsk.activeTab());
+  await S((id) => document.querySelector(`tr[data-marker-row="${id}"] [data-marker-act="tab"]`).click(), first.id);
+  check(await until(() => S(() => window.__wsk.tabs().length === 2)), 'ranges: a new tab');
+  check(await until(() => S((len) => window.__wsk.state()?.doc?.n_ticks === len, b - a)), 'ranges: the new tab holds the range only');
+  await S((k) => window.__wsk.switchTab(k), tab0);
+  check(await until(() => S((n) => window.__wsk.state()?.doc?.n_ticks === n && window.__wsk.state().markers.length === 2, n)), 'ranges: the first tab as it was');
+  // D. the stretch saved under another name: a WireSkein file downloaded, the recording as it is
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-ranges-'));
+  const cdp = await page.createCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+  await S((id) => document.querySelector(`tr[data-marker-row="${id}"] [data-marker-act="save"]`).click(), first.id);
+  const got = await until(() => fs.readdirSync(dir).find((f) => f.endsWith('.wireskein')));
+  check(!!got, `ranges: the stretch downloaded as a file (${got})`);
+  check((await S(() => window.__wsk.state().doc.n_ticks)) === n, 'ranges: saving a range leaves the recording as it is');
+  fs.rmSync(dir, { recursive: true, force: true });
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-ranges.png') });
+  await page.close();
+}
+
 // 4. a made-up recording's analysis stepped on the core worker: no step holds the frames long
 {
   const page = await open('?synth=1e8&gpu=webgl2&lang=en', 'synth-1e8');

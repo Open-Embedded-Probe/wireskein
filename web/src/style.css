@@ -230,6 +230,39 @@ table.grid tr.link:hover td {
 .marker input.name {
   width: 8em;
 }
+/* the markers' table (panels.tsx): a column as wide as what is in it, scrolled across when it does not fit */
+.mk-scroll {
+  overflow-x: auto;
+}
+table.mk-table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+table.mk-table th {
+  text-align: left;
+  font-weight: normal;
+  font-size: 11px;
+  color: var(--dim);
+  padding: 2px 6px;
+}
+table.mk-table td {
+  padding: 2px 6px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+table.mk-table tr.off td.mk-at a,
+table.mk-table tr.off td.mk-len {
+  color: var(--dim);
+}
+table.mk-table tr.on td.mk-at a {
+  font-weight: 600;
+}
+table.mk-table input.note {
+  width: 14em;
+}
+table.mk-table td.mk-act button {
+  margin-right: 3px;
+}
 .marker textarea,
 .callout textarea {
   width: 100%;
@@ -1533,6 +1566,20 @@ input.mixed {
 .rl-facts {
   flex: none;
   font-size: 12px;
+}
+/* what is always said in words, with its button: the view narrowed, an analysis of a range, markers hidden */
+.rl-note {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 4px 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+}
+.rl-note[data-kind='shown'] {
+  border-color: var(--accent);
 }
 .rl-measure {
   position: absolute;

@@ -5,7 +5,7 @@
 // then its verification).
 
 import { createSignal } from 'solid-js';
-import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, st, t, tabToOpenIn } from './core';
+import { cmd, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -261,9 +261,37 @@ export function acceptDrops(onOver: (on: boolean) => void) {
   });
 }
 
+/** A new capture id from the browser's randomness. */
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** The range the core was asked to open in a tab of its own (`UiAction::OpenRangeTab`): its bytes taken from the tab
+ * in front and opened in a new one beside it (a tab is a core of its own). The tab it came from is as it was. */
+export async function openRangeTab() {
+  const r = await tabRangeBytes(newId());
+  if (!r.ok || !r.bytes) {
+    if (r.error) setLastError(r.error);
+    return;
+  }
+  await newTab();
+  await openBytes(r.name ?? 'range.wireskein', r.bytes, 0, undefined, true);
+}
+
+/** A file per marker (`UiAction::ExportByMarkers`): each marker's stretch a .wireskein download of its own (the
+ * desktop app writes them into a folder; a page has no folder to write to). */
+export async function exportByMarkers() {
+  const n = (await markerFile(-1, '')).n ?? 0;
+  if (!n) return setLastError(t('msg.no_marker_ranges'));
+  for (let i = 0; i < n; i++) {
+    const r = await markerFile(i, newId());
+    if (!r.ok || !r.bytes) return setLastError(r.error ?? t('msg.no_marker_ranges'));
+    download(r.name ?? `marker-${i + 1}.wireskein`, r.bytes, 'application/zip');
+  }
+  setNotice(t('msg.marker_files').replace('{n}', String(n)));
+}
+
 /** The selected range as a .wireskein download (a new capture id from the browser's randomness). */
 export async function exportRange() {
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const id = newId();
   const r = await rangeBytes(id);
   if (r.ok && r.bytes) download(r.name ?? 'range.wireskein', r.bytes, 'application/zip');
   else setLastError(r.error ?? t('msg.no_range'));

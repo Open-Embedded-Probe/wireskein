@@ -1200,3 +1200,80 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
         1
     );
 }
+
+/// Ranges and markers as the page is told them (docs/design.md §6.1): the markers' rows, the view narrowed (the
+/// state's `shown`, the line of results' note with its command, the words on the overview), a marker hidden, a
+/// range for a tab of its own as a file's bytes (taken once), a file per marker.
+#[test]
+fn ranges_and_markers_in_the_state() {
+    let mut c = Core::new();
+    // (a recording of a file: a made-up one has no lines to cut a range from)
+    assert_eq!(
+        c.open_bytes("mixed-1.wireskein", data("examples/mixed-1.wireskein"), 0)["ok"],
+        json!(true)
+    );
+    let n = state(&c)["doc"]["n_ticks"].as_i64().unwrap();
+    let (a, b) = (n * 3 / 10, n * 6 / 10);
+    for (t, name) in [(a, "first"), (b, "second")] {
+        let r = c.apply_json(&json!({"AddMarker": {"t": t, "name": name}}).to_string());
+        assert_eq!(r["ok"], json!(true));
+    }
+    let s = state(&c);
+    let rows = s["markers"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let id = rows[0]["id"].clone();
+    // a point's stretch reaches to the next marker
+    assert_eq!(
+        (&rows[0]["t"], &rows[0]["end"], &rows[0]["span"]),
+        (&json!(a), &json!(b), &json!(false))
+    );
+    assert_eq!(s["shown"], Value::Null);
+    // narrowed to it: the recording as it is, said in words with the way back
+    assert_eq!(
+        c.apply_json(&json!({"Narrow": {"Marker": id}}).to_string())["ok"],
+        json!(true)
+    );
+    let s = state(&c);
+    assert_eq!((&s["shown"]["t0"], &s["shown"]["t1"]), (&json!(a), &json!(b)));
+    assert_eq!(s["doc"]["n_ticks"], json!(n));
+    let notes = s["result_line"]["notes"].as_array().unwrap();
+    let shown = notes.iter().find(|x| x["kind"] == json!("shown")).expect("the note");
+    assert_eq!(shown["command"], json!("range.whole"));
+    assert_eq!(shown["text"], s["shown"]["text"]);
+    let (_, j) = frame(&mut c);
+    assert!(
+        j["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t[2] == s["shown"]["text"]),
+        "the overview says the range in words"
+    );
+    assert_eq!(c.run_id("range.whole")["ok"], json!(true));
+    assert_eq!(state(&c)["shown"], Value::Null);
+    // hidden, not removed
+    c.apply_json(&json!({"HideMarker": {"id": id, "hidden": true}}).to_string());
+    let s = state(&c);
+    assert_eq!(s["markers_hidden"], json!({"all": false, "n": 1}));
+    assert_eq!(s["markers"].as_array().unwrap().len(), 2);
+    assert_eq!(s["markers"][0]["hidden"], json!(true));
+    c.apply_json("\"ShowMarkers\"");
+    // a tab of its own: asked as a frontend's action, its bytes taken once
+    assert!(c.take_tab_bytes(None).is_none());
+    let r = c.apply_json(&json!({"OpenRangeTab": {"Marker": id}}).to_string());
+    assert_eq!(r["ui"], json!("OpenRangeTab"), "{r}");
+    let (name, bytes) = c.take_tab_bytes(Some("00".repeat(16))).unwrap().unwrap();
+    assert!(name.ends_with(".wireskein") && bytes.starts_with(b"PK"), "{name}");
+    assert!(c.take_tab_bytes(None).is_none());
+    let mut tab = Core::new();
+    assert_eq!(tab.open_bytes(&name, bytes, 0)["ok"], json!(true));
+    assert_eq!(state(&tab)["doc"]["n_ticks"], json!(b - a));
+    assert_eq!(state(&c)["doc"]["n_ticks"], json!(n));
+    // a file per marker
+    assert_eq!(c.marker_files(), 2);
+    let (name, bytes) = c.marker_file_bytes(1, None).unwrap();
+    assert!(
+        name.ends_with("-second.wireskein") && bytes.starts_with(b"PK"),
+        "{name}"
+    );
+}

@@ -2,7 +2,8 @@
 // Pictures of the built app's screen (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine), for a
 // look at what docs/design.md §6 says of it: the start, each tab of the ribbon, the band folded and dropped, a panel
 // dropped below the band, the line of results, the lists below (the results, the channels' table with rows ticked,
-// the buses' table, a tool), the settings, the free arrangement under the ribbon; at a desktop's width, a narrower
+// the buses' table, a tool), the settings, the free arrangement under the ribbon, a view narrowed to a range with
+// the markers' table (`ranges`); at a desktop's width, a narrower
 // one (groups folded, the rest under ») and a phone's (every group a button, a sheet from below). With --stretch N
 // every text is N percent longer (the core's text::stretch: a language of longer words). What is wider than its
 // room, or cut without an ellipsis, is printed beside each picture's name.
@@ -244,6 +245,25 @@ for (const size of sizes)
         await p.keyboard.press('Escape');
         await shot(p, 'free');
       }
+      await p.browserContext().close();
+    }
+
+    // ranges and markers (docs/design.md §6.1): two markers put, the view narrowed to the first one's stretch (the
+    // line of results and the overview say so in words), the markers' table below, a marker hidden
+    if (want('ranges')) {
+      const p = await open('&synth=1e6', true);
+      const n = await p.evaluate(() => window.__wsk.state().doc.n_ticks);
+      await core(p, { AddMarker: { t: Math.round(n * 0.3), name: 'start of the frame' } });
+      await core(p, { AddMarker: { t: Math.round(n * 0.6), name: 'end' } });
+      await p.evaluate(() => window.__wsk.showPanel('markers'));
+      await shot(p, 'markers-table');
+      await core(p, { Narrow: { Marker: 1 } });
+      await shot(p, 'range-narrowed');
+      await press(p, '[data-rtab="view"]');
+      await shot(p, 'range-narrowed-view-tab');
+      await core(p, 'ShowWhole');
+      await core(p, { HideMarker: { id: 2, hidden: true } });
+      await shot(p, 'marker-hidden');
       await p.browserContext().close();
     }
 

@@ -105,6 +105,23 @@ export function MeasurePanel() {
   );
 }
 
+/** A marker as the table lists it (the core's `range::MarkerRow`). */
+interface MarkerRow {
+  id: number;
+  name: string;
+  note: string;
+  color: string | null;
+  at: string;
+  length: string;
+  t: number;
+  end: number;
+  span: boolean;
+  hidden: boolean;
+  outside: boolean;
+  chosen: boolean;
+  zero: boolean;
+}
+
 export function MarkersPanel() {
   const sel = () => st()?.measure?.selection;
   return (
@@ -118,30 +135,96 @@ export function MarkersPanel() {
           <input type="checkbox" checked={st()?.snap} onChange={(e) => cmd({ SetSnap: e.currentTarget.checked })} />
           {t('ui.snap')}
         </label>
+        {/* out of the way without removing any; said on the line of results with their count */}
+        <label>
+          <input type="checkbox" data-markers-hide-all checked={!!st()?.markers_hidden?.all} onChange={(e) => cmd({ HideMarkers: e.currentTarget.checked })} />
+          {t('mk.hide_all')}
+        </label>
+        <button disabled={!(st()?.markers ?? []).length} data-markers-split onClick={() => runId('export.by_markers')}>{t('export.by_markers')}</button>
         <Show when={st()?.unsaved?.markers || st()?.unsaved?.notes}>
           <button title={t('web.markers_kept')} onClick={() => runId('marker.save')}>{t('marker.save')}</button>
         </Show>
       </div>
       <Dim>{t('ui.marker_hint')}</Dim>
       <Dim>{t('web.markers_kept')}</Dim>
-      <For each={st()?.markers ?? []}>
-        {(m: { id: number; name: string; note: string; color: string | null; at: string; span: string | null; zero: boolean }) => (
-          <div class="marker">
-            <div class="row">
-              <input type="color" value={m.color ?? '#f2a63b'} onChange={(e) => cmd({ SetMarkerColor: { id: m.id, color: rgbOf(e.currentTarget.value) } })} />
-              <input class="name" value={m.name} onChange={(e) => cmd({ RenameMarker: { id: m.id, name: e.currentTarget.value } })} />
-              <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ JumpMarker: m.id }))}>
-                {m.at}
-                {m.span ? ` +${m.span}` : ''}
-              </a>
-              <button class={{ on: m.zero }} title={t('tb.marker')} onClick={() => cmd({ SetTimeBase: m.zero ? 'Start' : { Marker: m.id } })}>t=0</button>
-              <button title={t('ui.snap_now')} onClick={() => cmd({ SnapMarker: { id: m.id, line: null } })}>→</button>
-              <button title={t('ui.remove')} onClick={() => cmd({ RemoveMarker: m.id })}>×</button>
-            </div>
-            <textarea rows={1} placeholder={t('ui.note')} value={m.note} onChange={(e) => cmd({ SetMarkerNote: { id: m.id, note: e.currentTarget.value } })} />
-          </div>
-        )}
-      </For>
+      {/* the table: name, time, length (a point's reaches to the next marker), note, and what a row does in the
+          order of use (docs/design.md §6.1): go there (its time), select, narrow, analyze, save as, a new tab, hide */}
+      <div class="mk-scroll">
+        <table class="mk-table" data-markers-table>
+          <thead>
+            <tr>
+              <th />
+              <th>{t('mk.name')}</th>
+              <th>{t('mk.at')}</th>
+              <th>{t('mk.length')}</th>
+              <th>{t('mk.note')}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            <For each={(st()?.markers ?? []) as MarkerRow[]} keyed={false}>
+              {(m) => {
+                const some = () => m().end > m().t;
+                const inside = () => some() && !m().outside;
+                const Act = (q: { k: string; on: boolean; act: string; tip?: string; run: (e: MouseEvent) => void }) => (
+                  <button type="button" class="small" disabled={!q.on} data-marker-act={q.act} title={q.tip} aria-label={`${t(q.k)} ${m().name}`} onClick={q.run}>
+                    {t(q.k)}
+                  </button>
+                );
+                return (
+                  <tr class={{ off: m().hidden || m().outside, on: m().chosen }} data-marker-row={m().id}>
+                    <td>
+                      <input type="color" value={m().color ?? '#f2a63b'} onChange={(e) => cmd({ SetMarkerColor: { id: m().id, color: rgbOf(e.currentTarget.value) } })} />
+                    </td>
+                    <td>
+                      <input class="name" aria-label={`${t('mk.name')} ${m().name}`} value={m().name} onChange={(e) => cmd({ RenameMarker: { id: m().id, name: e.currentTarget.value } })} />
+                    </td>
+                    <td class="mk-at mono">
+                      <Show when={!m().outside} fallback={<span>{m().at}</span>}>
+                        <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ JumpMarker: m().id }))}>
+                          {m().at}
+                        </a>
+                      </Show>
+                      {/* said in words, not by a look alone */}
+                      <Show when={m().hidden}>
+                        <span class="dim small" data-marker-hidden> {t('mk.hidden')}</span>
+                      </Show>
+                      <Show when={m().outside}>
+                        <span class="dim small" data-marker-outside> {t('mk.outside')}</span>
+                      </Show>
+                    </td>
+                    <td class={['mk-len mono', { dim: !m().span }]} title={m().span ? undefined : t('mk.to_next')}>
+                      {m().length}
+                    </td>
+                    <td>
+                      <input class="note" aria-label={`${t('mk.note')} ${m().name}`} placeholder={t('ui.note')} value={m().note} onChange={(e) => cmd({ SetMarkerNote: { id: m().id, note: e.currentTarget.value } })} />
+                    </td>
+                    <td class="mk-act">
+                      <Act k="mk.select" act="select" on={inside()} tip={t('mk.select_tip')} run={(e) => void cmd({ SelectFrom: e.shiftKey ? { To: m().id } : { Marker: m().id } })} />
+                      <Act k="mk.narrow" act="narrow" on={some()} run={() => void cmd({ Narrow: { Marker: m().id } })} />
+                      <Act k="mk.analyze" act="analyze" on={inside()} run={() => void cmd({ AnalyzeRange: { range: [m().t, m().end] } })} />
+                      <Act
+                        k="mk.save"
+                        act="save"
+                        on={inside()}
+                        run={async () => {
+                          const o = await cmd({ SelectFrom: { Marker: m().id } });
+                          if (o.ok) void runId('export.range');
+                        }}
+                      />
+                      <Act k="mk.tab" act="tab" on={some()} run={() => void cmd({ OpenRangeTab: { Marker: m().id } })} />
+                      <Act k={m().hidden ? 'mk.show' : 'mk.hide'} act="hide" on run={() => void cmd({ HideMarker: { id: m().id, hidden: !m().hidden } })} />
+                      <button class={{ on: m().zero }} title={t('tb.marker')} onClick={() => cmd({ SetTimeBase: m().zero ? 'Start' : { Marker: m().id } })}>t=0</button>
+                      <button title={t('ui.snap_now')} onClick={() => cmd({ SnapMarker: { id: m().id, line: null } })}>→</button>
+                      <button title={t('ui.remove')} aria-label={`${t('ui.remove')} ${m().name}`} onClick={() => cmd({ RemoveMarker: m().id })}>×</button>
+                    </td>
+                  </tr>
+                );
+              }}
+            </For>
+          </tbody>
+        </table>
+      </div>
       {/* the callouts over the waves: where each points (a tick or a range), its colour, its text to change, gone */}
       <div class="row wrap callouts">
         <strong>{t('ui.callouts')}</strong>

@@ -10,6 +10,7 @@
 //! the frontend's (dark / light is a change of its palette, not of the frame).
 
 use serde::Serialize;
+use wireskein_view::Session;
 use wireskein_view::analog::AnalogView;
 use wireskein_view::ann::Status;
 use wireskein_view::bands::BandKind;
@@ -19,7 +20,6 @@ use wireskein_view::run::RunStatus;
 use wireskein_view::scene::{LaneContent, Scene};
 use wireskein_view::shapes::Seg;
 use wireskein_view::time::fmt_freq;
-use wireskein_view::{Session, Viewport};
 
 /// The theme's entries, in the order of the frontend's palette (web/src/gpu.ts `PALETTE_KEYS`).
 pub mod pal {
@@ -366,7 +366,6 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
     let mut p = Paint::new(a.w, a.h);
     let (w, plot_l) = (a.w, a.plot_l);
     let vp = scene.viewport;
-    let n = s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
 
     // ---------------------------------------------------------------- the overview and the strip
     p.rect(plot_l, a.mm_t, w, a.strip_b, theme(pal::LANE_ALT), 1.0);
@@ -482,7 +481,7 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
             }
         }
     }
-    let fit = Viewport::fit(n, mm_w);
+    let fit = s.overview_fit(mm_w);
     for v in &s.views {
         let (x0, x1) = (plot_l + fit.x_of(v.vp.t0), plot_l + fit.x_of(v.vp.t1()));
         let (x0, x1) = (x0.max(plot_l), x1.max(x0 + 2.0).min(w));
@@ -504,6 +503,20 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
             if mine { 1.0 } else { 0.4 },
             1.0,
         );
+    }
+    // a view narrowed: the overview is of the range only, and says so in words
+    if let Some(text) = s.shown_text() {
+        p.texts.push(Text(
+            plot_l + 4.0,
+            a.mm_t + 1.0,
+            text,
+            theme(pal::TEXT),
+            LEFT + TOP,
+            10.5,
+            0,
+            mm_w - 8.0,
+            Some(theme(pal::LANE_ALT)),
+        ));
     }
     if let Some(d) = &s.doc {
         p.texts.push(Text(

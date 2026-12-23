@@ -210,7 +210,7 @@ pub fn state(s: &Session) -> Value {
                 .map(|m| {
                     json!({
                         "id": m.id, "name": m.name, "note": m.note, "color": m.color.map(|c| c.hex()),
-                        "at": at(s, m.t), "end": m.end.map(|e| at(s, e)),
+                        "at": at(s, m.t), "end": m.end.map(|e| at(s, e)), "hidden": m.hidden,
                     })
                 })
                 .collect()
@@ -260,6 +260,9 @@ pub fn state(s: &Session) -> Value {
         },
         "selection": s.selection.map(|(a, b)| json!({"from": at(s, a), "to": at(s, b)})),
         "markers": markers,
+        // a view narrowed to a range (null: the whole recording), and whether every marker is hidden
+        "shown": s.doc.as_ref().and_then(|d| d.shown).map(|(a, b)| json!({"from": at(s, a), "to": at(s, b)})),
+        "markers_hidden": s.markers_hidden,
         "item": item,
         "search": {"query": s.search.query, "count": s.search.count, "cur": s.search.cur},
         "pattern": {

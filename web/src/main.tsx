@@ -18,7 +18,7 @@ import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTer
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepEtag, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
+import { acceptDrops, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
 import { restoreDrafts } from './drafts';
@@ -66,6 +66,10 @@ function outcome(o: Outcome) {
     }
     case 'ExportRange':
       return exportRange();
+    case 'OpenRangeTab':
+      return openRangeTab();
+    case 'ExportByMarkers':
+      return exportByMarkers();
     case 'OpenRun':
       return showPanel('run');
     case 'Capture':

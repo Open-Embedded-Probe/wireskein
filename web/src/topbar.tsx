@@ -40,7 +40,7 @@ const MENUS: [string, () => Entry[]][] = [
       { sep: true },
       {
         name: t('menu.export'),
-        sub: () => cs('export.range', 'export.csv', 'export.png', 'list.export_csv', 'list.export_json', 'analysis.export', 'analysis.save_annotations'),
+        sub: () => cs('export.range', 'export.by_markers', 'export.csv', 'export.png', 'list.export_csv', 'list.export_json', 'analysis.export', 'analysis.save_annotations'),
       },
     ],
   ],
@@ -52,7 +52,15 @@ const MENUS: [string, () => Entry[]][] = [
       { ...c('edit.redo', !!st()?.edits?.redo, st()?.edits?.redo_label ?? t('edit.redo_short')), data: { 'data-redo': '' } } as Entry,
       { sep: true },
       { head: t('menu.marks') },
-      ...cs('marker.add', 'callout.add', 'cursor.a', 'cursor.b', 'cursor.clear'),
+      c('marker.add'),
+      c('marker.from_range', hasRange()),
+      ...cs('marker.select', 'marker.hide_all', 'callout.add', 'cursor.a', 'cursor.b', 'cursor.clear'),
+      { sep: true },
+      // in the order of what is wanted (docs/design.md §6.1): look at a part, back, beside, cut
+      { head: t('rb.range') },
+      c('range.narrow'),
+      c('range.whole', !!st()?.shown),
+      c('range.open_tab'),
       { sep: true },
       { head: t('menu.cut') },
       c('range.crop', hasRange()),
@@ -73,6 +81,7 @@ const MENUS: [string, () => Entry[]][] = [
           return (
             [
               ['time.start', now === 'Start'],
+              ['time.shown', now === 'Shown'],
               ['time.trigger', now === 'Trigger'],
               ['time.marker', !!now && typeof now === 'object'],
               ['time.clock', now === 'Clock'],

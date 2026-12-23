@@ -572,11 +572,12 @@ impl Core {
     /// The bench's view of the focused wave view (the desktop app's `--bench`): zoom `zoom` of the whole about
     /// 0.37 of the width, moved 7 px a frame for `frame` frames; or the sweep's frame `frame` (6 % a frame).
     pub fn bench_view(&mut self, zoom: f64, frame: u32, sweep: bool) {
-        let Some(n) = self.s.doc.as_ref().map(|d| d.n_ticks) else {
+        if self.s.doc.is_none() {
             return;
-        };
+        }
+        let (lo, hi) = self.s.bounds();
         let w = self.s.view().vp.width.max(100.0);
-        let fit = Viewport::fit(n, w);
+        let fit = Viewport::fit_in(lo, hi, w);
         let vp = if sweep {
             fit.zoomed(1.06f64.powi(frame as i32), w * 0.37)
         } else {
@@ -584,7 +585,7 @@ impl Core {
             vp.t0 += frame as f64 * 7.0 * vp.tpp;
             vp
         };
-        let _ = self.s.apply(Command::SetViewport(vp.clamped(n)));
+        let _ = self.s.apply(Command::SetViewport(vp.clamped_in(lo, hi)));
     }
 
     /// The rules of automated actions on what happened (`Session::automate`; `now`: Unix seconds): how many acted.
@@ -805,6 +806,25 @@ impl Core {
     /// The selected range as a WireSkein file: its name and bytes.
     pub fn range_bytes(&self, id: Option<String>) -> Result<(String, Vec<u8>), String> {
         self.s.range_bytes(id)
+    }
+
+    /// The range asked to be opened in a tab of its own (`UiAction::OpenRangeTab`), once, as a WireSkein file: its
+    /// name and bytes (each tab of the page is a core of its own, so the range crosses as a file). None: none asked.
+    pub fn take_tab_bytes(&mut self, id: Option<String>) -> Option<Result<(String, Vec<u8>), String>> {
+        self.s.take_tab_bytes(id)
+    }
+
+    /// How many files "a file per marker" makes (`Session::marker_files`).
+    pub fn marker_files(&self) -> usize {
+        self.s.marker_files().len()
+    }
+
+    /// The `i`-th of them as a WireSkein file: its name and bytes (`id`: the new capture's id).
+    pub fn marker_file_bytes(&self, i: usize, id: Option<String>) -> Result<(String, Vec<u8>), String> {
+        let files = self.s.marker_files();
+        let (name, (a, b)) = files.get(i).ok_or("no such marker")?;
+        let d = self.s.doc.as_ref().ok_or("no recording")?;
+        wireskein_view::export::range_bytes(d, *a, *b, id).map(|bytes| (name.clone(), bytes))
     }
 
     /// The bytes the recording's summaries and analog bands take.

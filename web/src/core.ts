@@ -522,6 +522,12 @@ export const draftInfo = (path: string, text: string, cursor: number) =>
   request<DraftInfo>({ t: 'draft_text', path, text, cursor });
 export const rangeBytes = (capId: string) =>
   request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'range', capId });
+/** The range asked to be opened in a tab of its own (`UiAction::OpenRangeTab`), once, as a file's bytes. */
+export const tabRangeBytes = (capId: string) =>
+  request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'tabRange', capId });
+/** "A file per marker": how many there are (`i` < 0), or the `i`-th as a file's bytes. */
+export const markerFile = (i: number, capId: string) =>
+  request<{ ok: boolean; n?: number; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'markerFile', i, capId });
 /** The core's state now (`take`: the screen keeps it as the tab's, `frontStateNow`). */
 export const stateNow = (take = false) => request<State>({ t: 'state', take });
 /** A terminal's rows [first, first + count) (`Core::terminal`). */

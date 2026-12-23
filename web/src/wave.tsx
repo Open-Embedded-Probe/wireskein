@@ -331,6 +331,8 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const timeBases = () => {
     const d = doc();
     const out: [string, unknown][] = [['tb.start', 'Start']];
+    // a view narrowed: the start of the range as 0 (only how times are shown; the recording's times are as they were)
+    if (st()?.shown) out.push(['tb.shown', 'Shown']);
     if (d?.trigger) out.push(['tb.trigger', 'Trigger']);
     if (d?.clock) out.push(['tb.clock', 'Clock']);
     if (d?.wall) out.push(['tb.wall', 'Wall']);
