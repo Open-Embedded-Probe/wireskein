@@ -87,10 +87,21 @@ export function ChanTablePanel() {
   const ticked = () => rows().filter((r) => r.picked).map((r) => r.key);
   const capturing = () => !!st()?.setup?.capturing;
   const edit = (keys: string[], e: unknown) => void cmd({ EditChannels: { keys, edit: e } } as never);
-  const pick = (keys: string[]) => void cmd({ PickChannels: { keys } });
+  // what was asked last and the state has not shown yet: a second tick before it comes adds to that, not to the
+  // rows ticked a moment ago (two ticks in a row kept only the second)
+  let asked: string[] | null = null;
+  const pick = (keys: string[]) => {
+    asked = keys;
+    void cmd({ PickChannels: { keys } });
+  };
+  const now = () => {
+    const seen = ticked();
+    if (asked && asked.length === seen.length && asked.every((k) => seen.includes(k))) asked = null;
+    return asked ?? seen;
+  };
   // a tick; with Shift: every row from the one ticked last to this one
   const tick = (row: ChanRow, i: number, on: boolean, shift: boolean) => {
-    let keys = ticked();
+    let keys = now();
     const from = rows().findIndex((r) => r.key === keys[keys.length - 1]);
     if (on && shift && from >= 0) {
       for (const r of rows().slice(Math.min(from, i), Math.max(from, i) + 1)) if (!keys.includes(r.key)) keys = [...keys, r.key];
@@ -289,7 +300,7 @@ export function ChanTablePanel() {
                         data-pick={r().key}
                         onClick={(e) => {
                           e.preventDefault();
-                          tick(r(), i(), !r().picked, e.shiftKey);
+                          tick(r(), i(), !now().includes(r().key), e.shiftKey);
                         }}
                       />
                     </td>

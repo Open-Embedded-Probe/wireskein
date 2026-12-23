@@ -708,7 +708,12 @@ function check(ok, what) {
   await until(async () => (await corners()).length === 2);
   await page.click('button[data-mask-remove="1"]');
   await until(async () => (await corners()).length === 1);
-  await page.click('input[data-mask-band]');
+  // (the rows above are drawn again after the removal: a click that lands while they are is lost, so the box is
+  // pressed until the state has it)
+  for (let i = 0; i < 3; i++) {
+    await page.click('input[data-mask-band]');
+    if (await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.band === false), 3000)) break;
+  }
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.band === false && document.querySelectorAll('.persist svg.band path').length === 1)), 'mask: the band let go, the polygon alone');
   await page.click('button[data-mask-clear]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.polygons === 0 && window.__wsk.state()?.tools?.persist?.view?.mask?.failed === 0)), 'mask: the polygons removed');
@@ -906,6 +911,9 @@ function check(ok, what) {
   await page.evaluate(() => document.querySelector('.callout button.callout-remove').click());
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts ?? []).length === 0)), 'callout: gone');
   // a name beside the waves Ctrl+clicked: picked (the channels panel's picked lines are the same)
+  // (the panel dropped below the band lies over the names: closed first)
+  await page.evaluate(() => document.querySelector('[data-drop-close]')?.click());
+  await until(() => page.evaluate(() => !document.querySelector('[data-drop-close]')));
   const at = await page.evaluate((v) => {
     const a = window.__wsk.areas(v);
     const r = document.querySelector('.canvas-box').getBoundingClientRect();
