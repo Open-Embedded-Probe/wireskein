@@ -665,6 +665,7 @@ impl Session {
                 let now = self.time_base;
                 m.choices = [
                     ("time.start", now == TimeBase::Start),
+                    ("time.shown", now == TimeBase::Shown),
                     ("time.trigger", now == TimeBase::Trigger),
                     ("time.marker", matches!(now, TimeBase::Marker(_))),
                     ("time.clock", now == TimeBase::Clock),
@@ -809,7 +810,7 @@ mod tests {
         let m = s.field_model(Field::Radix, &cx);
         assert!(m.choices[1].on && m.value.as_deref() == Some(m.choices[1].label.as_str()));
         let m = s.field_model(Field::TimeBase, &cx);
-        assert_eq!(m.choices.len(), 5);
+        assert_eq!(m.choices.len(), 6);
         assert!(m.choices[0].on);
         let m = s.field_model(Field::GoTo, &cx);
         assert_eq!(m.choices.len(), GOTO.len());

@@ -1,0 +1,86 @@
+//! The strings of ranges and markers (`range`: the view narrowed, the notes of the line of results, the markers'
+//! table), in English and Japanese (`text::tr` looks in every table). `{name}` is filled in.
+
+/// (key, English, Japanese).
+pub const TEXTS: &[(&str, &str, &str)] = &[
+    // the line of results' notes
+    (
+        "range.shown",
+        "Showing {a} – {b} of {n}",
+        "全体 {n} のうち {a}〜{b} を表示",
+    ),
+    ("range.analyzed", "Analyzed {a} – {b} only", "解析は {a}〜{b} だけ"),
+    ("range.analyze_all", "Analyze all", "全体を解析"),
+    (
+        "range.offer",
+        "{p}% of the recording is quiet before and after",
+        "前後の {p}% は動きなし",
+    ),
+    ("range.hidden", "{n} markers hidden", "マーカー {n} 個を非表示"),
+    // the ribbon's group
+    ("rb.range", "Range", "範囲"),
+    ("tb.shown", "From the start of the range", "範囲の先頭から"),
+    // what cannot be done
+    ("msg.empty_range", "an empty range", "範囲が空です"),
+    (
+        "msg.already_whole",
+        "all of the recording is shown already",
+        "すでに全体を表示しています",
+    ),
+    (
+        "msg.no_active",
+        "no change in the recording to narrow to",
+        "絞る先の動きがありません",
+    ),
+    (
+        "msg.outside_shown",
+        "outside the range shown (show the whole recording first)",
+        "表示している範囲の外です（先に「全体に戻す」）",
+    ),
+    (
+        "msg.no_marker_ranges",
+        "no marker shown to write a file for",
+        "ファイルにするマーカーがありません",
+    ),
+    ("msg.exists", "is there already", "はすでにあります"),
+    (
+        "msg.marker_files",
+        "{n} files written",
+        "{n} 個のファイルを保存しました",
+    ),
+    // the edits' names
+    ("edit.what.narrow", "Change the range shown", "表示範囲の変更"),
+    ("edit.what.cut", "Cut the recording", "記録の切り詰め"),
+    (
+        "edit.what.hide_marker",
+        "Hide or show a marker",
+        "マーカーの表示切り替え",
+    ),
+    // the markers' table
+    ("mk.name", "Name", "名前"),
+    ("mk.at", "Time", "時刻"),
+    ("mk.length", "Length", "長さ"),
+    ("mk.note", "Note", "メモ"),
+    ("mk.to_next", "up to the next marker", "次のマーカーまで"),
+    ("mk.select", "Select", "選ぶ"),
+    (
+        "mk.select_tip",
+        "Select its range (with Shift: from the marker selected before to this one)",
+        "その範囲を選択（Shift を押しながら: 前に選んだマーカーからここまで）",
+    ),
+    ("mk.narrow", "Narrow", "絞る"),
+    ("mk.analyze", "Analyze", "解析"),
+    ("mk.save", "Save as…", "別名で保存…"),
+    ("mk.tab", "New tab", "新しいタブ"),
+    ("mk.hide", "Hide", "隠す"),
+    ("mk.show", "Show", "表示"),
+    ("mk.hide_all", "Hide all", "すべて隠す"),
+    ("mk.show_all", "Show all markers", "すべて表示"),
+    ("mk.hidden", "hidden", "非表示"),
+    ("mk.outside", "outside the range shown", "表示範囲の外"),
+    (
+        "mk.split_dir",
+        "Folder to write a file per marker into",
+        "マーカーごとのファイルを保存するフォルダ",
+    ),
+];

@@ -53,6 +53,11 @@ pub enum UiAction {
     ExportPng,
     /// the selected range saved as a recording (asks where: `ExportRange`)
     ExportRange,
+    /// a range opened as a recording of its own in a new tab (`Command::OpenRangeTab`): the frontend takes it
+    /// (`Session::take_tab`; where a tab is another core, `take_tab_bytes`) and opens it beside the tab in front
+    OpenRangeTab,
+    /// a file per marker written (asks which folder: `ExportMarkerRanges`)
+    ExportByMarkers,
     /// a test run to open (asks which: `OpenRun`)
     OpenRun,
     /// the capture panel (stage 3)
@@ -389,8 +394,28 @@ pub enum Command {
     },
     ClearRange,
     ZoomToRange,
+    /// a range selected as it is dragged: `SelectRange` with each end on a marker's start or end when one is
+    /// drawn within a few pixels of it (`Session::snap_to_marker`)
+    DragRange {
+        t0: Tick,
+        t1: Tick,
+    },
+    /// a range selected from where it is named (`range::RangeFrom`: a marker's stretch, two markers, the active
+    /// part) and brought into view
+    SelectFrom(crate::range::RangeFrom),
+    /// the view narrowed to a range (`Session::narrow`): the recording as it is, the views, the overview, the
+    /// tools' "whole" and the analysis of that range only; kept with the recording at its next save
+    /// (wireskein-format §5.9). Said on the line of results with the way back (`Session::line_notes`)
+    Narrow(crate::range::RangeFrom),
+    /// all of the part shown again
+    ShowWhole,
+    /// a range as a recording of its own in a new tab, the one open as it is (`Outcome::Ui(OpenRangeTab)`: the
+    /// frontend takes it, `Session::take_tab`)
+    OpenRangeTab(crate::range::RangeFrom),
     /// the recording cut down to the selected range: a recording of its own in memory, to be saved as a capture's
-    /// is (asks about what is unsaved first), its markers in the range kept
+    /// is (never over the file it came from), its markers in the range kept. The recording before stays in the
+    /// edits' journal: `Undo` brings it back, `Redo` cuts again. A file's markers not yet written back are asked
+    /// about first
     CropToRange,
     /// the recording cut down to what follows the selection's start (else cursor A, else B), as `CropToRange`
     DeleteBefore,
@@ -422,6 +447,16 @@ pub enum Command {
         name: Option<String>,
     },
     RemoveMarker(MarkerId),
+    /// a marker hidden or shown again: not drawn and passed by "next marker", still in the table; kept in the
+    /// file (its `hidden`)
+    HideMarker {
+        id: MarkerId,
+        hidden: bool,
+    },
+    /// every marker hidden or shown (the session's, not kept: the markers' own `hidden` are as they were)
+    HideMarkers(bool),
+    /// every marker shown: all are not hidden any more, nor is any by itself
+    ShowMarkers,
     /// a callout over the waves: a box of text with an arrow to tick t (None: the pointer, or the view's centre) on
     /// the channel `line` (None with t None: the line under the pointer; else the time axis); its text (empty: a
     /// word to change); with `range` (ticks [a, b)) the arrow at the range's middle, the range a band (t not read)
@@ -822,6 +857,11 @@ pub enum Command {
     ExportRange {
         path: String,
     },
+    /// a recording a marker written into the folder `dir` (feature `native`): each marker's stretch within what
+    /// is shown (`Session::marker_files`: named after the recording and the marker), nothing written over
+    ExportMarkerRanges {
+        dir: String,
+    },
     /// the lines shown (digital and analog), as CSV a row a change or a sample, over the selected range (else what the
     /// view shows), given back as `Outcome::Text` (`export::changes_csv`)
     ExportCsv,
@@ -1062,6 +1102,31 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "チャンネルを CSV で保存（選択範囲または表示範囲）…",
         None,
     ),
+    c("range.narrow", "Narrow to the range", "範囲に絞る", Some("Alt+R")),
+    c(
+        "range.whole",
+        "Show the whole recording",
+        "全体に戻す",
+        Some("Alt+Shift+R"),
+    ),
+    c(
+        "range.narrow_active",
+        "Narrow to the active part",
+        "動きのある範囲に絞る",
+        None,
+    ),
+    c(
+        "range.open_tab",
+        "Open the range in a new tab",
+        "範囲を新しいタブで開く",
+        None,
+    ),
+    c(
+        "export.by_markers",
+        "Save a file per marker…",
+        "マーカーで分けて保存…",
+        None,
+    ),
     c(
         "range.crop",
         "Keep only the selection (cut the rest)",
@@ -1289,6 +1354,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "時刻の基準: 実時刻（UTC）",
         None,
     ),
+    c(
+        "time.shown",
+        "Time from the start of the range shown",
+        "時刻の基準: 表示範囲の先頭",
+        None,
+    ),
     c("cursor.a", "Cursor A here", "ここにカーソル A", Some("1")),
     c("cursor.b", "Cursor B here", "ここにカーソル B", Some("2")),
     c("cursor.clear", "Clear the cursors", "カーソルをクリア", Some("Escape")),
@@ -1305,6 +1376,25 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "選択範囲に吹き出し（帯とボックス）を追加",
         None,
     ),
+    c(
+        "marker.from_range",
+        "Marker over the selection",
+        "選択範囲を区間マーカーにする",
+        Some("Alt+M"),
+    ),
+    c(
+        "marker.select",
+        "Select the marker's range",
+        "マーカーの範囲を選択",
+        None,
+    ),
+    c(
+        "marker.hide_all",
+        "Hide or show the markers",
+        "マーカーを隠す／表示する",
+        Some("Alt+H"),
+    ),
+    c("marker.show_all", "Show every marker", "マーカーをすべて表示", None),
     c("marker.next", "Next marker", "次のマーカー", Some("]")),
     c("marker.prev", "Previous marker", "前のマーカー", Some("[")),
     c(

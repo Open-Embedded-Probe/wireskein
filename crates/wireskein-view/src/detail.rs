@@ -65,7 +65,8 @@ pub(crate) fn chosen_by(c: &Command) -> Option<Subject> {
         | C::SnapMarker { id, .. }
         | C::RenameMarker { id, .. }
         | C::SetMarkerNote { id, .. }
-        | C::SetMarkerColor { id, .. } => Subject::Marker(*id),
+        | C::SetMarkerColor { id, .. }
+        | C::HideMarker { id, .. } => Subject::Marker(*id),
         _ => return None,
     })
 }

@@ -293,8 +293,6 @@ fn a_callout_over_a_range_coloured_pointed_and_cut() {
     );
     s.apply(Command::SelectRange { t0: 5000, t1: 8000 }).unwrap();
     s.apply(Command::CropToRange).unwrap();
-    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
-        .unwrap();
     let d = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().clone();
     assert_eq!((d.t, d.end), (2000, Some(3000)));
 }
@@ -325,8 +323,6 @@ fn a_cut_in_the_app_keeps_the_callouts_inside() {
     s.apply(Command::SelectRange { t0: 5000, t1: 9000 }).unwrap();
     // (the capture open is not saved: asked first)
     s.apply(Command::CropToRange).unwrap();
-    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
-        .unwrap();
     let d = s.doc.as_ref().unwrap();
     let kept: Vec<_> = d
         .callouts
@@ -491,8 +487,6 @@ fn a_callouts_box_resized_and_its_arrows_to_the_picked_lines() {
     .unwrap();
     s.apply(Command::SelectRange { t0: 2000, t1: 6000 }).unwrap();
     s.apply(Command::CropToRange).unwrap();
-    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
-        .unwrap();
     let c = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().clone();
     assert_eq!(c.t, 1000);
     assert_eq!(c.more.len(), 1);

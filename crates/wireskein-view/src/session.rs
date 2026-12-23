@@ -195,6 +195,12 @@ pub struct Session {
     pub hover: Option<(f64, Option<usize>)>,
     pub cursors: [Option<Tick>; 2],
     pub selection: Option<(Tick, Tick)>,
+    /// every marker hidden (`Command::HideMarkers`; each marker's own `hidden` beside it)
+    pub markers_hidden: bool,
+    /// the marker a range was selected from last (`SelectFrom(Marker)`): where `RangeFrom::To` starts
+    pub marker_anchor: Option<crate::markers::MarkerId>,
+    /// the range asked to be opened in a new tab, until the frontend takes it (`take_tab`)
+    pub(crate) tab_range: Option<(Tick, Tick)>,
     /// the item chosen, and the list it was chosen in
     pub item: Option<ItemRef>,
     pub item_from: Option<ListId>,
@@ -349,6 +355,9 @@ impl Session {
             focus: ViewId(1),
             time_base: TimeBase::Start,
             hover: None,
+            markers_hidden: false,
+            marker_anchor: None,
+            tab_range: None,
             cursors: [None, None],
             selection: None,
             item: None,
@@ -497,10 +506,10 @@ impl Session {
             .find(|l| l.id == id)
             .ok_or(format!("no list {}", id.0))
     }
-    fn doc(&self) -> Result<&Document, String> {
+    pub(crate) fn doc(&self) -> Result<&Document, String> {
         self.doc.as_ref().ok_or_else(|| "no recording open".into())
     }
-    fn doc_mut(&mut self) -> Result<&mut Document, String> {
+    pub(crate) fn doc_mut(&mut self) -> Result<&mut Document, String> {
         self.doc.as_mut().ok_or_else(|| "no recording open".into())
     }
     /// The analysis of the part, once there is one.
@@ -514,6 +523,7 @@ impl Session {
         let mut a = TimeAxis::new(d.tick_hz);
         match self.time_base {
             TimeBase::Start => {}
+            TimeBase::Shown => a.origin = d.bounds().0 as f64,
             TimeBase::Trigger => a.origin = d.part_info().trigger_tick.unwrap_or(0) as f64,
             TimeBase::Marker(id) => a.origin = d.markers.get(id).map(|m| m.t as f64).unwrap_or(0.0),
             TimeBase::Clock => {
@@ -827,8 +837,11 @@ impl Session {
     pub fn overview(&self, width: usize) -> Option<Overview> {
         let d = self.doc.as_ref()?;
         let vps: Vec<Viewport> = self.views.iter().map(|v| v.vp).collect();
-        let mut o = Overview::build(d, width, &self.search.ticks, self.selection, &vps);
-        let fit = Viewport::fit(d.n_ticks, o.width as f32);
+        let (lo, hi) = d.bounds();
+        let mut o = Overview::build(d, width, (lo, hi), &self.search.ticks, self.selection, &vps, &|m| {
+            self.marker_drawn(m)
+        });
+        let fit = Viewport::fit_in(lo, hi, o.width as f32);
         for (_, s) in self.run_sections() {
             if s.status == crate::run::RunStatus::Ng {
                 let (a, b) = s.window.unwrap_or((0, d.n_ticks));
@@ -841,7 +854,7 @@ impl Session {
             }
         }
         if let Some(r) = &self.reference {
-            o.reference = Some(crate::overview::RefOverview::build(d, r, o.width));
+            o.reference = Some(crate::overview::RefOverview::build(r, &fit, o.width));
         }
         o.ring_kept = self.ring_kept().map(|(a, b)| (fit.x_of(a as f64), fit.x_of(b as f64)));
         // the failures of the measurements' limits, each at least a pixel (many in a pixel: one mark)
@@ -1134,6 +1147,34 @@ impl Session {
             "view.page_left" => Command::PageLeft,
             "view.page_right" => Command::PageRight,
             "view.zoom_range" => Command::ZoomToRange,
+            "range.narrow" => Command::Narrow(crate::range::RangeFrom::Auto),
+            "range.whole" => Command::ShowWhole,
+            "range.narrow_active" => Command::Narrow(crate::range::RangeFrom::Active),
+            "range.open_tab" => Command::OpenRangeTab(crate::range::RangeFrom::Auto),
+            "export.by_markers" => Command::Ui(UiAction::ExportByMarkers),
+            "marker.from_range" => {
+                let (t0, t1) = self.selection.filter(|(a, b)| a != b)?;
+                Command::AddSpanMarker { t0, t1, name: None }
+            }
+            // the marker chosen, else the one nearest the pointer (or the view's centre)
+            "marker.select" => {
+                let id = match self.subject() {
+                    crate::detail::Subject::Marker(id) => id,
+                    _ => {
+                        let here = self.here().round() as Tick;
+                        let d = self.doc.as_ref()?;
+                        d.markers
+                            .iter()
+                            .filter(|m| self.marker_drawn(m))
+                            .min_by_key(|m| (m.t - here).abs())?
+                            .id
+                    }
+                };
+                Command::SelectFrom(crate::range::RangeFrom::Marker(id))
+            }
+            "marker.hide_all" => Command::HideMarkers(!self.markers_hidden),
+            "marker.show_all" => Command::ShowMarkers,
+            "time.shown" => Command::SetTimeBase(TimeBase::Shown),
             "range.crop" => Command::CropToRange,
             "range.delete_before" => Command::DeleteBefore,
             "range.delete_after" => Command::DeleteAfter,
@@ -1776,11 +1817,13 @@ impl Session {
             | C::OpenRunCapture(_)
             | C::OpenRunCaptureBytes { .. }
             | C::Quit => true,
-            // cut down to a range there is (else refused without asking)
-            C::CropToRange => self.selection.is_some() && self.doc.is_some(),
-            C::DeleteBefore => self.cut_at(true).is_some(),
-            C::DeleteAfter => self.cut_at(false).is_some(),
-            C::CropToView => self.view_range().is_some(),
+            // cut down to a range there is (else refused without asking). The recording before stays in the edits'
+            // journal (`Undo`), so one held in memory is not asked about; a file's markers not written back would
+            // go with the cut's save, so those are
+            C::CropToRange => self.selection.is_some() && self.cut_asks(),
+            C::DeleteBefore => self.cut_at(true).is_some() && self.cut_asks(),
+            C::DeleteAfter => self.cut_at(false).is_some() && self.cut_asks(),
+            C::CropToView => self.view_range().is_some() && self.cut_asks(),
             // a capture's recording replaces the one open
             C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => !self.capture.capturing(),
             // another part read again from its source: the markers not written back go
@@ -1998,6 +2041,13 @@ impl Session {
         d
     }
 
+    /// Whether a cut asks about what is unsaved first: the recording is a file's (not one held in memory).
+    fn cut_asks(&self) -> bool {
+        self.doc
+            .as_ref()
+            .is_some_and(|d| !matches!(d.source, crate::document::Source::Memory(_)))
+    }
+
     /// Where "delete before" (`before`) or "delete after" cuts: the selection's start or end, else cursor A, else B;
     /// None where there is nothing to cut there (the recording's start or end, or past it) or no recording.
     pub fn cut_at(&self, before: bool) -> Option<Tick> {
@@ -2020,15 +2070,39 @@ impl Session {
     }
 
     /// The recording cut down to its ticks [a, b): opened as a recording of its own in memory, to be saved as a
-    /// capture's is, with what it carries of that range (`export::carried_range`: its markers, annotation rows,
-    /// notes, attachments, the hints and measurements as the session has them). The lines, their layout and the
-    /// buses given by hand stay (the same lines).
+    /// capture's is (`cut_document`). The recording before, with its views, selection and cursors, goes into the
+    /// edits' journal: `Undo` puts it back, `Redo` the cut again (`undo::Kept::Cut`).
     fn crop(&mut self, a: Tick, b: Tick) -> Result<(), String> {
+        let mut doc = self.cut_document(a, b)?;
+        doc.title = format!("{} [{}]", self.doc()?.title, crate::text::tr("range.cut", self.lang));
+        let state = (self.views.clone(), self.selection, self.cursors);
+        self.drop_run();
+        // (the journal is kept across this opening: the edits before the cut are undone after its undo)
+        let edits = std::mem::take(&mut self.edits);
+        let before = self.open_inner(doc, true);
+        self.edits = edits;
+        if let (Some(before), Some(now)) = (before, self.doc.as_ref()) {
+            self.edits.made(
+                crate::undo::Edit {
+                    what: "edit.what.cut",
+                    generation: Some(now.generation),
+                    kept: crate::undo::Kept::Cut(crate::undo::CutSlot::new(before, state.0, state.1, state.2)),
+                },
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    /// The part's ticks [a, b) as a recording of its own in memory, titled by the range, with what it carries of
+    /// that range (`export::carried_range`: its markers, annotation rows, notes, attachments, the hints and
+    /// measurements as the session has them). The recording open is not touched.
+    pub(crate) fn cut_document(&self, a: Tick, b: Tick) -> Result<Document, String> {
         use wireskein_io::j::J;
         use wireskein_io::markers::{MARKERS, VIEW_ANALYSIS, VIEW_CALLOUTS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
         let d = self.doc()?;
         let cap = crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
-        let title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
+        let title = self.range_title(a, b);
         let carried = crate::export::carried_range(d, a, b)?;
         let parse = |data: &[u8]| J::parse(&String::from_utf8_lossy(data));
         let markers = match carried.iter().find(|(n, _)| n == MARKERS) {
@@ -2087,9 +2161,7 @@ impl Session {
         doc.keep_analysis(analysis);
         doc.keep_callouts(callouts);
         doc.markers.dirty = false;
-        self.drop_run();
-        self.open(doc);
-        Ok(())
+        Ok(doc)
     }
 
     /// "Use for the next capture": the hints given ("It is…"), else the buses found (confirmed or likely), as the
@@ -2354,11 +2426,13 @@ impl Session {
     /// A recording opened in place of the one before: its layout kept when it has the same channels, its views
     /// fit, its summaries and analysis queued.
     pub fn open(&mut self, doc: Document) {
+        // a cut's recording before is another recording's now: not kept for an undo that cannot come
+        self.edits.drop_cuts();
         let _ = self.open_inner(doc, true);
     }
 
     /// `open`, its jobs queued or not; the recording before given back.
-    fn open_inner(&mut self, mut doc: Document, jobs: bool) -> Option<Document> {
+    pub(crate) fn open_inner(&mut self, mut doc: Document, jobs: bool) -> Option<Document> {
         self.cancel_doc_jobs();
         self.entries
             .retain(|e| !matches!(e.info.state, JobState::Done | JobState::Cancelled));
@@ -2387,10 +2461,16 @@ impl Session {
             derive(&self.layout, &mut doc);
             self.layout = fit_layout(std::mem::take(&mut self.layout), &doc);
         }
+        let (lo, hi) = doc.bounds();
         for v in &mut self.views {
-            v.vp = Viewport::fit(doc.n_ticks, v.vp.width);
+            v.vp = Viewport::fit_in(lo, hi, v.vp.width);
             v.back.clear();
         }
+        if doc.active.is_none() && !matches!(doc.source, crate::document::Source::Live { .. }) {
+            doc.active = doc.find_active();
+        }
+        self.marker_anchor = None;
+        self.tab_range = None;
         self.hover = None;
         self.cursors = [None, None];
         self.selection = None;
@@ -2484,6 +2564,33 @@ impl Session {
             self.compare_again();
         }
         before
+    }
+
+    /// What a recording put back in place (a cut undone) lacks worked out: the summaries of lines not summarised
+    /// to their end, and its analysis when it has none (it was let go before it came).
+    pub(crate) fn queue_missing(&mut self) {
+        let Some(d) = self.doc.as_ref() else { return };
+        let n = d.n_ticks;
+        let first = d
+            .lines
+            .iter()
+            .position(|l| l.lod().built_until < n)
+            .unwrap_or(d.lines.len());
+        let mut jobs = if first < d.lines.len() {
+            d.summary_jobs_from(first)
+        } else {
+            vec![]
+        };
+        if d.analysis.is_none() {
+            jobs.push(if self.manual.is_empty() {
+                d.analysis_job(self.job_hints())
+            } else {
+                d.decode_job(crate::protocols::spec(&self.manual))
+            });
+        }
+        for j in jobs {
+            self.queue(j);
+        }
     }
 
     /// The buses asked for by hand decoded (or the automatic analysis when none is left).
@@ -2953,8 +3060,8 @@ impl Session {
 
     /// The focused view set (kept inside the part), the one before kept to go back to; linked views follow.
     fn set_view(&mut self, vp: Viewport, remember: bool) {
-        let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
-        let vp = vp.clamped(n);
+        let (lo, hi) = self.bounds();
+        let vp = vp.clamped_in(lo, hi);
         let v = self.view_mut();
         if remember && v.vp != vp {
             v.back.push(v.vp);
@@ -2966,13 +3073,13 @@ impl Session {
         let (id, linked) = (v.id, v.linked);
         if linked {
             for o in self.views.iter_mut().filter(|o| o.id != id && o.linked) {
-                o.vp = Viewport::showing(vp.t0, vp.t1(), o.vp.width).clamped(n);
+                o.vp = Viewport::showing(vp.t0, vp.t1(), o.vp.width).clamped_in(lo, hi);
             }
         }
     }
 
     /// The focused view moved so tick t is in it (centred when it was out of it).
-    fn reveal(&mut self, a: Tick, b: Tick) {
+    pub(crate) fn reveal(&mut self, a: Tick, b: Tick) {
         let vp = self.view().vp;
         if (a as f64) < vp.t0 || (b as f64) > vp.t1() {
             let mut v = vp;
@@ -3172,9 +3279,9 @@ impl Session {
                     self.open(nd);
                     self.disk_kept = None;
                     // the views where they were (as far as the file now goes)
-                    let n = self.doc()?.n_ticks;
+                    let (lo, hi) = self.bounds();
                     for (v, vp) in self.views.iter_mut().zip(views) {
-                        v.vp = vp.clamped(n);
+                        v.vp = vp.clamped_in(lo, hi);
                     }
                 }
                 #[cfg(not(feature = "native"))]
@@ -3482,8 +3589,9 @@ impl Session {
             }
             C::AnalyzeRange { range } => {
                 let d = self.doc_mut()?;
-                let n = d.n_ticks;
-                let r = range.map(|(a, b)| (a.min(b).clamp(0, n), a.max(b).clamp(0, n)));
+                // (within the range shown: None is all of that)
+                let (lo, hi) = d.bounds();
+                let r = range.map(|(a, b)| (a.min(b).clamp(lo, hi), a.max(b).clamp(lo, hi)));
                 if r.is_some_and(|(a, b)| b <= a) {
                     return Err("an empty range".into());
                 }
@@ -3706,9 +3814,9 @@ impl Session {
                 self.set_view(Viewport { t0: v.t0 + d, ..v }, true);
             }
             C::Fit => {
-                let n = self.doc()?.n_ticks;
+                let (lo, hi) = self.doc()?.bounds();
                 let w = self.view().vp.width;
-                self.set_view(Viewport::fit(n, w), true);
+                self.set_view(Viewport::fit_in(lo, hi, w), true);
             }
             C::ShowRange { t0, t1 } => {
                 let w = self.view().vp.width;
@@ -3725,24 +3833,26 @@ impl Session {
                 );
             }
             C::ViewBack => {
+                let (lo, hi) = self.bounds();
                 let v = self.view_mut();
                 let prev = v.back.pop().ok_or("no view to go back to")?;
-                v.vp = prev;
+                // (a view from before the range shown changed: as far as it is inside)
+                v.vp = prev.clamped_in(lo, hi);
             }
             C::SetViewport(vp) => self.set_view(vp, false),
             C::Resize { width } => {
-                let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+                let (lo, hi) = self.bounds();
                 let v = self.view_mut();
-                v.vp = v.vp.resized(width, n);
+                v.vp = v.vp.resized_in(width, lo, hi);
             }
             C::ResizeView { view, width } => {
-                let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+                let (lo, hi) = self.bounds();
                 let v = self
                     .views
                     .iter_mut()
                     .find(|v| v.id == view)
                     .ok_or(format!("no view {}", view.0))?;
-                v.vp = v.vp.resized(width, n);
+                v.vp = v.vp.resized_in(width, lo, hi);
             }
             C::AddView => {
                 let id = ViewId(self.fresh());
@@ -3805,10 +3915,19 @@ impl Session {
             C::ClearCursors => self.cursors = [None, None],
 
             C::SelectRange { t0, t1 } => {
-                let n = self.doc()?.n_ticks;
-                let (a, b) = (t0.min(t1).clamp(0, n), t0.max(t1).clamp(0, n));
+                let (lo, hi) = self.doc()?.bounds();
+                let (a, b) = (t0.min(t1).clamp(lo, hi), t0.max(t1).clamp(lo, hi));
                 self.selection = Some((a, b));
             }
+            C::DragRange { .. }
+            | C::SelectFrom(_)
+            | C::Narrow(_)
+            | C::ShowWhole
+            | C::OpenRangeTab(_)
+            | C::HideMarker { .. }
+            | C::HideMarkers(_)
+            | C::ShowMarkers
+            | C::ExportMarkerRanges { .. } => return self.apply_range(cmd),
             C::ClearRange => self.selection = None,
             C::ZoomToRange => {
                 let (a, b) = self.selection.ok_or("no range selected")?;
@@ -3998,13 +4117,19 @@ impl Session {
             C::SetSnap(on) => self.snap = on,
             C::SetAutoReload(on) => self.auto_reload = on,
             C::JumpMarker(id) => {
-                let t = self.doc()?.markers.get(id).ok_or("no such marker")?.t;
+                let d = self.doc()?;
+                let t = d.markers.get(id).ok_or("no such marker")?.t;
+                let (lo, hi) = d.bounds();
+                if t < lo || t > hi {
+                    return Err(crate::text::tr("msg.outside_shown", self.lang).into());
+                }
                 self.go_to(t);
             }
             C::NextMarker | C::PrevMarker => {
                 let here = self.view().vp.t_of(self.view().vp.width / 2.0).round() as Tick;
                 let fwd = matches!(cmd, C::NextMarker);
-                let t = self.doc()?.markers.next_from(here, fwd).ok_or("no more markers")?.t;
+                self.doc()?;
+                let t = self.next_marker(here, fwd).ok_or("no more markers")?;
                 self.go_to(t);
             }
             C::SaveMarkers => {
@@ -4658,7 +4783,7 @@ impl Session {
         let axis = self.axis();
         let range = self.selection.or_else(|| self.view_range());
         let doc = self.doc.as_ref().ok_or("no recording open")?;
-        let (a, b) = range.unwrap_or((0, doc.n_ticks));
+        let (a, b) = range.unwrap_or(doc.bounds());
         let lanes = self.layout.lanes(doc);
         let names: Vec<(usize, String)> = lanes
             .iter()

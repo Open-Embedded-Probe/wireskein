@@ -89,10 +89,9 @@ pub struct RefOverview {
 }
 
 impl RefOverview {
-    /// The reference across the main recording's `width` pixels.
-    pub fn build(main: &Document, r: &crate::compare::Reference, width: usize) -> RefOverview {
+    /// The reference across the `width` pixels of the main recording's overview (`fit`).
+    pub fn build(r: &crate::compare::Reference, fit: &Viewport, width: usize) -> RefOverview {
         let width = width.max(1);
-        let fit = Viewport::fit(main.n_ticks, width as f32);
         let (a, b) = (fit.x_of(r.to_main(0.0)), fit.x_of(r.to_main(r.doc.n_ticks as f64)));
         let (x0, x1) = (a.clamp(0.0, width as f32), b.clamp(0.0, width as f32));
         let mut density = vec![0.0; width];
@@ -153,7 +152,13 @@ pub fn activity_in(doc: &Document, fit: &Viewport, width: usize) -> (Vec<u64>, V
 
 impl Overview {
     /// The overview's marks of the analysis, the search, the markers and the selection over the part.
-    pub fn marks(doc: &Document, fit: &Viewport, hits: &[i64], selection: Option<(Tick, Tick)>) -> Vec<Mark> {
+    pub fn marks(
+        doc: &Document,
+        fit: &Viewport,
+        hits: &[i64],
+        selection: Option<(Tick, Tick)>,
+        drawn: &dyn Fn(&crate::markers::Marker) -> bool,
+    ) -> Vec<Mark> {
         let mut out = vec![];
         let span = |a: f64, b: f64| (fit.x_of(a), fit.x_of(b).max(fit.x_of(a) + 1.0));
         if let Some(a) = &doc.analysis {
@@ -199,7 +204,7 @@ impl Overview {
             let (x0, x1) = span(t as f64, t as f64);
             out.push(Mark::new(x0, x1, MarkKind::Hit));
         }
-        for m in doc.markers.iter() {
+        for m in doc.markers.iter().filter(|m| drawn(m)) {
             let (a, b) = m.range();
             let (x0, x1) = span(a as f64, b as f64);
             out.push(Mark::new(x0, x1, MarkKind::Marker));
@@ -211,27 +216,30 @@ impl Overview {
         out
     }
 
-    /// The overview at `width` pixels; `windows`: the wave views' viewports.
+    /// The overview of ticks `bounds` of the part at `width` pixels; `windows`: the wave views' viewports;
+    /// `drawn`: the markers shown.
     pub fn build(
         doc: &Document,
         width: usize,
+        bounds: (Tick, Tick),
         hits: &[i64],
         selection: Option<(Tick, Tick)>,
         windows: &[Viewport],
+        drawn: &dyn Fn(&crate::markers::Marker) -> bool,
     ) -> Overview {
         let width = width.max(1);
-        let (acc, unknown) = activity(doc, width);
+        let fit = Viewport::fit_in(bounds.0, bounds.1, width as f32);
+        let (acc, unknown) = activity_in(doc, &fit, width);
         let max = acc.iter().copied().max().unwrap_or(0).max(1) as f32;
         let density = acc
             .iter()
             .map(|&c| if c == 0 { 0.0 } else { (c as f32 / max).sqrt().max(0.08) })
             .collect();
-        let fit = Viewport::fit(doc.n_ticks, width as f32);
         Overview {
             width,
             density,
             unknown,
-            marks: Overview::marks(doc, &fit, hits, selection),
+            marks: Overview::marks(doc, &fit, hits, selection, drawn),
             windows: windows.iter().map(|v| (fit.x_of(v.t0), fit.x_of(v.t1()))).collect(),
             reference: None,
             ring_kept: None,

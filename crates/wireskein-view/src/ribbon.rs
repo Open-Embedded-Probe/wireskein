@@ -342,7 +342,7 @@ pub fn place_of(name: &str) -> Place {
         "wave" => Place::Middle,
         "capture" | "auto" => Place::Drop(RibbonTab::Capture),
         "summary" | "decode" | "analysis" | "info" => Place::Drop(RibbonTab::Analysis),
-        "search" | "markers" | "compare" | "tools" => Place::Drop(RibbonTab::Tools),
+        "search" | "compare" | "tools" => Place::Drop(RibbonTab::Tools),
         "measure" | "detail" => Place::Detail,
         "keys" => Place::Settings("keys"),
         "perf" => Place::Settings("dev"),
@@ -498,14 +498,22 @@ const TOOLS: &[Shape] = &[
         &[
             P("search", "panel.search", Drop),
             P("pattern", "panel.pattern", Below),
-            P("markers", "panel.markers", Drop),
             F(Field::GoTo, "menu.goto"),
         ],
     ),
+    // in the order of use: put one, turn the selection into one, the table, out of the way
     (
         "marks",
         "menu.marks",
-        &[C("marker.add"), C("callout.add"), C("cursor.a"), C("cursor.b")],
+        &[
+            C("marker.add"),
+            C("marker.from_range"),
+            P("markers", "panel.markers", Below),
+            C("marker.hide_all"),
+            C("callout.add"),
+            C("cursor.a"),
+            C("cursor.b"),
+        ],
     ),
     ("auto", "panel.auto", &[P("auto", "rb.rules", Drop)]),
 ];
@@ -520,6 +528,18 @@ const VIEW: &[Shape] = &[
             C("view.zoom_out"),
             C("view.back"),
             C("view.autoset"),
+        ],
+    ),
+    // in the order of what is wanted (docs/design.md §6.1): look at a part, back, keep it, beside, cut
+    (
+        "range",
+        "rb.range",
+        &[
+            C("range.narrow"),
+            C("range.whole"),
+            C("export.range"),
+            C("range.open_tab"),
+            C("range.crop"),
         ],
     ),
     ("time", "menu.time_base", &[F(Field::TimeBase, "")]),
@@ -605,7 +625,13 @@ impl Session {
                         kind: ItemKind::Command(cmd),
                         label: info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string(),
                         enabled: match cmd {
-                            "analysis.range" => self.selection.is_some(),
+                            "analysis.range" | "export.range" | "range.crop" | "marker.from_range" => {
+                                self.selection.is_some_and(|(a, b)| a != b)
+                            }
+                            "range.whole" => self.doc.as_ref().is_some_and(|d| d.shown.is_some()),
+                            "range.narrow" | "range.open_tab" => self
+                                .range_of(crate::range::RangeFrom::Auto)
+                                .is_ok_and(|r| r != self.bounds()),
                             "capture.repeat" => self.capture.last.is_some() && !self.capture.capturing(),
                             c if c.starts_with("view.") || c.starts_with("analysis.") => has_doc,
                             c if c.starts_with("marker.") || c.starts_with("callout.") || c.starts_with("cursor.") => {
@@ -640,6 +666,12 @@ impl Session {
                 (RibbonTab::Capture, "trigger") => quick_value(3),
                 (RibbonTab::Channels, "target") => Some(self.chan_target_text()),
                 (RibbonTab::View, "values") => Some(t(self.layout.radix.text_key())),
+                // a view narrowed says so on its folded button too
+                (RibbonTab::View, "range") => self.doc.as_ref().and_then(|d| d.shown).map(|(a, b)| {
+                    let x = self.axis();
+                    let brief = crate::range::brief;
+                    format!("{} – {}", brief(&x.label(a as f64)), brief(&x.label(b as f64)))
+                }),
                 _ => None,
             };
             groups.push(Group {
@@ -701,7 +733,9 @@ mod tests {
                     for i in &g.items {
                         if let ItemKind::Command(id) = i.kind {
                             assert!(info(id).is_some(), "{id}");
-                            assert!(id == "analysis.range" || s.command_for(id).is_some(), "{id}");
+                            // (these two need a range selected)
+                            let ranged = matches!(id, "analysis.range" | "marker.from_range");
+                            assert!(ranged || s.command_for(id).is_some(), "{id}");
                         }
                         if !matches!(i.kind, ItemKind::Field(_)) {
                             assert!(!i.label.is_empty());

@@ -81,8 +81,12 @@ pub struct ResultLine {
     pub buses: Vec<BusRow>,
     /// what is to be looked at (empty: nothing): the reading's quality, data lost; where a click leads in `go`
     pub problems: Vec<Row>,
-    /// the recording in a few words: "5.686 ms · 100 MS/s · 7 channels" (empty: none open)
+    /// the recording in a few words: "5.686 ms · 100 MS/s · 7 channels" (empty: none open); a view narrowed: the
+    /// length of the range shown (`notes` says of how much)
     pub facts: String,
+    /// what is always said in words, each with its button (`range::LineNote`): the view narrowed and the way
+    /// back, the analysis of a range only, the active part offered, markers hidden. Never left out for room
+    pub notes: Vec<crate::range::LineNote>,
     pub live: Option<Live>,
 }
 
@@ -214,7 +218,7 @@ impl Session {
             Some(d) => {
                 let n = d.n_own_lines() + d.analog.len();
                 [
-                    self.axis().duration(d.n_ticks as f64),
+                    self.axis().duration((d.bounds().1 - d.bounds().0) as f64),
                     crate::summary::fmt_rate(d.tick_hz),
                     fill(t("rl.channels"), &[("n", n.to_string())]),
                 ]
@@ -254,6 +258,7 @@ impl Session {
             buses: r.buses,
             problems,
             facts,
+            notes: self.line_notes(),
             live,
         }
     }

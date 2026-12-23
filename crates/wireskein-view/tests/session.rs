@@ -826,7 +826,7 @@ fn every_catalogue_command_has_a_command_in_context() {
         })
         .is_err()
     );
-    assert_eq!(s.palette("全体")[0].id, "view.fit");
+    assert_eq!(s.palette("全体を表示")[0].id, "view.fit");
 }
 
 #[test]
@@ -1917,10 +1917,9 @@ fn a_recording_cut_down_to_the_selection() {
     assert!(s.confirm().is_none(), "refused without asking");
     s.apply(Command::SelectRange { t0: 6000, t1: 4000 }).unwrap();
     assert!(matches!(s.command_for("range.crop"), Some(Command::CropToRange)));
-    // the capture open is not saved: asked first
+    // the capture open is held in memory and stays in the edits' journal: cut without a question
     s.apply(Command::CropToRange).unwrap();
-    assert!(s.confirm().is_some());
-    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert!(s.confirm().is_none());
     let d = s.doc.as_ref().unwrap();
     assert_eq!(d.n_ticks, 2000);
     assert!(d.title.ends_with("[cut]"), "{}", d.title);
@@ -1998,8 +1997,6 @@ fn a_cut_carries_what_the_recording_holds() {
     // after: from the selection's end; the recording cut before carries on what it was given
     s.apply(Command::SelectRange { t0: 1500, t1: 500 }).unwrap();
     s.apply(Command::DeleteAfter).unwrap();
-    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
-        .unwrap();
     let d = s.doc.as_ref().unwrap();
     assert_eq!(d.n_ticks, 1500);
     let marks: Vec<(String, Tick, Option<Tick>)> = d.markers.iter().map(|m| (m.name.clone(), m.t, m.end)).collect();

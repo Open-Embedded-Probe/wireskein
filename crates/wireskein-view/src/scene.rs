@@ -561,6 +561,8 @@ impl Session {
         let markers = doc
             .markers
             .iter()
+            // (the recording is out of the session while its scene is made: its own bounds)
+            .filter(|m| crate::range::drawn_in(m, doc.bounds(), self.markers_hidden))
             .filter_map(|m| {
                 let (a, b) = m.range();
                 let (x0, x1) = (x(a), x(b));

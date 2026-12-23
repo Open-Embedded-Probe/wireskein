@@ -28,6 +28,8 @@ pub struct Marker {
     pub by: Option<String>,
     /// when it was placed (ISO 8601), as the file has it
     pub time: Option<String>,
+    /// hidden in the viewer: not drawn, passed by "next marker", still listed (the file's `hidden`)
+    pub hidden: bool,
     /// the keys this crate does not know, as read
     pub extra: Vec<(String, J)>,
 }
@@ -44,6 +46,7 @@ impl Marker {
             end: None,
             by: Some("viewer".into()),
             time: None,
+            hidden: false,
             extra: vec![],
         }
     }
@@ -65,7 +68,7 @@ impl Marker {
         for (k, v) in m.items() {
             if !matches!(
                 k.as_str(),
-                "t" | "end" | "label" | "note" | "by" | "time" | "color" | "part"
+                "t" | "end" | "label" | "note" | "by" | "time" | "color" | "part" | "hidden"
             ) {
                 extra.push((k.clone(), v.clone()));
             }
@@ -79,6 +82,7 @@ impl Marker {
             end: num(m.get("end")),
             by: m.get("by").s().map(String::from),
             time: m.get("time").s().map(String::from),
+            hidden: m.get("hidden") == &J::Bool(true),
             extra,
         })
     }
@@ -101,6 +105,9 @@ impl Marker {
         }
         if let Some(c) = self.color {
             d.push(("color".into(), J::from(c.hex().as_str())));
+        }
+        if self.hidden {
+            d.push(("hidden".into(), J::Bool(true)));
         }
         if let Some(p) = part {
             d.push(("part".into(), J::Int(p as i64)));
@@ -196,6 +203,21 @@ impl MarkerSet {
             self.items.iter().rev().find(|m| m.t < t)
         }
     }
+    /// The stretch a marker stands for: a span's own; a point's up to the next marker's start (the first one after
+    /// its tick), else up to `end` (the recording's): markers read as dividers without a kind of their own.
+    pub fn stretch(&self, id: MarkerId, end: Tick) -> Option<(Tick, Tick)> {
+        let m = self.get(id)?;
+        let (a, b) = m.range();
+        if b > a {
+            return Some((a, b));
+        }
+        let next = self.items.iter().map(|o| o.t).find(|&t| t > a).unwrap_or(end);
+        Some((a, next.max(a)))
+    }
+    /// How many are hidden.
+    pub fn n_hidden(&self) -> usize {
+        self.items.iter().filter(|m| m.hidden).count()
+    }
     /// Every marker as markers.json's entries: those of this part (`part` given when the file has several parts),
     /// then the others as read.
     pub fn to_file(&self, part: Option<usize>) -> Vec<J> {
@@ -278,5 +300,29 @@ mod tests {
         assert_eq!(a.get("end"), &J::Int(20));
         assert_eq!(s.next_from(7, true).unwrap().name, "a");
         assert_eq!(s.next_from(7, false).unwrap().name, "c");
+        // a point reads up to the next marker, the last one to the end; a span is its own
+        let c = s.iter().next().unwrap().id;
+        assert_eq!(s.stretch(c, 100), Some((3, 7)));
+        assert_eq!(s.stretch(id, 100), Some((7, 10)));
+        let a = s.iter().find(|m| m.name == "a").unwrap().id;
+        assert_eq!(s.stretch(a, 100), Some((10, 20)));
+        // hidden is kept in the file, and only when set
+        s.edit(c, |m| m.hidden = true);
+        assert_eq!(s.n_hidden(), 1);
+        let out = s.to_file(None);
+        let back = MarkerSet::from_file(&out, 0);
+        assert_eq!(
+            back.iter()
+                .filter(|m| m.hidden)
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            ["c"]
+        );
+        assert!(
+            !out.iter()
+                .find(|m| m.get("label").s() == Some("a"))
+                .unwrap()
+                .has("hidden")
+        );
     }
 }

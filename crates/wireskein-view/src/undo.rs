@@ -15,7 +15,11 @@
 //!   `RemoveManualBus`, `AnalyzeRange`), read again when undone;
 //! - a note added: notes are never rewritten nor removed (wireskein-format §5), so undoing one appends a note that
 //!   withdraws it (`Document::withdraw_note`) and doing it again withdraws the withdrawal;
-//! - the keys bound (`BindKey`, `UnbindKey`; session-wide).
+//! - the keys bound (`BindKey`, `UnbindKey`; session-wide);
+//! - the range shown (`Narrow`, `ShowWhole`), with the decoding asked for (the analysis reads the range);
+//! - a cut of the recording (`CropToRange`, `DeleteBefore`, `DeleteAfter`, `CropToView`): the recording before is
+//!   kept whole (`Kept::Cut`), put back by an undo with its views, selection and cursors, the cut kept in its turn
+//!   to do again. Its file is never touched by a cut, so this holds whether or not the cut was saved meanwhile.
 //!
 //! An edit is a command that changed its tool's part (one that changed nothing is not kept; the markers' always are).
 //! A drag's moves of one thing (a marker, a callout, an analog lane's scale) come as many commands; one after another
@@ -26,6 +30,7 @@
 //! opened lets the journal go (what it holds is the recording before's).
 
 use crate::Tick;
+use crate::Viewport;
 use crate::automation::{Rule, RuleState};
 use crate::callouts::CalloutSet;
 use crate::command::{Command, Keymap};
@@ -57,6 +62,44 @@ pub enum Tool {
     Decode,
     Note,
     Keys,
+    Cut,
+}
+
+/// A recording kept whole across a cut, with how it was looked at: taken out once, by the undo (or redo) that
+/// puts it back.
+#[derive(Clone)]
+pub struct CutSlot(std::sync::Arc<std::sync::Mutex<Option<Box<CutState>>>>);
+
+pub(crate) struct CutState {
+    pub doc: crate::document::Document,
+    pub views: Vec<crate::session::WaveView>,
+    pub selection: Option<(Tick, Tick)>,
+    pub cursors: [Option<Tick>; 2],
+}
+
+impl CutSlot {
+    pub(crate) fn new(
+        doc: crate::document::Document,
+        views: Vec<crate::session::WaveView>,
+        selection: Option<(Tick, Tick)>,
+        cursors: [Option<Tick>; 2],
+    ) -> CutSlot {
+        CutSlot(std::sync::Arc::new(std::sync::Mutex::new(Some(Box::new(CutState {
+            doc,
+            views,
+            selection,
+            cursors,
+        })))))
+    }
+    fn take(&self) -> Option<Box<CutState>> {
+        self.0.lock().ok()?.take()
+    }
+}
+
+impl std::fmt::Debug for CutSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CutSlot")
+    }
 }
 
 /// A tool's part as it was before an edit.
@@ -82,11 +125,14 @@ pub enum Kept {
         rules: Vec<Rule>,
         states: Vec<RuleState>,
     },
-    /// the buses asked for by hand and the part's range analyzed alone
+    /// the buses asked for by hand, the part's range analyzed alone and its range shown
     Decode {
         manual: Vec<ManualBus>,
         range: Option<(Tick, Tick)>,
+        shown: Option<(Tick, Tick)>,
     },
+    /// the recording before a cut (or, after its undo, the cut)
+    Cut(CutSlot),
     /// the number of the note an undo withdraws (a note added, or a withdrawal to withdraw in turn)
     Note(usize),
     Keys(Box<Keymap>),
@@ -105,6 +151,7 @@ impl Kept {
             Kept::Decode { .. } => Tool::Decode,
             Kept::Note(_) => Tool::Note,
             Kept::Keys(_) => Tool::Keys,
+            Kept::Cut(_) => Tool::Cut,
         }
     }
 }
@@ -154,6 +201,8 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
         C::RenameMarker { .. } | C::SetMarkerNote { .. } | C::SetMarkerColor { .. } => {
             plain(T::Marks, "edit.what.marker")
         }
+        C::HideMarker { .. } | C::ShowMarkers => plain(T::Marks, "edit.what.hide_marker"),
+        C::Narrow(_) | C::ShowWhole => plain(T::Decode, "edit.what.narrow"),
         C::AddCallout { .. } => plain(T::Marks, "edit.what.add_callout"),
         C::RemoveCallout(_) => plain(T::Marks, "edit.what.remove_callout"),
         C::SetCalloutText { .. }
@@ -275,6 +324,12 @@ impl Edits {
     pub fn clear(&mut self) {
         *self = Edits::default();
     }
+
+    /// The recordings kept across cuts let go (another recording opened: none of them can come back).
+    pub(crate) fn drop_cuts(&mut self) {
+        self.undo.retain(|e| !matches!(e.kept, Kept::Cut(_)));
+        self.redo.retain(|e| !matches!(e.kept, Kept::Cut(_)));
+    }
 }
 
 impl Session {
@@ -353,7 +408,10 @@ impl Session {
             Tool::Decode => Kept::Decode {
                 manual: self.manual.clone(),
                 range: self.doc.as_ref()?.analysis_range,
+                shown: self.doc.as_ref()?.shown,
             },
+            // (kept by the cut itself: `Session::crop`)
+            Tool::Cut => return None,
             Tool::Note => Kept::Note(self.doc.as_ref()?.notes.len()),
             Tool::Keys => Kept::Keys(Box::new(self.keymap.clone())),
         })
@@ -371,9 +429,11 @@ impl Session {
                 **pattern != self.pattern.pattern || *stages != self.pattern.stages || *scope != self.pattern.scope
             }
             Kept::Rules { rules, .. } => *rules != self.auto.rules,
-            Kept::Decode { manual, range } => {
-                *manual != self.manual || Some(*range) != self.doc.as_ref().map(|d| d.analysis_range)
+            Kept::Decode { manual, range, shown } => {
+                *manual != self.manual
+                    || Some((*range, *shown)) != self.doc.as_ref().map(|d| (d.analysis_range, d.shown))
             }
+            Kept::Cut(_) => true,
             Kept::Note(n) => Some(*n) != self.doc.as_ref().map(|d| d.notes.len()),
             Kept::Keys(k) => **k != self.keymap,
         }
@@ -386,6 +446,34 @@ impl Session {
             let time = self.local_now().ok_or("no clock to write a note's time by")?;
             let d = self.doc.as_mut().ok_or("no recording open")?;
             return d.withdraw_note(n, &time).map(Kept::Note);
+        }
+        if let Kept::Cut(slot) = k {
+            // the recording kept put in place of the one open, which is kept in its turn; what was found of it
+            // (its summaries, its analysis) is still there, only what is missing is worked out again
+            let st = slot.take().ok_or("nothing kept to put back")?;
+            let (views, selection, cursors) = (self.views.clone(), self.selection, self.cursors);
+            let edits = std::mem::take(&mut self.edits);
+            let now = self.open_inner(st.doc, false);
+            self.edits = edits;
+            let now = now.ok_or("no recording open")?;
+            for v in &mut self.views {
+                if let Some(o) = st.views.iter().find(|o| o.id == v.id) {
+                    v.vp = Viewport {
+                        width: v.vp.width,
+                        ..o.vp
+                    };
+                    v.back = o.back.clone();
+                }
+            }
+            let (lo, hi) = self.bounds();
+            for v in &mut self.views {
+                v.vp = v.vp.clamped_in(lo, hi);
+            }
+            self.selection = st.selection;
+            self.cursors = st.cursors;
+            self.analysis_gen += 1;
+            self.queue_missing();
+            return Ok(Kept::Cut(CutSlot::new(now, views, selection, cursors)));
         }
         let tool = k.tool();
         let now = self.kept(tool).ok_or("no recording open")?;
@@ -421,15 +509,27 @@ impl Session {
                 self.pattern.scope = scope;
             }
             Kept::Rules { rules, states } => self.rules_put_back(rules, states),
-            Kept::Decode { manual, range } => {
+            Kept::Decode { manual, range, shown } => {
                 self.manual = manual;
                 let d = self.doc.as_mut().ok_or("no recording open")?;
                 if d.analysis_range != range {
                     d.set_analysis_range(range);
                 }
+                if d.shown != shown {
+                    d.set_shown(shown);
+                    // the views inside what is shown now (all of it, as a narrowing shows it)
+                    let (lo, hi) = d.bounds();
+                    for v in &mut self.views {
+                        v.vp = Viewport::fit_in(lo, hi, v.vp.width);
+                    }
+                    self.selection = self
+                        .selection
+                        .map(|(x, y)| (x.clamp(lo, hi), y.clamp(lo, hi)))
+                        .filter(|(x, y)| x != y);
+                }
                 self.decode_manual()?;
             }
-            Kept::Note(_) => unreachable!("put back above"),
+            Kept::Note(_) | Kept::Cut(_) => unreachable!("put back above"),
             Kept::Keys(k) => self.keymap = *k,
         }
         Ok(now)
@@ -463,7 +563,11 @@ impl Session {
         let now = self.put_back(e.kept)?;
         let back = Edit {
             what: e.what,
-            generation: e.generation,
+            // (a cut's way back is of the recording put in place)
+            generation: match now {
+                Kept::Cut(_) => self.doc.as_ref().map(|d| d.generation),
+                _ => e.generation,
+            },
             kept: now,
         };
         Edits::push(

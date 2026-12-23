@@ -357,6 +357,8 @@ impl LiveBuild {
             derived: vec![],
             math: vec![],
             analysis_range: None,
+            shown: None,
+            active: None,
             disk: None,
             given: (false, false),
             alignment: None,

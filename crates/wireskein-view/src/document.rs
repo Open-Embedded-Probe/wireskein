@@ -179,6 +179,13 @@ pub struct Document {
     /// the ticks analyze and decode read alone (the lines' changes outside left out; `cut_lines`), None: all of
     /// the part (the session's `Command::AnalyzeRange`)
     pub analysis_range: Option<(Tick, Tick)>,
+    /// the ticks shown of the part, a view narrowed (`Command::Narrow`; None: all of it): the recording is as it
+    /// is, the views, the overview, the tools' "whole" and the analysis keep to this range (`range`). Kept with
+    /// the recording as an element of `view/analysis.json`'s `ranges` with `"shown": true` (wireskein-format §5.9)
+    pub shown: Option<(Tick, Tick)>,
+    /// from the first change of any of its own digital lines to the last (`find_active`), once looked for; None:
+    /// no change at all (or not looked for)
+    pub active: Option<(Tick, Tick)>,
 }
 
 /// A file's size and modification time: how a file read is told from the same file written by another tool since
@@ -301,6 +308,8 @@ impl Document {
             derived: vec![],
             math: vec![],
             analysis_range: None,
+            shown: None,
+            active: None,
             disk: None,
             given: (false, false),
             title: title.into(),
@@ -543,6 +552,8 @@ impl Document {
             derived: vec![],
             math: vec![],
             analysis_range: None,
+            shown: None,
+            active: None,
             disk: None,
             given: (false, false),
         }
@@ -668,7 +679,7 @@ impl Document {
     }
 
     fn part_input(&self) -> PartInput {
-        self.part_input_for(&self.derived, &[], self.analysis_range)
+        self.part_input_for(&self.derived, &[], self.read_range())
     }
 
     /// What analyze and decode read with these derived lines (on the samples as they are) and over this range
@@ -709,20 +720,66 @@ impl Document {
         self.lines.len() - self.derived.len()
     }
 
-    /// The ranges analyzed alone kept in the file (`view/analysis.json`'s): kept, this part's analyzed alone.
+    /// The ranges kept in the file (`view/analysis.json`'s): kept, this part's analyzed alone, and this part's
+    /// shown (the element with `"shown": true`).
     pub fn keep_analysis(&mut self, ranges: Option<Value>) {
         let part = self.part_number() as i64;
         let n = self.n_ticks;
-        self.analysis_range = ranges.as_ref().and_then(|v| v.as_array()).and_then(|rs| {
-            rs.iter()
-                .filter(|r| r.get("part").and_then(|p| p.as_i64()).unwrap_or(0) == part)
-                .find_map(|r| {
-                    let (a, b) = (r.get("t")?.as_i64()?, r.get("end")?.as_i64()?);
-                    let (a, b) = (a.min(b).clamp(0, n), a.max(b).clamp(0, n));
-                    (b > a).then_some((a, b))
-                })
-        });
+        let of = |shown: bool| {
+            ranges.as_ref().and_then(|v| v.as_array()).and_then(|rs| {
+                rs.iter()
+                    .filter(|r| r.get("part").and_then(|p| p.as_i64()).unwrap_or(0) == part)
+                    .filter(|r| (r.get("shown").and_then(|s| s.as_bool()) == Some(true)) == shown)
+                    .find_map(|r| {
+                        let (a, b) = (r.get("t")?.as_i64()?, r.get("end")?.as_i64()?);
+                        let (a, b) = (a.min(b).clamp(0, n), a.max(b).clamp(0, n));
+                        (b > a).then_some((a, b))
+                    })
+            })
+        };
+        self.analysis_range = of(false);
+        // (all of the part is not a narrowed view)
+        self.shown = of(true).filter(|&r| r != (0, n));
         self.view_analysis = ranges;
+    }
+
+    /// The ticks analyze and decode read: the range analyzed alone, else the range shown, else (None) all.
+    pub fn read_range(&self) -> Option<(Tick, Tick)> {
+        self.analysis_range.or(self.shown)
+    }
+
+    /// The ticks looked at: the range shown, else all of the part.
+    pub fn bounds(&self) -> (Tick, Tick) {
+        self.shown.unwrap_or((0, self.n_ticks))
+    }
+
+    /// From the first change of any of the recording's own digital lines to the last: the active part (None: no
+    /// change at all). A few reads a line (the first change, then the last by halving), not a pass over them.
+    pub fn find_active(&self) -> Option<(Tick, Tick)> {
+        let n = self.n_ticks;
+        let mut out: Option<(Tick, Tick)> = None;
+        let mut buf = vec![];
+        for l in &self.lines[..self.n_own_lines()] {
+            buf.clear();
+            l.src.edges_in(0, n, 1, &mut buf);
+            let Some(&first) = buf.first() else { continue };
+            // the last change: the greatest t with a change in [t, n)
+            let (mut lo, mut hi) = (first, n);
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                buf.clear();
+                l.src.edges_in(mid, n, 1, &mut buf);
+                match buf.first() {
+                    Some(&e) => lo = e.max(mid),
+                    None => hi = mid,
+                }
+            }
+            out = Some(match out {
+                Some((a, b)) => (a.min(first), b.max(lo)),
+                None => (first, lo),
+            });
+        }
+        out
     }
 
     /// The callouts kept in the file (`view/callouts.json`'s entries, every part's; None: the file has none):
@@ -734,10 +791,22 @@ impl Document {
         };
     }
 
-    /// This part's range analyzed alone set (None: all of it), kept with the recording (`view/analysis.json`,
-    /// written with the markers): the other parts' as they were.
+    /// This part's range analyzed alone set (None: all of it, or of the range shown), kept with the recording
+    /// (`view/analysis.json`, written with the markers): the other parts' as they were.
     pub fn set_analysis_range(&mut self, range: Option<(Tick, Tick)>) {
         self.analysis_range = range;
+        self.write_ranges();
+    }
+
+    /// This part's range shown set (None: all of it), kept with the recording as the range analyzed alone is.
+    pub fn set_shown(&mut self, range: Option<(Tick, Tick)>) {
+        self.shown = range.filter(|&r| r != (0, self.n_ticks));
+        self.write_ranges();
+    }
+
+    /// `view_analysis` with this part's ranges as they are now: the one analyzed alone first, then the one shown
+    /// (a reader that does not know `shown` takes the part's first as the range to analyze: the same either way).
+    fn write_ranges(&mut self) {
         let part = self.part_number() as i64;
         let mut rs: Vec<Value> = self
             .view_analysis
@@ -746,8 +815,11 @@ impl Document {
             .cloned()
             .unwrap_or_default();
         rs.retain(|r| r.get("part").and_then(|p| p.as_i64()).unwrap_or(0) != part);
-        if let Some((a, b)) = range {
+        if let Some((a, b)) = self.analysis_range {
             rs.push(serde_json::json!({"part": part, "t": a, "end": b}));
+        }
+        if let Some((a, b)) = self.shown {
+            rs.push(serde_json::json!({"part": part, "t": a, "end": b, "shown": true}));
         }
         if self.view_analysis.is_some() || !rs.is_empty() {
             self.view_analysis = Some(Value::Array(rs));

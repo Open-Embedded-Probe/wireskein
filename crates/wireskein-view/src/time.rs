@@ -24,6 +24,8 @@ pub enum TimeBase {
     Clock,
     /// the wall clock (UTC), when the recording's clock reading has the host's `unix_ns`
     Wall,
+    /// the start of the range shown (a view narrowed, `Document::shown`; the part's start when it is not)
+    Shown,
 }
 
 /// Ticks to seconds as text, under a base.

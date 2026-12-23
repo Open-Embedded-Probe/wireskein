@@ -66,16 +66,17 @@ impl Scope {
 
 /// The ticks a scope covers in a session (None: no recording, or no selection).
 pub fn scope_range(s: &Session, scope: Scope) -> Option<(Tick, Tick)> {
-    let n = s.doc.as_ref()?.n_ticks;
+    // (within what is looked at: a view narrowed has its range as the whole)
+    let (lo, hi) = s.doc.as_ref()?.bounds();
     let (a, b) = match scope {
         Scope::View => {
             let v = s.view().vp;
             (v.t0.floor() as Tick, v.t1().ceil() as Tick)
         }
         Scope::Selection => s.selection?,
-        Scope::Whole => (0, n),
+        Scope::Whole => (lo, hi),
     };
-    let (a, b) = (a.clamp(0, n), b.clamp(0, n));
+    let (a, b) = (a.clamp(lo, hi), b.clamp(lo, hi));
     (b > a).then_some((a, b))
 }
 
