@@ -226,6 +226,8 @@ pub enum SaveWhat {
         text: String,
     },
     Range,
+    /// a file per marker, into the folder given (`Command::ExportMarkerRanges`)
+    MarkerFiles,
     Png {
         rgba: Arc<Vec<u8>>,
         w: u32,
@@ -1156,6 +1158,20 @@ impl App {
                 self.export_png_at(i);
                 return;
             }
+            UiAction::OpenRangeTab => {
+                // the range as a recording of its own (taken from the tab that asked), in a new tab after the one
+                // in front: the tab it came from stays as it is
+                let doc = self.tab_parts(i).and_then(|(cx, _)| cx.s.take_tab());
+                match doc {
+                    Some(Ok(doc)) => {
+                        self.new_tab();
+                        self.s.open(doc);
+                    }
+                    Some(Err(e)) => self.u.message(e, true),
+                    None => {}
+                }
+                return;
+            }
             _ => {}
         }
         let Some((mut cx, dock)) = self.tab_parts(i) else {
@@ -1212,6 +1228,17 @@ impl App {
                     cx.u.message(m, true);
                 }
             },
+            UiAction::ExportByMarkers => {
+                if cx.s.marker_files().is_empty() {
+                    let m = tr("msg.no_marker_ranges", cx.s.lang).to_string();
+                    cx.u.message(m, true);
+                } else {
+                    cx.t.prompt = Some(Prompt::Save {
+                        what: SaveWhat::MarkerFiles,
+                        path: default_dir().to_string_lossy().into(),
+                    });
+                }
+            }
             UiAction::FocusViewTime => cx.t.tools.focus_span = true,
             UiAction::ShowStats => show_in(cx, dock, Tab::Stats),
             UiAction::ShowPeriods => show_in(cx, dock, Tab::Periods),
@@ -1229,6 +1256,7 @@ impl App {
             | UiAction::DetachTab
             | UiAction::NextTab
             | UiAction::PrevTab
+            | UiAction::OpenRangeTab
             | UiAction::ExportPng => {}
         }
     }
@@ -1883,6 +1911,13 @@ pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) {
         SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
         SaveWhat::Bytes { bytes } => std::fs::write(path, &bytes[..]).map_err(|e| e.to_string()),
         SaveWhat::Range => cx.s.apply(Command::ExportRange { path: path.into() }).map(|_| ()),
+        SaveWhat::MarkerFiles => {
+            // (the session says how many were written: `Delivery::Note`)
+            if let Err(e) = cx.s.apply(Command::ExportMarkerRanges { dir: path.into() }) {
+                cx.u.message(e, true);
+            }
+            return;
+        }
         SaveWhat::Recording => {
             cx.s.apply(Command::Capture(CaptureCmd::Save { path: path.into() }))
                 .map(|_| ())

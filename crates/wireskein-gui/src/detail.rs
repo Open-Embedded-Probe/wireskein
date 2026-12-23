@@ -272,7 +272,15 @@ fn range(ui: &mut egui::Ui, cx: &mut Ctx) {
     let mut cmds = vec![];
     look::section(ui, &pal, t(cx, "detail.with_range"));
     ui.horizontal_wrapped(|ui| {
-        for id in ["view.zoom_range", "analysis.range", "export.range", "range.crop"] {
+        // in the order of use (docs/design.md §6.1): look, narrow, analyze, keep, beside, cut
+        for id in [
+            "view.zoom_range",
+            "range.narrow",
+            "analysis.range",
+            "export.range",
+            "range.open_tab",
+            "range.crop",
+        ] {
             let name = wireskein_view::command::info(id)
                 .map(|c| c.label(cx.s.lang))
                 .unwrap_or(id);

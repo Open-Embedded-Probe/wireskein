@@ -432,3 +432,70 @@ fn an_arrangement_of_a_version_before_is_kept_by_a_name() {
     c.arrangement_carried(Lang::Ja);
     assert!(c.dock.is_some() && c.layouts.len() == 2);
 }
+
+/// Ranges and markers on the screen (docs/design.md §6.1): a view narrowed is said on the line of results with the
+/// way back beside it, a range opens in a new tab with the original's tab left, and the markers' table among the
+/// lists below does its row's things.
+#[test]
+fn a_range_is_narrowed_to_said_in_words_and_opened_in_a_tab() {
+    let mut h = captured(Lang::En, 1600.0, 900.0);
+    let n = h.state().s.doc.as_ref().unwrap().n_ticks;
+    let (a, b) = (n / 4, n / 2);
+    h.state_mut().s.apply(Command::SelectRange { t0: a, t1: b }).unwrap();
+    h.run_steps(2);
+    // narrowed by its key's command: said in words, on the line of results
+    h.key_press_modifiers(Modifiers::ALT, Key::R);
+    h.run_steps(3);
+    settle(&mut h);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().shown, Some((a, b)));
+    assert_eq!(h.state().s.doc.as_ref().unwrap().n_ticks, n, "the recording as it is");
+    let said = h.state().s.shown_text().unwrap();
+    assert!(said.starts_with("Showing "), "{said}");
+    let _ = h.get_by_label(said.as_str());
+    // the way back is beside it
+    h.get_by_label_contains("Show the whole recording (").click_accesskit();
+    h.run_steps(3);
+    settle(&mut h);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().shown, None);
+    // the range in a new tab: the original's tab stays, the new one is in front with the range alone
+    h.state_mut().s.apply(Command::SelectRange { t0: a, t1: b }).unwrap();
+    let before = h.state().tabs.len();
+    let c = h.state().s.command_for("range.open_tab").unwrap();
+    assert_eq!(c, Command::OpenRangeTab(wireskein_view::range::RangeFrom::Auto));
+    assert_eq!(
+        h.state_mut().s.apply(c).unwrap(),
+        wireskein_view::Outcome::Ui(UiAction::OpenRangeTab)
+    );
+    h.state_mut().u.actions.push(UiAction::OpenRangeTab);
+    h.run_steps(4);
+    settle(&mut h);
+    assert_eq!(h.state().tabs.len(), before + 1);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().n_ticks, b - a);
+    h.state_mut().u.actions.push(UiAction::PrevTab);
+    h.run_steps(3);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().n_ticks, n);
+    // the markers' table among the lists below: a row selects its range and hides its marker
+    h.state_mut()
+        .s
+        .apply(Command::AddSpanMarker {
+            t0: a,
+            t1: b,
+            name: Some("scene".into()),
+        })
+        .unwrap();
+    h.state_mut().s.apply(Command::ClearRange).unwrap();
+    h.state_mut().t.tabs_wanted.push(Tab::Markers);
+    h.run_steps(4);
+    assert_eq!(
+        h.state().s.screen.bottom,
+        wireskein_view::ribbon::Bottom::Tool("markers".into())
+    );
+    h.get_by_label("Select scene").click_accesskit();
+    h.run_steps(2);
+    assert_eq!(h.state().s.selection, Some((a, b)));
+    h.get_by_label("Hide scene").click_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().s.n_markers_hidden(), 1);
+    let _ = h.get_by_label("1 markers hidden");
+    let _ = h.get_by_label("Show scene");
+}

@@ -114,8 +114,15 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
     let head_w = width(ui, &line.headline, egui::TextStyle::Body) * 1.06 + 26.0;
     let facts_w = width(ui, &line.facts, egui::TextStyle::Monospace) + 18.0;
     let more_w = chip_w(ui, &fill(t(cx, "rl.more_problems"), &[("n", "99".to_string())]));
+    // what is always said in words (the view narrowed, the analysis of a range only, the active part offered,
+    // markers hidden), each with its button: never left out for room
+    let notes_w: f32 = line
+        .notes
+        .iter()
+        .map(|n| width(ui, &n.text, egui::TextStyle::Body) + chip_w(ui, &n.action) + 18.0)
+        .sum();
     let fixed = if has_doc {
-        chip_w(ui, &add) + chip_w(ui, &again) + more_w + 12.0
+        chip_w(ui, &add) + chip_w(ui, &again) + more_w + 12.0 + notes_w
     } else {
         0.0
     };
@@ -152,7 +159,24 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
             if !has_doc {
                 return;
             }
-            let left = room - (ui.min_rect().width() + 8.0) - fixed;
+            for n in &line.notes {
+                ui.add_space(4.0);
+                let offer = n.kind == wireskein_view::range::NoteKind::Offer;
+                let text = RichText::new(&n.text);
+                ui.add(egui::Label::new(if offer { text.color(pal.dim) } else { text.strong() }).extend());
+                let r = ui.add(
+                    egui::Button::new(&n.action)
+                        .stroke(Stroke::new(1.0, pal.accent))
+                        .corner_radius(10.0),
+                );
+                crate::panels::read_as(ui, &r, format!("{} ({})", n.action, n.text));
+                if r.clicked()
+                    && let Some(c) = cx.s.command_for(n.command)
+                {
+                    cmds.push(c);
+                }
+            }
+            let left = room - (ui.min_rect().width() + 8.0) - (fixed - notes_w);
             // the problems first to be kept: they are what is to be seen
             let problem_w: Vec<f32> = line.problems.iter().map(|p| chip_w(ui, &p.text) + 16.0).collect();
             let bus_w: Vec<f32> = line.buses.iter().map(|b| chip_w(ui, &b.chip())).collect();

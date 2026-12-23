@@ -122,6 +122,7 @@ impl App {
                             ui,
                             &[
                                 "export.range",
+                                "export.by_markers",
                                 "export.csv",
                                 "export.png",
                                 "list.export_csv",
@@ -141,13 +142,29 @@ impl App {
                     }
                     ui.separator();
                     m.head(ui, "menu.marks");
+                    let range = m.s.selection.is_some();
+                    m.item(ui, "marker.add");
+                    m.item_if(ui, "marker.from_range", range);
                     m.items(
                         ui,
-                        &["marker.add", "callout.add", "cursor.a", "cursor.b", "cursor.clear"],
+                        &[
+                            "marker.select",
+                            "marker.hide_all",
+                            "callout.add",
+                            "cursor.a",
+                            "cursor.b",
+                            "cursor.clear",
+                        ],
                     );
                     ui.separator();
+                    // in the order of what is wanted (docs/design.md §6.1): look at a part, back, beside, cut
+                    m.head(ui, "rb.range");
+                    m.item(ui, "range.narrow");
+                    let narrowed = m.s.doc.as_ref().is_some_and(|d| d.shown.is_some());
+                    m.item_if(ui, "range.whole", narrowed);
+                    m.item(ui, "range.open_tab");
+                    ui.separator();
                     m.head(ui, "menu.cut");
-                    let range = m.s.selection.is_some();
                     m.item_if(ui, "range.crop", range);
                     m.items(ui, &["range.crop_view", "range.delete_before", "range.delete_after"]);
                     m.item_if(ui, "range.clear", range);
@@ -171,6 +188,7 @@ impl App {
                         let now = m.s.time_base;
                         for (id, on) in [
                             ("time.start", now == TimeBase::Start),
+                            ("time.shown", now == TimeBase::Shown),
                             ("time.trigger", now == TimeBase::Trigger),
                             ("time.marker", matches!(now, TimeBase::Marker(_))),
                             ("time.clock", now == TimeBase::Clock),

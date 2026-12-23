@@ -638,17 +638,26 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
 }
 
 fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::command::UiAction;
+    use wireskein_view::range::RangeFrom;
     let Some(d) = cx.s.doc.as_ref() else {
         ui.label(tr(cx, "doc.none"));
         return;
     };
+    let pal = cx.u.pal;
     let axis = cx.s.axis();
+    let label = |id: &str| {
+        wireskein_view::command::info(id)
+            .map(|c| c.label(cx.s.lang).to_string())
+            .unwrap_or_default()
+    };
     let mut cmds = vec![];
+    let ranged = cx.s.selection.is_some_and(|(a, b)| a != b);
     ui.horizontal_wrapped(|ui| {
         if ui.button(tr(cx, "ui.add_marker")).clicked() {
             cmds.push(Command::AddMarker { t: None, name: None });
         }
-        if let Some((t0, t1)) = cx.s.selection
+        if let Some((t0, t1)) = cx.s.selection.filter(|_| ranged)
             && ui.button(tr(cx, "ui.span_marker")).clicked()
         {
             cmds.push(Command::AddSpanMarker { t0, t1, name: None });
@@ -656,6 +665,17 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
         let mut snap = cx.s.snap;
         if ui.checkbox(&mut snap, tr(cx, "ui.snap")).changed() {
             cmds.push(Command::SetSnap(snap));
+        }
+        // out of the way without removing any; said on the line of results with their count
+        let mut all = cx.s.markers_hidden;
+        if ui.checkbox(&mut all, tr(cx, "mk.hide_all")).changed() {
+            cmds.push(Command::HideMarkers(all));
+        }
+        if ui
+            .add_enabled(!d.markers.is_empty(), egui::Button::new(label("export.by_markers")))
+            .clicked()
+        {
+            cmds.push(Command::Ui(UiAction::ExportByMarkers));
         }
         let dirty = d.markers.dirty;
         if ui
@@ -666,71 +686,136 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::SaveMarkers);
         }
     });
-    ui.label(RichText::new(tr(cx, "ui.marker_hint")).color(cx.u.pal.dim).small());
+    ui.label(RichText::new(tr(cx, "ui.marker_hint")).color(pal.dim).small());
     ui.separator();
-    let zero = match cx.s.time_base {
-        TimeBase::Marker(id) => Some(id),
-        _ => None,
-    };
-    let ms: Vec<_> = d.markers.iter().cloned().collect();
-    for m in ms {
-        ui.push_id(m.id.0, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let mut c = m.color.map(rgba).unwrap_or(cx.u.pal.marker);
-                if ui.color_edit_button_srgba(&mut c).changed() {
-                    cmds.push(Command::SetMarkerColor {
-                        id: m.id,
-                        color: Some(to_rgba(c)),
+    // the table: name, time, length (a point's reaches to the next marker), note, and what a row does in the
+    // order of use (docs/design.md §6.1): go there (its time), select, narrow, analyze, save as, a new tab, hide
+    let rows = cx.s.marker_rows();
+    let colors: Vec<_> = d.markers.iter().map(|m| (m.id, m.color)).collect();
+    let shift = ui.input(|i| i.modifiers.shift);
+    egui::ScrollArea::horizontal().id_salt("markers-table").show(ui, |ui| {
+        egui::Grid::new("markers-grid")
+            .num_columns(6)
+            .striped(true)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("");
+                for k in ["mk.name", "mk.at", "mk.length", "mk.note"] {
+                    ui.label(RichText::new(tr(cx, k)).color(pal.dim).small());
+                }
+                ui.label("");
+                ui.end_row();
+                for m in &rows {
+                    ui.push_id(m.id.0, |ui| {
+                        let color = colors.iter().find(|c| c.0 == m.id).and_then(|c| c.1);
+                        let mut c = color.map(rgba).unwrap_or(pal.marker);
+                        if ui.color_edit_button_srgba(&mut c).changed() {
+                            cmds.push(Command::SetMarkerColor {
+                                id: m.id,
+                                color: Some(to_rgba(c)),
+                            });
+                        }
+                        let mut name = m.name.clone();
+                        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0));
+                        read_as(ui, &r, format!("{} {}", tr(cx, "mk.name"), m.name));
+                        if r.changed() {
+                            cmds.push(Command::RenameMarker { id: m.id, name });
+                        }
+                        ui.horizontal(|ui| {
+                            let at = RichText::new(&m.at).monospace();
+                            let at = if m.chosen { at.strong() } else { at };
+                            if ui
+                                .add_enabled(!m.outside, egui::Link::new(at))
+                                .on_hover_text(tr(cx, "ui.jump"))
+                                .clicked()
+                            {
+                                cmds.push(Command::JumpMarker(m.id));
+                            }
+                            // said in words, not by a look alone
+                            for (on, k) in [(m.hidden, "mk.hidden"), (m.outside, "mk.outside")] {
+                                if on {
+                                    ui.label(RichText::new(tr(cx, k)).color(pal.dim).small());
+                                }
+                            }
+                        });
+                        let len = RichText::new(&m.length).monospace();
+                        if m.span {
+                            ui.label(len);
+                        } else {
+                            ui.label(len.color(pal.dim)).on_hover_text(tr(cx, "mk.to_next"));
+                        }
+                        let mut note = m.note.clone();
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut note)
+                                .hint_text(tr(cx, "ui.note"))
+                                .desired_width(180.0),
+                        );
+                        read_as(ui, &r, format!("{} {}", tr(cx, "mk.note"), m.name));
+                        if r.changed() {
+                            cmds.push(Command::SetMarkerNote { id: m.id, note });
+                        }
+                        ui.horizontal(|ui| {
+                            let some = m.end > m.t;
+                            let named = |ui: &mut egui::Ui, on: bool, k: &str| {
+                                let r = ui.add_enabled(on, egui::Button::new(tr(cx, k)).small());
+                                read_as(ui, &r, format!("{} {}", tr(cx, k), m.name));
+                                r
+                            };
+                            if named(ui, some && !m.outside, "mk.select")
+                                .on_hover_text(tr(cx, "mk.select_tip"))
+                                .clicked()
+                            {
+                                cmds.push(Command::SelectFrom(if shift {
+                                    RangeFrom::To(m.id)
+                                } else {
+                                    RangeFrom::Marker(m.id)
+                                }));
+                            }
+                            if named(ui, some, "mk.narrow").clicked() {
+                                cmds.push(Command::Narrow(RangeFrom::Marker(m.id)));
+                            }
+                            if named(ui, some && !m.outside, "mk.analyze").clicked() {
+                                cmds.push(Command::AnalyzeRange {
+                                    range: Some((m.t, m.end)),
+                                });
+                            }
+                            if named(ui, some && !m.outside, "mk.save").clicked() {
+                                cmds.push(Command::SelectFrom(RangeFrom::Marker(m.id)));
+                                cmds.push(Command::Ui(UiAction::ExportRange));
+                            }
+                            if named(ui, some, "mk.tab").clicked() {
+                                cmds.push(Command::OpenRangeTab(RangeFrom::Marker(m.id)));
+                            }
+                            if named(ui, true, if m.hidden { "mk.show" } else { "mk.hide" }).clicked() {
+                                cmds.push(Command::HideMarker {
+                                    id: m.id,
+                                    hidden: !m.hidden,
+                                });
+                            }
+                            if ui
+                                .selectable_label(m.zero, "t=0")
+                                .on_hover_text(tr(cx, "tb.marker"))
+                                .clicked()
+                            {
+                                cmds.push(Command::SetTimeBase(if m.zero {
+                                    TimeBase::Start
+                                } else {
+                                    TimeBase::Marker(m.id)
+                                }));
+                            }
+                            if ui.small_button("→").on_hover_text(tr(cx, "ui.snap_now")).clicked() {
+                                cmds.push(Command::SnapMarker { id: m.id, line: None });
+                            }
+                            if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
+                                cmds.push(Command::RemoveMarker(m.id));
+                            }
+                        });
                     });
-                }
-                let mut name = m.name.clone();
-                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0));
-                read_as(ui, &r, format!("{} {}", tr(cx, "ui.math_name"), m.name));
-                if r.changed() {
-                    cmds.push(Command::RenameMarker { id: m.id, name });
-                }
-                let (a, b) = m.range();
-                let when = if b > a {
-                    format!("{} +{}", axis.label(a as f64), axis.duration((b - a) as f64))
-                } else {
-                    axis.label(a as f64)
-                };
-                if ui.link(when).on_hover_text(tr(cx, "ui.jump")).clicked() {
-                    cmds.push(Command::JumpMarker(m.id));
-                }
-                if ui
-                    .selectable_label(zero == Some(m.id), "t=0")
-                    .on_hover_text(tr(cx, "tb.marker"))
-                    .clicked()
-                {
-                    cmds.push(Command::SetTimeBase(if zero == Some(m.id) {
-                        TimeBase::Start
-                    } else {
-                        TimeBase::Marker(m.id)
-                    }));
-                }
-                if ui.small_button("→").on_hover_text(tr(cx, "ui.snap_now")).clicked() {
-                    cmds.push(Command::SnapMarker { id: m.id, line: None });
-                }
-                if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
-                    cmds.push(Command::RemoveMarker(m.id));
+                    ui.end_row();
                 }
             });
-            let mut note = m.note.clone();
-            if ui
-                .add(
-                    egui::TextEdit::multiline(&mut note)
-                        .desired_rows(1)
-                        .hint_text(tr(cx, "ui.note"))
-                        .desired_width(f32::INFINITY),
-                )
-                .changed()
-            {
-                cmds.push(Command::SetMarkerNote { id: m.id, note });
-            }
-        });
-        ui.separator();
-    }
+    });
+    ui.separator();
     // the callouts over the waves: where each points (a tick or a range), its colour, its text to change, gone
     let sel = cx.s.selection;
     ui.horizontal_wrapped(|ui| {

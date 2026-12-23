@@ -195,9 +195,16 @@ fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
         summary: (d.summary_progress() * 4096.0) as u32,
         analysis: d.analysis.as_ref().map(|a| a as *const _ as usize).unwrap_or(0),
         hits: (s.search.count, s.search.cur),
+        // (those drawn, and the range shown they and everything else are drawn within)
         markers: (
-            d.markers.len(),
-            d.markers.iter().map(|m| m.t ^ m.end.unwrap_or(0)).sum(),
+            d.markers.iter().filter(|m| s.marker_drawn(m)).count(),
+            d.markers
+                .iter()
+                .filter(|m| s.marker_drawn(m))
+                .map(|m| m.t ^ m.end.unwrap_or(0))
+                .sum::<i64>()
+                .wrapping_add(d.bounds().0.wrapping_mul(31))
+                .wrapping_add(d.bounds().1),
         ),
         selection: s.selection,
         run: s.run.as_ref().map(|r| r.sections.len() + 1).unwrap_or(0),
@@ -434,6 +441,7 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         let tb = s.time_base;
         let name = |b: TimeBase| match b {
             TimeBase::Start => tr("tb.start").to_string(),
+            TimeBase::Shown => tr("tb.shown").to_string(),
             TimeBase::Trigger => tr("tb.trigger").to_string(),
             TimeBase::Marker(id) => {
                 let n = s
@@ -455,6 +463,7 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 let trig = s.doc.as_ref().is_some_and(|d| d.part_info().trigger_tick.is_some());
                 for (b, ok) in [
                     (TimeBase::Start, true),
+                    (TimeBase::Shown, s.doc.as_ref().is_some_and(|d| d.shown.is_some())),
                     (TimeBase::Trigger, trig),
                     (TimeBase::Clock, true),
                     (TimeBase::Wall, wall),
@@ -580,7 +589,6 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         return;
     };
     let vp = scene.viewport;
-    let n = cx.s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
 
     // ---------------------------------------------------------------- overview
     let t_mm = Instant::now();
@@ -604,7 +612,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             );
         }
     }
-    let fit = Viewport::fit(n, mm.width());
+    let fit = cx.s.overview_fit(mm.width());
     for v in &cx.s.views {
         let (a, b) = (mm.left() + fit.x_of(v.vp.t0), mm.left() + fit.x_of(v.vp.t1()));
         let r = Rect::from_min_max(
@@ -619,6 +627,17 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             Stroke::new(1.0, pal.accent.gamma_multiply(if mine { 1.0 } else { 0.4 })),
             egui::StrokeKind::Inside,
         );
+    }
+    // a view narrowed: the overview is of the range only, and says so in words
+    if let Some(text) = cx.s.shown_text() {
+        let font = FontId::proportional(crate::theme::px(10.5));
+        let g = painter.layout_no_wrap(text, font, pal.text);
+        let at = pos2(mm.left() + 4.0, mm.top() + 1.0);
+        let back = Rect::from_min_size(at, g.size()).expand2(egui::vec2(3.0, 0.0));
+        painter
+            .with_clip_rect(mm)
+            .rect_filled(back, 2.0, pal.lane_alt.gamma_multiply(0.85));
+        painter.with_clip_rect(mm).galley(at, g, pal.text);
     }
     cx.u.perf.acc[P_MINIMAP] += t_mm.elapsed().as_secs_f64() * 1e3;
     let title = cx.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
@@ -1921,7 +1940,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         && let Some(p) = resp.interact_pointer_pos()
     {
         if st.on_minimap {
-            let t = (p.x - a.plot_l) as f64 / a.mm.width() as f64 * n as f64;
+            let t = cx.s.overview_fit(a.mm.width()).t_of(p.x - a.plot_l);
             cx.run(Command::CenterOn { t });
         } else if let Some((id, part)) = st.callout_drag {
             let d = resp.drag_delta();
@@ -2013,7 +2032,8 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             let x1 = p.x - a.plot_l;
             if (x1 - x0).abs() > 3.0 {
                 let (t0, t1) = (vp.t_of(x0.min(x1)).round() as Tick, vp.t_of(x0.max(x1)).round() as Tick);
-                cx.run(Command::SelectRange { t0, t1 });
+                // (an end near a marker is put on it)
+                cx.run(Command::DragRange { t0, t1 });
                 if zoom {
                     cx.run(Command::ZoomToRange);
                 }
@@ -2051,7 +2071,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
     if resp.clicked() || resp.double_clicked() {
         let Some(p) = resp.interact_pointer_pos() else { return };
         if a.mm.top() <= p.y && p.y < a.ruler.top() && p.x >= a.plot_l {
-            let t = (p.x - a.plot_l) as f64 / a.mm.width() as f64 * n as f64;
+            let t = cx.s.overview_fit(a.mm.width()).t_of(p.x - a.plot_l);
             cx.run(Command::CenterOn { t });
         } else if (a.sect.top()..a.sect.bottom()).contains(&p.y) && p.x >= a.plot_l {
             let x = p.x - a.plot_l;
@@ -2183,12 +2203,16 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         "callout.add",
         "view.zoom_range",
         "range.clear",
+        "marker.from_range",
+        "range.narrow",
+        "range.whole",
+        "analysis.range",
+        "export.range",
+        "range.open_tab",
         "range.crop",
         "range.delete_before",
         "range.delete_after",
         "range.crop_view",
-        "analysis.range",
-        "export.range",
         "export.csv",
         "export.png",
         "view.fit",
