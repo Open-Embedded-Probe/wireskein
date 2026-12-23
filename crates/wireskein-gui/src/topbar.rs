@@ -13,7 +13,6 @@ use wireskein_view::bands::BandKind;
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, info};
 use wireskein_view::layout::Radix;
-use wireskein_view::quick::QuickKind;
 use wireskein_view::text::tr;
 use wireskein_view::time::TimeBase;
 
@@ -389,7 +388,8 @@ fn capture(ui: &mut egui::Ui, s: &Session, pal: &Pal, out: &mut Chosen) {
         }
     }
     ui.add_space(4.0);
-    let quick = s.quick();
+    // (the parts and their order are the core's: the same on the web)
+    let (mut parts, all) = s.capture_summary();
     let font = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::TextStyle::Small.resolve(ui.style());
     let width = |text: &str, f: &egui::FontId| {
@@ -401,13 +401,6 @@ fn capture(ui: &mut egui::Ui, s: &Session, pal: &Pal, out: &mut Chosen) {
     // (a third of the line at most: the recordings' tabs keep the rest)
     let room = (ui.available_width() * 0.6).min(ui.available_width() - 160.0);
     let head = t("rb.summary");
-    let mut parts: Vec<String> = quick
-        .iter()
-        .map(|q| match q.kind {
-            QuickKind::Device | QuickKind::How => q.value.clone(),
-            _ => format!("{} {}", q.name, q.value),
-        })
-        .collect();
     let said = |parts: &[String]| parts.join(" · ");
     while !parts.is_empty() && width(head, &small) + width(&said(&parts), &font) + 40.0 > room {
         parts.pop();
@@ -422,8 +415,7 @@ fn capture(ui: &mut egui::Ui, s: &Session, pal: &Pal, out: &mut Chosen) {
         .stroke(egui::Stroke::new(1.0, pal.line))
         .corner_radius(12.0);
     let r = ui.add(b).on_hover_text(t("rb.summary_tip"));
-    let all: Vec<String> = quick.iter().map(|q| format!("{} {}", q.name, q.value)).collect();
-    crate::panels::read_as(ui, &r, format!("{}: {}", head, all.join(", ")));
+    crate::panels::read_as(ui, &r, all);
     if r.clicked() {
         out.cmds.push(Command::Screen(wireskein_view::ribbon::ScreenCmd::Tab(
             wireskein_view::ribbon::RibbonTab::Capture,

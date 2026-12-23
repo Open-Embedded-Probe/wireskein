@@ -71,19 +71,7 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
             if r.clicked() {
                 crate::ribbon::capture_now(cx);
             }
-            let q = cx.s.quick();
-            let with: Vec<String> = q
-                .iter()
-                .map(|q| match q.kind {
-                    wireskein_view::quick::QuickKind::Device | wireskein_view::quick::QuickKind::How => q.value.clone(),
-                    _ => format!("{} {}", q.name, q.value),
-                })
-                .collect();
-            let said = if cx.s.quick_ready() {
-                wireskein_view::plan::fill(tr(cx, "start.with"), &[("what", with.join(" · "))])
-            } else {
-                tr(cx, "start.choose_device").to_string()
-            };
+            let said = cx.s.start_said();
             ui.add(egui::Label::new(RichText::new(said).color(pal.dim)).wrap());
             if let Some(why) = &v.unavailable {
                 ui.label(RichText::new(why).color(pal.dim).small());

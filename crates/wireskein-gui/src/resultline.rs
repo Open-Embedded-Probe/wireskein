@@ -10,7 +10,7 @@ use eframe::egui::{self, Rect, RichText, Stroke, vec2};
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::Command;
 use wireskein_view::plan::fill;
-use wireskein_view::results::{Live, ResultLine};
+use wireskein_view::results::{LineRoom, Live, ResultLine, fit_chips, fit_line};
 use wireskein_view::summary::{Level, Target};
 use wireskein_view::text::tr;
 
@@ -119,7 +119,15 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
     } else {
         0.0
     };
-    let facts = !line.facts.is_empty() && total >= head_w + fixed + facts_w;
+    // what is left out first is the core's (`results::fit_line`, `fit_chips`: the same on the web)
+    let facts = fit_line(&LineRoom {
+        total,
+        head: head_w,
+        fixed,
+        facts: if line.facts.is_empty() { 0.0 } else { facts_w },
+        ..Default::default()
+    })
+    .facts;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if facts {
             ui.add(egui::Label::new(RichText::new(&line.facts).color(pal.dim).monospace()).extend());
@@ -144,28 +152,14 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
             if !has_doc {
                 return;
             }
-            let mut left = room - (ui.min_rect().width() + 8.0) - fixed;
-            let mut hidden = 0;
+            let left = room - (ui.min_rect().width() + 8.0) - fixed;
             // the problems first to be kept: they are what is to be seen
-            let mut problems = vec![];
-            for p in &line.problems {
-                let w = chip_w(ui, &p.text) + 16.0;
-                if left >= w {
-                    left -= w;
-                    problems.push(p);
-                } else {
-                    hidden += 1;
-                }
-            }
-            for b in &line.buses {
-                let text = bus_text(b);
-                let w = chip_w(ui, &text);
-                if left < w {
-                    hidden += 1;
-                    continue;
-                }
-                left -= w;
-                let c = egui::Button::new(text)
+            let problem_w: Vec<f32> = line.problems.iter().map(|p| chip_w(ui, &p.text) + 16.0).collect();
+            let bus_w: Vec<f32> = line.buses.iter().map(|b| chip_w(ui, &b.chip())).collect();
+            let (shown_problems, shown_buses, hidden) = fit_chips(left, &problem_w, &bus_w);
+            let problems: Vec<_> = shown_problems.iter().map(|i| &line.problems[*i]).collect();
+            for b in shown_buses.iter().map(|i| &line.buses[*i]) {
+                let c = egui::Button::new(b.chip())
                     .stroke(Stroke::new(1.0, pal.line))
                     .corner_radius(10.0);
                 if ui.add(c).on_hover_text(&b.lines).clicked() {
@@ -208,14 +202,5 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
         {
             cx.t.tabs_wanted.push(Tab::List(l));
         }
-    }
-}
-
-/// A bus as a chip: "SPI 7.69 MHz · 8 transfers".
-fn bus_text(b: &wireskein_view::results::BusRow) -> String {
-    let speed = b.lines.rsplit_once(" · ").map(|(_, s)| s);
-    match speed {
-        Some(s) => format!("{} {s} · {}", b.name, b.value),
-        None => format!("{} {}", b.name, b.value),
     }
 }

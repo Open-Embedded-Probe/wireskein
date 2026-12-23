@@ -49,29 +49,22 @@ pub enum Place {
     Jobs,
 }
 
+/// Where a panel is (the core's `ribbon::place_of`, by the panel's name: the same on the web).
 pub fn place(t: &Tab) -> Place {
-    match t {
-        Tab::Wave(_) => Place::Middle,
-        Tab::Capture | Tab::Auto => Place::Drop(RibbonTab::Capture),
-        Tab::Summary | Tab::Decode | Tab::AnalysisSettings | Tab::Recording => Place::Drop(RibbonTab::Analysis),
-        Tab::Search | Tab::Markers | Tab::Compare | Tab::Tools => Place::Drop(RibbonTab::Tools),
-        Tab::Measure | Tab::Detail => Place::Detail,
-        Tab::Keys => Place::Settings(crate::prefs::Page::Keys),
-        Tab::Perf => Place::Settings(crate::prefs::Page::Developer),
-        Tab::Jobs => Place::Jobs,
-        Tab::List(_)
-        | Tab::Terminal(_)
-        | Tab::Channels
-        | Tab::Buses
-        | Tab::Run
-        | Tab::Stats
-        | Tab::Periods
-        | Tab::Pattern
-        | Tab::Delays
-        | Tab::Spectrum
-        | Tab::Xy
-        | Tab::Persist
-        | Tab::Drafts => Place::Under,
+    use wireskein_view::ribbon::Place as P;
+    let name = match t {
+        Tab::Wave(_) => "wave".to_string(),
+        Tab::List(_) => "list".to_string(),
+        t => t.api_name().unwrap_or_default(),
+    };
+    match wireskein_view::ribbon::place_of(&name) {
+        P::Middle => Place::Middle,
+        P::Drop(rt) => Place::Drop(rt),
+        P::Under => Place::Under,
+        P::Detail => Place::Detail,
+        P::Settings("keys") => Place::Settings(crate::prefs::Page::Keys),
+        P::Settings(_) => Place::Settings(crate::prefs::Page::Developer),
+        P::Jobs => Place::Jobs,
     }
 }
 
@@ -160,14 +153,11 @@ fn t<'k>(cx: &Ctx, k: &'k str) -> &'k str {
     tr(k, cx.s.lang)
 }
 
-/// The list below a panel is, as the session names it.
+/// The list below a panel is, as the session names it (the core's `ribbon::bottom_of`).
 pub fn bottom_of(tab: &Tab) -> Bottom {
     match tab {
         Tab::List(_) => Bottom::Results,
-        Tab::Channels => Bottom::Channels,
-        Tab::Buses => Bottom::Buses,
-        Tab::Terminal(_) => Bottom::Text,
-        t => Bottom::Tool(t.api_name().unwrap_or_default()),
+        t => wireskein_view::ribbon::bottom_of(&t.api_name().unwrap_or_default()),
     }
 }
 

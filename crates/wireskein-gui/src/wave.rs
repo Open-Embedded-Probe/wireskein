@@ -1593,7 +1593,7 @@ fn lane_marks(
         // the trigger's mark, where the device open has the line
         let Some(row) = row else { continue };
         let on = row.trigger != TrigMark::None;
-        if table.marks.is_empty() || (row.line.is_none() && !on) {
+        if !table.trigger_shown(row) {
             continue;
         }
         let tr = Rect::from_center_size(pos2(right - 29.0, cy), egui::vec2(18.0, 18.0));

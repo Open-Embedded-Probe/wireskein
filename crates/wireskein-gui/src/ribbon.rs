@@ -14,16 +14,15 @@ use crate::shell::{Place, place};
 use crate::theme::{rgba, to_rgba};
 use eframe::egui::{self, Rect, RichText, Stroke, pos2, vec2};
 use std::collections::HashMap;
-use wireskein_view::bands::BandKind;
 use wireskein_view::capture::{CaptureCmd, TrigMark};
-use wireskein_view::chantable::{Bulk, ChanEdit, ChanTable};
-use wireskein_view::command::{Command, info};
-use wireskein_view::layout::{PALETTE, Radix};
+use wireskein_view::chantable::ChanEdit;
+use wireskein_view::command::Command;
+use wireskein_view::fields::{Act, Choice, FieldCx, FieldModel};
+use wireskein_view::layout::PALETTE;
 use wireskein_view::plan::fill;
 use wireskein_view::quick::{Quick, QuickKind};
-use wireskein_view::ribbon::{Field, Group, Item, ItemKind, PanelPlace, RibbonTab};
+use wireskein_view::ribbon::{Field, Fit, Group, GroupRoom, Item, ItemKind, PanelPlace, RibbonTab};
 use wireskein_view::text::tr;
-use wireskein_view::time::TimeBase;
 
 /// The row of tabs.
 pub const TABS_H: f32 = 28.0;
@@ -37,12 +36,8 @@ fn t<'k>(cx: &Ctx, k: &'k str) -> &'k str {
     tr(k, cx.s.lang)
 }
 
-/// What the band needs worked out once a frame.
-struct Models {
-    quick: Vec<Quick>,
-    table: Option<ChanTable>,
-    bulk: Option<Bulk>,
-}
+/// What the band needs worked out once a frame: the core's (`fields::FieldCx`).
+type Models = FieldCx;
 
 /// The ribbon in the top of `area`: where what is under it begins.
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> f32 {
@@ -177,60 +172,22 @@ fn folded_width(ui: &egui::Ui, g: &Group) -> f32 {
     w(&g.caption, egui::TextStyle::Small).max(w(&g.value, egui::TextStyle::Body)) + 30.0
 }
 
-/// How a group is shown in the band's room.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Fit {
-    /// as it is
-    Open,
-    /// a button of its caption and its value, that opens it
-    Folded,
-    /// under the button at the band's end ("»"), with the others that found no room even folded
-    Over,
-}
-
 /// The room the button at the band's end takes.
 const MORE_W: f32 = 34.0;
 
-/// How each group is shown so that the band fits `room`: folded from the right, "Capture" itself and what is
-/// chosen last; when all folded are still too many, those at the right go under the button at the end.
+/// How each group is shown so that the band fits `room` (the core's `ribbon::folds`: the same on the web), from
+/// each group's width as it was drawn last and its width folded.
 fn folds(groups: &[Group], known: &HashMap<String, f32>, fold_w: &[f32], room: f32) -> Vec<Fit> {
-    let need = |i: usize| known.get(groups[i].id).copied().unwrap_or(150.0);
-    let mut out = vec![Fit::Open; groups.len()];
-    let mut total: f32 = (0..groups.len()).map(|i| need(i) + GAP).sum();
-    let last = |g: &Group| matches!(g.id, "go" | "target");
-    let order = || {
-        (0..groups.len())
-            .rev()
-            .filter(|i| !last(&groups[*i]))
-            .chain((0..groups.len()).rev().filter(|i| last(&groups[*i])))
-    };
-    for i in order() {
-        if total <= room {
-            break;
-        }
-        if fold_w[i] < need(i) {
-            total -= need(i) - fold_w[i];
-            out[i] = Fit::Folded;
-        }
-    }
-    if total > room {
-        total += MORE_W + GAP;
-        for i in order() {
-            if total <= room {
-                break;
-            }
-            total -= GAP + if out[i] == Fit::Folded { fold_w[i] } else { need(i) };
-            out[i] = Fit::Over;
-        }
-    }
-    // what was folded on the way and fits in the room left after all: unfolded again, from the left
-    for i in 0..groups.len() {
-        if out[i] == Fit::Folded && total + need(i) - fold_w[i] <= room {
-            total += need(i) - fold_w[i];
-            out[i] = Fit::Open;
-        }
-    }
-    out
+    let rooms: Vec<GroupRoom> = groups
+        .iter()
+        .zip(fold_w)
+        .map(|(g, f)| GroupRoom {
+            open: known.get(g.id).copied().unwrap_or(150.0),
+            folded: *f,
+            last: g.folds_last(),
+        })
+        .collect();
+    wireskein_view::ribbon::folds(&rooms, room, GAP, MORE_W)
 }
 
 /// The band of the tab shown: its groups left to right, those that do not fit folded.
@@ -238,15 +195,7 @@ fn band_ui(ui: &mut egui::Ui, cx: &mut Ctx, salt: u64) {
     let pal = cx.u.pal;
     let tab = cx.s.screen.tab;
     let band = cx.s.band(tab);
-    let m = Models {
-        quick: if tab == RibbonTab::Capture {
-            cx.s.quick()
-        } else {
-            vec![]
-        },
-        table: (tab == RibbonTab::Channels).then(|| cx.s.chan_table()),
-        bulk: (tab == RibbonTab::Channels).then(|| cx.s.chan_bulk()).flatten(),
-    };
+    let m = cx.s.field_cx(tab);
     // each group's width as it was drawn last (by the language: another's texts are other widths)
     let key = egui::Id::unique(("ribbon-widths", salt, tab, cx.s.lang.code()));
     let mut known: HashMap<String, f32> = ui.data(|d| d.get_temp(key)).unwrap_or_default();
@@ -479,6 +428,62 @@ pub(crate) fn open_panel(cx: &mut Ctx, tab: Tab, x: f32) {
     cx.t.tabs_wanted.push(tab);
 }
 
+/// What a press of a field's choice does (`fields::Act`). `x`: where along the band a panel it opens drops from.
+fn run_act(cx: &mut Ctx, act: &Act, x: f32) {
+    match act {
+        Act::Cmds(cmds) => {
+            for c in cmds {
+                cx.run(c.clone());
+            }
+        }
+        Act::Id(id) => {
+            if let Some(c) = cx.s.command_for(id) {
+                cx.run(c);
+            }
+        }
+        Act::Panel(name) => {
+            if let Some(tab) = Tab::from_api_name(name) {
+                cx.t.shell.drop = None;
+                open_panel(cx, tab, x);
+            }
+        }
+        Act::Ui(what) => match what.as_str() {
+            "capture" => capture_now(cx),
+            "optional" => {
+                cx.t.capture.open_optional = true;
+                cx.t.shell.drop = None;
+                open_panel(cx, Tab::Capture, x);
+            }
+            "keep_layout" => cx.u.asks.push(Ask::KeepLayout),
+            "reset_layout" => cx.u.asks.push(Ask::Reset),
+            w => {
+                if let Some(k) = w.strip_prefix("arrange:") {
+                    cx.u.asks.push(Ask::Arrange(k.into()));
+                }
+            }
+        },
+    }
+}
+
+/// A field's choices as a list that opens, the one set shown (`fields::Shape::List`).
+fn choice_combo(ui: &mut egui::Ui, cx: &mut Ctx, salt: &str, fm: &FieldModel, name: &str) {
+    let mut go: Option<&Choice> = None;
+    let r = egui::ComboBox::from_id_salt(salt)
+        .selected_text(fm.value.as_deref().unwrap_or_default())
+        .width(0.0)
+        .show_ui(ui, |ui| {
+            for c in &fm.choices {
+                if ui.selectable_label(c.on, &c.label).clicked() {
+                    go = Some(c);
+                }
+            }
+        });
+    crate::panels::read_as(ui, &r.response, name);
+    if let Some(c) = go {
+        run_act(cx, &c.act, r.response.rect.left());
+    }
+}
+
 fn run_cap(cx: &mut Ctx, c: CaptureCmd) {
     cx.run(Command::Capture(c));
 }
@@ -581,17 +586,11 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             let Some(q) = quick(QuickKind::Device) else { return };
             ui.vertical(|ui| {
                 ui.add_enabled_ui(q.enabled && !capturing, |ui| quick_combo(ui, cx, q));
-                let rows = wireskein_view::start::device_rows(cx.s);
-                let row = rows.iter().find(|d| d.chosen);
+                let fm = cx.s.field_model(f, m);
                 ui.horizontal(|ui| {
-                    let open = row.is_some_and(|d| d.open);
+                    let open = fm.level == Some(wireskein_view::summary::Level::Ok);
                     look::dot(ui, if open { pal.pass } else { pal.dim });
-                    let text = match row {
-                        Some(d) if !d.detail.is_empty() => d.detail.clone(),
-                        Some(_) => t(cx, if open { "rb.connected" } else { "rb.not_connected" }).to_string(),
-                        None => q.note.clone().unwrap_or_else(|| t(cx, "rb.not_connected").to_string()),
-                    };
-                    ui.label(dim(&text).small());
+                    ui.label(dim(fm.notes.first().map(String::as_str).unwrap_or_default()).small());
                 });
                 if ui
                     .add_enabled(!capturing, egui::Button::new(t(cx, "rb.rescan")).small())
@@ -669,20 +668,18 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             });
         }
         Field::Optional => {
-            let given = wireskein_view::plan::given(&cx.s.capture.settings, cx.s.lang);
+            let fm = cx.s.field_model(f, m);
             ui.vertical(|ui| {
-                match &given {
-                    Some(g) => ui.label(RichText::new(g).color(pal.alert)),
-                    None => ui.label(dim(t(cx, "rb.find_auto"))),
+                match (&fm.alert, fm.notes.first()) {
+                    (Some(g), _) => ui.label(RichText::new(g).color(pal.alert)),
+                    (None, n) => ui.label(dim(n.map(String::as_str).unwrap_or_default())),
                 };
-                let r = ui.button(format!("{}…", t(cx, "cap.optional")));
-                if r.clicked() {
-                    cx.t.capture.open_optional = true;
-                    cx.t.shell.drop = None;
-                    open_panel(cx, Tab::Capture, r.rect.left());
-                }
-                if given.is_some() && ui.small_button(t(cx, "cap.forget")).clicked() {
-                    run_cap(cx, CaptureCmd::Forget);
+                for (i, c) in fm.actions.iter().enumerate() {
+                    let b = egui::Button::new(&c.label);
+                    let r = ui.add(if i == 0 { b } else { b.small() });
+                    if r.clicked() {
+                        run_act(cx, &c.act, r.rect.left());
+                    }
                 }
             });
         }
@@ -714,52 +711,33 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
         }
         // ---- the channels chosen
         Field::Target => {
-            let targets = cx.s.chan_targets();
+            let fm = cx.s.field_model(f, m);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    if targets.is_empty() {
+                    if fm.names.is_empty() {
                         ui.label(dim(t(cx, "rb.no_target")));
                     }
-                    for k in targets.iter().take(4) {
-                        let c = cx.s.layout.style(k).map(|c| rgba(c.color)).unwrap_or(pal.text);
-                        ui.label(RichText::new(cx.s.layout.shown_name(k)).color(c).strong().size(17.0));
-                    }
-                    if targets.len() > 4 {
-                        ui.label(RichText::new(format!("+{}", targets.len() - 4)).strong().size(17.0));
+                    for n in &fm.names {
+                        let c = wireskein_view::layout::Rgba::from_hex(&n.color)
+                            .map(rgba)
+                            .unwrap_or(pal.text);
+                        ui.label(RichText::new(&n.name).color(c).strong().size(17.0));
                     }
                 });
-                let about = match (targets.len(), b) {
-                    (0, _) => t(cx, "rb.no_target_hint").to_string(),
-                    (1, Some(b)) => b.role.clone().unwrap_or_default(),
-                    (n, _) => fill(t(cx, "rb.n_same"), &[("n", n.to_string())]),
-                };
-                ui.label(dim(&about).small());
+                ui.label(dim(fm.notes.first().map(String::as_str).unwrap_or_default()).small());
                 ui.horizontal(|ui| {
-                    // the channel before and after, in the lanes' order
-                    for (glyph, key, step) in [("◀", "rb.prev", -1i64), ("▶", "rb.next", 1)] {
-                        let r = ui.small_button(glyph).on_hover_text(t(cx, key));
-                        crate::panels::read_as(ui, &r, t(cx, key));
-                        if r.clicked()
-                            && let Some(rows) = m.table.as_ref().map(|t| &t.rows)
-                            && !rows.is_empty()
-                        {
-                            let at = targets.last().and_then(|k| rows.iter().position(|r| r.key == *k));
-                            let n = rows.len() as i64;
-                            let to = match at {
-                                Some(i) => (i as i64 + step).rem_euclid(n),
-                                None if step > 0 => 0,
-                                None => n - 1,
-                            };
-                            let key = rows[to as usize].key.clone();
-                            cx.run(Command::PickChannels { keys: vec![key] });
+                    // the channel before and after, in the lanes' order; then what is chosen let go
+                    for c in &fm.actions {
+                        let r = ui.add_enabled(c.enabled || !c.tip.is_empty(), egui::Button::new(&c.label).small());
+                        let r = if c.tip.is_empty() {
+                            r
+                        } else {
+                            crate::panels::read_as(ui, &r, &c.tip);
+                            r.on_hover_text(&c.tip)
+                        };
+                        if r.clicked() {
+                            run_act(cx, &c.act, r.rect.left());
                         }
-                    }
-                    if ui
-                        .add_enabled(!targets.is_empty(), egui::Button::new(t(cx, "rb.unchoose")).small())
-                        .clicked()
-                    {
-                        cx.run(Command::PickChannels { keys: vec![] });
-                        cx.run(Command::Choose(wireskein_view::detail::Subject::Recording));
                     }
                 });
             });
@@ -822,104 +800,44 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             }
         }
         Field::Group => {
-            let Some(b) = b else { return };
-            let names: Vec<String> = cx.s.layout.groups.iter().map(|g| g.name.clone()).collect();
-            let now = match b.group.as_deref() {
-                None => t(cx, "rb.mixed").to_string(),
-                Some("") => t(cx, "rb.no_group").to_string(),
-                Some(g) => g.to_string(),
-            };
-            let mut to: Option<Option<String>> = None;
-            let r = egui::ComboBox::from_id_salt("rb-group")
-                .selected_text(now)
-                .width(0.0)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(b.group.as_deref() == Some(""), t(cx, "rb.no_group"))
-                        .clicked()
-                    {
-                        to = Some(None);
-                    }
-                    for n in &names {
-                        if ui.selectable_label(b.group.as_deref() == Some(n), n).clicked() {
-                            to = Some(Some(n.clone()));
-                        }
-                    }
-                    if ui.selectable_label(false, t(cx, "rb.new_group")).clicked() {
-                        to = Some(Some(format!("{} {}", t(cx, "ui.group"), names.len() + 1)));
-                    }
-                });
-            crate::panels::read_as(ui, &r.response, label);
-            if let Some(g) = to {
-                edit(cx, ChanEdit::Group(g));
+            if b.is_none() {
+                return;
             }
+            let fm = cx.s.field_model(f, m);
+            choice_combo(ui, cx, "rb-group", &fm, label);
         }
         Field::Order => {
-            let Some(b) = b else { return };
-            for (up, glyph, key) in [(true, "↑", "rb.up"), (false, "↓", "rb.down")] {
-                let r = ui.add_enabled(b.look, egui::Button::new(glyph).small());
-                crate::panels::read_as(ui, &r, t(cx, key));
-                if r.on_hover_text(t(cx, key)).clicked() {
-                    cx.run(Command::MoveChannels {
-                        keys: b.keys.clone(),
-                        up,
-                    });
+            if b.is_none() {
+                return;
+            }
+            let fm = cx.s.field_model(f, m);
+            for c in &fm.actions {
+                let r = ui.add_enabled(c.enabled, egui::Button::new(&c.label).small());
+                crate::panels::read_as(ui, &r, &c.tip);
+                if r.on_hover_text(&c.tip).clicked() {
+                    run_act(cx, &c.act, 0.0);
                 }
             }
         }
         Field::Role => {
-            let Some(b) = b else { return };
-            let rows: Vec<_> = m
-                .table
-                .iter()
-                .flat_map(|t| &t.rows)
-                .filter(|r| b.keys.contains(&r.key))
-                .collect();
+            if b.is_none() {
+                return;
+            }
+            let fm = cx.s.field_model(f, m);
             ui.vertical(|ui| {
-                let text = match (b.n, rows.first()) {
-                    (1, Some(r)) if r.role.is_empty() => t(cx, "rb.role_none").to_string(),
-                    (1, Some(r)) => fill(
-                        t(cx, if r.hinted { "rb.role_given" } else { "rb.role_found" }),
-                        &[("role", r.role.clone())],
-                    ),
-                    _ => match &b.role {
-                        Some(r) if !r.is_empty() => r.clone(),
-                        _ => t(cx, "rb.role_each").to_string(),
-                    },
-                };
-                ui.label(text);
+                ui.label(fm.value.as_deref().unwrap_or_default());
                 ui.horizontal(|ui| {
-                    let key = if b.n == 1 { "rb.add_bus_here" } else { "rb.read_as_bus" };
-                    let r = ui.add_enabled(b.look, egui::Button::new(t(cx, key)));
-                    if r.clicked() {
-                        cx.t.shell.drop = None;
-                        open_panel(cx, Tab::Decode, r.rect.left());
-                    }
-                    // the reading that is not it refused: read again without it
-                    if let Some(claim) = rows
-                        .first()
-                        .filter(|_| b.n == 1)
-                        .and_then(|r| r.claims.first())
-                        .copied()
-                        && ui
-                            .button(t(cx, "detail.not_this"))
-                            .on_hover_text(t(cx, "ui.not_this_tip"))
-                            .clicked()
-                    {
-                        crate::steer::act(cx, claim, crate::steer::ClaimAct::Not);
-                    }
-                    if b.n > 1
-                        && ui
-                            .add_enabled(b.look, egui::Button::new(t(cx, "ui.one_bus")))
-                            .on_hover_text(t(cx, "ui.one_bus_tip"))
-                            .clicked()
-                    {
-                        let mut lines = b.keys.clone();
-                        lines.sort();
-                        cx.run(Command::AddHint(wireskein_view::hints::Hint::Group { lines }));
+                    for c in &fm.actions {
+                        let r = ui.add_enabled(c.enabled, egui::Button::new(&c.label));
+                        let r = if c.tip.is_empty() { r } else { r.on_hover_text(&c.tip) };
+                        if r.clicked() {
+                            run_act(cx, &c.act, r.rect.left());
+                        }
                     }
                 });
-                ui.label(dim(t(cx, "rb.role_fix_hint")).small());
+                for n in &fm.notes {
+                    ui.label(dim(n).small());
+                }
             });
         }
         Field::Use => {
@@ -952,7 +870,14 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             let can = b.look && b.any_digital;
             let c = egui::Checkbox::new(&mut on, t(cx, "rb.hide_short")).indeterminate(b.glitch.is_none());
             if ui.add_enabled(can, c).changed() {
-                edit(cx, ChanEdit::Glitch(if on { "50ns".into() } else { String::new() }));
+                edit(
+                    cx,
+                    ChanEdit::Glitch(if on {
+                        wireskein_view::fields::GLITCH_DEFAULT.into()
+                    } else {
+                        String::new()
+                    }),
+                );
             }
             ui.add_enabled_ui(can, |ui| {
                 let id = egui::Id::unique(("rb-glitch", &b.keys));
@@ -1018,25 +943,11 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
         }
         // ---- tools
         Field::GoTo => {
+            let fm = cx.s.field_model(f, m);
             ui.menu_button(format!("{} ▼", t(cx, "menu.goto")), |ui| {
-                for id in [
-                    "error.next",
-                    "error.prev",
-                    "marker.next",
-                    "marker.prev",
-                    "pattern.next",
-                    "pattern.prev",
-                    "run.next_ng",
-                    "run.prev_ng",
-                    "stats.next_fail",
-                    "stats.prev_fail",
-                    "periods.next_outlier",
-                ] {
-                    let name = info(id).map(|c| c.label(cx.s.lang)).unwrap_or(id);
-                    if ui.button(name).clicked() {
-                        if let Some(c) = cx.s.command_for(id) {
-                            cx.run(c);
-                        }
+                for c in &fm.choices {
+                    if ui.button(&c.label).clicked() {
+                        run_act(cx, &c.act, 0.0);
                         ui.close();
                     }
                 }
@@ -1044,53 +955,12 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
         }
         // ---- view
         Field::TimeBase => {
-            let now = cx.s.time_base;
-            let all = [
-                ("time.start", now == TimeBase::Start),
-                ("time.trigger", now == TimeBase::Trigger),
-                ("time.marker", matches!(now, TimeBase::Marker(_))),
-                ("time.clock", now == TimeBase::Clock),
-                ("time.wall", now == TimeBase::Wall),
-            ];
-            let name = |id: &str| info(id).map(|c| c.label(cx.s.lang)).unwrap_or_default().to_string();
-            let cur = all
-                .iter()
-                .find(|(_, on)| *on)
-                .map(|(id, _)| name(id))
-                .unwrap_or_default();
-            let mut go = None;
-            let r = egui::ComboBox::from_id_salt("rb-timebase")
-                .selected_text(cur)
-                .width(0.0)
-                .show_ui(ui, |ui| {
-                    for (id, on) in all {
-                        if ui.selectable_label(on, name(id)).clicked() {
-                            go = Some(id);
-                        }
-                    }
-                });
-            crate::panels::read_as(ui, &r.response, t(cx, "menu.time_base"));
-            if let Some(c) = go.and_then(|id| cx.s.command_for(id)) {
-                cx.run(c);
-            }
+            let fm = cx.s.field_model(f, m);
+            choice_combo(ui, cx, "rb-timebase", &fm, t(cx, "menu.time_base"));
         }
         Field::Radix => {
-            let now = cx.s.layout.radix;
-            let mut to = None;
-            let r = egui::ComboBox::from_id_salt("rb-radix")
-                .selected_text(t(cx, now.text_key()))
-                .width(0.0)
-                .show_ui(ui, |ui| {
-                    for r in Radix::ALL {
-                        if ui.selectable_label(now == r, t(cx, r.text_key())).clicked() {
-                            to = Some(r);
-                        }
-                    }
-                });
-            crate::panels::read_as(ui, &r.response, label);
-            if let Some(r) = to {
-                cx.run(Command::SetRadix(r));
-            }
+            let fm = cx.s.field_model(f, m);
+            choice_combo(ui, cx, "rb-radix", &fm, label);
         }
         Field::AnnLayers => {
             let mut n = cx.s.layout.ann_layers;
@@ -1107,32 +977,27 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             }
         }
         Field::LaneScale => {
+            let fm = cx.s.field_model(f, m);
             ui.vertical(|ui| {
-                if ui
-                    .add(egui::Button::selectable(
-                        cx.s.layout.lane_scale.is_none(),
-                        t(cx, "rb.lanes_fit"),
-                    ))
-                    .clicked()
-                {
-                    cx.run(Command::SetLaneScale { scale: None });
+                for c in &fm.choices {
+                    if ui.add(egui::Button::selectable(c.on, &c.label)).clicked() {
+                        run_act(cx, &c.act, 0.0);
+                    }
                 }
-                for id in ["view.lanes_taller", "view.lanes_shorter"] {
-                    let name = info(id).map(|c| c.label(cx.s.lang)).unwrap_or(id);
-                    if ui.button(name).clicked()
-                        && let Some(c) = cx.s.command_for(id)
-                    {
-                        cx.run(c);
+                for c in &fm.actions {
+                    if ui.button(&c.label).clicked() {
+                        run_act(cx, &c.act, 0.0);
                     }
                 }
             });
         }
         Field::Bands => {
+            let fm = cx.s.field_model(f, m);
             ui.menu_button(format!("{} ▼", t(cx, "bands.title")), |ui| {
-                for k in BandKind::ALL {
-                    let mut on = cx.s.bands.get(k);
-                    if ui.checkbox(&mut on, t(cx, k.text_key())).clicked() {
-                        cx.run(Command::SetBands { kind: k, on });
+                for c in &fm.checks {
+                    let mut on = c.on.unwrap_or(false);
+                    if ui.checkbox(&mut on, &c.label).clicked() {
+                        cx.run(if on { c.set.clone() } else { c.unset.clone() });
                     }
                 }
             });
