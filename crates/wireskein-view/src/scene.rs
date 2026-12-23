@@ -214,6 +214,9 @@ pub struct Scene {
     /// where a line's glitch filter hid pulses: (the lane's index in `lanes`, x0, x1), at least a pixel wide, merged
     /// where they touch; none for a line with more than `HIDDEN_MAX` changes in view (drawn as it is filtered then)
     pub hidden: Vec<(usize, f32, f32)>,
+    /// where the readings took their bits, as marks on their clocks' lanes (`reads`): only where each has room, and
+    /// none when they are turned off (`Layout::read_marks_off`)
+    pub reads: Vec<crate::reads::ReadMarks>,
     /// a ring capture running: the stretch it would keep if stopped now (x0, x1; `Session::ring_kept`), drawn over
     /// the growing waveform so the part before it shows as what goes
     pub ring_kept: Option<(f32, f32)>,
@@ -659,9 +662,14 @@ impl Session {
             .filter_map(|c| self.cursors[c as usize].map(|t| (c, x(t))))
             .filter(|(_, px)| inside(*px, *px))
             .collect();
+        let reads = match doc.analysis.as_ref() {
+            Some(a) if !self.layout.read_marks_off => crate::reads::marks_in(doc, &a.claims, &out, &vp, self.lang),
+            _ => vec![],
+        };
         Some(Scene {
             view,
             viewport: vp,
+            reads,
             height: y,
             lanes: out,
             ruler: ruler(&vp, &axis, 90.0),

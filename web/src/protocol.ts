@@ -139,6 +139,9 @@ export interface FrameJson {
   more?: LanesMore;
   /** the height the lanes are shown in (`ScrollLanes`'s `room`) */
   room?: number;
+  /** where the readings took their bits, as drawn: each clock's marks (the first one's x and the lane's middle on
+   * the canvas, what it says under the pointer; the core's `reads`) */
+  reads?: { claim: number; rise: boolean; n: number; x: number | null; y: number; said: string | null }[];
 }
 
 export interface LanesMore {

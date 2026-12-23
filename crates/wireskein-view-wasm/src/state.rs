@@ -216,6 +216,11 @@ fn claims_of(s: &Session, a: &wireskein_view::analysis::Analysis, hidden: &[usiz
                 "one_bus": wireskein_view::hints::Hint::group_of_claim(c),
                 "baud": c.params.get("baud"),
                 "layers": c.layers.iter().map(|l| json!({"name": l.name, "len": l.len()})).collect::<Vec<_>>(),
+                // where it took its bits (`reads`: marked on its clock's lane): how many, and the first ones
+                "reads": c.reads.as_ref().map(|r| json!({
+                    "clock": r.clock, "rise": r.rise, "n": r.t.len(),
+                    "head": r.t.iter().take(16).collect::<Vec<_>>(),
+                })),
                 "hidden": hidden.contains(&i),
             })
         }).collect::<Vec<_>>(),

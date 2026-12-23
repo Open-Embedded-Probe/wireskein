@@ -1381,6 +1381,17 @@ fn draw_lanes(
                         pal.warn,
                     );
                 }
+                // where a reading took its bits on this clock: a small arrow at each instant (`reads`)
+                for m in scene.reads.iter().filter(|m| m.lane == li) {
+                    for k in &m.marks {
+                        for (x0, y0, x1, y1) in wireskein_view::reads::arrow_rects(plot_l + k.x, pr.center().y, m.rise)
+                        {
+                            if x0 >= plot_l {
+                                rect_x(&mut mesh, x0, x1, y0, y1, pal.text);
+                            }
+                        }
+                    }
+                }
             }
             LaneContent::Analog { view, min, max, unit } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
@@ -1823,6 +1834,15 @@ fn pointer_tip(
         {
             text = s.item_tip(kind, row);
         }
+    }
+    // a mark where a bit was read, under the pointer: what was read there, before the pulse's
+    if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
+        && let Some(m) = wireskein_view::reads::mark_at(&scene.reads, li, p.x - plot_l, wireskein_view::reads::REACH_PX)
+    {
+        text = Some(match text {
+            Some(t) => format!("{}\n{t}", m.said),
+            None => m.said.clone(),
+        });
     }
     let Some(t) = text else { return };
     tip_box(painter, &pal, rect, pos2(p.x + 12.0, below), t);

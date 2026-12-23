@@ -519,3 +519,104 @@ fn a_results_list_is_chosen_by_its_bus_then_its_layer() {
     assert_eq!(p.more_text(3), "ほか 3 件");
     assert!(p.layers.iter().any(|l| l.name == "トランザクション"), "{:?}", p.layers);
 }
+
+/// Where a clocked reading took its bits is marked on its clock's lane (`reads`): the analysis's own instants, each
+/// on an edge of the clock of the side read on; only where each mark has room, all of those in view or none; not
+/// for a reading that gives no instants (a UART); turned off by a command.
+#[test]
+fn where_the_bits_were_read_is_marked_on_the_clock_s_lane() {
+    use wireskein_view::measure::level_before;
+    use wireskein_view::reads::MIN_GAP_PX;
+    let mut s = demo();
+    let view = s.focus;
+    let (i2c, spi, uart) = (
+        claim(&s, "i2c", "SDA"),
+        claim(&s, "spi", "MOSI"),
+        claim(&s, "uart", "TX"),
+    );
+    // the whole recording in view: the clocks' edges are far closer than a mark is wide, so none is drawn
+    let all = s.scene(view, 7.0).unwrap();
+    assert!(
+        all.reads.is_empty(),
+        "{:?}",
+        all.reads.iter().map(|r| r.marks.len()).collect::<Vec<_>>()
+    );
+    let (clock, t, rise) = {
+        let a = s.analysis().unwrap();
+        // a UART's reading gives no instants: no marks for it, whatever the zoom
+        assert!(a.claims[uart].reads.is_none());
+        let r = a.claims[i2c].reads.as_ref().expect("I2C's bits");
+        // I2C reads on SCL's rising edge
+        assert!(r.rise && r.clock == "SCL" && r.data == ["SDA"]);
+        assert_eq!(r.values[0].len(), r.t.len());
+        let sp = a.claims[spi].reads.as_ref().expect("SPI's bits");
+        // (the side the reading used, as its document says it: the same as its params')
+        assert_eq!(
+            a.claims[spi].params["sample_edge"],
+            if sp.rise { "rise" } else { "fall" }
+        );
+        assert_eq!(sp.data.len(), 2);
+        (r.clock.clone(), r.t.clone(), r.rise)
+    };
+    // every instant is on a rising edge of the line recorded (low before it, high after)
+    {
+        let d = s.doc.as_ref().unwrap();
+        let l = &d.lines[d.line_index(&clock).unwrap()];
+        for &k in t.iter().take(200) {
+            assert_eq!((level_before(l, k - 1), level_before(l, k + 2)), (0, 1), "at {k}");
+        }
+    }
+    // zoomed on the first nine clocks (a byte and its acknowledge): each mark has room
+    let pitch = (t[8] - t[0]) as f64 / 8.0;
+    let vp = wireskein_view::Viewport::new(t[0] as f64 - 2.0 * pitch, 12.0 * pitch / 1000.0, 1000.0);
+    assert!(pitch / vp.tpp >= MIN_GAP_PX as f64);
+    s.apply(Command::SetViewport(vp)).unwrap();
+    let sc = s.scene(view, 7.0).unwrap();
+    let scl = s.doc.as_ref().unwrap().line_index(&clock).unwrap();
+    let m = sc.reads.iter().find(|m| m.claim == i2c).expect("I2C's marks");
+    assert_eq!(sc.lanes[m.lane].lane.kind, LaneKind::Digital(scl));
+    assert!(m.rise == rise && m.marks.len() >= 9, "{}", m.marks.len());
+    // each at its instant, in order, none closer than a mark is wide
+    let vp = sc.viewport;
+    assert!((m.marks[0].x - vp.x_of(t[0] as f64)).abs() < 0.01);
+    assert!(m.marks.windows(2).all(|w| w[1].x - w[0].x >= MIN_GAP_PX));
+    // what was read there, in words (the start of an address: SDA's level at that clock)
+    let bit = s.analysis().unwrap().claims[i2c].reads.as_ref().unwrap().values[0][0];
+    assert_eq!(m.marks[0].said, format!("Read here: SDA {bit}"));
+    let near = wireskein_view::reads::mark_at(&sc.reads, m.lane, m.marks[1].x + 2.0, 3.5).unwrap();
+    assert_eq!(near, &m.marks[1]);
+    assert!(wireskein_view::reads::mark_at(&sc.reads, m.lane, m.marks[1].x + 5.0, 3.5).is_none());
+    // zoomed out until two are closer than a mark is wide: none (never some of them)
+    let wide = wireskein_view::Viewport::new(vp.t0, pitch / (MIN_GAP_PX as f64 - 1.0), 1000.0);
+    s.apply(Command::SetViewport(wide)).unwrap();
+    assert!(s.scene(view, 7.0).unwrap().reads.iter().all(|m| m.claim != i2c));
+    s.apply(Command::SetViewport(vp)).unwrap();
+    // the clock's lane hidden (thin): no marks on it
+    s.apply(Command::HideChannel {
+        key: clock.clone(),
+        hidden: true,
+    })
+    .unwrap();
+    assert!(s.scene(view, 7.0).unwrap().reads.iter().all(|m| m.claim != i2c));
+    s.apply(Command::HideChannel {
+        key: clock.clone(),
+        hidden: false,
+    })
+    .unwrap();
+    // turned off and on again: the View tab's switch, its words saying what a press does
+    let label = |s: &Session| {
+        let band = s.band(wireskein_view::ribbon::RibbonTab::View);
+        let g = band.groups.iter().find(|g| g.id == "reads").expect("the group");
+        g.items[0].label.clone()
+    };
+    assert_eq!(label(&s), "Hide the marks");
+    s.apply(s.command_for("view.read_marks").unwrap()).unwrap();
+    assert!(s.layout.read_marks_off && s.scene(view, 7.0).unwrap().reads.is_empty());
+    assert_eq!(label(&s), "Show the marks");
+    s.apply(s.command_for("view.read_marks").unwrap()).unwrap();
+    assert!(!s.layout.read_marks_off && !s.scene(view, 7.0).unwrap().reads.is_empty());
+    s.lang = Lang::Ja;
+    let sc = s.scene(view, 7.0).unwrap();
+    let m = sc.reads.iter().find(|m| m.claim == i2c).unwrap();
+    assert_eq!(m.marks[0].said, format!("ここで読んだ: SDA {bit}"));
+}

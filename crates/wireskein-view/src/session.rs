@@ -1145,6 +1145,7 @@ impl Session {
             },
             "view.lanes_fit" => Command::SetLaneScale { scale: None },
             "view.hidden_out" => Command::OmitHidden(!self.layout.omit_hidden),
+            "view.read_marks" => Command::ReadMarks(self.layout.read_marks_off),
             "view.show_hidden" => Command::EditChannels {
                 keys: self.layout.hidden_keys(),
                 edit: crate::chantable::ChanEdit::Shown(true),
@@ -4278,6 +4279,7 @@ impl Session {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.hidden = hidden
             }
             C::OmitHidden(on) => self.layout.omit_hidden = on,
+            C::ReadMarks(on) => self.layout.read_marks_off = !on,
             C::SetGlitchFilter { key, width } => {
                 let w = width.trim();
                 let s = if w.is_empty() || w == "0" {

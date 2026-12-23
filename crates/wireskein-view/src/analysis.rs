@@ -155,6 +155,9 @@ pub struct Claim {
     /// its clock's period in ticks, from its frames' bits (`clock_ticks`; None: not told): the rate with the
     /// recording's tick rate (`clock_rate`), for a document that gives none
     pub clock_ticks: Option<f64>,
+    /// the instants it took its bits at (a clocked reading's layer `bits`; None: its document gives none), marked
+    /// on its clock's lane (`reads`)
+    pub reads: Option<crate::reads::Reads>,
 }
 
 impl Claim {
@@ -743,8 +746,11 @@ fn claim_of(
     });
     // each layer with its rank (`layer_rank`)
     let mut layers: Vec<(u8, Layer)> = vec![];
+    let mut reads = None;
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
+            // where a clocked reading took its bits (in columns by `t`: not a layer of rows)
+            reads = reads.or_else(|| o.get("bits").and_then(crate::reads::Reads::of));
             for (k, v) in o {
                 if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
                     let ends = ends_of(protocol, k, o, &c["params"], rate);
@@ -799,6 +805,7 @@ fn claim_of(
         undersampled: c.get("undersampled").cloned().unwrap_or(Value::Null),
         clock_hz: clock_hz(c),
         clock_ticks: clock_ticks(c),
+        reads,
     }
 }
 

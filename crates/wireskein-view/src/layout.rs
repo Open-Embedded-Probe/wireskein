@@ -248,6 +248,10 @@ pub struct Layout {
     /// recordings of very many channels. How many are out is said in words (`Session::line_notes`)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub omit_hidden: bool,
+    /// the marks where the readings took their bits (`reads`) not drawn (false, the default: drawn where each has
+    /// room)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_marks_off: bool,
     /// the scale that fits the lanes to the view's height as last drawn (`Session::fit_lanes`; 0: none yet, 1)
     #[serde(skip)]
     pub fit_scale: f32,

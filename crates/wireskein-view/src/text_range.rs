@@ -29,6 +29,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.short.view.hidden_out", "Leave them out", "出さない"),
     ("rb.hidden_thin", "Show them thin", "細く出す"),
     ("rb.short.view.show_hidden", "Show them all", "すべて表示"),
+    // the View tab's group of the marks where the readings took their bits (`reads`), and a mark's words
+    ("rb.reads", "Where bits were read", "読んだ位置の印"),
+    ("rb.short.view.read_marks", "Hide the marks", "印を出さない"),
+    ("rb.reads_show", "Show the marks", "印を出す"),
+    ("reads.here", "Read here: {read}", "ここで読んだ: {read}"),
+    ("reads.here_bare", "Read here", "ここで読んだ"),
     // the ribbon's group
     ("rb.range", "Range", "範囲"),
     // the commands' names under that caption (`ribbon::short_label`)

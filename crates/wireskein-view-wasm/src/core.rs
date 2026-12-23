@@ -491,8 +491,26 @@ impl Core {
                 json!({"id": c.id, "box": [c.bx[0] + ox, c.bx[1] + oy, c.bx[2] + ox, c.bx[3] + oy]})
             })
             .collect();
+        // where the readings took their bits, as drawn (`reads`): each clock's marks, on the canvas (the first one's
+        // x, the lane's middle), with what the first says under the pointer
+        let reads: Vec<_> = scene
+            .reads
+            .iter()
+            .map(|m| {
+                let l = &scene.lanes[m.lane];
+                json!({
+                    "claim": m.claim,
+                    "rise": m.rise,
+                    "n": m.marks.len(),
+                    "x": m.marks.first().map(|k| a.plot_l + k.x),
+                    "y": a.lanes_top - ptr.scroll_y + l.y + l.lane.height / 2.0,
+                    "said": m.marks.first().map(|k| k.said.clone()),
+                })
+            })
+            .collect();
         self.frame_json = json!({
             "areas": a,
+            "reads": reads,
             "texts": p.texts,
             "callouts": boxes,
             "open": true,

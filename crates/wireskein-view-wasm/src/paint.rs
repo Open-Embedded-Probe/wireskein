@@ -1124,6 +1124,14 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 for &(_, x0, x1) in scene.hidden.iter().filter(|h| h.0 == li) {
                     p.rect(plot_l + x0, bot - 3.0, plot_l + x1, bot - 1.0, theme(pal::OK + 2), 0.9);
                 }
+                // where a reading took its bits on this clock: a small arrow at each instant (`reads`)
+                for m in scene.reads.iter().filter(|m| m.lane == li) {
+                    for k in &m.marks {
+                        for (x0, y0, x1, y1) in wireskein_view::reads::arrow_rects(plot_l + k.x, cy, m.rise) {
+                            p.rect(x0, y0, x1, y1, theme(pal::TEXT), 1.0);
+                        }
+                    }
+                }
             }
             LaneContent::Analog { view, min, max, unit } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
@@ -1342,6 +1350,16 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
         {
             text = s.item_tip(kind, row);
         }
+    }
+    // a mark where a bit was read, under the pointer: what was read there, before the pulse's
+    if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
+        && let Some(m) =
+            wireskein_view::reads::mark_at(&scene.reads, li, px - a.plot_l, wireskein_view::reads::REACH_PX)
+    {
+        text = Some(match text {
+            Some(t) => format!("{}\n{t}", m.said),
+            None => m.said.clone(),
+        });
     }
     let Some(t) = text else { return };
     // placed by the frontend: right of the pointer, kept inside the panel (it measures the text)

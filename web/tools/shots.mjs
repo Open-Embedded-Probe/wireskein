@@ -274,6 +274,23 @@ for (const size of sizes)
         await press(p, '[data-lanes-more="below"]');
         await shot(p, 'lanes-more-above');
         await core(p, { SetLaneScale: { scale: null } });
+        // where a clocked bus took its bits: arrows on its clock's lane, zoomed on its first clocks; then turned off
+        {
+          const bus = await p.evaluate(() => (window.__wsk.state().claims?.claims ?? []).map((c) => c.reads).find((r) => r && r.head.length >= 9) ?? null);
+          const a = await p.evaluate(() => window.__wsk.areas(1));
+          const box = await (await p.$('.canvas-box'))?.boundingBox();
+          if (bus && a && box) {
+            const width = box.width - a.plot_l;
+            const n = await p.evaluate(() => window.__wsk.state().doc.n_ticks);
+            const pitch = (bus.head[8] - bus.head[0]) / 8;
+            await core(p, { SetViewport: { t0: bus.head[0] - 3 * pitch, tpp: (14 * pitch) / width, width } });
+            await shot(p, 'read-marks');
+            await core(p, { ReadMarks: false });
+            await shot(p, 'read-marks-off');
+            await core(p, { ReadMarks: true });
+            await core(p, { SetViewport: { t0: 0, tpp: n / width, width } });
+          }
+        }
       }
       if (want('settings')) {
         await press(p, '.top [data-open-settings]');

@@ -619,6 +619,9 @@ pub enum Command {
     },
     /// the hidden channels' lanes left out altogether (false: thin lanes; `Layout::omit_hidden`)
     OmitHidden(bool),
+    /// the marks where the readings took their bits drawn on the clocks' lanes (`reads`; false: not drawn,
+    /// `Layout::read_marks_off`)
+    ReadMarks(bool),
     /// a line's pulses shorter than `width` (a time: "50ns", "2us"; empty: none) left out of the waveform drawn,
     /// the data as it is (`ChannelStyle::glitch_s`)
     SetGlitchFilter {
@@ -1186,6 +1189,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "view.hidden_out",
         "Leave hidden lanes out, or show them thin",
         "隠した行を出さない／細く出す",
+        None,
+    ),
+    c(
+        "view.read_marks",
+        "Marks where the bits were read, on or off",
+        "ビットを読んだ位置の印を出す／出さない",
         None,
     ),
     c(

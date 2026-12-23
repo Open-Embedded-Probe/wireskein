@@ -448,3 +448,58 @@ fn a_results_list_is_chosen_by_chips_and_layer_buttons() {
         keep(&mut h, "48-list-pick-more", lang);
     }
 }
+
+/// Where the clocked buses took their bits: small arrows on the clocks' lanes once each has room, turned off and on
+/// by the View tab's switch.
+#[test]
+fn where_the_bits_were_read_is_marked_on_the_clocks() {
+    use wireskein_view::text::tr;
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        let view = h.state().s.focus;
+        let (i2c, t, spi_t) = {
+            let a = h.state().s.analysis().unwrap();
+            let of = |p: &str| a.claims.iter().position(|c| c.protocol == p).unwrap();
+            let r = |i: usize| a.claims[i].reads.as_ref().expect("its bits").t.clone();
+            (of("i2c"), r(of("i2c")), r(of("spi")))
+        };
+        // the whole recording: no mark has room
+        assert!(h.state_mut().s.scene(view, 7.0).unwrap().reads.is_empty());
+        // zoomed on I2C's first clocks
+        let width = h.state().s.view_by(view).unwrap().vp.width;
+        let pitch = (t[8] - t[0]) as f64 / 8.0;
+        let vp = wireskein_view::Viewport::new(t[0] as f64 - 3.0 * pitch, 14.0 * pitch / width as f64, width);
+        run(&mut h, Command::SetViewport(vp));
+        let n = {
+            let sc = h.state_mut().s.scene(view, 7.0).unwrap();
+            let m = sc.reads.iter().find(|m| m.claim == i2c).expect("I2C's marks");
+            assert!(m.rise);
+            m.marks.len()
+        };
+        assert!(n >= 9, "{n}");
+        keep(&mut h, "50-read-marks-i2c", lang);
+        // on SPI's first clocks
+        let pitch = (spi_t[7] - spi_t[0]) as f64 / 7.0;
+        let vp = wireskein_view::Viewport::new(spi_t[0] as f64 - 3.0 * pitch, 14.0 * pitch / width as f64, width);
+        run(&mut h, Command::SetViewport(vp));
+        assert!(!h.state_mut().s.scene(view, 7.0).unwrap().reads.is_empty());
+        keep(&mut h, "51-read-marks-spi", lang);
+        // the View tab's switch: off, and on again
+        run(&mut h, Command::Screen(ScreenCmd::Tab(RibbonTab::View)));
+        let switch = |h: &mut Harness<'static, App>, key: &'static str| {
+            // (its group is on the band, or folded to a button at this language's width: then as a key asks for it)
+            let c = h.state().s.command_for("view.read_marks").unwrap();
+            let pressed = h.query_by_label(tr(key, lang)).map(|b| b.click()).is_some();
+            if !pressed {
+                h.state_mut().s.apply(c).unwrap();
+            }
+            h.run_steps(3);
+        };
+        switch(&mut h, "rb.short.view.read_marks");
+        assert!(h.state().s.layout.read_marks_off);
+        assert!(h.state_mut().s.scene(view, 7.0).unwrap().reads.is_empty());
+        keep(&mut h, "52-read-marks-off", lang);
+        switch(&mut h, "rb.reads_show");
+        assert!(!h.state().s.layout.read_marks_off);
+    }
+}

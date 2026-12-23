@@ -1379,6 +1379,33 @@ process.on('uncaughtException', (e) => {
     await S(() => window.__wsk.cmd({ SetLaneScale: { scale: null } }));
     check(await until(async () => !(await more('below')) && !(await more('above'))), 'lanes: all in sight again, nothing said');
   }
+  // where the clocked buses took their bits: small arrows on the clocks' lanes (up: read on the rising edge), only
+  // once each has room; the View tab's switch takes them away
+  {
+    const reads = () => S(() => window.__wsk.reads(1) ?? []);
+    const bus = await S(() => { const cs = window.__wsk.state().claims?.claims ?? []; const i = cs.findIndex((c) => c.reads && c.reads.head.length >= 9); return i < 0 ? null : { claim: i, protocol: cs[i].protocol, ...cs[i].reads }; });
+    check(!!bus, `reads: a clocked bus's reading has the instants it took its bits at (${JSON.stringify(bus && { claim: bus.claim, protocol: bus.protocol, n: bus.n, rise: bus.rise })})`);
+    if (bus) {
+      const a = await S(() => window.__wsk.areas(1));
+      const r = await (await page.$('.canvas-box')).boundingBox();
+      const width = r.width - a.plot_l;
+      const n = await S(() => window.__wsk.state().doc.n_ticks);
+      const show = (vp) => S((vp) => window.__wsk.cmd({ SetViewport: vp }), vp);
+      await show({ t0: 0, tpp: n / width, width });
+      check(await until(async () => (await reads()).length === 0, 3000), `reads: the whole recording in view, no mark (none has room) (${JSON.stringify(await reads())})`);
+      const pitch = (bus.head[8] - bus.head[0]) / 8;
+      await show({ t0: bus.head[0] - 3 * pitch, tpp: (14 * pitch) / width, width });
+      const m = await until(async () => (await reads()).find((x) => x.claim === bus.claim) ?? null, 5000);
+      check(!!m && m.n >= 9 && m.rise === bus.rise && m.x >= a.plot_l && /\S/.test(m.said ?? ''), `reads: zoomed on its first clocks, a mark at each on its clock's lane (${JSON.stringify(m)})`);
+      if (shots) await page.screenshot({ path: path.join(shots, 'smoke-reads.png') });
+      await ribbonTab(page, 'view');
+      await bandPress(page, '[data-cmd="view.read_marks"]');
+      check(await until(async () => (await S(() => window.__wsk.state().layout.read_marks_off === true)) && (await reads()).length === 0, 5000), 'reads: the View tab\'s switch takes the marks away');
+      await bandPress(page, '[data-cmd="view.read_marks"]');
+      check(await until(async () => (await S(() => !window.__wsk.state().layout.read_marks_off)) && (await reads()).some((x) => x.claim === bus.claim), 5000), 'reads: and brings them back');
+      await show({ t0: 0, tpp: n / width, width });
+    }
+  }
   // the buses' table; the lists folded to their head and open again
   await press('[data-under="claims"]');
   check(await until(() => S(() => document.querySelectorAll('[data-upanel="claims"].front [data-bus-table] tr[data-bus-at]').length > 0)), 'lists: the buses\' table in front');

@@ -1476,3 +1476,60 @@ fn a_results_list_s_buses_and_layers_in_the_state() {
         c.fit(&json!({"chips": {"room": 500, "chips": [100, 100, 100, 100, 100], "more": 60, "on": null}}).to_string());
     assert_eq!(fit["chips"], json!({"shown": [0, 1, 2, 3, 4], "more": 0}));
 }
+
+/// Where the readings took their bits is in the frame (`reads`): nothing with the whole recording in view (the
+/// marks have no room), each clock's marks once zoomed in, drawn as arrows (more shapes), and none when turned off.
+#[test]
+fn the_frame_says_where_the_bits_were_read() {
+    let name = "mixed-1.wireskein";
+    let bytes = data("examples/mixed-1.wireskein");
+    let mut c = Core::new();
+    assert_eq!(c.open_bytes(name, bytes.clone(), 0)["ok"], json!(true));
+    settle(&mut c, Some((name, &bytes)));
+    let (_, j) = frame(&mut c);
+    assert_eq!(j["reads"], json!([]));
+    // zoomed on the I2C bus's first clocks
+    let (i2c, t) = {
+        let a = c.s.analysis().unwrap();
+        let i = a.claims.iter().position(|x| x.protocol == "i2c").unwrap();
+        (i, a.claims[i].reads.as_ref().expect("I2C's bits").t.clone())
+    };
+    let pitch = (t[8] - t[0]) as f64 / 8.0;
+    let vp = json!({"SetViewport": {"t0": t[0] as f64 - 2.0 * pitch, "tpp": pitch / 40.0, "width": 1000.0}});
+    assert_eq!(c.apply_json(&vp.to_string())["ok"], json!(true));
+    let (inst_on, j) = frame(&mut c);
+    let r = j["reads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["claim"] == json!(i2c))
+        .expect("I2C's marks")
+        .clone();
+    assert_eq!(r["rise"], json!(true));
+    assert!(r["n"].as_u64().unwrap() >= 9, "{r}");
+    assert!(r["said"].as_str().unwrap().starts_with("Read here: "), "{r}");
+    let a = &j["areas"];
+    assert!(r["x"].as_f64().unwrap() >= a["plot_l"].as_f64().unwrap());
+    assert!(r["y"].as_f64().unwrap() > a["lanes_top"].as_f64().unwrap());
+    // the pointer on the first mark: what was read there, said beside it
+    let ev = json!({"k": "move", "x": r["x"], "y": r["y"], "t": 0.0}).to_string();
+    c.pointer(1, &ev);
+    let (_, jp) = frame(&mut c);
+    let said = r["said"].as_str().unwrap();
+    assert!(
+        jp["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t[2].as_str().is_some_and(|s| s.starts_with(said))),
+        "{said} not said"
+    );
+    // turned off: none in the frame, fewer shapes drawn
+    assert_eq!(c.run_id("view.read_marks")["ok"], json!(true));
+    assert_eq!(state(&c)["layout"]["read_marks_off"], json!(true));
+    let (inst_off, j) = frame(&mut c);
+    assert_eq!(j["reads"], json!([]));
+    assert!(inst_off.len() < inst_on.len(), "{} {}", inst_off.len(), inst_on.len());
+    assert_eq!(c.run_id("view.read_marks")["ok"], json!(true));
+    assert!(state(&c)["layout"].get("read_marks_off").is_none());
+}

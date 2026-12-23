@@ -595,6 +595,8 @@ const VIEW: &[Shape] = &[
         "rb.hidden_lanes",
         &[C("view.hidden_out"), C("view.show_hidden")],
     ),
+    // the marks where the readings took their bits, on the clocks' lanes
+    ("reads", "rb.reads", &[C("view.read_marks")]),
     ("bands", "bands.title", &[F(Field::Bands, "")]),
     (
         "add",
@@ -685,6 +687,9 @@ impl Session {
                         // (a switch says what a press does now)
                         label: (cmd == "view.hidden_out" && self.layout.omit_hidden)
                             .then(|| t("rb.hidden_thin"))
+                            .or_else(|| {
+                                (cmd == "view.read_marks" && self.layout.read_marks_off).then(|| t("rb.reads_show"))
+                            })
                             .or_else(|| short_label(cmd, lang))
                             .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
                         why: cut_why(cmd).unwrap_or_default(),

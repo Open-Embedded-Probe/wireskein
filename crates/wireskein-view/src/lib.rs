@@ -84,6 +84,7 @@ pub mod protocols;
 pub mod quick;
 pub mod range;
 pub mod rate;
+pub mod reads;
 pub mod remote;
 pub mod results;
 pub mod ribbon;
