@@ -1076,6 +1076,20 @@ aside.details {
   scrollbar-width: none;
   white-space: nowrap;
 }
+/* a row of tabs with more past an edge (a phone's width: `sideScroll`): that edge fades, so a tab cut there reads
+   as one of more to come */
+[data-more='right'] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+[data-more='left'] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+[data-more='both'] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
 .rtab {
   flex: none;
   display: inline-flex;

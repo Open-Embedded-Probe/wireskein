@@ -16,6 +16,7 @@ import { PANELS, type Single } from './kinds';
 import { Hint, Item as Row, levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
 import { ChannelGrid } from './start';
+import { sideScroll } from './touch';
 import { KINDS, TITLE, change, coreScreen, fixed, keyNames, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
 type Act = { cmds: unknown[] } | { id: string } | { panel: string } | { ui: string };
@@ -157,7 +158,7 @@ export function Ribbon() {
   return (
     <div class={['ribbon', { folded: sc().folded, narrow: phone() }]} ref={root} data-ribbon={sc().tab}>
       <div class="rtabs">
-        <div class="rtabs-in" role="tablist">
+        <div class="rtabs-in" role="tablist" ref={sideScroll}>
           <For each={bands()} keyed={(b) => b.tab}>
             {(b) => {
               const on = () => b().tab === sc().tab && open();

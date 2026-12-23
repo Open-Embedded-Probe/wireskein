@@ -1270,6 +1270,23 @@ function check(ok, what) {
   await press('[data-sheet-close]');
   check(await until(() => S(() => !document.querySelector('.sheet'))), 'phone: the sheet closed');
   check(await S(() => !!document.querySelector('[data-under="detail"]') && !document.querySelector('.under > aside.details')), 'phone: what is chosen one of the lists');
+  // the rows of tabs that do not fit scroll sideways and say so (the edge with more past it fades), the tab chosen
+  // in view
+  {
+    const rows = await S(() => ['.rtabs-in', '.under-tabs'].map((q) => {
+      const e = document.querySelector(q);
+      const sel = e.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+      const b = e.getBoundingClientRect();
+      return { q, over: e.scrollWidth > e.clientWidth + 1, more: e.dataset.more ?? '', seen: !sel || (sel.left >= b.left - 1 && sel.right <= b.right + 1) };
+    }));
+    for (const r of rows) check((r.over ? r.more !== '' : r.more === '') && r.seen, `phone: ${r.q} ${r.over ? `says there is more (${r.more})` : 'fits'}, the tab chosen in view`);
+    await S(() => document.querySelector('[data-rtab="view"]').click());
+    check(await until(() => S(() => {
+      const e = document.querySelector('.rtabs-in');
+      const [r, b] = [document.querySelector('[data-rtab="view"]').getBoundingClientRect(), e.getBoundingClientRect()];
+      return r.right <= b.right + 1 && r.left >= b.left - 1;
+    })), 'phone: the last tab pressed is brought into view whole');
+  }
   check(await fitsWindow(), 'screen: nothing wider than the window (390)');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-phone.png') });
   await page.close();

@@ -20,7 +20,7 @@ import { ResultLine } from './resultline';
 import { Ribbon } from './ribbon';
 import { KINDS, SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, openTerminal, phone, place, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
 import { TerminalPanel } from './terminal';
-import { watchTouch } from './touch';
+import { sideScroll, watchTouch } from './touch';
 import { WavePanel } from './wave';
 
 /** The whole of a tab's screen between its bars. The settings lie over the rest (its waveforms go on). */
@@ -229,7 +229,7 @@ function Under() {
       <section class={['under', { shut: !open() }]} style={{ '--h': `${share() * 100}%` }} data-under-front={front()}>
         <div class="left">
           <div class="under-head">
-            <div class="under-tabs" role="tablist">
+            <div class="under-tabs" role="tablist" ref={sideScroll}>
               <For each={heads()} keyed={(k) => k}>
                 {(k) => (
                   // the text on a bus, where its tab stands: a terminal made at the first press

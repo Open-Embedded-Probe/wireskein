@@ -56,3 +56,36 @@ export function watchTouch(w: Window) {
   }, { capture: true, passive: true });
   w.addEventListener('pagehide', () => windows.delete(w));
 }
+
+/** The room kept at an edge of a row of tabs that scrolls sideways (the fade of `data-more` in the style). */
+const EDGE_PX = 28;
+
+/** A row of tabs that scrolls sideways where the window is narrower (a phone's width) says so: `data-more` is
+ * "left", "right" or "both" while there are tabs past that edge (the style fades the edge: a tab cut there reads as
+ * one of more to come, not as the row's end), and the tab chosen is brought into view. No width is a text's: what
+ * is past an edge is measured. */
+export function sideScroll(el: HTMLElement) {
+  let chosen: Element | null = null;
+  const edges = () => {
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    const more = left && right ? 'both' : left ? 'left' : right ? 'right' : '';
+    if ((el.dataset.more ?? '') === more) return;
+    if (more) el.dataset.more = more;
+    else delete el.dataset.more;
+  };
+  // (`resized`: the row's width changed: the tab chosen may be past an edge now)
+  const seen = (resized = false) => {
+    const now = el.querySelector('[aria-selected="true"]');
+    if (now && (resized || now !== chosen)) {
+      const [r, b] = [now.getBoundingClientRect(), el.getBoundingClientRect()];
+      if (r.left < b.left + EDGE_PX) el.scrollLeft -= b.left + EDGE_PX - r.left;
+      else if (r.right > b.right - EDGE_PX) el.scrollLeft += r.right - (b.right - EDGE_PX);
+    }
+    chosen = now;
+    edges();
+  };
+  el.addEventListener('scroll', edges, { passive: true });
+  new ResizeObserver(() => seen(true)).observe(el);
+  new MutationObserver(() => seen()).observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-selected'] });
+}
