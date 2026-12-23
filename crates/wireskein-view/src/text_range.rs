@@ -21,6 +21,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.range", "Range", "範囲"),
     // the commands' names under that caption (`ribbon::short_label`)
     ("rb.short.range.narrow", "Narrow", "絞る"),
+    // (its name says what it does in a bracket: on the band that pushed a whole group out of the room)
+    ("rb.short.view.autoset", "Autoset", "オートセット"),
     ("rb.short.range.whole", "Whole again", "全体に戻す"),
     ("rb.short.export.range", "Save as…", "別名で保存…"),
     ("rb.short.range.open_tab", "In a new tab", "新しいタブで開く"),

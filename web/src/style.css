@@ -2346,6 +2346,24 @@ a {
 }
 .phone .rline-bar {
   min-height: 40px;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+/* a phone's width: what is always said keeps a row of its own, its words wrapped and its button whole (the
+   button that brings the whole back must never be the part cut off) */
+.phone .rl-found {
+  flex-wrap: wrap;
+}
+.phone .rl-note {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.phone .rl-note-text {
+  flex: 1;
+  min-width: 0;
+}
+.phone .rl-note > button {
+  flex: none;
 }
 .phone .start-cols {
   flex-direction: column;
@@ -2589,4 +2607,13 @@ textarea.draft-text {
 .tk-error {
   color: var(--err);
   text-decoration: underline wavy;
+}
+/* (a phone's width) how it read keeps a row of its own too, said whole */
+.phone .rl-head {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.phone .rl-headline {
+  white-space: normal;
+  overflow: visible;
 }
