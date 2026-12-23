@@ -1,0 +1,118 @@
+name: Web smoke
+
+# The web app worked in a headless Chrome on GitHub's runner (web/tools/smoke.mjs: the screen of docs/design.md §6,
+# ranges and markers, the tabs, the tools, a phone's width; with a Python that has wireskein, the app served by
+# `wireskein gui` too), so a change to the screen is checked without the maintainer's machine (a headless browser
+# there has taken the desktop down with it). The app is built as Build's web job builds it (web/build.sh); the Python
+# side as Test's job has it (uv, the Rust core built in place). The pictures the smoke test takes on its way and the
+# screen's pictures (web/tools/shots.mjs: each tab, the lists, a phone's width; what is wider than its room is
+# printed beside each name) are kept as the artifact web-smoke-<commit>. Started by hand, and on a push to main
+# that touches the web app or the core it draws (heavy runs on main, not on branches).
+
+on:
+  workflow_dispatch:
+    inputs:
+      shots:
+        description: "Also the screen's pictures (web/tools/shots.mjs)"
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/wireskein-view/**"
+      - "crates/wireskein-view-wasm/**"
+      - "web/**"
+      - "src/wireskein/gui.py"
+      - "src/wireskein/gui_remote.py"
+      - ".github/workflows/web-smoke.yml"
+
+# one run at a time; a newer push waits for the one running
+concurrency:
+  group: web-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2   # no floating major tag since v8: the full version
+
+      - name: Setup Node (web/package.json's engines)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # the version web/build.sh asks for (Cargo.lock's wasm-bindgen)
+      - name: The wasm-bindgen CLI's version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^want=//p' web/build.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: bindgen-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ steps.bindgen.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install the wasm-bindgen CLI
+        if: steps.bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version "${{ steps.bindgen.outputs.version }}"
+
+      - name: Build the web app
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh web/build.sh
+
+      # the Python that serves the app in the smoke test's last part (`wireskein gui`): the checkout's .venv, which
+      # smoke.mjs takes when it is there (uv sync builds the Rust core in place, as Test's `uv run` does)
+      - name: Python with wireskein
+        run: |
+          uv sync --python 3.13
+          .venv/bin/python -c "import wireskein; print('wireskein', wireskein.__file__)"
+
+      # Ubuntu 24.04 keeps unprivileged user namespaces from programs without an AppArmor profile; Chrome's sandbox
+      # needs them (puppeteer's advice for these runners)
+      - name: Let Chrome's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      # (the runner draws on the CPU, SwiftShader: a longer time limit than the test's own)
+      - name: Smoke test
+        run: |
+          chrome=/usr/bin/google-chrome
+          "$chrome" --version
+          mkdir -p pictures/smoke
+          node web/tools/smoke.mjs --chrome "$chrome" --timeout 1500 --shot pictures/smoke \
+            --python "$PWD/.venv/bin/python"
+
+      # the screen at a desktop's width and a phone's, in Japanese and English; a picture is to be looked at, so a
+      # failure here does not fail the run the smoke test passed
+      - name: The screen's pictures
+        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.shots) }}
+        continue-on-error: true
+        run: |
+          node web/tools/shots.mjs pictures/screen --sizes 1366,390 --langs ja,en --chrome /usr/bin/google-chrome \
+            | tee pictures/screen.txt
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-smoke-${{ github.sha }}
+          path: pictures/
+          retention-days: 30
