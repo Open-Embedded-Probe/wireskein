@@ -917,3 +917,175 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
         assert_eq!(m.text.as_deref(), Some(m.count.to_string().as_str()));
     }
 }
+
+/// A row of a bus can be hidden (docs/design.md §6): a UART as its text alone. The bus's first row says how many
+/// are hidden; hidden wins over the count of layers shown; a bus's last row is not hidden; what is hidden is kept
+/// for the kind of bus in the layout (the file's `view/layout.json`) and carried to the next capture, in a tab of
+/// its own too.
+#[test]
+fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
+    let mut s = demo();
+    let uart = claim(&s, "uart", "TX");
+    let i2c = claim(&s, "i2c", "SDA");
+    let rows_of = |s: &Session, c: usize| -> Vec<(String, bool, usize)> {
+        s.lanes()
+            .into_iter()
+            .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if claim == c))
+            .map(|l| (l.label, l.head, l.more))
+            .collect()
+    };
+    let hide = |row: &str, hidden: bool, claim: usize| Command::HideRow {
+        claim,
+        row: row.into(),
+        hidden,
+    };
+    assert_eq!(
+        rows_of(&s, uart),
+        [
+            ("UART text lines".to_string(), true, 0),
+            ("UART bytes".to_string(), false, 0),
+            ("UART characters".to_string(), false, 0)
+        ]
+    );
+    // the bus's rows as its details list them, a tick each
+    let ticks: Vec<(String, String, bool)> = s
+        .bus_rows(uart)
+        .into_iter()
+        .map(|r| (r.key, r.label, r.shown))
+        .collect();
+    assert_eq!(
+        ticks,
+        [
+            ("lines".to_string(), "text lines".to_string(), true),
+            ("bytes".to_string(), "bytes".to_string(), true),
+            ("chars".to_string(), "characters".to_string(), true)
+        ]
+    );
+    // its bytes and characters hidden: the text alone, saying two are hidden
+    s.apply(hide("bytes", true, uart)).unwrap();
+    s.apply(hide("chars", true, uart)).unwrap();
+    assert_eq!(rows_of(&s, uart), [("UART text lines".to_string(), true, 2)]);
+    assert_eq!(
+        s.bus_rows(uart).iter().map(|r| r.shown).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    // the "+2" of its first row: as written, in words, and what a press does
+    let head = s
+        .lanes()
+        .into_iter()
+        .find(|l| l.more > 0)
+        .expect("the first row says so");
+    let (text, said, show) = s.row_more(&head).unwrap();
+    assert_eq!((text.as_str(), said.as_str()), ("+2", "Rows hidden: 2. Press to show"));
+    assert_eq!(show, Command::ShowRows { claim: Some(uart) });
+    let (said, eye) = s.row_eye(&head).unwrap();
+    assert_eq!(said, "Hide UART text lines");
+    assert_eq!(eye, hide("lines", true, uart));
+    // the last row shown of a bus is not hidden: said why
+    let e = s.apply(eye).unwrap_err();
+    assert!(e.contains("last row"), "{e}");
+    assert_eq!(rows_of(&s, uart).len(), 1);
+    // hidden wins over the count of layers: with four counted, the fourth shows and the hidden two do not
+    s.apply(Command::SetAnnLayers(4)).unwrap();
+    assert_eq!(
+        rows_of(&s, uart),
+        [
+            ("UART text lines".to_string(), true, 2),
+            ("UART bit time".to_string(), false, 0)
+        ],
+        "the count is of the rows before any is hidden"
+    );
+    s.apply(Command::SetAnnLayers(3)).unwrap();
+    // another bus is as it was; an I2C bus's bits hidden leave its one row
+    assert_eq!(rows_of(&s, i2c).len(), 2);
+    let bits = s
+        .lanes()
+        .into_iter()
+        .find(|l| l.kind == LaneKind::Bits { claim: i2c })
+        .unwrap();
+    assert_eq!(s.row_eye(&bits).unwrap().0, "Hide I2C bits");
+    let bytes = s.lanes().into_iter().find(|l| l.label == "UART bit time");
+    assert!(bytes.is_none(), "(the count is three again)");
+    s.apply(hide("bits", true, i2c)).unwrap();
+    assert_eq!(rows_of(&s, i2c), [("I2C".to_string(), true, 1)]);
+    // the other UART (RX, another line) has its rows: hidden is by the bus's protocol and lines
+    let rx = claim(&s, "uart", "RX");
+    assert_eq!(rows_of(&s, rx).len(), 3);
+    // kept in the layout as the file has it (`view/layout.json`), and read back
+    let json = serde_json::to_value(&s.layout).unwrap();
+    assert_eq!(
+        json["hidden_rows"],
+        serde_json::json!([
+            {"protocol": "uart", "lines": ["TX"], "rows": ["bytes", "chars"]},
+            {"protocol": "i2c", "lines": ["SCL", "SDA"], "rows": ["bits"]}
+        ])
+    );
+    let back: wireskein_view::layout::Layout = serde_json::from_value(json).unwrap();
+    assert_eq!(back.hidden_rows, s.layout.hidden_rows);
+    // a layout of before has none
+    let mut old = serde_json::to_value(&s.layout).unwrap();
+    old.as_object_mut().unwrap().remove("hidden_rows");
+    let old: wireskein_view::layout::Layout = serde_json::from_value(old).unwrap();
+    assert!(old.hidden_rows.is_empty());
+
+    // the next capture, in a tab of its own: the same kind of bus has the same rows hidden there
+    s.capture_in_tab = true;
+    assert_eq!(
+        s.apply(Command::Capture(K::Start)).unwrap(),
+        wireskein_view::Outcome::Ui(wireskein_view::command::UiAction::CaptureInTab)
+    );
+    let h = s.take_capture_handoff().expect("handed over");
+    assert_eq!(h.rows, s.layout.hidden_rows);
+    let mut two = Session::new();
+    two.ask_unsaved = false;
+    two.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
+    two.apply(Command::Capture(K::StartFrom(Box::new(h)))).unwrap();
+    for _ in 0..8 {
+        if two.doc.is_some() {
+            break;
+        }
+        two.step_capture_tasks();
+    }
+    two.apply(Command::Resize { width: 1000.0 }).unwrap();
+    while two.step_jobs(1 << 12) {}
+    assert!(two.analysis().is_some_and(|a| a.error.is_none()));
+    let uart2 = claim(&two, "uart", "TX");
+    assert_eq!(rows_of(&two, uart2), [("UART text lines".to_string(), true, 2)]);
+    assert_eq!(rows_of(&two, claim(&two, "i2c", "SDA")), [("I2C".to_string(), true, 1)]);
+
+    // shown again: the bus's, then every bus's
+    s.apply(Command::ShowRows { claim: Some(uart) }).unwrap();
+    assert_eq!(rows_of(&s, uart).len(), 3);
+    assert_eq!(rows_of(&s, i2c).len(), 1);
+    assert_eq!(
+        s.command_for("lanes.rows_show"),
+        Some(Command::ShowRows { claim: None })
+    );
+    s.apply(Command::ShowRows { claim: None }).unwrap();
+    assert_eq!(rows_of(&s, i2c).len(), 2);
+    assert!(s.layout.hidden_rows.is_empty() && s.command_for("lanes.rows_show").is_none());
+
+    // the menu over a bus's row hides it
+    let view = s.focus;
+    let mut y = 0.0;
+    let mut at = None;
+    for l in s.lanes() {
+        if l.kind == (LaneKind::Bits { claim: i2c }) {
+            at = s.place_at(view, 100.0, y + 1.0);
+        }
+        y += l.height;
+    }
+    let at = at.expect("the bits' row");
+    assert!(at.row.is_some_and(|(c, _)| c == i2c));
+    let menu = s.wave_menu(Some(at));
+    let item = menu
+        .items
+        .iter()
+        .find(|i| i.id == "lanes.row_hide")
+        .expect("in the menu");
+    assert_eq!(item.label, "Hide this row of the bus");
+    assert_eq!(item.cmd, Some(hide("bits", true, i2c)));
+    // (off a bus's row: not in the menu)
+    let off = s.place_at(view, 100.0, 1.0).unwrap();
+    assert!(off.row.is_none() && s.wave_menu(Some(off)).items.iter().all(|i| i.id != "lanes.row_hide"));
+}

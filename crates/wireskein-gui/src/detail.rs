@@ -179,6 +179,23 @@ fn bus(ui: &mut egui::Ui, cx: &mut Ctx, i: usize) {
             });
         }
     });
+    // its rows on the waveform, a tick each (hidden: kept for this kind of bus)
+    let rows = cx.s.bus_rows(i);
+    if rows.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(t(cx, "rows.title")).color(pal.dim));
+            for r in &rows {
+                let mut shown = r.shown;
+                if ui.checkbox(&mut shown, &r.label).changed() {
+                    cmds.push(Command::HideRow {
+                        claim: i,
+                        row: r.key.clone(),
+                        hidden: !shown,
+                    });
+                }
+            }
+        });
+    }
     look::section(ui, &pal, t(cx, "detail.wrong"));
     ui.horizontal_wrapped(|ui| {
         for (a, k, tip) in [

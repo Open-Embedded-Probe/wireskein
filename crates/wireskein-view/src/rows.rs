@@ -9,7 +9,10 @@
 //! (the analysis's layer `bits`: `Claim::reads`), drawn only where each has room. The layers themselves, the
 //! results lists and the analysis are as they are: only the rows on the waveform are made here.
 //!
-//! Which rows are shown: the first `Layout::ann_layers` of a bus's rows.
+//! Which rows are shown: the first `Layout::ann_layers` of a bus's rows, less those the user hid
+//! (`Layout::hidden_rows`: by the bus's protocol and lines, so the same kind of bus on the next capture has them
+//! hidden too). Hidden wins: a row hidden stays hidden whatever the count is, and the count is of the rows before
+//! any is hidden. The bus's first row shown says how many are hidden (`Lane::more`).
 
 use crate::analysis::{Claim, Rows};
 use crate::ann::{AnnShape, Fit, MARK_GAP, MARK_HALF, Status, Tally};
@@ -17,6 +20,7 @@ use crate::layout::Layout;
 use crate::scene::{AnnBox, LaneContent};
 use crate::search::ItemRef;
 use crate::{Tick, Viewport};
+use serde::{Deserialize, Serialize};
 
 /// A transaction's words are drawn when the narrowest of them is at least this wide, in pixels (room for a byte's
 /// two digits); narrower, the transaction is one box.
@@ -47,10 +51,69 @@ pub enum RowKind {
 /// A row of a bus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    /// what it is called by: its layer's name (with its line's after ":" where another layer has the name:
-    /// "words:MOSI"), "bits" for the bits
+    /// what it is hidden by (`HiddenRows::rows`): its layer's name (with its line's after ":" where another layer
+    /// has the name: "words:MOSI"), "bits" for the bits
     pub key: String,
     pub kind: RowKind,
+}
+
+/// The rows of a kind of bus the user hid: a bus of this protocol on these lines (`view/layout.json`,
+/// docs/wireskein-format.md §5.5).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenRows {
+    pub protocol: String,
+    /// the bus's lines by name, sorted
+    pub lines: Vec<String>,
+    /// the rows' keys (`Row::key`)
+    pub rows: Vec<String>,
+}
+
+/// A bus's lines by name, sorted: with its protocol, what its hidden rows are kept by.
+pub fn lines_of(c: &Claim) -> Vec<String> {
+    let mut v: Vec<String> = c.roles.iter().map(|(_, l)| l.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+impl Layout {
+    /// The rows of bus `c` the user hid, by key.
+    pub fn hidden_rows_of(&self, c: &Claim) -> &[String] {
+        let lines = lines_of(c);
+        self.hidden_rows
+            .iter()
+            .find(|h| h.protocol == c.protocol && h.lines == lines)
+            .map(|h| &h.rows[..])
+            .unwrap_or(&[])
+    }
+
+    /// Row `key` of the kind of bus (its protocol, its lines by name sorted: `lines_of`) hidden or shown again.
+    pub fn hide_row(&mut self, protocol: &str, lines: Vec<String>, key: &str, hidden: bool) {
+        let at = self
+            .hidden_rows
+            .iter()
+            .position(|h| h.protocol == protocol && h.lines == lines);
+        let i = match at {
+            Some(i) => i,
+            None if hidden => {
+                self.hidden_rows.push(HiddenRows {
+                    protocol: protocol.to_string(),
+                    lines,
+                    rows: vec![],
+                });
+                self.hidden_rows.len() - 1
+            }
+            None => return,
+        };
+        let rows = &mut self.hidden_rows[i].rows;
+        rows.retain(|r| r != key);
+        if hidden {
+            rows.push(key.to_string());
+        }
+        if rows.is_empty() {
+            self.hidden_rows.remove(i);
+        }
+    }
 }
 
 /// The layers an I2C bus's first row is made of (None: not an I2C bus, or one without its transactions and words:
@@ -117,9 +180,46 @@ pub fn rows_of(c: &Claim) -> Vec<Row> {
     out
 }
 
-/// A bus's rows as the screen has them: the first `ann_layers` of them.
-pub fn shown_of(c: &Claim, layout: &Layout) -> Vec<Row> {
-    rows_of(c).into_iter().take(layout.ann_layers).collect()
+/// A bus's rows as the screen has them: the first `ann_layers` of them less those hidden by the user (hidden
+/// wins), and how many of those the user hid.
+pub fn shown_of(c: &Claim, layout: &Layout) -> (Vec<Row>, usize) {
+    let hidden = layout.hidden_rows_of(c);
+    let mut more = 0;
+    let rows = rows_of(c)
+        .into_iter()
+        .take(layout.ann_layers)
+        .filter(|r| {
+            let h = hidden.contains(&r.key);
+            more += h as usize;
+            !h
+        })
+        .collect();
+    (rows, more)
+}
+
+/// A row of a bus as a place that lists them shows it (the bus's details: a tick each).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BusRow {
+    pub key: String,
+    /// in words: "text lines", "bytes"; an I2C bus's one row by the bus, "I2C"
+    pub label: String,
+    pub shown: bool,
+}
+
+/// The label of a row of bus `c` beside its fellows (the protocol left out: they are under the bus's name).
+pub fn row_label(c: &Claim, r: &Row, lang: crate::text::Lang) -> String {
+    match r.kind {
+        RowKind::Merged(_) => crate::lane_info::protocol_name(&c.protocol),
+        RowKind::Bits => crate::lane_info::layer_name("bits", lang),
+        RowKind::Layer(li) => {
+            let l = &c.layers[li];
+            let name = crate::lane_info::layer_name(&l.name, lang);
+            match r.key.split_once(':') {
+                Some((_, pin)) => format!("{name} {pin}"),
+                None => name,
+            }
+        }
+    }
 }
 
 /// Whether a transaction's words are drawn in view `vp` (else the transaction as one box): it has words and the

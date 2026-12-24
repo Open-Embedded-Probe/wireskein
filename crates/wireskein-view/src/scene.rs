@@ -1024,6 +1024,8 @@ fn header_of(r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Op
         tag: String::new(),
         thin: false,
         head: false,
+        row: String::new(),
+        more: 0,
     }
 }
 

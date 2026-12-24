@@ -754,6 +754,17 @@ pub enum Command {
         claim: usize,
         hidden: bool,
     },
+    /// a row of a bus (`rows::Row::key`) hidden on the waveform, or shown again; kept for the kind of bus
+    /// (`Layout::hidden_rows`). The last row shown of a bus is not hidden (refused in words)
+    HideRow {
+        claim: usize,
+        row: String,
+        hidden: bool,
+    },
+    /// the rows hidden of a bus shown again (None: of every bus)
+    ShowRows {
+        claim: Option<usize>,
+    },
     /// how many layers of each claim are shown
     SetAnnLayers(usize),
     SetRadix(Radix),
@@ -1440,6 +1451,13 @@ pub const CATALOGUE: &[CommandInfo] = &[
         Some("Alt+H"),
     ),
     c("marker.show_all", "Show every marker", "マーカーをすべて表示", None),
+    c("lanes.row_hide", "Hide this row of the bus", "バスのこの行を隠す", None),
+    c(
+        "lanes.rows_show",
+        "Show the hidden rows of the buses",
+        "隠したバスの行を表示",
+        None,
+    ),
     c("marker.next", "Next marker", "次のマーカー", Some("]")),
     c("marker.prev", "Previous marker", "前のマーカー", Some("[")),
     c(

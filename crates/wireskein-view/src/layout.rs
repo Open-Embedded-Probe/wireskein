@@ -223,6 +223,10 @@ pub struct Lane {
     pub thin: bool,
     /// the first row of its bus (`rows`): the one that carries the bus's verdict; the others are written under it
     pub head: bool,
+    /// a bus's row (`rows`): what it is hidden by (`rows::Row::key`); empty: not a bus's row
+    pub row: String,
+    /// on a bus's first row: how many of its rows the user hid (`Layout::hidden_rows`)
+    pub more: usize,
 }
 
 /// The layout of a recording's channels.
@@ -236,6 +240,10 @@ pub struct Layout {
     pub hidden_claims: Vec<usize>,
     /// how many layers of each claim are shown (coarse first)
     pub ann_layers: usize,
+    /// the rows of buses the user hid, by the kind of bus (`rows::HiddenRows`: its protocol and its lines); left
+    /// out of the rows `ann_layers` counts (hidden wins)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_rows: Vec<crate::rows::HiddenRows>,
     /// the radix of annotation and list values
     pub radix: Radix,
     /// digital lines made from analog ones by a threshold (`derived`), in the analog lines' units as shown
@@ -480,7 +488,8 @@ impl Layout {
         let add_claim = |out: &mut Vec<Lane>, ci: usize| {
             let c = &claims[ci];
             // its rows (`rows`: a layer each, an I2C bus's two); their labels are put in words by `label_lanes`
-            for (n, r) in crate::rows::shown_of(c, self).iter().enumerate() {
+            let (rows, more) = crate::rows::shown_of(c, self);
+            for (n, r) in rows.iter().enumerate() {
                 let kind = match r.kind {
                     crate::rows::RowKind::Layer(li) => LaneKind::Ann { claim: ci, layer: li },
                     crate::rows::RowKind::Merged(m) => LaneKind::Ann {
@@ -497,6 +506,8 @@ impl Layout {
                     tag: String::new(),
                     thin: false,
                     head: n == 0,
+                    row: r.key.clone(),
+                    more: if n == 0 { more } else { 0 },
                 });
             }
             if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
@@ -508,6 +519,8 @@ impl Layout {
                     tag: String::new(),
                     thin: false,
                     head: false,
+                    row: String::new(),
+                    more: 0,
                 });
             }
         };
@@ -527,6 +540,8 @@ impl Layout {
                                 tag: String::new(),
                                 thin: false,
                                 head: false,
+                                row: String::new(),
+                                more: 0,
                             });
                         }
                         if g.collapsed {
@@ -550,6 +565,8 @@ impl Layout {
                                 tag: String::new(),
                                 thin: true,
                                 head: false,
+                                row: String::new(),
+                                more: 0,
                             });
                         }
                         continue;
@@ -564,6 +581,8 @@ impl Layout {
                                 tag: String::new(),
                                 thin: false,
                                 head: false,
+                                row: String::new(),
+                                more: 0,
                             });
                         }
                         continue;
@@ -583,6 +602,8 @@ impl Layout {
                             .unwrap_or_default(),
                         thin: false,
                         head: false,
+                        row: String::new(),
+                        more: 0,
                     });
                     for (ci, c) in claims.iter().enumerate() {
                         if c.anchor == Some(i) && shown(ci) {
@@ -600,6 +621,8 @@ impl Layout {
                             tag: String::new(),
                             thin: false,
                             head: false,
+                            row: String::new(),
+                            more: 0,
                         });
                     }
                 }

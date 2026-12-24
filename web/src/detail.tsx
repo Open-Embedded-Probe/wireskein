@@ -161,6 +161,7 @@ function Bus(p: { of: number }) {
     if (a !== 'is') void cmd({ Choose: 'Recording' });
   };
   const hidden = () => (st()?.layout?.hidden_claims ?? []).includes(p.of);
+  const rows = (): { key: string; label: string; shown: boolean }[] => st()?.claims?.claims?.[p.of]?.rows ?? [];
   return (
     <>
       <h4>{t('detail.with_bus')}</h4>
@@ -179,6 +180,32 @@ function Bus(p: { of: number }) {
         <input type="checkbox" class="on-wave" checked={!hidden()} onChange={(e) => cmd({ HideClaim: { claim: p.of, hidden: !e.currentTarget.checked } })} />
         {t('ui.on_wave')}
       </label>
+      {/* its rows on the waveform, a tick each (hidden: kept for this kind of bus) */}
+      <Show when={rows().length > 1}>
+        <div class="row bus-rows" data-bus-rows>
+          <span class="dim">{t('rows.title')}</span>
+          <For each={rows()}>
+            {(r) => (
+              <label class="row">
+                <input
+                  type="checkbox"
+                  data-bus-row={r.key}
+                  checked={r.shown}
+                  onChange={(e) => {
+                    const box = e.currentTarget;
+                    const shown = box.checked;
+                    void cmd({ HideRow: { claim: p.of, row: r.key, hidden: !shown } }).then((o) => {
+                      // (refused: a bus's last row is not hidden; the tick is as the core has it)
+                      if (!o?.ok) box.checked = !shown;
+                    });
+                  }}
+                />
+                {r.label}
+              </label>
+            )}
+          </For>
+        </div>
+      </Show>
       <h4>{t('detail.wrong')}</h4>
       <Acts
         of={[

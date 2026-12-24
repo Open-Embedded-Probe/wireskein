@@ -287,6 +287,9 @@ pub struct Session {
     pub capture_in_tab: bool,
     /// a capture waiting to be taken in another tab (`take_capture_handoff`)
     capture_handoff: Option<crate::capture::Handoff>,
+    /// the rows of buses hidden on the waveform as last set here (`Layout::hidden_rows`): put into the fresh
+    /// layout of a recording of other channels, so the same kind of bus has them hidden on the next capture
+    kept_rows: Vec<crate::rows::HiddenRows>,
     /// a rule's action is being done (`automation`)
     pub(crate) in_rule: bool,
     /// the measurements table: its settings and what it found (`Command::Measure`, `measure_view`)
@@ -412,6 +415,7 @@ impl Session {
             ask_unsaved: true,
             capture_in_tab: false,
             capture_handoff: None,
+            kept_rows: vec![],
             in_rule: false,
             measures: Default::default(),
             periods: Default::default(),
@@ -713,6 +717,65 @@ impl Session {
             to_main(it.e as f64),
             it.status,
         ))
+    }
+
+    /// The rows of bus `claim` that can be on the waveform (the first `Layout::ann_layers` of its rows), each with
+    /// whether it is shown: what the bus's details list with a tick each (`Command::HideRow`).
+    pub fn bus_rows(&self, claim: usize) -> Vec<crate::rows::BusRow> {
+        let Some(c) = self.analysis().and_then(|a| a.claims.get(claim)) else {
+            return vec![];
+        };
+        let hidden = self.layout.hidden_rows_of(c);
+        crate::rows::rows_of(c)
+            .iter()
+            .take(self.layout.ann_layers)
+            .map(|r| crate::rows::BusRow {
+                key: r.key.clone(),
+                label: crate::rows::row_label(c, r, self.lang),
+                shown: !hidden.contains(&r.key),
+            })
+            .collect()
+    }
+
+    /// The eye of a bus row's label: what it says ("Hide I2C bits") and what a press does. None: not a bus's row.
+    pub fn row_eye(&self, lane: &crate::layout::Lane) -> Option<(String, Command)> {
+        let (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) = lane.kind else {
+            return None;
+        };
+        if lane.row.is_empty() {
+            return None;
+        }
+        let c = self.analysis()?.claims.get(claim)?;
+        // (a row's label has its bus's name but an I2C bus's bits: "UART bytes", "bits")
+        let bus = crate::lane_info::protocol_name(&c.protocol);
+        let name = if lane.label.starts_with(&bus) {
+            lane.label.clone()
+        } else {
+            format!("{bus} {}", lane.label)
+        };
+        Some((
+            crate::plan::fill(crate::text::tr("rows.hide", self.lang), &[("row", name)]),
+            Command::HideRow {
+                claim,
+                row: lane.row.clone(),
+                hidden: true,
+            },
+        ))
+    }
+
+    /// The "+N" of a bus's first row, while rows of it are hidden: as it is written, what it says ("2 rows hidden.
+    /// Press to show") and what a press does.
+    pub fn row_more(&self, lane: &crate::layout::Lane) -> Option<(String, String, Command)> {
+        let (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) = lane.kind else {
+            return None;
+        };
+        (lane.more > 0).then(|| {
+            (
+                format!("+{}", lane.more),
+                crate::plan::fill(crate::text::tr("rows.more", self.lang), &[("n", lane.more.to_string())]),
+                Command::ShowRows { claim: Some(claim) },
+            )
+        })
     }
 
     /// The item of an annotation lane at tick `t` as the lane is drawn in view `vp` (a press there chooses it): of
@@ -1221,6 +1284,27 @@ impl Session {
             }
             "marker.hide_all" => Command::HideMarkers(!self.markers_hidden),
             "marker.show_all" => Command::ShowMarkers,
+            // the row of the item chosen (None: none chosen), every hidden row (None: none hidden)
+            "lanes.row_hide" => {
+                let it = self.item?;
+                let c = self.analysis()?.claims.get(it.claim)?;
+                let row = crate::rows::rows_of(c).into_iter().find(|r| match r.kind {
+                    crate::rows::RowKind::Layer(li) => li == it.layer,
+                    crate::rows::RowKind::Merged(m) => [Some(m.over), Some(m.words), m.marks].contains(&Some(it.layer)),
+                    crate::rows::RowKind::Bits => false,
+                })?;
+                Command::HideRow {
+                    claim: it.claim,
+                    row: row.key,
+                    hidden: true,
+                }
+            }
+            "lanes.rows_show" => {
+                if self.layout.hidden_rows.is_empty() {
+                    return None;
+                }
+                Command::ShowRows { claim: None }
+            }
             "time.shown" => Command::SetTimeBase(TimeBase::Shown),
             "range.crop" => Command::CropToRange,
             "range.delete_before" => Command::DeleteBefore,
@@ -1859,6 +1943,15 @@ impl Session {
         self.capture_in_tab && !self.in_rule && (self.doc.is_some() || self.run.is_some())
     }
 
+    /// What a capture started here carries to the tab it is taken in: the capture's (`CaptureModel::handoff`) and
+    /// the rows of buses hidden here.
+    fn handoff(&self) -> crate::capture::Handoff {
+        crate::capture::Handoff {
+            rows: self.layout.hidden_rows.clone(),
+            ..self.capture.handoff()
+        }
+    }
+
     /// The capture started here while a recording was open (`Outcome::Ui(UiAction::CaptureInTab)`), once: what
     /// the frontend gives the session of a new tab (`CaptureCmd::StartFrom`).
     pub fn take_capture_handoff(&mut self) -> Option<crate::capture::Handoff> {
@@ -1884,7 +1977,7 @@ impl Session {
             return Err(self.not_started(text));
         }
         self.capture.refused = None;
-        self.capture_handoff = Some(self.capture.handoff());
+        self.capture_handoff = Some(self.handoff());
         self.capture.last = Some(self.capture.settings.clone());
         Ok(Outcome::Ui(UiAction::CaptureInTab))
     }
@@ -2598,6 +2691,8 @@ impl Session {
             self.layout = fit_layout(l, &doc);
         } else if !same {
             self.layout = Layout::for_document(&doc);
+            // (the rows of buses hidden before: the same kind of bus has them hidden here too)
+            self.layout.hidden_rows = self.kept_rows.clone();
         } else {
             derive(&self.layout, &mut doc);
             self.layout = fit_layout(std::mem::take(&mut self.layout), &doc);
@@ -3410,6 +3505,10 @@ impl Session {
             });
             return Ok(Outcome::None);
         }
+        // (a capture handed over from another tab: the rows of buses hidden there are hidden in its recording too)
+        if let C::Capture(CaptureCmd::StartFrom(h)) = &cmd {
+            self.kept_rows = h.rows.clone();
+        }
         match cmd {
             C::Quit => self.quit = true,
             // the journal's (`undo`), here only when one waited for the answer about an unsaved recording
@@ -3524,7 +3623,7 @@ impl Session {
             C::Capture(CaptureCmd::TryDemo) if self.captures_in_tab() => {
                 // (the demo's form here too; its capture in a tab of its own: opened and fitted there)
                 self.capture.apply(CaptureCmd::Demo, self.lang)?;
-                self.capture_handoff = Some(self.capture.handoff());
+                self.capture_handoff = Some(self.handoff());
                 return Ok(Outcome::Ui(UiAction::CaptureInTab));
             }
             C::Capture(CaptureCmd::Demo) => {
@@ -4704,6 +4803,34 @@ impl Session {
                 if hidden {
                     self.layout.hidden_claims.push(claim);
                 }
+            }
+            C::HideRow { claim, row, hidden } => {
+                let c = self.analysis().and_then(|a| a.claims.get(claim)).ok_or("no such bus")?;
+                let (shown, _) = crate::rows::shown_of(c, &self.layout);
+                // (the bus itself is hidden by `HideClaim`: a bus with no row would have nowhere to say so)
+                if hidden && shown.len() == 1 && shown[0].key == row {
+                    return Err(crate::text::tr("rows.last", self.lang).into());
+                }
+                if !crate::rows::rows_of(c).iter().any(|r| r.key == row) {
+                    return Err("no such row".into());
+                }
+                let (protocol, lines) = (c.protocol.clone(), crate::rows::lines_of(c));
+                self.layout.hide_row(&protocol, lines, &row, hidden);
+                self.kept_rows = self.layout.hidden_rows.clone();
+            }
+            C::ShowRows { claim } => {
+                match claim {
+                    Some(i) => {
+                        let c = self.analysis().and_then(|a| a.claims.get(i)).ok_or("no such bus")?;
+                        let lines = crate::rows::lines_of(c);
+                        let protocol = c.protocol.clone();
+                        self.layout
+                            .hidden_rows
+                            .retain(|h| !(h.protocol == protocol && h.lines == lines));
+                    }
+                    None => self.layout.hidden_rows.clear(),
+                }
+                self.kept_rows = self.layout.hidden_rows.clone();
             }
             C::SetAnnLayers(n) => self.layout.ann_layers = n.min(8),
             C::SetRadix(r) => {

@@ -970,6 +970,23 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     let v = verdict(cl.verdict.status());
                     p.with_clip(label_clip, |p| p.rect(3.5, cy - 3.5, 10.5, cy + 3.5, v, 1.0));
                 }
+                // a bus's row: its eye hides it (`Session::row_eye`); the bus's first row says how many are hidden,
+                // a press there shows them (`row_more`), where a channel's label has its trigger's mark
+                if h >= MARKS_MIN_H && s.row_eye(&l.lane).is_some() {
+                    let right = plot_l - 4.0;
+                    let more = s.row_more(&l.lane).map(|m| m.0);
+                    p.with_clip(label_clip, |p| {
+                        let (ex, d) = (right - MARK_W / 2.0, theme(pal::DIM));
+                        p.seg(ex - 6.0, cy, ex, cy - 3.6, d, 1.0, 1.2);
+                        p.seg(ex, cy - 3.6, ex + 6.0, cy, d, 1.0, 1.2);
+                        p.seg(ex - 6.0, cy, ex, cy + 3.6, d, 1.0, 1.2);
+                        p.seg(ex, cy + 3.6, ex + 6.0, cy, d, 1.0, 1.2);
+                        p.rect(ex - 1.5, cy - 1.5, ex + 1.5, cy + 1.5, d, 1.0);
+                    });
+                    if let Some(m) = more {
+                        p.text(right - MARK_W * 2.0, cy, m, theme(pal::ACCENT), LEFT + MIDDLE, 11.0, 2);
+                    }
+                }
             }
             // the compared recording's annotations: its claim's verdict from its own analysis
             (LaneKind::RefAnn { claim, .. }, _) => {

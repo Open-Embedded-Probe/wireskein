@@ -636,6 +636,10 @@ pub struct Handoff {
     pub last: Option<Settings>,
     #[serde(default)]
     pub known: std::collections::BTreeMap<String, KnownDevice>,
+    /// the rows of buses hidden on the waveform (`Layout::hidden_rows`): the same kind of bus has them hidden in
+    /// the capture's tab too
+    #[serde(default)]
+    pub rows: Vec<crate::rows::HiddenRows>,
 }
 
 /// A change of the capture model (`Command::Capture`).
@@ -2176,6 +2180,7 @@ impl CaptureModel {
             settings: self.settings.clone(),
             last: self.last.clone(),
             known: self.known.clone(),
+            rows: vec![],
         }
     }
 

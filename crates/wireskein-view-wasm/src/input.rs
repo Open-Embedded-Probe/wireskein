@@ -192,6 +192,16 @@ impl WaveInput {
                 if ev.k == "move" && x < a.plot_l && y >= a.lanes_top {
                     // a label's marks under the pointer, said (the core's words, as the desktop app's tips)
                     asked.tip = s.lane_at(lane_y(y)).and_then(|(l, _)| {
+                        // a bus's row: its eye, the count of the rows hidden
+                        match crate::paint::label_part(x, a.plot_l, l.height) {
+                            crate::paint::LabelPart::Eye if s.row_eye(&l).is_some() => {
+                                return s.row_eye(&l).map(|e| e.0);
+                            }
+                            crate::paint::LabelPart::Trigger if s.row_more(&l).is_some() => {
+                                return s.row_more(&l).map(|m| m.1);
+                            }
+                            _ => {}
+                        }
                         let key = crate::paint::channel_key(s, &l.kind)?;
                         let table = s.chan_table();
                         let mark = s.lane_marks(&table).into_iter().find(|m| m.key == *key)?;
@@ -524,6 +534,20 @@ impl WaveInput {
             }
         } else if x < a.plot_l && y >= a.lanes_top {
             let lane = s.lane_at(lane_y).map(|l| l.0);
+            // a bus's row: its eye hides it; the "+N" of the bus's first row shows the hidden ones again
+            if let Some(l) = lane.as_ref()
+                && !double
+            {
+                let c = match crate::paint::label_part(x, a.plot_l, l.height) {
+                    crate::paint::LabelPart::Eye => s.row_eye(l).map(|e| e.1),
+                    crate::paint::LabelPart::Trigger => s.row_more(l).map(|m| m.2),
+                    crate::paint::LabelPart::Name => None,
+                };
+                if let Some(c) = c {
+                    cmds.push(c);
+                    return;
+                }
+            }
             // a channel's marks at the right of its label: the eye hides the lane, the trigger's mark opens
             // the marks to choose from (where the device open has the line: `ChanTable::trigger_shown`)
             let part = lane.as_ref().and_then(|l| {

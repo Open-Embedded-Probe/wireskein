@@ -678,3 +678,48 @@ fn an_i2c_bus_is_drawn_in_two_rows_at_three_zooms() {
         keep(&mut h, "32-i2c-whole", lang);
     }
 }
+
+/// A bus's row is hidden by the eye of its name and comes back by the "+N" of the bus's first row; the bus's
+/// details have a tick for each row (docs/design.md §6).
+#[test]
+fn a_bus_s_row_is_hidden_by_its_eye_and_shown_by_the_count() {
+    use wireskein_view::layout::LaneKind;
+    let mut h = captured(Lang::En, W, H, "demo:buses?type=memory&pace=fast");
+    let uart = {
+        let a = h.state().s.analysis().unwrap();
+        // (the UART whose rows are the first under the lines: its lanes are in sight)
+        let first = h.state().s.lanes().into_iter().find_map(|l| match l.kind {
+            LaneKind::Ann { claim, .. } if a.claims[claim].protocol == "uart" => Some(claim),
+            _ => None,
+        });
+        first.expect("a UART")
+    };
+    let rows = |h: &Harness<'static, App>| -> Vec<(String, usize)> {
+        h.state()
+            .s
+            .lanes()
+            .into_iter()
+            .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } if claim == uart))
+            .map(|l| (l.label, l.more))
+            .collect()
+    };
+    assert_eq!(rows(&h).len(), 3);
+    // the eyes of its bytes and its characters pressed: the text alone, "+2" on its name
+    h.get_by_label("Hide UART bytes").click();
+    h.run_steps(3);
+    h.get_by_label("Hide UART characters").click();
+    h.run_steps(3);
+    assert_eq!(rows(&h), [("UART text lines".to_string(), 2)]);
+    keep(&mut h, "33-rows-hidden", Lang::En);
+    // the bus's details: a tick each, the hidden two unticked
+    run(&mut h, Command::Choose(Subject::Bus(uart)));
+    let ticks: Vec<bool> = h.state().s.bus_rows(uart).iter().map(|r| r.shown).collect();
+    assert_eq!(ticks, [true, false, false]);
+    h.get_by_label("Rows on the waveform");
+    keep(&mut h, "34-rows-detail", Lang::En);
+    // the count pressed: all back
+    h.get_by_label("Rows hidden: 2. Press to show").click();
+    h.run_steps(3);
+    assert_eq!(rows(&h).len(), 3);
+    assert!(rows(&h).iter().all(|r| r.1 == 0));
+}

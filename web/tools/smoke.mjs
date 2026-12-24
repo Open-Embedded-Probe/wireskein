@@ -1693,6 +1693,42 @@ process.on('uncaughtException', (e) => {
       await show({ t0: 0, tpp: n / width, width });
     }
   }
+  // a bus's rows on the waveform (the core's `rows`): an I2C bus has two, its one row and its bits; a row hidden
+  // (the eye of its name, the menu over it, the tick of the bus's details: one command) is said by the bus's rows
+  // and kept in the layout by the kind of bus; the tick of the bus's details brings it back
+  {
+    const cs = await S(() => (window.__wsk.state().claims?.claims ?? []).map((c, i) => ({ i, protocol: c.protocol, rows: c.rows ?? [] })));
+    const i2c = cs.find((c) => c.protocol === 'i2c');
+    check(!!i2c && JSON.stringify(i2c.rows.map((r) => r.key)) === '["transactions","bits"]' && i2c.rows[0].label === 'I2C' && i2c.rows.every((r) => r.shown), `rows: an I2C bus is two rows, its one row and its bits (${JSON.stringify(i2c?.rows)})`);
+    const uart = cs.find((c) => c.protocol === 'uart' && c.rows.length >= 3);
+    check(!!uart, `rows: a UART has a row for each layer shown (${JSON.stringify(cs.map((c) => [c.protocol, c.rows.length]))})`);
+    if (uart) {
+      const key = uart.rows[1].key;
+      await S((c, row) => window.__wsk.cmd({ HideRow: { claim: c, row, hidden: true } }), uart.i, key);
+      check(await until(() => S((c, row) => {
+        const st = window.__wsk.state();
+        return st.claims.claims[c].rows.find((r) => r.key === row)?.shown === false && (st.layout.hidden_rows ?? []).some((h) => h.protocol === 'uart' && h.rows.includes(row));
+      }, uart.i, key)), `rows: a UART's ${key} hidden, kept in the layout by the kind of bus`);
+      // the last row shown of a bus is not hidden
+      const last = await S(async (c, rows) => {
+        const out = [];
+        for (const r of rows) out.push((await window.__wsk.cmd({ HideRow: { claim: c, row: r, hidden: true } }))?.ok);
+        return { out, left: window.__wsk.state().claims.claims[c].rows.filter((r) => r.shown).length };
+      }, uart.i, uart.rows.map((r) => r.key).filter((k) => k !== key));
+      check(await until(() => S((c) => window.__wsk.state().claims.claims[c].rows.filter((r) => r.shown).length === 1, uart.i)) && last.out.at(-1) === false, `rows: a bus's last row is not hidden (${JSON.stringify(last)})`);
+      // the bus's details: a tick each, as the core has them; ticked, the row is back
+      await S((c) => window.__wsk.cmd({ Choose: { Bus: c } }), uart.i);
+      check(await until(() => S((row) => {
+        const e = document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`);
+        return !!e && e.checked === false && document.querySelectorAll('[data-bus-rows] [data-bus-row]').length >= 3;
+      }, key)), 'rows: the bus\'s details have a tick for each row, the hidden ones unticked');
+      await S((row) => document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`).click(), key);
+      check(await until(() => S((c, row) => window.__wsk.state().claims.claims[c].rows.find((r) => r.key === row)?.shown === true, uart.i, key)), 'rows: ticked again, the row is shown');
+      await S((c) => window.__wsk.cmd({ ShowRows: { claim: c } }), uart.i);
+      check(await until(() => S(() => !(window.__wsk.state().layout.hidden_rows ?? []).length)), 'rows: all shown again, nothing kept');
+      await S(() => window.__wsk.cmd({ Choose: 'Recording' }));
+    }
+  }
   // the buses' table; the lists folded to their head and open again
   await press('[data-under="claims"]');
   check(await until(() => S(() => document.querySelectorAll('[data-upanel="claims"].front [data-bus-table] tr[data-bus-at]').length > 0)), 'lists: the buses\' table in front');

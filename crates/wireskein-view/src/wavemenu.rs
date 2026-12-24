@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::Tick;
 use crate::command::{Command, Cursor, ViewId};
+use crate::layout::LaneKind;
 use crate::session::Session;
 
 /// Where on a waveform a menu was opened.
@@ -18,6 +19,8 @@ pub struct At {
     pub t: f64,
     /// the digital line of the lane under it
     pub line: Option<usize>,
+    /// the bus's row under it (`rows`): its claim and its place among the bus's rows (`rows::rows_of`)
+    pub row: Option<(usize, usize)>,
 }
 
 /// An entry of the menu.
@@ -78,7 +81,20 @@ impl Session {
             Command::Hover { line, .. } => line,
             _ => None,
         };
-        Some(At { t: vp.t_of(x), line })
+        // a bus's row under it: the menu hides it
+        let row = self.lane_at(lane_y).and_then(|(l, _)| {
+            let (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) = l.kind else {
+                return None;
+            };
+            let c = self.analysis()?.claims.get(claim)?;
+            let n = crate::rows::rows_of(c).iter().position(|r| r.key == l.row)?;
+            Some((claim, n))
+        });
+        Some(At {
+            t: vp.t_of(x),
+            line,
+            row,
+        })
     }
 
     /// The command of a catalogue id chosen from a menu opened at `at`: one that means "here" has the place written
@@ -126,6 +142,25 @@ impl Session {
                 label: crate::text::tr("ui.span_marker", self.lang).to_string(),
                 keys: None,
                 cmd: Some(Command::AddSpanMarker { t0, t1, name: None }),
+            });
+        }
+        // over a bus's row: the row hidden (its eye's press)
+        if let Some((claim, n)) = at.and_then(|a| a.row)
+            && let Some(c) = self.analysis().and_then(|a| a.claims.get(claim))
+            && let Some(r) = crate::rows::rows_of(c).get(n)
+        {
+            items.push(MenuItem {
+                id: "lanes.row_hide",
+                label: crate::command::info("lanes.row_hide")
+                    .map(|c| c.label(self.lang))
+                    .unwrap_or("lanes.row_hide")
+                    .to_string(),
+                keys: None,
+                cmd: Some(Command::HideRow {
+                    claim,
+                    row: r.key.clone(),
+                    hidden: true,
+                }),
             });
         }
         WaveMenu { at, items }

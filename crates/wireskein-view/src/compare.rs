@@ -245,6 +245,8 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
                 tag: String::new(),
                 thin: false,
                 head: li == 0,
+                row: String::new(),
+                more: 0,
             });
         }
         if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
@@ -256,6 +258,8 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
                 tag: String::new(),
                 thin: false,
                 head: false,
+                row: String::new(),
+                more: 0,
             });
         }
     };
@@ -292,6 +296,8 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
             },
             thin: false,
             head: false,
+            row: String::new(),
+            more: 0,
         });
         for (ci, c) in claims.iter().enumerate() {
             if line.is_some() && c.anchor == line {

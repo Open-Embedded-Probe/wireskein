@@ -115,6 +115,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "This row follows the zoom: each word (the address with W or R, a byte, NAK when not acknowledged) with S, Sr and P at START, repeated START and STOP where the words have room; a transaction as one box where not",
         "この行は拡大率に合わせて変わります: ワードに幅があればワードごと（アドレスは W か R 付き、ほかはバイト、応答なしは NAK）と、START・繰り返し START・STOP の位置に S・Sr・P。幅がなければトランザクションごとの箱",
     ),
+    ("rows.hide", "Hide {row}", "{row} を隠す"),
+    (
+        "rows.more",
+        "Rows hidden: {n}. Press to show",
+        "{n} 行を隠しています。押すと表示",
+    ),
+    (
+        "rows.last",
+        "A bus's last row is not hidden: untick \"On the waveform\" to hide the bus",
+        "バスの最後の 1 行は隠せません。バスごと消すには「波形に表示」のチェックを外してください",
+    ),
+    ("rows.title", "Rows on the waveform", "波形に出す行"),
     (
         "lane.bits_room",
         "Drawn at a zoom where each bit has room; zoom in to see them",

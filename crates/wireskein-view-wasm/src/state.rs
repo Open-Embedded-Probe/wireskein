@@ -185,6 +185,9 @@ fn claims(s: &Session) -> Value {
 
 /// An analysis's claims as the panel lists them (`hidden`: the claims not shown on the waveform).
 fn claims_of(s: &Session, a: &wireskein_view::analysis::Analysis, hidden: &[usize]) -> Value {
+    // (the main recording's buses: the reference's rows are a layer each, never hidden)
+    let main = s.analysis().is_some_and(|m| std::ptr::eq(m, a));
+    let rows = |i: usize| if main { s.bus_rows(i) } else { vec![] };
     json!({
         "error": a.error,
         "origin": format!("{:?}", a.origin),
@@ -224,6 +227,8 @@ fn claims_of(s: &Session, a: &wireskein_view::analysis::Analysis, hidden: &[usiz
                     "head": r.t.iter().take(16).collect::<Vec<_>>(),
                 })),
                 "hidden": hidden.contains(&i),
+                // its rows on the waveform, a tick each in its details (`Command::HideRow`)
+                "rows": rows(i),
             })
         }).collect::<Vec<_>>(),
     })

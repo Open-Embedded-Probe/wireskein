@@ -1601,7 +1601,53 @@ fn lane_marks(
     let right = plot.left() - 4.0;
     let card_keys = if cx.s.screen.card { cx.s.chan_targets() } else { vec![] };
     let card_of = card_keys.first().cloned();
+    let mut row_cmds: Vec<Command> = vec![];
     for l in &scene.lanes {
+        // a bus's row: its eye hides it (`Session::row_eye`); the bus's first row says how many are hidden and a
+        // press there shows them (`row_more`), where a channel's label has its trigger's mark
+        if let Some((said, cmd)) = cx.s.row_eye(&l.lane) {
+            let (y0, h) = (base_y + l.y, l.lane.height);
+            let cy = y0 + h / 2.0;
+            if h < 14.0 || cy - 9.0 < lanes_rect.top() || cy + 9.0 > rect.bottom() {
+                continue;
+            }
+            let id = ui.scope_id().with(("row-mark", view, &said));
+            let eye = Rect::from_center_size(pos2(right - 9.0, cy), egui::vec2(18.0, 18.0));
+            let r = ui.interact(eye.intersect(clip), id.with("eye"), Sense::click());
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+            let c = if r.hovered() { pal.text } else { pal.dim };
+            if r.hovered() {
+                painter.rect_filled(eye, 3.0, pal.lane_alt);
+            }
+            painter.add(egui::epaint::EllipseShape::stroke(
+                eye.center(),
+                egui::vec2(6.0, 3.6),
+                Stroke::new(1.2, c),
+            ));
+            painter.circle_filled(eye.center(), 1.8, c);
+            if r.on_hover_text(said).clicked() {
+                row_cmds.push(cmd);
+            }
+            if let Some((text, said, cmd)) = cx.s.row_more(&l.lane) {
+                let at = Rect::from_center_size(pos2(right - 31.0, cy), egui::vec2(24.0, 18.0));
+                let r = ui.interact(at.intersect(clip), id.with("more"), Sense::click());
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+                if r.hovered() {
+                    painter.rect_filled(at, 3.0, pal.lane_alt);
+                }
+                painter.text(
+                    at.center(),
+                    Align2::CENTER_CENTER,
+                    text,
+                    FontId::proportional(crate::theme::px(11.0)),
+                    pal.accent,
+                );
+                if r.on_hover_text(said).clicked() {
+                    row_cmds.push(cmd);
+                }
+            }
+            continue;
+        }
         let Some(RowKey::Channel(key)) = row_key(cx.s, &l.lane.kind) else {
             continue;
         };
@@ -1755,6 +1801,9 @@ fn lane_marks(
             }
         });
         r.on_hover_text(said);
+    }
+    for c in row_cmds {
+        cx.run(c);
     }
     for (key, edit) in edits {
         cx.run(Command::EditChannels { keys: vec![key], edit });
