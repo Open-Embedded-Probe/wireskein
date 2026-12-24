@@ -53,6 +53,8 @@ export type ToCore = { id?: number } & (
   | { t: 'range'; capId: string }
   | { t: 'tabRange'; capId: string }
   | { t: 'captureHandoff' }
+  // the captures started in the page so far, whatever tab: the next one here is numbered after them
+  | { t: 'captures'; n: number }
   | { t: 'markerFile'; i: number; capId: string }
   // (take: the screen keeps it, so the frames after it tell the state only when it changed from this one)
   | { t: 'state'; take?: boolean }

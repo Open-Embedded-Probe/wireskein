@@ -1080,6 +1080,17 @@ fn take(
 /// every session and tab of the app, so that no two recordings of a run of the app share a name.
 static CAPTURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Captures started in this app so far: what a frontend with a process or a worker for each tab (the web) carries
+/// from one to another (`captures_seen`).
+pub fn captures() -> u64 {
+    CAPTURES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `n` captures were started in the app so far, some in other workers of it: the next is numbered after them.
+pub fn captures_seen(n: u64) {
+    CAPTURES.fetch_max(n, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The name a capture's recording is given until it is saved, the same in every frontend (egui, the web): its
 /// source as a file's name and the capture's number in the app, from 1 - `demo:buses` → `demo-buses-1.wireskein`,
 /// `oep:oep://3c8a` → `oep-3c8a-2.wireskein` (the address's query and a `KIND://` of its own left out). A file's

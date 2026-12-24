@@ -54,9 +54,11 @@ export interface CoreScreen {
   card: boolean;
 }
 const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true, tools: [], card: false };
+/** Whether the lists below are unfolded now (with nothing open only once asked for: `Session::lists_open`). */
+export const listsOpen = (): boolean => (st()?.lists_open as boolean | undefined) ?? false;
 export const coreScreen = (): CoreScreen => (st()?.screen as CoreScreen | undefined) ?? FIRST;
 /** A change of the core's part (`Command::Screen`). */
-export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean } | { CloseTool: string } | { Card: boolean }) => cmd({ Screen: c } as never);
+export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean } | { ListsOpen: boolean } | { CloseTool: string } | { Card: boolean }) => cmd({ Screen: c } as never);
 /** The tools opened among the lists below (the core's `screen.tools`), those this page has a panel for. */
 export const openTools = (): Kind[] => (coreScreen().tools ?? []).filter((k): k is Kind => KINDS.includes(k as Kind) && place(k as Kind).at === 'under' && k !== 'channels' && k !== 'claims' && k !== 'list' && k !== 'terminal');
 /** The list below a panel there is, as the core names it (`ribbon::bottom_of`). */
@@ -259,7 +261,7 @@ export function showPanel(k: Kind | string, x?: number) {
   if (p.at === 'under' || p.at === 'detail') {
     // (on a phone's screen what is chosen is one of the lists)
     if (p.at === 'under' || window.innerWidth < NARROW) void screenCmd({ Bottom: bottomOf(p.at === 'detail' ? 'detail' : kind) });
-    if (!coreScreen().bottom_open) void screenCmd({ BottomOpen: true });
+    if (!listsOpen()) void screenCmd({ ListsOpen: true });
   }
   if (kind === 'info') void cmd({ Choose: 'Recording' });
 }
@@ -275,7 +277,7 @@ export function panelShown(kind: Kind): boolean {
     case 'drop':
       return s.drop === kind && c.tab === p.of && !c.folded;
     case 'under':
-      return c.bottom_open && openTools().includes(kind) && typeof c.bottom === 'object' && c.bottom.tool === kind;
+      return listsOpen() && openTools().includes(kind) && typeof c.bottom === 'object' && c.bottom.tool === kind;
     case 'jobs':
       return s.jobs;
     default:
@@ -296,7 +298,7 @@ export async function openTerminal(source: unknown) {
     x.under = `terminal-${id}`;
   });
   void screenCmd({ Bottom: 'text' });
-  if (!coreScreen().bottom_open) void screenCmd({ BottomOpen: true });
+  if (!listsOpen()) void screenCmd({ ListsOpen: true });
 }
 
 /** The list in front of another window's ways (main.tsx asks; shell.tsx or the dock does it). */

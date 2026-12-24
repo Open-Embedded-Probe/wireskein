@@ -1241,7 +1241,7 @@ process.on('uncaughtException', (e) => {
   // rows for every line taken; every setting of the capture is beside "Capture", saying what is in it
   {
     const openField = async (f) => {
-      await bandPress(page, `[data-band="capture"] [data-field-open="${f}"]`);
+      await bandPress(page, `[data-field-open="${f}"]`);
       return until(() => page.evaluate((f) => !!document.querySelector(`[data-band="capture"] [data-pop$="/f:${f}"].open .field-pop`), f), 4000);
     };
     check(await openField('lines') && (await page.evaluate(() => document.querySelectorAll('[data-band="capture"] .field-pop [data-channel-grid] [data-line]').length)) >= 8, 'band: Lines used opens the grid of lines');
@@ -1279,6 +1279,40 @@ process.on('uncaughtException', (e) => {
     // (back to the first for what follows)
     await page.evaluate(() => window.__wsk.switchTab(window.__wsk.tabs()[0]));
     await until(() => page.evaluate((t) => window.__wsk.state()?.doc?.title === t, before.title));
+  }
+  // a bus's rows hidden and shown again, one at a time: this recording has UARTs
+  {
+    const S = (f, ...a) => page.evaluate(f, ...a);
+    const claims = () => S(() => (window.__wsk.state().claims?.claims ?? []).map((c, i) => ({ i, protocol: c.protocol, rows: c.rows ?? [] })));
+    const cs = (await until(async () => { const c = await claims(); return c.some((x) => x.protocol === 'uart') ? c : null; }, 60000)) ?? [];
+    const uart = cs.find((c) => c.protocol === 'uart' && c.rows.length >= 3);
+    check(!!uart, `rows: a UART has a row for each layer shown (${JSON.stringify(cs.map((c) => [c.protocol, c.rows.length]))})`);
+    if (uart) {
+      const key = uart.rows[1].key;
+      await S((c, row) => window.__wsk.cmd({ HideRow: { claim: c, row, hidden: true } }), uart.i, key);
+      check(await until(() => S((c, row) => {
+        const st = window.__wsk.state();
+        return st.claims.claims[c].rows.find((r) => r.key === row)?.shown === false && (st.layout.hidden_rows ?? []).some((h) => h.protocol === 'uart' && h.rows.includes(row));
+      }, uart.i, key)), `rows: a UART's ${key} hidden, kept in the layout by the kind of bus`);
+      // the last row shown of a bus is not hidden
+      const last = await S(async (c, rows) => {
+        const out = [];
+        for (const r of rows) out.push((await window.__wsk.cmd({ HideRow: { claim: c, row: r, hidden: true } }))?.ok);
+        return { out, left: window.__wsk.state().claims.claims[c].rows.filter((r) => r.shown).length };
+      }, uart.i, uart.rows.map((r) => r.key).filter((k) => k !== key));
+      check(await until(() => S((c) => window.__wsk.state().claims.claims[c].rows.filter((r) => r.shown).length === 1, uart.i)) && last.out.at(-1) === false, `rows: a bus's last row is not hidden (${JSON.stringify(last)})`);
+      // the bus's details: a tick each, as the core has them; ticked, the row is back
+      await S((c) => window.__wsk.cmd({ Choose: { Bus: c } }), uart.i);
+      check(await until(() => S((row) => {
+        const e = document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`);
+        return !!e && e.checked === false && document.querySelectorAll('[data-bus-rows] [data-bus-row]').length >= 3;
+      }, key)), 'rows: the bus\'s details have a tick for each row, the hidden ones unticked');
+      await S((row) => document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`).click(), key);
+      check(await until(() => S((c, row) => window.__wsk.state().claims.claims[c].rows.find((r) => r.key === row)?.shown === true, uart.i, key)), 'rows: ticked again, the row is shown');
+      await S((c) => window.__wsk.cmd({ ShowRows: { claim: c } }), uart.i);
+      check(await until(() => S(() => !(window.__wsk.state().layout.hidden_rows ?? []).length)), 'rows: all shown again, nothing kept');
+      await S(() => window.__wsk.cmd({ Choose: 'Recording' }));
+    }
   }
   const verdict = await until(() => page.evaluate(() => {
     const v = window.__wsk.state()?.summary?.doc?.verdict;
@@ -1700,34 +1734,6 @@ process.on('uncaughtException', (e) => {
     const cs = await S(() => (window.__wsk.state().claims?.claims ?? []).map((c, i) => ({ i, protocol: c.protocol, rows: c.rows ?? [] })));
     const i2c = cs.find((c) => c.protocol === 'i2c');
     check(!!i2c && JSON.stringify(i2c.rows.map((r) => r.key)) === '["transactions","bits"]' && i2c.rows[0].label === 'I2C' && i2c.rows.every((r) => r.shown), `rows: an I2C bus is two rows, its one row and its bits (${JSON.stringify(i2c?.rows)})`);
-    const uart = cs.find((c) => c.protocol === 'uart' && c.rows.length >= 3);
-    check(!!uart, `rows: a UART has a row for each layer shown (${JSON.stringify(cs.map((c) => [c.protocol, c.rows.length]))})`);
-    if (uart) {
-      const key = uart.rows[1].key;
-      await S((c, row) => window.__wsk.cmd({ HideRow: { claim: c, row, hidden: true } }), uart.i, key);
-      check(await until(() => S((c, row) => {
-        const st = window.__wsk.state();
-        return st.claims.claims[c].rows.find((r) => r.key === row)?.shown === false && (st.layout.hidden_rows ?? []).some((h) => h.protocol === 'uart' && h.rows.includes(row));
-      }, uart.i, key)), `rows: a UART's ${key} hidden, kept in the layout by the kind of bus`);
-      // the last row shown of a bus is not hidden
-      const last = await S(async (c, rows) => {
-        const out = [];
-        for (const r of rows) out.push((await window.__wsk.cmd({ HideRow: { claim: c, row: r, hidden: true } }))?.ok);
-        return { out, left: window.__wsk.state().claims.claims[c].rows.filter((r) => r.shown).length };
-      }, uart.i, uart.rows.map((r) => r.key).filter((k) => k !== key));
-      check(await until(() => S((c) => window.__wsk.state().claims.claims[c].rows.filter((r) => r.shown).length === 1, uart.i)) && last.out.at(-1) === false, `rows: a bus's last row is not hidden (${JSON.stringify(last)})`);
-      // the bus's details: a tick each, as the core has them; ticked, the row is back
-      await S((c) => window.__wsk.cmd({ Choose: { Bus: c } }), uart.i);
-      check(await until(() => S((row) => {
-        const e = document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`);
-        return !!e && e.checked === false && document.querySelectorAll('[data-bus-rows] [data-bus-row]').length >= 3;
-      }, key)), 'rows: the bus\'s details have a tick for each row, the hidden ones unticked');
-      await S((row) => document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`).click(), key);
-      check(await until(() => S((c, row) => window.__wsk.state().claims.claims[c].rows.find((r) => r.key === row)?.shown === true, uart.i, key)), 'rows: ticked again, the row is shown');
-      await S((c) => window.__wsk.cmd({ ShowRows: { claim: c } }), uart.i);
-      check(await until(() => S(() => !(window.__wsk.state().layout.hidden_rows ?? []).length)), 'rows: all shown again, nothing kept');
-      await S(() => window.__wsk.cmd({ Choose: 'Recording' }));
-    }
   }
   // the buses' table; the lists folded to their head and open again
   await press('[data-under="claims"]');
@@ -1950,8 +1956,32 @@ process.on('uncaughtException', (e) => {
   await ribbonTab(page, 'capture');
   const dev = await until(() => S(() => { const f = (k) => document.querySelector(`[data-band="capture"] [data-field="${k}"]`); return f('device') && f('lines') ? { notes: [...document.querySelectorAll('[data-band="capture"] [data-band-row] [data-group] .rnote, [data-band="capture"] [data-band-row] [data-group] .rline .dim')].map((e) => e.textContent.trim()).filter(Boolean), lines: f('lines').getAttribute('title') ?? '' } : null; }), 5000);
   check(!!dev && dev.notes.filter((n) => /device/i.test(n)).length <= 1 && dev.lines.length >= 8, `says: that no device is open is said once on the band, the other fields say why under the pointer (${JSON.stringify(dev)})`);
+  // the lists below folded while nothing is open (the steps have the height), unfolded by a press
+  check(await S(() => window.__wsk.state().lists_open === false && !!document.querySelector('.under.shut')), 'lists: folded while nothing is open');
+  const steps = await S(() => { const box = document.querySelector('[data-start]').getBoundingClientRect(); return [...document.querySelectorAll('[data-start] [data-step]')].filter((e) => e.getBoundingClientRect().bottom <= box.bottom).length; });
+  check(steps === 4, `start: the four steps in sight at 1366 x 768 (${steps})`);
+  await S(() => document.querySelector('[data-under="channels"]').click());
   const help = await until(() => S(() => { const h = document.querySelector('[data-under-help]'); return h ? { of: h.dataset.underHelp, text: h.textContent.trim() } : null; }), 5000);
   check(!!help && help.text.length > 20, `lists: one with nothing to show says what it is for (${JSON.stringify(help)})`);
+  await S(() => document.querySelector('[data-under-toggle]').click());
+  await until(() => S(() => window.__wsk.state().lists_open === false));
+  // a device chosen by a real pointer: the steps filled in, still all in sight above "Capture"
+  const devAt = await S(() => { const r = document.querySelector('[data-start-device]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.mouse.click(devAt[0], devAt[1]);
+  check(await until(() => S(() => document.querySelectorAll('[data-start] [data-step][data-step-on]').length === 4), 10000), 'start: a device chosen by a real pointer, every step open');
+  const filled = await S(() => { const foot = document.querySelector('[data-start-foot]').getBoundingClientRect().top; return [...document.querySelectorAll('[data-start] [data-step]')].map((e) => Math.round(foot - e.getBoundingClientRect().bottom)); });
+  check(filled.length === 4 && filled.every((d) => d >= -1), `start: the four steps filled in and in sight above Capture at 1366 x 768 (${filled})`);
+  // by a real wheel and a real pointer (the waveform's box under the start screen took both: a click reached no
+  // button of it): the start screen scrolled, "Try the demo" pressed
+  await page.setViewport({ width: 1366, height: 500 });
+  const mid = await S(() => { const r = document.querySelector('[data-start]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + 20]; });
+  await page.mouse.move(mid[0], mid[1]);
+  await page.mouse.wheel({ deltaY: 120 });
+  check(await until(() => S(() => document.querySelector('[data-start]').scrollTop > 0), 3000), 'start: scrolled by the wheel');
+  await page.setViewport({ width: 1366, height: 768 });
+  const demo = await S(() => { const e = document.querySelector('[data-start-demo]'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.mouse.click(demo[0], demo[1]);
+  check(await until(() => S(() => !!window.__wsk.state()?.doc && !window.__wsk.state()?.setup?.capturing && window.__wsk.state().doc.changes > 0), 60000), 'start: "Try the demo" pressed by a real pointer captures');
   await page.close();
 }
 
@@ -3056,12 +3086,16 @@ if (python) {
     check(await until(changedAsked), 'served-changed: asked before overwriting');
     await answerChanged('overwrite');
     check(await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('other.wireskein'))), 'served-changed: overwritten');
+    // (its state told too: the next marker's "unsaved" is then its own)
+    await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved));
     check(readBack(other)?.markers.length === 2, `served-changed: the file has the markers (${JSON.stringify(readBack(other)?.markers)})`);
     await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5);
     await page.keyboard.press('KeyM');
     await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
     await save(page);
     check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served-changed: the next save written');
+    // (the core lets go of "unsaved" as it gives the file out: the server's write of it comes after)
+    await until(() => readBack(other)?.markers.length === 3, 20000);
     check(!(await changedAsked()) && readBack(other)?.markers.length === 3, `served-changed: without asking, with the new ETag (asked ${await changedAsked()}, the file's ${JSON.stringify(readBack(other)?.markers)}, the app's ${await page.evaluate(() => window.__wsk.state().markers.length)})`);
     check(refused.length === 3, `served-changed: the server refused the three saves asked about (${refused.length})`);
     await page.close();

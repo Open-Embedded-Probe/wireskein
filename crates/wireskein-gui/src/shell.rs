@@ -189,7 +189,7 @@ pub fn show_in(cx: &mut Ctx, dock: &mut DockState<Tab>, tab: Tab) {
         Place::Detail => {
             sh.detail_open = true;
             sh.detail_always = true;
-            cx.s.screen.bottom_open = true;
+            let _ = cx.s.apply(Command::Screen(ScreenCmd::ListsOpen(true)));
         }
         Place::Jobs => sh.jobs = true,
     }
@@ -209,8 +209,8 @@ pub fn shown(s: &Session, sh: &Shell, fixed: bool, dock: &DockState<Tab>, tab: &
     match place(tab) {
         Place::Middle => matches!(tab, Tab::Wave(v) if s.views.iter().any(|x| x.id.0 == *v)),
         Place::Drop(rt) => sh.drop.as_ref() == Some(tab) && s.screen.tab == rt && !s.screen.folded,
-        Place::Under => s.screen.bottom_open && under_front(s, sh, &[]).as_ref() == Some(tab),
-        Place::Detail => sh.detail_open && s.screen.bottom_open && detail_wanted(s, sh),
+        Place::Under => s.lists_open() && under_front(s, sh, &[]).as_ref() == Some(tab),
+        Place::Detail => sh.detail_open && s.lists_open() && detail_wanted(s, sh),
         Place::Jobs => sh.jobs,
         Place::Settings(_) => false,
     }
@@ -474,7 +474,7 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
     let mut waves = mid;
     {
         // one height whatever is in front (`Sizes`)
-        let h = if cx.s.screen.bottom_open {
+        let h = if cx.s.lists_open() {
             (mid.height() * sizes.list).clamp(110.0, (mid.height() - WAVE_MIN).max(110.0))
         } else {
             HEAD_H
@@ -483,7 +483,7 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
         waves.max.y = r.top() - 1.0;
         under(ui, cx, r, front, &mut sizes, salt);
         let line = Rect::from_min_max(pos2(mid.left(), waves.max.y), pos2(mid.right(), r.top()));
-        if cx.s.screen.bottom_open {
+        if cx.s.lists_open() {
             let (d, reset) = edge(ui, ("under-edge", salt), line, false, pal.line);
             let def = Sizes::default();
             let to = ((h - d) / mid.height().max(1.0)).clamp(0.1, 0.85);
@@ -545,7 +545,7 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
     let pal = cx.u.pal;
     let away = cx.t.os_lists.clone();
     let all = under_tabs(cx.s, &cx.t.shell, &away);
-    let open = cx.s.screen.bottom_open;
+    let open = cx.s.lists_open();
     let detail = open && detail_wanted(cx.s, &cx.t.shell);
     let head = Rect::from_min_max(r.min, pos2(r.right(), r.top() + HEAD_H));
     let mut close: Option<Tab> = None;
@@ -563,7 +563,7 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                 let r = ui.button(format!("{} {mark}", t(cx, tip)));
                 crate::panels::read_as(ui, &r, t(cx, tip));
                 if r.clicked() {
-                    cx.s.screen.bottom_open = !open;
+                    let _ = cx.s.apply(Command::Screen(ScreenCmd::ListsOpen(!open)));
                 }
                 if has_doc {
                     // named for what it shows, pressed while it is open
@@ -575,7 +575,7 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                         cx.t.shell.detail_open = !detail;
                         cx.t.shell.detail_always = !detail;
                         if !detail {
-                            cx.s.screen.bottom_open = true;
+                            let _ = cx.s.apply(Command::Screen(ScreenCmd::ListsOpen(true)));
                         }
                     }
                 }

@@ -163,6 +163,9 @@ export function StartScreen() {
       <h2>{t('start.title')}</h2>
       <div class="start-cols">
         <div class="start-setup" data-start-setup>
+          {/* (a wide window: what is captured with on the left, how on the right, all four in sight above "Capture") */}
+          <div class="start-steps">
+          <div class="start-half">
           <Step
             n={1}
             kind="device"
@@ -202,6 +205,8 @@ export function StartScreen() {
           <Step n={2} kind="channels">
             <ChannelGrid />
           </Step>
+          </div>
+          <div class="start-half">
           <Step n={3} kind="how">
             <Choices kind="how" />
             {/* by hand: the mode, the rate and the length here, in place */}
@@ -227,6 +232,8 @@ export function StartScreen() {
               </Folded>
             </Show>
           </Step>
+          </div>
+          </div>
           {/* the one "Capture": greyed until it can start, why said under it (and under the pointer); it stays in
               sight at the foot while the steps above scroll */}
           <div class="start-foot" data-start-foot>

@@ -483,6 +483,9 @@ function handle(m: ToCore) {
       }
       break;
     }
+    case 'captures':
+      core.captures_seen(m.n);
+      break;
     case 'captureHandoff': {
       // the capture started while a recording was open, once, as the command for a new tab's core
       const c = core.take_capture_handoff();

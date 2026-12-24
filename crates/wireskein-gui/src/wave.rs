@@ -1611,7 +1611,8 @@ fn lane_marks(
             if h < 14.0 || cy - 9.0 < lanes_rect.top() || cy + 9.0 > rect.bottom() {
                 continue;
             }
-            let id = ui.scope_id().with(("row-mark", view, &said));
+            // (by the lane, not by what it says: two UARTs have a row of the same name each)
+            let id = ui.scope_id().with(("row-mark", view, format!("{:?}", l.lane.kind)));
             let eye = Rect::from_center_size(pos2(right - 9.0, cy), egui::vec2(18.0, 18.0));
             let r = ui.interact(eye.intersect(clip), id.with("eye"), Sense::click());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));

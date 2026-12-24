@@ -516,6 +516,7 @@ fn screen(s: &Session) -> Value {
     };
     json!({
         "screen": s.screen,
+        "lists_open": s.lists_open(),
         "places": places,
         // the lists below: each one's name, what it is in a sentence, whether it is a table of settings, and the
         // line it says while it has nothing to show (`Session::bottom_help`)
@@ -558,6 +559,9 @@ pub fn state(s: &Session) -> Value {
         // could not start (the screen shows the setting to put right)
         "capture_blocked": s.capture_blocked(),
         "capture_nudge": s.capture.nudge,
+        // the captures started so far (the number in their recordings' names): the page tells its other tabs' cores
+        // (`captures_seen`), so that no two of its recordings share a name
+        "captures": wireskein_view::capture::captures(),
         "tags": tags(s),
         // where the pointer is (else cursor A), as the ruler writes it
         "at": s.hover.map(|h| h.0).or(s.cursors[0].map(|t| t as f64))

@@ -48,7 +48,10 @@ const setFront = (key: number) => setActiveKey((front = key));
 /** The tab in front's state now: kept in its `Tab`, shown through `st`. */
 const frontTab = () => tabList.find((x) => x.key === front);
 const stateOf = (x: Tab | undefined) => x?.state ?? null;
+/** The captures started in the page so far, the most any tab's core said (`captures` of its state). */
+let captured = 0;
 function setSt(s: State) {
+  captured = Math.max(captured, Number(s.captures) || 0);
   const x = frontTab();
   if (x) x.state = s;
   setStSignal(s);
@@ -162,6 +165,8 @@ export function switchTab(key: number) {
   setReady(to.ready);
   if (to.state) setStSignal(to.state);
   send({ t: 'fresh' });
+  // (a core each: the captures taken in the other tabs, so that no two recordings of the page share a name)
+  send({ t: 'captures', n: captured });
   showTabs();
   if (to.ready) loadTexts(to.state);
   requestDraw();

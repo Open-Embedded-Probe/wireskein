@@ -129,6 +129,10 @@ pub struct Screen {
     pub bottom: Bottom,
     /// the lists below shown (false: folded to their head)
     pub bottom_open: bool,
+    /// the same while no recording is open (`Session::lists_open`): folded until asked for, as the start screen's
+    /// steps want the height and there is nothing read to list yet; not kept
+    #[serde(skip)]
+    pub start_open: bool,
     /// the tools opened among the lists below, by their panels' names ("stats", "periods"), in the order they were
     /// opened: one is there from the press of its button (`ScreenCmd::Bottom` of a tool) until it is closed
     /// (`ScreenCmd::CloseTool`), and nothing else brings it back. Every frontend draws these tabs and no others, so
@@ -147,6 +151,7 @@ impl Default for Screen {
             folded: false,
             bottom: Bottom::Results,
             bottom_open: true,
+            start_open: false,
             tools: vec![],
             card: false,
         }
@@ -166,6 +171,9 @@ pub enum ScreenCmd {
     /// one of the lists below brought to the front (and unfolded); a tool is opened by it (`Screen::tools`)
     Bottom(Bottom),
     BottomOpen(bool),
+    /// the lists below unfolded or folded by a press: the recording's (`Screen::bottom_open`), or with none open the
+    /// start screen's (`Screen::start_open`)
+    ListsOpen(bool),
     /// a tool's tab closed (its panel's name): gone from `Screen::tools`; where it was in front, the results are
     CloseTool(String),
     /// the card of the channels chosen opened at their lane's label, or closed
@@ -199,8 +207,10 @@ impl Screen {
                 }
                 self.bottom = b;
                 self.bottom_open = true;
+                self.start_open = true;
             }
             ScreenCmd::BottomOpen(o) => self.bottom_open = o,
+            ScreenCmd::ListsOpen(o) => self.bottom_open = o,
             ScreenCmd::CloseTool(name) => {
                 self.tools.retain(|t| *t != name);
                 if self.bottom == Bottom::Tool(name) {
@@ -1367,6 +1377,7 @@ mod tests {
                 bottom: Bottom::Tool("stats".into()),
                 bottom_open: true,
                 tools: vec!["stats".into()],
+                start_open: true,
                 card: false
             }
         );

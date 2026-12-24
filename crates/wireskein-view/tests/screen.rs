@@ -441,3 +441,19 @@ fn the_ribbon_the_tables_and_the_line_of_results_follow_what_is_read() {
     s.apply(Command::Screen(ScreenCmd::Bottom(Bottom::Buses))).unwrap();
     assert!(s.screen.bottom_open);
 }
+
+/// With no recording open the lists below are folded (the start screen's steps have the height) until a press asks
+/// for them, and that press says nothing about how they are left for a recording.
+#[test]
+fn the_lists_are_folded_while_nothing_is_open() {
+    use wireskein_view::ribbon::{Bottom, ScreenCmd};
+    let mut s = Session::new();
+    assert!(!s.lists_open() && s.screen.bottom_open);
+    s.apply(Command::Screen(ScreenCmd::ListsOpen(true))).unwrap();
+    assert!(s.lists_open());
+    s.apply(Command::Screen(ScreenCmd::ListsOpen(false))).unwrap();
+    assert!(!s.lists_open() && s.screen.bottom_open);
+    // a list asked for by its tab comes unfolded
+    s.apply(Command::Screen(ScreenCmd::Bottom(Bottom::Channels))).unwrap();
+    assert!(s.lists_open());
+}

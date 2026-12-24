@@ -434,7 +434,8 @@ table.mk-table td.mk-act button {
 .start {
   justify-content: flex-start;
   overflow: auto;
-  padding: 0 12px 12px;
+  padding: 0 12px;
+  container: start / inline-size;
 }
 :root .start-go {
   width: min(26em, 100%);
@@ -475,6 +476,29 @@ table.mk-table td.mk-act button {
   flex: 1 1 22em;
   max-width: 34em;
   min-width: 0;
+}
+.start-half {
+  min-width: 0;
+}
+@container start (min-width: 960px) {
+  .start-setup {
+    flex: 1 1 44em;
+    max-width: 62em;
+  }
+  .start-steps {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 1.5em;
+  }
+  /* (the four steps with a device chosen have the height of a 1366 x 768 window) */
+  :root .start-setup .start-go {
+    flex-direction: row;
+    gap: 10px;
+    min-height: 46px;
+  }
+}
+.start > h2 {
+  margin: 10px 0 8px;
 }
 .start-side {
   flex: 0 1 16em;
@@ -525,7 +549,9 @@ table.mk-table td.mk-act button {
   position: sticky;
   bottom: 0;
   background: var(--bg);
-  padding: 6px 0 2px;
+  /* (the steps scroll under it: nothing of them seen below it, and they fade where they go under) */
+  padding: 6px 0 12px;
+  box-shadow: 0 -10px 10px var(--bg);
   z-index: 1;
 }
 .start-setup .start-said {

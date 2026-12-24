@@ -1123,6 +1123,16 @@ impl Session {
         Some(PartStrip::build(self.doc.as_ref()?, width))
     }
 
+    /// Whether the lists below the waveform are unfolded now: as they were left, or with no recording open only once
+    /// asked for (the start screen's steps have the height).
+    pub fn lists_open(&self) -> bool {
+        if self.doc.is_some() {
+            self.screen.bottom_open
+        } else {
+            self.screen.start_open
+        }
+    }
+
     /// The commands matching a palette query, in the session's language.
     pub fn palette(&self, query: &str) -> Vec<command::PaletteEntry> {
         command::palette(query, self.lang, &self.keymap)
@@ -4765,6 +4775,7 @@ impl Session {
                 self.picked = keys;
             }
             C::EditChannels { keys, edit } => self.edit_channels(keys, edit)?,
+            C::Screen(crate::ribbon::ScreenCmd::ListsOpen(o)) if self.doc.is_none() => self.screen.start_open = o,
             C::Screen(c) => self.screen.apply(c),
             C::AddGroup { name, members } => {
                 self.check_channels(&members)?;

@@ -254,6 +254,11 @@ impl WebCore {
     pub fn take_capture_handoff(&mut self) -> String {
         self.core.take_capture_handoff().unwrap_or_default()
     }
+    /// `n` captures were started in the page so far, some by its other tabs' cores: the next one here is numbered
+    /// after them (its recording's name).
+    pub fn captures_seen(&self, n: u32) {
+        wireskein_view::capture::captures_seen(n as u64);
+    }
     /// The range asked to be opened in a tab of its own, once, as a WireSkein file's bytes (its name in
     /// `range_name`); empty when none was asked; throws its error.
     pub fn take_tab_bytes(&mut self, id: &str) -> Result<Vec<u8>, JsError> {

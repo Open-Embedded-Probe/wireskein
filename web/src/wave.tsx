@@ -278,13 +278,19 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     }
     return false;
   };
+  // what lies over the waveform's box with controls of its own (the start screen) has its events for itself: with the
+  // pointer captured here at its press, the click went to this box, and no button of it did anything under a mouse;
+  // the wheel, taken here, scrolled nothing of it
+  const foreign = (e: Event) => !!(e.target as HTMLElement).closest?.('[data-start]');
   const onDown = (e: PointerEvent) => {
+    if (foreign(e)) return;
     if (touch(e, 'down')) return;
     if (e.pointerType !== 'touch') (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     box.focus();
     pointer(id, { k: 'down', ...pos(e), b: e.button, shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
   };
   const onMove = (e: PointerEvent) => {
+    if (foreign(e)) return;
     if (touch(e, 'move')) return;
     // what a sign on a label stands for (a line's trigger, its eye), said as the pointer rests on it
     void pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp }).then((o) => {
@@ -296,6 +302,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     });
   };
   const onUp = async (e: PointerEvent) => {
+    if (foreign(e)) return;
     if (touch(e, 'up')) return;
     const p = pos(e);
     const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, t: e.timeStamp });
@@ -309,6 +316,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
       );
   };
   const onWheel = (e: WheelEvent) => {
+    if (foreign(e)) return;
     e.preventDefault();
     const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
     pointer(id, { k: 'wheel', ...pos(e), dx: e.deltaX * k, dy: e.deltaY * k, shift: e.shiftKey, alt: e.altKey });
@@ -339,6 +347,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   // keeps it, Escape lets it go
   const [editing, setEditing] = createSignal<{ id: number; box: [number, number, number, number]; text: string } | null>(null);
   const onDbl = async (e: MouseEvent) => {
+    if (foreign(e)) return;
     const o = await pointer(id, { k: 'dbl', ...pos(e) });
     if (o.edit_callout) setEditing(o.edit_callout);
   };

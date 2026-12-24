@@ -522,7 +522,7 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; said?: string
       case 'device':
         return (
           <>
-            <Opens text={m().value ?? ''} width={300} onOpen={() => !st()?.setup?.capturing && void cmd({ Capture: 'Refresh' })}>
+            <Opens text={m().value ?? ''} width={330} onOpen={() => !st()?.setup?.capturing && void cmd({ Capture: 'Refresh' })}>
               <ChoiceRows />
             </Opens>
             <div class="rline">

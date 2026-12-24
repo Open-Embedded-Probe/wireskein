@@ -131,9 +131,9 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                 }
             };
-            let mut setup = |ui: &mut egui::Ui, cx: &mut Ctx| {
+            let mut setup = |ui: &mut egui::Ui, cx: &mut Ctx, steps: std::ops::Range<usize>| {
                 const N: [&str; 4] = ["①", "②", "③", "④"];
-                for (n, q) in quick.iter().enumerate() {
+                for (n, q) in quick.iter().enumerate().filter(|(n, _)| steps.contains(n)) {
                     let missing = blocked.as_ref().is_some_and(|b| b.step == q.kind);
                     let head = ui
                         .horizontal(|ui| {
@@ -260,14 +260,29 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
             if wide {
                 ui.horizontal_top(|ui| {
                     let all = ui.available_width();
-                    let (left, right) = ((all * 0.6).min(520.0), (all * 0.34).min(300.0));
+                    // (a wide window: what is captured with on the left, how on the right, all four steps in sight
+                    // above "Capture")
+                    let two = all >= 960.0;
+                    let right = (all * 0.34).min(if two { 240.0 } else { 300.0 });
+                    let left = if two {
+                        (all - right - 48.0).min(860.0)
+                    } else {
+                        (all * 0.6).min(520.0)
+                    };
                     ui.add_space(((all - left - right - 24.0) / 2.0).max(0.0));
                     ui.allocate_ui_with_layout(
                         egui::vec2(left, 0.0),
                         egui::Layout::top_down(egui::Align::LEFT),
                         |ui| {
                             ui.set_width(left);
-                            setup(ui, cx)
+                            if two {
+                                ui.columns(2, |c| {
+                                    setup(&mut c[0], cx, 0..2);
+                                    setup(&mut c[1], cx, 2..4);
+                                });
+                            } else {
+                                setup(ui, cx, 0..4)
+                            }
                         },
                     );
                     ui.add_space(24.0);
@@ -281,7 +296,7 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
                     );
                 });
             } else {
-                setup(ui, cx);
+                setup(ui, cx, 0..4);
                 ui.add_space(10.0);
                 side(ui, cx);
             }

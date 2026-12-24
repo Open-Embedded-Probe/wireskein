@@ -19,7 +19,7 @@ import { Settings } from './prefs';
 import { ChanCard } from './chancard';
 import { ResultLine } from './resultline';
 import { Ribbon } from './ribbon';
-import { SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, openTools, phone, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
+import { SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, listsOpen, onDetachList, openTools, phone, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
 import { TerminalPanel } from './terminal';
 import { sideScroll, watchTouch } from './touch';
 import { WavePanel } from './wave';
@@ -135,7 +135,7 @@ function Under() {
     if (!has() && !(want && a.includes(want) && !/^(list-|claims)/.test(want))) return 'channels';
     return want && a.includes(want) ? want : a[0];
   };
-  const open = () => coreScreen().bottom_open;
+  const open = listsOpen;
   // one height whatever is in front (`Sizes`): a tab opened or changed never moves the waveform
   const share = () => sizes().list;
   const nameOf = (k: string) => {
@@ -147,7 +147,7 @@ function Under() {
   const press = (k: string) => {
     change((s) => (s.under = k));
     void screenCmd({ Bottom: bottomOf(k) });
-    if (!open()) void screenCmd({ BottomOpen: true });
+    if (!open()) void screenCmd({ ListsOpen: true });
   };
   const close = (k: string) => {
     const [kind, id] = k.split('-');
@@ -212,7 +212,7 @@ function Under() {
   const toggleDetail = () => {
     const on = details();
     change((s) => (s.detail_open = s.detail_always = !on));
-    if (!on && !open()) void screenCmd({ BottomOpen: true });
+    if (!on && !open()) void screenCmd({ ListsOpen: true });
   };
   return (
     <>
@@ -251,7 +251,7 @@ function Under() {
                 {t('bottom.detail')}
               </button>
             </Show>
-            <button type="button" data-under-toggle aria-expanded={open() ? 'true' : 'false'} onClick={() => void screenCmd({ BottomOpen: !open() })}>
+            <button type="button" data-under-toggle aria-expanded={open() ? 'true' : 'false'} onClick={() => void screenCmd({ ListsOpen: !open() })}>
               {t(open() ? 'bottom.fold' : 'bottom.unfold')} {open() ? '▼' : '▲'}
             </button>
           </div>

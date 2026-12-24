@@ -1045,6 +1045,13 @@ fn a_capture_after_a_capture_goes_in_a_tab_of_its_own_and_asks_nothing() {
         assert!(two.confirm().is_none() && two.unsaved().is_some());
     }
 
+    // a frontend whose tabs are cores apart (the web's workers) tells one what the others took: the next is
+    // numbered after them
+    let n = wireskein_view::capture::captures() + 1000;
+    wireskein_view::capture::captures_seen(n);
+    wireskein_view::capture::captures_seen(1);
+    assert!(wireskein_view::capture::captures() >= n);
+
     // a problem of the form is said in the tab that started it: nothing handed over, no tab made for it
     cap(&mut one, K::AllLines(false)).unwrap();
     assert!(one.apply(Command::Capture(K::Start)).is_err());

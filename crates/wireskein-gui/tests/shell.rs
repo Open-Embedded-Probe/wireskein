@@ -150,10 +150,11 @@ fn the_ribbon_shows_a_band_and_folds() {
     }
     // folded: the tabs stay; one pressed unfolds the band at it (the waveform moves down: nothing laid over it), the
     // tab shown pressed again folds it, another is switched to
-    assert!(h.query_by_label("Again, as last time").is_some());
+    let all_settings = |h: &Harness<'static, App>| h.query_all_by_label("All settings…").count();
+    assert_eq!(all_settings(&h), 1);
     h.get_by_label("Fold the band").click();
     h.run_steps(2);
-    assert!(screen(&h).folded && h.query_by_label("Again, as last time").is_none());
+    assert!(screen(&h).folded && all_settings(&h) == 0);
     h.get_all_by_label("Analysis").next().unwrap().click();
     h.run_steps(2);
     assert!(!screen(&h).folded && screen(&h).tab == RibbonTab::Analysis);
@@ -328,13 +329,19 @@ fn the_settings_are_a_screen_and_done_at_once() {
 fn the_capture_settings_on_the_bar_are_the_side_s() {
     let mut h = harness(App::headless(args()), 1366.0, 768.0);
     h.run_steps(3);
-    // no device open: only the device can be chosen, "Capture" shows the settings
+    // no device open: only the device can be chosen, "Capture" is greyed and a press of it does nothing; every
+    // setting is behind the button beside it
     let q = h.state().s.quick();
     assert_eq!(
         q.iter().map(|q| q.enabled).collect::<Vec<_>>(),
         [true, false, false, false]
     );
-    h.get_by_label("● Capture").click();
+    let go = h.get_by_label("● Capture");
+    assert!(go.accesskit_node().is_disabled());
+    go.click();
+    h.run_steps(3);
+    assert!(!h.state().shows(&Tab::Capture) && !h.state().s.capture.capturing());
+    h.get_by_label("All settings…").click();
     h.run_steps(3);
     assert!(h.state().shows(&Tab::Capture));
     h.state_mut()
@@ -358,7 +365,11 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
     let label = h.state().s.quick()[2].value.clone();
     h.get_by_label(&format!("How {label}")).click();
     h.run_steps(2);
-    h.get_all_by_label_contains("fine · 40 MS/s").last().unwrap().click();
+    // (pressed by its name: the start screen has the same row, maybe under the list)
+    h.get_all_by_label_contains("fine · 40 MS/s")
+        .last()
+        .unwrap()
+        .click_accesskit();
     h.run_steps(2);
     let s = &h.state().s.capture.settings;
     assert_eq!((s.rate_hz, s.how), (40_000_000, wireskein_view::rate::How::Fine));
@@ -417,21 +428,24 @@ fn the_device_in_use_is_marked_in_the_side_as_on_the_bar() {
         assert_eq!(q.value, source.split('?').next().unwrap());
         let on: Vec<_> = q.choices.iter().filter(|c| c.on).map(|c| c.label.as_str()).collect();
         assert_eq!(on, [chosen[0].label.as_str()]);
-        // drawn: one row of the side says "in use", and it is that one
-        let row = h.get_by_label_contains("in use");
-        let node = row.accesskit_node();
-        assert!(
-            node.label().unwrap().starts_with(&chosen[0].label),
-            "{:?}",
-            node.label()
-        );
-        assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
+        // drawn: one row of the side and one of the start screen's first step say "in use", and it is that one
+        let rows: Vec<_> = h.get_all_by_label_contains("in use").collect();
+        assert_eq!(rows.len(), 2, "{source}");
+        for row in rows {
+            let node = row.accesskit_node();
+            assert!(
+                node.label().unwrap().starts_with(&chosen[0].label),
+                "{:?}",
+                node.label()
+            );
+            assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
+        }
         // the list under the bar's says it once more
         let label = format!("Device {}", q.value);
         h.get_by_label(&label).click();
         h.run_steps(3);
         settle(&mut h);
-        assert_eq!(h.get_all_by_label_contains("in use").count(), 2, "{source}");
+        assert_eq!(h.get_all_by_label_contains("in use").count(), 3, "{source}");
         h.key_press(Key::Escape);
         h.run_steps(2);
     }
