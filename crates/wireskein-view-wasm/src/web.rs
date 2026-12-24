@@ -249,6 +249,11 @@ impl WebCore {
     pub fn range_name(&self) -> String {
         self.range_name.clone()
     }
+    /// The capture started while a recording was open, once, as the command for the new tab's core (JSON; empty:
+    /// none was started).
+    pub fn take_capture_handoff(&mut self) -> String {
+        self.core.take_capture_handoff().unwrap_or_default()
+    }
     /// The range asked to be opened in a tab of its own, once, as a WireSkein file's bytes (its name in
     /// `range_name`); empty when none was asked; throws its error.
     pub fn take_tab_bytes(&mut self, id: &str) -> Result<Vec<u8>, JsError> {

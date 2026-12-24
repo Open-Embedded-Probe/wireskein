@@ -278,6 +278,17 @@ pub struct Session {
     /// ask before a recording with something unsaved is let go (`confirm`; on by default: both frontends draw
     /// the question; off: the recording goes without a word)
     pub ask_unsaved: bool,
+    /// the frontend holds several recordings as tabs, a session each: a capture started while a recording is open
+    /// here is not taken in its place but handed over (`Outcome::Ui(UiAction::CaptureInTab)`,
+    /// `take_capture_handoff`) for a tab of its own, so starting a capture never asks about the recording open
+    /// and never lets it go. Off (a session alone: a test, a script): it is taken in place, asking first as
+    /// anything opened in a recording's place does. A rule's capture (`automation`) is always taken in place: its
+    /// rule counts in this session
+    pub capture_in_tab: bool,
+    /// a capture waiting to be taken in another tab (`take_capture_handoff`)
+    capture_handoff: Option<crate::capture::Handoff>,
+    /// a rule's action is being done (`automation`)
+    pub(crate) in_rule: bool,
     /// the measurements table: its settings and what it found (`Command::Measure`, `measure_view`)
     pub measures: crate::stats::Measures,
     /// every period of a line: its settings and what it found (`Command::Periods`, `period_view`, `period_rows`)
@@ -399,6 +410,9 @@ impl Session {
             auto_tried: None,
             capture: Default::default(),
             ask_unsaved: true,
+            capture_in_tab: false,
+            capture_handoff: None,
+            in_rule: false,
             measures: Default::default(),
             periods: Default::default(),
             spectrum: Default::default(),
@@ -1634,6 +1648,7 @@ impl Session {
                 if let Some(l) = ended {
                     self.live_ended(l);
                 }
+                self.start_wanted();
                 false
             }
         }
@@ -1832,6 +1847,52 @@ impl Session {
     }
 
     /// Whether `cmd` lets the recording open go.
+    /// A capture started now goes to a tab of its own (`capture_in_tab`): a recording or a run is open here, and
+    /// it is not a rule's.
+    fn captures_in_tab(&self) -> bool {
+        self.capture_in_tab && !self.in_rule && (self.doc.is_some() || self.run.is_some())
+    }
+
+    /// The capture started here while a recording was open (`Outcome::Ui(UiAction::CaptureInTab)`), once: what
+    /// the frontend gives the session of a new tab (`CaptureCmd::StartFrom`).
+    pub fn take_capture_handoff(&mut self) -> Option<crate::capture::Handoff> {
+        self.capture_handoff.take()
+    }
+
+    /// A capture started while a recording is open, for a tab of its own: checked here as it would be started
+    /// (its problem said in this tab, no tab made for it), then handed over.
+    fn capture_to_tab(&mut self, repeat: bool) -> Result<Outcome, String> {
+        let lang = self.lang;
+        if self.capture.capturing() {
+            return Err(crate::text::tr("cap.running", lang).into());
+        }
+        if let Some(why) = self.capture.unavailable(lang) {
+            return Err(why.into());
+        }
+        if repeat {
+            self.capture.restore_last(lang)?;
+        }
+        if let Err(p) = self.capture.check(lang) {
+            let text = p.text.clone();
+            self.capture.refused = Some(p);
+            return Err(text);
+        }
+        self.capture.refused = None;
+        self.capture_handoff = Some(self.capture.handoff());
+        Ok(Outcome::Ui(UiAction::CaptureInTab))
+    }
+
+    /// The capture a session was handed (`CaptureCmd::StartFrom`) started once its device is open.
+    fn start_wanted(&mut self) {
+        if !self.capture.start_wanted || self.capture.busy() {
+            return;
+        }
+        self.capture.start_wanted = false;
+        if let Err(e) = self.apply(Command::Capture(CaptureCmd::Start)) {
+            self.last_error = Some(e);
+        }
+    }
+
     fn lets_go(&self, cmd: &Command) -> bool {
         use Command as C;
         match cmd {
@@ -1853,8 +1914,11 @@ impl Session {
             C::DeleteBefore => self.cut_at(true).is_some() && self.cut_asks(),
             C::DeleteAfter => self.cut_at(false).is_some() && self.cut_asks(),
             C::CropToView => self.view_range().is_some() && self.cut_asks(),
-            // a capture's recording replaces the one open
-            C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => !self.capture.capturing(),
+            // a capture's recording replaces the one open, where it is taken in place (a session alone, a rule's:
+            // `capture_in_tab`); a frontend with tabs takes it in a tab of its own and nothing is let go
+            C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => {
+                !self.capture.capturing() && !self.captures_in_tab()
+            }
             // another part read again from its source: the markers not written back go
             C::OpenPart(_) => self
                 .doc
@@ -3438,6 +3502,8 @@ impl Session {
                 self.capture.apply(c, self.lang)?;
                 return Ok(Outcome::Ui(UiAction::Capture));
             }
+            C::Capture(CaptureCmd::Start) if self.captures_in_tab() => return self.capture_to_tab(false),
+            C::Capture(CaptureCmd::RepeatLast) if self.captures_in_tab() => return self.capture_to_tab(true),
             C::Capture(CaptureCmd::Demo) => {
                 self.capture.apply(CaptureCmd::Demo, self.lang)?;
                 return Ok(Outcome::Ui(UiAction::Capture));

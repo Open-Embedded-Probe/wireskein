@@ -711,6 +711,8 @@ impl App {
         let _ = s.apply(Command::SetLang(lang));
         // a recording kept nowhere else (a capture in memory, markers not written back) is asked about before it goes
         s.ask_unsaved = true;
+        // a capture started while a recording is open goes in a tab of its own (`UiAction::CaptureInTab`)
+        s.capture_in_tab = true;
         if let Some(k) = &config.keymap {
             let _ = s.apply(Command::SetKeymap(k.clone()));
         }
@@ -1113,7 +1115,11 @@ impl App {
         // in a tab's own window: what changes the tabs or the main window's lists is the main window's
         if let Some(key) = window {
             match a {
-                UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => return,
+                UiAction::NewTab
+                | UiAction::NextTab
+                | UiAction::PrevTab
+                | UiAction::DetachList
+                | UiAction::CaptureInTab => return,
                 UiAction::CloseTab => {
                     self.tab_window_asks.push((key, crate::tabs::WindowAsk::Close));
                     return;
@@ -1136,6 +1142,18 @@ impl App {
             }
             UiAction::NewTab => {
                 self.new_tab();
+                return;
+            }
+            UiAction::CaptureInTab => {
+                // a capture started while a recording is open (in the tab that asked): taken in a new tab after
+                // the one in front, the recording open stays as it is
+                let h = self.tab_parts(i).and_then(|(cx, _)| cx.s.take_capture_handoff());
+                if let Some(h) = h {
+                    self.new_tab();
+                    if let Err(e) = self.s.apply(Command::Capture(CaptureCmd::StartFrom(Box::new(h)))) {
+                        self.u.message(e, true);
+                    }
+                }
                 return;
             }
             UiAction::CloseTab => {
@@ -1257,6 +1275,7 @@ impl App {
             | UiAction::NextTab
             | UiAction::PrevTab
             | UiAction::OpenRangeTab
+            | UiAction::CaptureInTab
             | UiAction::ExportPng => {}
         }
     }

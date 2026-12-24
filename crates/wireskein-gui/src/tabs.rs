@@ -332,6 +332,7 @@ impl App {
             let _ = s.apply(Command::SetDrafts(self.s.drafts.clone()));
         }
         s.ask_unsaved = true;
+        s.capture_in_tab = true;
         s.capture.owner = self.s.capture.owner.clone();
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(
             self.config.capture_presets.clone(),

@@ -624,6 +624,20 @@ pub fn presets_from_text(text: &str) -> Result<Vec<Preset>, String> {
     Ok(ps)
 }
 
+/// What a capture started in one tab carries to the tab it is taken in (`CaptureCmd::StartFrom`): a capture never
+/// takes the place of a recording open, so a frontend with tabs (`Session::capture_in_tab`) starts it in a tab of
+/// its own, whose session is another.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Handoff {
+    /// the form it is taken with
+    pub settings: Settings,
+    /// the settings of the capture before it (`RepeatLast` there)
+    #[serde(default)]
+    pub last: Option<Settings>,
+    #[serde(default)]
+    pub known: std::collections::BTreeMap<String, KnownDevice>,
+}
+
 /// A change of the capture model (`Command::Capture`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 // a command now and then: the whole form (`Set`) is the big one, not boxed so its JSON stays as it is
@@ -707,6 +721,9 @@ pub enum CaptureCmd {
     ForceTrigger,
     /// the last capture started again, with its settings
     RepeatLast,
+    /// a capture another tab's session started (`Session::take_capture_handoff`), taken here: its form and what it
+    /// knows of the devices in place, the device opened where it is not, and the capture started once it is
+    StartFrom(Box<Handoff>),
     /// the recording a capture gave (in memory) written to a file (feature `native`; .wireskein, .sr or .vcd by
     /// the path's extension), then kept there
     Save {
@@ -1312,6 +1329,9 @@ pub struct CaptureModel {
     /// the device of the form kept from last time is opened once a listing finds it (a frontend restoring its
     /// settings sets this)
     pub open_last: bool,
+    /// the capture is started once the device of the form is open (`StartFrom`; the session starts it:
+    /// `Session::finish_capture_task`)
+    pub(crate) start_wanted: bool,
     /// a capture's recording put together as a file's bytes (the web: its engine reads bytes)
     pub as_bytes: bool,
     /// when the devices were last listed (the frontend's clock, seconds): `relist`
@@ -1361,6 +1381,7 @@ impl Default for CaptureModel {
             shown: false,
             known: Default::default(),
             open_last: false,
+            start_wanted: false,
             as_bytes: false,
             last_list: None,
             room: None,
@@ -1743,7 +1764,10 @@ impl CaptureModel {
     /// A change of the model. A device's work is queued as a task; the rest changes the form.
     pub fn apply(&mut self, cmd: CaptureCmd, lang: Lang) -> Result<(), String> {
         use CaptureCmd as C;
-        let needs_device = matches!(cmd, C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast | C::Demo);
+        let needs_device = matches!(
+            cmd,
+            C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast | C::Demo | C::StartFrom(_)
+        );
         // what the rate follows: the buses, the lines and the mode (the device's highest with them)
         let refit = matches!(
             cmd,
@@ -2014,13 +2038,26 @@ impl CaptureModel {
                 }
             }
             C::RepeatLast => {
-                let last = self.last.clone().ok_or(tr("cap.no_last", lang))?;
-                self.settings = last;
-                // (a rate chosen by itself still is: under one that lost data since)
-                if let Some(d) = self.device_for(&self.settings.source).cloned() {
-                    self.auto_rate(&d);
-                }
+                self.restore_last(lang)?;
                 self.start(lang)?;
+            }
+            C::StartFrom(h) => {
+                let h = *h;
+                self.known.extend(h.known);
+                self.settings = h.settings;
+                self.last = h.last;
+                self.shown = true;
+                self.refused = None;
+                if self.device_for(&self.settings.source).is_some() {
+                    self.start(lang)?;
+                } else {
+                    self.open_error = None;
+                    self.start_wanted = true;
+                    self.queue(TaskWhat::Open {
+                        source: self.settings.source.clone(),
+                        owner: self.owner.clone(),
+                    });
+                }
             }
             C::Save { .. } => unreachable!("the session saves the recording"),
             C::SavePreset(name) => {
@@ -2105,6 +2142,29 @@ impl CaptureModel {
             .iter_mut()
             .find(|l| l.id == id)
             .ok_or(format!("{id}: no such line on the device"))
+    }
+
+    /// The form put back to the last capture's (`RepeatLast`'s first half).
+    pub(crate) fn restore_last(&mut self, lang: Lang) -> Result<(), String> {
+        let last = self.last.clone().ok_or(tr("cap.no_last", lang))?;
+        self.settings = last;
+        // (a rate chosen by itself still is: under one that lost data since)
+        if let Some(d) = self.device_for(&self.settings.source).cloned() {
+            self.auto_rate(&d);
+        }
+        Ok(())
+    }
+
+    /// What a capture of the form as it stands carries to another tab's session (`CaptureCmd::StartFrom`): from
+    /// then on the form is this session's last capture's too.
+    pub(crate) fn handoff(&mut self) -> Handoff {
+        let h = Handoff {
+            settings: self.settings.clone(),
+            last: self.last.clone(),
+            known: self.known.clone(),
+        };
+        self.last = Some(self.settings.clone());
+        h
     }
 
     fn start(&mut self, lang: Lang) -> Result<(), String> {
@@ -2258,6 +2318,7 @@ impl CaptureModel {
                 };
                 // an answer for a device the form has left since is dropped
                 if *source != self.settings.source {
+                    self.start_wanted = false;
                     return None;
                 }
                 match r {
@@ -2269,6 +2330,7 @@ impl CaptureModel {
                     Err(e) => {
                         self.device = None;
                         self.open_error = Some(e);
+                        self.start_wanted = false;
                     }
                 }
                 None

@@ -1088,7 +1088,11 @@ impl Session {
                 let c = self
                     .command_for(id)
                     .ok_or_else(|| format!("{}: {id}", tr("auto.no_command")))?;
-                match self.apply(c)? {
+                // (a rule's capture is taken in this tab: its rule counts here)
+                self.in_rule = true;
+                let r = self.apply(c);
+                self.in_rule = false;
+                match r? {
                     Outcome::None => {}
                     Outcome::Ui(_) => return Err(format!("{}: {id}", tr("auto.ui_command"))),
                     o => self.push_delivery(Delivery::Outcome(o)),

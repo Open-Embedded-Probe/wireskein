@@ -107,6 +107,9 @@ impl Core {
         // (the engine reads bytes); the native app's drivers do not run in a browser
         s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
         s.capture.as_bytes = true;
+        // the page holds its recordings as tabs, a core each: a capture started while one is open here is taken in
+        // a new tab (`take_capture_handoff`)
+        s.capture_in_tab = true;
         // its devices listed (the demo's: they never change)
         let _ = s.apply(Command::Capture(wireskein_view::capture::CaptureCmd::Refresh));
         s.step_capture_tasks();
@@ -894,6 +897,14 @@ impl Core {
     /// The selected range as a WireSkein file: its name and bytes.
     pub fn range_bytes(&self, id: Option<String>) -> Result<(String, Vec<u8>), String> {
         self.s.range_bytes(id)
+    }
+
+    /// The capture started here while a recording was open (`UiAction::CaptureInTab`), once, as the command the
+    /// new tab's core is sent (`{"Capture": {"StartFrom": ...}}`, JSON). None: none was started.
+    pub fn take_capture_handoff(&mut self) -> Option<String> {
+        let h = self.s.take_capture_handoff()?;
+        let c = Command::Capture(wireskein_view::capture::CaptureCmd::StartFrom(Box::new(h)));
+        serde_json::to_string(&c).ok()
     }
 
     /// The range asked to be opened in a tab of its own (`UiAction::OpenRangeTab`), once, as a WireSkein file: its

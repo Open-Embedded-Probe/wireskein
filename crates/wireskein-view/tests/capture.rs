@@ -993,3 +993,88 @@ fn the_devices_names_in_the_session_s_language() {
         "{rows:?}"
     );
 }
+
+/// Where the frontend holds its recordings as tabs (a session each), a capture never takes the place of the one
+/// open and so never asks about it: it is handed over to a tab of its own. The question about a capture not saved
+/// comes when its recording is let go (its tab closed).
+#[test]
+fn a_capture_after_a_capture_goes_in_a_tab_of_its_own_and_asks_nothing() {
+    use wireskein_view::command::UiAction;
+    let tab = || {
+        let mut s = Session::new();
+        s.set_capture_registry(demo());
+        // (asks, as both frontends' sessions do)
+        assert!(s.ask_unsaved);
+        s.capture_in_tab = true;
+        s
+    };
+    let mut one = tab();
+    open(&mut one, "demo:counter");
+    cap(&mut one, K::SetLength(Length::Samples(4000))).unwrap();
+    // nothing open: taken here
+    assert_eq!(
+        one.apply(Command::Capture(K::Start)).unwrap(),
+        Outcome::None,
+        "the first is taken in its tab"
+    );
+    assert!(one.step_capture_tasks());
+    let first = one.doc.as_ref().unwrap().title.clone();
+    assert!(one.unsaved().is_some_and(|u| u.capture), "a capture held in memory");
+
+    // again with its recording open and unsaved: no question, nothing let go, handed over
+    for (cmd, repeat) in [(K::Start, false), (K::RepeatLast, true)] {
+        if repeat {
+            // the form changed since: "with the last capture's settings" puts it back
+            cap(&mut one, K::SetLength(Length::Samples(9000))).unwrap();
+        }
+        assert_eq!(
+            one.apply(Command::Capture(cmd)).unwrap(),
+            Outcome::Ui(UiAction::CaptureInTab)
+        );
+        assert!(one.confirm().is_none(), "starting a capture never asks");
+        assert!(!one.capture.capturing() && !one.capture.busy());
+        assert_eq!(one.doc.as_ref().unwrap().title, first, "the recording open stays");
+        let h = one.take_capture_handoff().expect("handed over");
+        assert!(one.take_capture_handoff().is_none(), "once");
+        assert_eq!(h.settings.length, Length::Samples(4000));
+        // as the web sends it to the new tab's core: JSON and back
+        let sent = serde_json::to_string(&Command::Capture(K::StartFrom(Box::new(h)))).unwrap();
+        let mut two = tab();
+        // its device is not open there yet: opened, then started
+        assert_eq!(two.apply(serde_json::from_str(&sent).unwrap()).unwrap(), Outcome::None);
+        assert!(two.capture.busy_with(TaskKind::Open) && !two.capture.capturing());
+        assert!(
+            two.step_capture_tasks(),
+            "the capture's recording opened in the new tab"
+        );
+        let d = two.doc.as_ref().unwrap();
+        assert_eq!(d.n_ticks, 4000);
+        assert_ne!(d.title, first);
+        assert!(two.confirm().is_none() && two.unsaved().is_some());
+    }
+
+    // a problem of the form is said in the tab that started it: nothing handed over, no tab made for it
+    cap(&mut one, K::AllLines(false)).unwrap();
+    assert!(one.apply(Command::Capture(K::Start)).is_err());
+    assert!(one.capture.refused.is_some() && one.take_capture_handoff().is_none());
+    cap(&mut one, K::AllLines(true)).unwrap();
+
+    // the recording let go (its tab closed): asked, and it stays until answered
+    assert_eq!(one.apply(Command::Close).unwrap(), Outcome::None);
+    let c = one.confirm().expect("closing an unsaved capture asks");
+    assert!(c.unsaved.capture);
+    assert!(one.doc.is_some());
+    one.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
+        .unwrap();
+    assert!(one.doc.is_none() && one.confirm().is_none());
+
+    // a session alone (no tabs) takes it in place, asking first as anything opened in a recording's place does
+    let mut alone = Session::new();
+    alone.set_capture_registry(demo());
+    open(&mut alone, "demo:counter");
+    cap(&mut alone, K::SetLength(Length::Samples(4000))).unwrap();
+    cap(&mut alone, K::Start).unwrap();
+    assert!(alone.step_capture_tasks());
+    assert_eq!(alone.apply(Command::Capture(K::Start)).unwrap(), Outcome::None);
+    assert!(alone.confirm().is_some() && !alone.capture.capturing());
+}

@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { render } from '@solidjs/web';
-import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, beepsPlayed, captureInTab, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { arrange, openedFixed } from './dock';
 import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, phone, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
@@ -74,6 +74,8 @@ function outcome(o: Outcome) {
       return showPanel('run');
     case 'Capture':
       return showPanel('capture');
+    case 'CaptureInTab':
+      return void captureInTab();
     case 'ShowSummary':
       return showPanel('summary');
     case 'SaveRecording':

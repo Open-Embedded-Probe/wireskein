@@ -529,6 +529,14 @@ export const rangeBytes = (capId: string) =>
 /** The range asked to be opened in a tab of its own (`UiAction::OpenRangeTab`), once, as a file's bytes. */
 export const tabRangeBytes = (capId: string) =>
   request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'tabRange', capId });
+/** A capture started while a recording is open (`UiAction::CaptureInTab`): taken in a new tab after the one in
+ * front (its core is another: the form goes with the command), the recording open stays as it is. */
+export async function captureInTab() {
+  const r = await request<{ ok: boolean; cmd?: Cmd }>({ t: 'captureHandoff' });
+  if (!r.ok || !r.cmd) return;
+  await newTab();
+  await cmd(r.cmd);
+}
 /** "A file per marker": how many there are (`i` < 0), or the `i`-th as a file's bytes. */
 export const markerFile = (i: number, capId: string) =>
   request<{ ok: boolean; n?: number; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'markerFile', i, capId });

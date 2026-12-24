@@ -62,6 +62,10 @@ pub enum UiAction {
     OpenRun,
     /// the capture panel (stage 3)
     Capture,
+    /// a capture started while a recording is open (`Session::capture_in_tab`): the frontend takes it
+    /// (`Session::take_capture_handoff`) and starts it in a new tab (`CaptureCmd::StartFrom`); the recording open
+    /// stays as it is
+    CaptureInTab,
     /// a recording to open beside the main one, aligned in time (asks which: `OpenReference`)
     OpenReference,
     /// the field of the time span shown, focused (`Command::ViewTimeText`)

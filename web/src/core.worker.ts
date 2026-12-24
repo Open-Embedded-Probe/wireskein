@@ -483,6 +483,12 @@ function handle(m: ToCore) {
       }
       break;
     }
+    case 'captureHandoff': {
+      // the capture started while a recording was open, once, as the command for a new tab's core
+      const c = core.take_capture_handoff();
+      reply(c ? { ok: true, cmd: JSON.parse(c) } : { ok: false });
+      break;
+    }
     case 'tabRange': {
       // the range asked to be opened in a tab of its own, once (no bytes: none was asked)
       try {
