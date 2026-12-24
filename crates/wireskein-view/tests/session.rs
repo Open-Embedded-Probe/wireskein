@@ -807,8 +807,11 @@ fn every_catalogue_command_has_a_command_in_context() {
     // a range selected (`analysis.range` reads it)
     s.apply(Command::SelectRange { t0: 10, t1: 20 }).unwrap();
     for c in wireskein_view::command::CATALOGUE {
-        // (no part before the first; no bus read here, so no layer of one to step to)
-        if matches!(c.id, "file.prev_part" | "list.layer_next" | "list.layer_prev") {
+        // (no part before the first; no bus read here, so no layer of one to step to and no row of one to hide or show)
+        if matches!(
+            c.id,
+            "file.prev_part" | "list.layer_next" | "list.layer_prev" | "lanes.row_hide" | "lanes.rows_show"
+        ) {
             assert!(s.command_for(c.id).is_none());
             continue;
         }

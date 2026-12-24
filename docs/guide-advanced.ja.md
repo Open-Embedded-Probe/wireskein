@@ -161,9 +161,9 @@ wireskein analyze buses.wireskein --out analysis.json
 ```text
 spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
-uart(data=TX) confirmed: 380 of 380 frames fit
 uart(data=RX) confirmed: 140 of 140 frames fit
-10723 bytes -> analysis.json
+uart(data=TX) confirmed: 380 of 380 frames fit
+10788 bytes -> analysis.json
 ```
 
 見つけたバスはそれぞれ**主張**（claim。アプリでは「検出したバス」）になり、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠が支えるものだけを主張するので、短い転送が 1 回だけの取り込みデータでは何も主張しないことがあります（そのときは `decode`、§4.3）。
