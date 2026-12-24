@@ -1104,10 +1104,70 @@ process.on('uncaughtException', (e) => {
 // with the demo's four buses, the pass conditions ticked, captured (the demo made in the page), the summary judged
 {
   const page = await open('?gpu=webgl2&lang=en', 'start', null, false);
-  check(await until(() => page.evaluate(() => !!document.querySelector('[data-start] button[data-start-demo]'))), 'start: the start screen');
-  check(await page.evaluate(() => !!document.querySelector('[data-start] [data-start-new]') && !!document.querySelector('[data-start-said]')?.textContent.trim()), 'start: one Capture, what it needs first said under it');
-  await page.evaluate(() => document.querySelector('button[data-start-demo]').click());
-  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.setup?.device && window.__wsk.state()?.quick_ready)), 'start: the demo open, ready to capture');
+  check(await until(() => page.evaluate(() => !!document.querySelector('[data-start] [data-start-device]'))), 'start: the start screen, the devices listed on it');
+  // nothing chosen: every "Capture" is greyed and says why in the same words; the steps after the device are there,
+  // quiet, each saying why
+  const off = await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    return {
+      big: q('[data-start-new]')?.disabled,
+      top: q('.top [data-capture]')?.disabled,
+      band: q('[data-band="capture"] [data-band-capture]')?.disabled,
+      why: [q('[data-start-said]')?.textContent.trim(), q('[data-start-new]')?.title, q('.top [data-capture]')?.title, q('[data-band="capture"] [data-band-capture]')?.dataset.why, window.__wsk.state()?.capture_blocked?.text],
+      step: window.__wsk.state()?.capture_blocked?.step,
+      steps: [...document.querySelectorAll('[data-start] [data-step]')].map((e) => [e.dataset.step, 'stepOn' in e.dataset, e.querySelector('[data-step-why]')?.textContent.trim() ?? '']),
+    };
+  });
+  check(off.big === true && off.top === true && off.band === true, `start: with no device chosen every Capture is greyed (${JSON.stringify([off.big, off.top, off.band])})`);
+  check(off.why.every((w) => w === 'Choose a device') && off.step === 'device', `start: each says why in the same words (${JSON.stringify(off.why)})`);
+  check(JSON.stringify(off.steps.map((x) => x[0])) === '["device","channels","how","trigger"]' && off.steps[0][1] && off.steps.slice(1).every((x) => !x[1] && x[2]), `start: the steps in the order of the work, those after the device quiet and saying why (${JSON.stringify(off.steps)})`);
+  // F5 with nothing to capture from: no panel in its place, nothing started, the core says it could not (the
+  // screen shows the step to put right)
+  await page.keyboard.press('F5');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.capture_nudge === 1)), 'start: F5 with nothing ready is refused by the core');
+  check(await page.evaluate(() => !document.querySelector('.rdrop[data-drop="capture"]') && !document.querySelector('[data-setup]') && !window.__wsk.state()?.doc && !window.__wsk.state()?.setup?.capturing), 'start: no panel dropped over the start screen, nothing started');
+  // nothing invisible or half hidden takes the presses: the first device of the list pressed with a real pointer at
+  // its centre (what is under the pointer there is the item itself), and it is chosen
+  const dev = await page.evaluate(() => {
+    const e = document.querySelector('[data-start] [data-start-device]');
+    e.scrollIntoView({ block: 'center' });
+    const r = e.getBoundingClientRect();
+    const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+    const at = document.elementFromPoint(x, y);
+    return { x, y, hit: !!at && (at === e || e.contains(at)), over: at ? `${at.tagName}.${at.className}` : '', source: e.dataset.startDevice };
+  });
+  check(dev.hit, `start: the first device of the list is what is under the pointer at its centre (${dev.over})`);
+  await page.mouse.click(dev.x, dev.y);
+  check(await until(() => page.evaluate((src) => {
+    const st = window.__wsk.state();
+    return st?.setup?.source === src && !!st?.setup?.device && st?.quick_ready && document.querySelector(`[data-start-device="${src}"]`)?.getAttribute('aria-pressed') === 'true';
+  }, dev.source)), `start: pressed, the device is chosen and shown chosen (${dev.source})`);
+  check(await page.evaluate(() => !document.querySelector('.rdrop[data-drop="capture"]')), 'start: choosing a device drops no panel');
+  const on = await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    return {
+      big: q('[data-start-new]')?.disabled,
+      top: q('.top [data-capture]')?.disabled,
+      band: q('[data-band="capture"] [data-band-capture]')?.disabled,
+      blocked: window.__wsk.state()?.capture_blocked,
+      steps: [...document.querySelectorAll('[data-start] [data-step]')].map((e) => 'stepOn' in e.dataset),
+      grid: document.querySelectorAll('[data-start] [data-step="channels"] [data-channel-grid] [data-line]').length,
+      hows: document.querySelectorAll('[data-start] [data-step="how"] [data-step-choice]').length,
+      rows: document.querySelectorAll('[data-start] [data-step="trigger"] [data-trigger-line]').length,
+      lines: window.__wsk.state()?.setup?.lines.filter((l) => l.on).length,
+    };
+  });
+  check(on.big === false && on.top === false && on.band === false && on.blocked === null, `start: with the device open every Capture can be pressed (${JSON.stringify(on)})`);
+  check(on.steps.every(Boolean) && on.grid >= 8 && on.hows >= 2 && on.rows === on.lines && on.rows > 0, `start: the lines' grid, the ways with their numbers and a trigger row for every line taken, in place (${JSON.stringify(on)})`);
+  // the trigger of a line set on the start screen (↓ on the fourth line taken), and off by the same press
+  const mark = '[data-start] [data-step="trigger"] [data-trigger-line]:nth-child(4) [data-trigger-mark="↓"]';
+  await page.evaluate((m) => {
+    document.querySelector('[data-folded="start-trigger"]').open = true;
+    document.querySelector(m).click();
+  }, mark);
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.setup?.trigger?.kind === 'fall')), 'start: a line\'s condition pressed is the trigger');
+  await page.evaluate((m) => document.querySelector(m).click(), mark);
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.setup?.trigger === null)), 'start: pressed again, off');
   const said = await page.evaluate(() => [document.querySelector('[data-start-said]')?.textContent ?? '', document.querySelector('[data-band="capture"] [data-band-row]')?.textContent ?? '']);
   check(/demo/i.test(said[0]) && /demo/i.test(said[1]), `start: what it captures with said under Capture and on the band (${said[0]})`);
   // the capture's settings in full, dropped below the band from "More"
@@ -1183,6 +1243,29 @@ process.on('uncaughtException', (e) => {
   }), 60000);
   check(verdict && verdict.ng === 0 && verdict.ok === 3, `start: judged by the conditions (${JSON.stringify(verdict)})`);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-start.png') });
+  await page.close();
+}
+
+// 2c'. "Try the demo" is one press: pressed with a real pointer, the demo device is chosen and captured, no panel
+// dropped in its place
+{
+  const page = await open('?gpu=webgl2&lang=en', 'start-demo', null, false);
+  await until(() => page.evaluate(() => !!document.querySelector('[data-start] [data-start-demo]')));
+  const b = await page.evaluate(() => {
+    const e = document.querySelector('[data-start] [data-start-demo]');
+    e.scrollIntoView({ block: 'center' });
+    const r = e.getBoundingClientRect();
+    const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+    const at = document.elementFromPoint(x, y);
+    return { x, y, hit: !!at && (at === e || e.contains(at)) };
+  });
+  check(b.hit, 'start: Try the demo is what is under the pointer at its centre');
+  await page.mouse.click(b.x, b.y);
+  check(await until(() => page.evaluate(() => {
+    const st = window.__wsk.state();
+    return !!st?.doc && !st?.setup?.capturing && st.doc.changes > 0 && /^demo-buses-\d+\.wireskein$/.test(st.doc.title ?? '');
+  }), 60000), 'start: Try the demo, one press to a recording');
+  check(await page.evaluate(() => !document.querySelector('.rdrop[data-drop="capture"]') && !document.querySelector('.modal.unsaved')), 'start: no panel and no question on the way');
   await page.close();
 }
 

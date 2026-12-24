@@ -721,6 +721,8 @@ pub enum CaptureCmd {
     ForceTrigger,
     /// the last capture started again, with its settings
     RepeatLast,
+    /// "Try the demo" in one press: the demo device chosen (`Demo`) and a capture of it started (once it is open)
+    TryDemo,
     /// a capture another tab's session started (`Session::take_capture_handoff`), taken here: its form and what it
     /// knows of the devices in place, the device opened where it is not, and the capture started once it is
     StartFrom(Box<Handoff>),
@@ -1332,6 +1334,9 @@ pub struct CaptureModel {
     /// the capture is started once the device of the form is open (`StartFrom`; the session starts it:
     /// `Session::finish_capture_task`)
     pub(crate) start_wanted: bool,
+    /// counted up each time a capture asked for could not start (`Session::capture_blocked` says why): a frontend
+    /// that sees it change shows the setting to put right
+    pub nudge: u32,
     /// a capture's recording put together as a file's bytes (the web: its engine reads bytes)
     pub as_bytes: bool,
     /// when the devices were last listed (the frontend's clock, seconds): `relist`
@@ -1382,6 +1387,7 @@ impl Default for CaptureModel {
             known: Default::default(),
             open_last: false,
             start_wanted: false,
+            nudge: 0,
             as_bytes: false,
             last_list: None,
             room: None,
@@ -1766,7 +1772,7 @@ impl CaptureModel {
         use CaptureCmd as C;
         let needs_device = matches!(
             cmd,
-            C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast | C::Demo | C::StartFrom(_)
+            C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast | C::Demo | C::TryDemo | C::StartFrom(_)
         );
         // what the rate follows: the buses, the lines and the mode (the device's highest with them)
         let refit = matches!(
@@ -2041,6 +2047,14 @@ impl CaptureModel {
                 self.restore_last(lang)?;
                 self.start(lang)?;
             }
+            C::TryDemo => {
+                self.apply(C::Demo, lang)?;
+                if self.device_for(&self.settings.source).is_some() {
+                    self.start(lang)?;
+                } else {
+                    self.start_wanted = true;
+                }
+            }
             C::StartFrom(h) => {
                 let h = *h;
                 self.known.extend(h.known);
@@ -2157,14 +2171,12 @@ impl CaptureModel {
 
     /// What a capture of the form as it stands carries to another tab's session (`CaptureCmd::StartFrom`): from
     /// then on the form is this session's last capture's too.
-    pub(crate) fn handoff(&mut self) -> Handoff {
-        let h = Handoff {
+    pub(crate) fn handoff(&self) -> Handoff {
+        Handoff {
             settings: self.settings.clone(),
             last: self.last.clone(),
             known: self.known.clone(),
-        };
-        self.last = Some(self.settings.clone());
-        h
+        }
     }
 
     fn start(&mut self, lang: Lang) -> Result<(), String> {

@@ -16,7 +16,7 @@ import { PANELS, type Single } from './kinds';
 import { LaneHeight } from './laneheight';
 import { Hint, Item as Row, levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
-import { ChannelGrid } from './start';
+import { ChannelGrid, blocked } from './start';
 import { sideScroll } from './touch';
 import { KINDS, TITLE, change, coreScreen, fixed, keyNames, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
@@ -58,6 +58,8 @@ export interface Model {
   alert: string | null;
   notes: string[];
   choices: Choice[];
+  /** the choices of each thing of many, a row each (the trigger's: a line and the conditions it can be given) */
+  rows: { name: string; choices: Choice[] }[];
   actions: Choice[];
   checks: Check[];
   typed: Typed[];
@@ -94,12 +96,11 @@ const model = (f: string): Model | undefined => ((st()?.fields ?? []) as Model[]
 /** Attributes a driver finds a part by: not on the copy that is only measured. */
 const d = (ghost: boolean | undefined, a: Record<string, string>) => (ghost ? {} : a);
 
-/** "Capture" pressed: started with what is set, or, with nothing to capture from yet or something wrong, the
- * settings shown (the Capture tab, the first problem said). */
+/** "Capture" pressed: started with what is set. It never shows a panel instead: with nothing to capture from yet or
+ * something wrong its buttons are greyed with why (`blocked`), and one asked for anyway (F5) is refused in the same
+ * words by the core, which has the screen show the setting to put right (`capture_nudge`). */
 export function captureNow() {
   if (st()?.setup?.capturing) return void runId('capture.stop');
-  if (!st()?.quick_ready) return void cmd({ NewCapture: { source: null, preset: null } });
-  void cmd({ Capture: 'Shown' });
   void cmd({ Capture: 'Start' });
 }
 
@@ -139,6 +140,18 @@ export function Ribbon() {
     setPopOpen(null);
   };
   let root!: HTMLDivElement;
+  // a capture asked for that could not start (F5) while a recording is open: the Capture tab's band shown, the
+  // setting to put right focused (with nothing open the start screen does the same with its steps)
+  createEffect(
+    () => st()?.capture_nudge as number | undefined,
+    (n, was) => {
+      if (was === undefined || n === was || document.querySelector('[data-start]')) return;
+      void screenCmd({ Tab: 'capture' });
+      void screenCmd({ Fold: false });
+      const field = { device: 'device', channels: 'lines', how: 'how', trigger: 'trigger' }[blocked()?.step ?? 'device'];
+      setTimeout(() => root?.querySelector<HTMLElement>(`[data-field-open="${field}"]`)?.focus(), 80);
+    },
+  );
   onSettled(() => {
     // a panel dropped goes at Escape
     const esc = (e: KeyboardEvent) => {
@@ -549,9 +562,10 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; said?: string
         return (
           <For each={m().actions} keyed={false}>
             {(c) => (
-              <button type="button" class={c().on ? 'stop big' : 'go big'} {...d(p.ghost, { 'data-band-capture': '' })} aria-label={`${m().value ?? ''} ${c().tip}`.trim()} onClick={(e) => press(c(), e)}>
+              // (greyed until a capture can start: why in its second line, in the key's place, and under the pointer)
+              <button type="button" class={c().on ? 'stop big' : 'go big'} disabled={!c().enabled} title={c().enabled ? undefined : m().why} {...d(p.ghost, { 'data-band-capture': '' })} {...d(p.ghost, c().enabled ? {} : { 'data-why': m().why })} aria-label={`${m().value ?? ''} ${c().enabled ? c().tip : m().why}`.trim()} onClick={(e) => press(c(), e)}>
                 <span>{c().label}</span>
-                <span class="small">{c().tip}</span>
+                <span class="small go-why">{c().enabled ? c().tip : m().why}</span>
               </button>
             )}
           </For>

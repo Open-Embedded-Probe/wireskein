@@ -647,15 +647,7 @@ fn presets_saving_repeating_and_the_commands() {
 
     // repeat last: nothing yet, then the last one's settings again
     assert!(cap(&mut s, K::RepeatLast).is_err());
-    // F5 before the capture's settings were shown shows them ("New capture"); then it starts
-    assert_eq!(
-        s.command_for("capture.start"),
-        Some(Command::NewCapture {
-            source: None,
-            preset: None
-        })
-    );
-    cap(&mut s, K::Shown).unwrap();
+    // F5 starts whether the capture's settings were shown or not (it never shows a panel instead)
     assert_eq!(s.command_for("capture.start"), Some(Command::Capture(K::Start)));
     let f5 = wireskein_view::KeyChord::parse("F5").unwrap();
     s.apply(s.command_for_key(&f5).unwrap()).unwrap();
@@ -1077,4 +1069,98 @@ fn a_capture_after_a_capture_goes_in_a_tab_of_its_own_and_asks_nothing() {
     assert!(alone.step_capture_tasks());
     assert_eq!(alone.apply(Command::Capture(K::Start)).unwrap(), Outcome::None);
     assert!(alone.confirm().is_some() && !alone.capture.capturing());
+}
+
+/// "Capture" is greyed until a capture can start, with why in words (the same on the start screen, the top line and
+/// the band); the trigger offers every line taken with each condition the device can wait for; every setting of
+/// the capture is beside "Capture" on the band; "Try the demo" is one press to a recording.
+#[test]
+fn capture_is_greyed_with_why_the_trigger_has_every_line_and_the_demo_is_one_press() {
+    use wireskein_view::quick::QuickKind;
+    use wireskein_view::ribbon::{Field as RF, ItemKind, RibbonTab};
+    let mut s = Session::new();
+    s.set_capture_registry(demo());
+    let go = |s: &Session| s.field_model(RF::Go, &s.field_cx(RibbonTab::Capture));
+    let m = go(&s);
+    assert!(!m.enabled && !m.actions[0].enabled, "{m:?}");
+    assert_eq!(
+        (m.why.as_str(), m.notes.as_slice()),
+        ("Choose a device", &["Choose a device".to_string()][..])
+    );
+    assert_eq!(s.start_said(), "Choose a device");
+    // a device chosen: said to be opening, then nothing in the way
+    cap(&mut s, K::OpenDevice("demo:buses".into())).unwrap();
+    let b = s.capture_blocked().unwrap();
+    assert_eq!((b.step, b.text.as_str()), (QuickKind::Device, "Opening the device…"));
+    s.step_capture_tasks();
+    assert!(s.capture_blocked().is_none() && s.quick_ready());
+    assert!(go(&s).enabled && go(&s).actions[0].enabled && go(&s).notes.is_empty());
+    // what is wrong with the form, at its step
+    cap(&mut s, K::AllLines(false)).unwrap();
+    let b = s.capture_blocked().unwrap();
+    assert_eq!(b.step, QuickKind::Channels);
+    assert_eq!(go(&s).why, b.text);
+    assert!(s.apply(Command::Capture(K::Start)).is_err_and(|e| e == b.text));
+    cap(&mut s, K::AllLines(true)).unwrap();
+
+    // the trigger: "at once", and every line taken with ↑ ↓ H L (the demo waits for all four)
+    let trigger = |s: &Session| s.quick().into_iter().find(|q| q.kind == QuickKind::Trigger).unwrap();
+    let t = trigger(&s);
+    assert_eq!(t.choices.len(), 1, "at once");
+    assert!(t.choices[0].on);
+    assert_eq!(t.rows.len(), 16);
+    for r in &t.rows {
+        let marks: Vec<&str> = r.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(marks, ["↑", "↓", "H", "L"], "{}", r.name);
+        assert!(r.choices.iter().all(|c| !c.on && c.detail.starts_with(&r.name)));
+    }
+    cap(&mut s, t.rows[9].choices[3].cmd.clone()).unwrap();
+    assert_eq!(
+        s.capture.settings.trigger,
+        Some(Trigger {
+            line: t.rows[9].id.clone(),
+            kind: "low".into()
+        })
+    );
+    let t = trigger(&s);
+    assert!(t.rows[9].choices[3].on && !t.choices[0].on);
+    assert!(t.value.ends_with('L'), "{}", t.value);
+    // the field of the band and of the start screen has the same rows; the one set pressed again takes it off
+    let m = s.field_model(RF::Trigger, &s.field_cx(RibbonTab::Capture));
+    assert_eq!(m.rows.len(), 16);
+    assert!(m.rows[9].choices[3].on && !m.rows[9].choices[3].tip.is_empty());
+    cap(&mut s, t.rows[9].choices[3].cmd.clone()).unwrap();
+    assert_eq!(s.capture.settings.trigger, None);
+    // a line not taken has no row
+    cap(&mut s, K::FirstLines(4)).unwrap();
+    assert_eq!(trigger(&s).rows.len(), 4);
+
+    // every setting of the capture: beside "Capture" on the band, with what is in it said
+    let band = s.band(RibbonTab::Capture);
+    let group = band.groups.iter().find(|g| g.id == "go").unwrap();
+    let all = group
+        .items
+        .iter()
+        .find(|i| matches!(i.kind, ItemKind::Panel { name: "capture", .. }))
+        .expect("every setting, on the band");
+    assert!(
+        all.enabled && all.tip.contains("threshold") && all.tip.contains("presets"),
+        "{}",
+        all.tip
+    );
+    assert!(
+        group
+            .items
+            .iter()
+            .all(|i| i.kind != ItemKind::Command("capture.repeat"))
+    );
+
+    // "Try the demo": one press chooses the demo device and captures it
+    let mut s = Session::new();
+    s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
+    let demo = s.command_for("capture.demo").unwrap();
+    assert_eq!(s.apply(demo).unwrap(), Outcome::None, "no panel shown in its place");
+    assert!(s.step_capture_tasks(), "captured and opened");
+    assert!(s.doc.as_ref().unwrap().title.starts_with("demo-buses-"));
+    assert_eq!(s.capture.settings.source, "demo:buses");
 }

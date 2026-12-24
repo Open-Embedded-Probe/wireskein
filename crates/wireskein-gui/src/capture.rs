@@ -546,7 +546,14 @@ pub(crate) fn sigrok_tools(ui: &mut egui::Ui, cx: &mut Ctx) {
 }
 
 /// The mode, the rate and the length, as set by hand (rows of the form's grid).
-fn by_hand(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &Settings, note: Option<&RateNote>, cmds: &mut Vec<K>) {
+pub(crate) fn by_hand(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    f: &FormView,
+    s: &Settings,
+    note: Option<&RateNote>,
+    cmds: &mut Vec<K>,
+) {
     let pal = cx.u.pal;
     ui.label(t(cx, "cap.mode"));
     let r = egui::ComboBox::from_id_salt("cap-mode")

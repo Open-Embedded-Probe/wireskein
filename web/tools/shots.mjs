@@ -142,9 +142,17 @@ for (const size of sizes)
         await shot(p, 'start-nothing-open-tools');
         await tab(p, 'capture');
       }
-      await press(p, '[data-start-demo]');
+      // (the first device of the start screen's list chosen: its steps there, "Capture" no longer greyed; "Try the
+      // demo" would capture at once)
+      await press(p, '[data-start-device]');
       await p.waitForFunction('!!window.__wsk.state()?.quick_ready', { timeout: 30000, polling: 200 }).catch(() => console.log(`[${tag}] the demo did not open`));
       await shot(p, 'start-demo');
+      await p.evaluate(() => {
+        const d = document.querySelector('[data-folded="start-trigger"]');
+        if (d) d.open = true;
+        d?.scrollIntoView({ block: 'center' });
+      });
+      await shot(p, 'start-trigger-lines');
       if (phone) {
         await press(p, '[data-group-fold="how"]');
         await shot(p, 'start-sheet-how');

@@ -419,16 +419,26 @@ fn presets_keep_what_to_measure_and_the_conditions() {
 #[test]
 fn the_start_screen_lists_the_devices_again_and_opens_the_one_of_last_time() {
     let mut s = session();
-    // F5 before anything: "New capture" (the settings shown, the devices listed)
+    // F5 before anything: it never opens a panel instead of capturing. It says why it cannot start (the words
+    // every "Capture" button says while greyed) and has the frontends show the setting to put right
     let f5 = s.command_for("capture.start").unwrap();
+    assert_eq!(f5, Command::Capture(wireskein_view::capture::CaptureCmd::Start));
+    let blocked = s.capture_blocked().expect("nothing to capture from yet");
     assert_eq!(
-        f5,
-        Command::NewCapture {
-            source: None,
-            preset: None
-        }
+        (blocked.step, blocked.text.as_str()),
+        (wireskein_view::quick::QuickKind::Device, "Choose a device")
     );
-    assert_eq!(s.apply(f5).unwrap(), Outcome::Ui(UiAction::Capture));
+    assert!(!s.quick_ready());
+    let nudge = s.capture.nudge;
+    assert_eq!(s.apply(f5).unwrap_err(), "Choose a device");
+    assert_eq!(s.capture.nudge, nudge + 1);
+    assert!(s.doc.is_none() && !s.capture.capturing());
+    // "New capture" (the menu's) shows the settings and lists the devices
+    let new = Command::NewCapture {
+        source: None,
+        preset: None,
+    };
+    assert_eq!(s.apply(new).unwrap(), Outcome::Ui(UiAction::Capture));
     s.step_capture_tasks();
     let v = wireskein_view::start::start_view(&s, &["/x/a.wireskein".into()]);
     let buses = v.devices.iter().find(|d| d.source == "demo:buses").unwrap();

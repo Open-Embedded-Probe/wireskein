@@ -42,6 +42,23 @@ impl QuickChoice {
     }
 }
 
+/// A row of choices of a thing (the trigger's: a line with the conditions it can be given).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct QuickRow {
+    /// the line's name as it is shown
+    pub name: String,
+    /// its id on the device
+    pub id: String,
+    pub choices: Vec<QuickChoice>,
+}
+
+/// Why a capture cannot start now, and the setting to look at (`Session::capture_blocked`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Blocked {
+    pub step: QuickKind,
+    pub text: String,
+}
+
 /// A setting on the bar.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Quick {
@@ -53,20 +70,16 @@ pub struct Quick {
     /// it can be opened
     pub enabled: bool,
     pub choices: Vec<QuickChoice>,
+    /// the choices of each thing of many (the trigger: every line taken with the conditions the device has, ↑ ↓ H
+    /// L; `choices` has "at once" only then)
+    pub rows: Vec<QuickRow>,
     /// why it cannot be changed, or what to know of the choices (the rate a bus wants)
     pub note: Option<String>,
 }
 
-/// The lines whose edges are offered at most.
-const TRIGGER_LINES: usize = 8;
-
-/// An edge as the bar writes it, by the driver's name of it ("↓"); None: another kind of trigger.
+/// A trigger's kind as the bar writes it, by the driver's name of it ("↓", "H"); None: another kind of trigger.
 fn edge_mark(kind: &str) -> Option<&'static str> {
-    match kind {
-        "rise" | "rising" | "r" => Some("↑"),
-        "fall" | "falling" | "f" => Some("↓"),
-        _ => None,
-    }
+    crate::capture::TrigMark::of_kind(kind).map(|m| m.glyph())
 }
 
 impl Session {
@@ -87,12 +100,45 @@ impl Session {
 
     /// What the start screen says under its "Capture": what a press captures with, or what to do first.
     pub fn start_said(&self) -> String {
-        if self.quick_ready() {
-            let (with, _) = self.capture_summary();
-            fill(tr("start.with", self.lang), &[("what", with.join(" · "))])
-        } else {
-            tr("start.choose_device", self.lang).to_string()
+        match self.capture_blocked() {
+            None => {
+                let (with, _) = self.capture_summary();
+                fill(tr("start.with", self.lang), &[("what", with.join(" · "))])
+            }
+            Some(b) => b.text,
         }
+    }
+
+    /// Why "Capture" cannot start now (None: it can, `quick_ready`), in words, with the setting to look at: no
+    /// device chosen, the device not open (being opened, or why it could not be), or what is wrong with the form
+    /// (`CaptureModel::check`). What every "Capture" button says while it is greyed, and what F5 says then.
+    pub fn capture_blocked(&self) -> Option<Blocked> {
+        use crate::capture::Field as F;
+        let lang = self.lang;
+        let m = &self.capture;
+        let at = |step, text: String| Some(Blocked { step, text });
+        if let Some(why) = m.unavailable(lang) {
+            return at(QuickKind::Device, why.to_string());
+        }
+        if m.settings.source.trim().is_empty() {
+            return at(QuickKind::Device, tr("start.choose_device", lang).into());
+        }
+        if !m.device.as_ref().is_some_and(|d| d.source == m.settings.source) {
+            let text = match &m.open_error {
+                Some(e) => fill(tr("start.not_opened", lang), &[("why", e.clone())]),
+                None if m.busy_with(crate::capture::TaskKind::Open) => tr("cap.opening", lang).to_string(),
+                None => tr("start.open_device", lang).to_string(),
+            };
+            return at(QuickKind::Device, text);
+        }
+        let p = m.check(lang).err()?;
+        let step = match p.field {
+            F::Device => QuickKind::Device,
+            F::Lines | F::Buses => QuickKind::Channels,
+            F::Trigger | F::Pretrigger => QuickKind::Trigger,
+            _ => QuickKind::How,
+        };
+        at(step, p.text)
     }
 
     /// The settings on the bar, in order.
@@ -116,6 +162,7 @@ impl Session {
             .filter(|l| rows.iter().filter(|d| short_device(&d.label) == *l).count() == 1)
             .unwrap_or_else(|| short_device(&s.source));
         let device = Quick {
+            rows: vec![],
             kind: QuickKind::Device,
             name: t("quick.device").into(),
             value: if s.source.trim().is_empty() {
@@ -149,6 +196,7 @@ impl Session {
         }
         choices.push(QuickChoice::new(t("cap.none"), on == 0, CaptureCmd::AllLines(false)));
         let channels = Quick {
+            rows: vec![],
             kind: QuickKind::Channels,
             name: t("quick.channels").into(),
             value: value(format!("{on}/{n}")),
@@ -162,6 +210,7 @@ impl Session {
 
         // how it is taken: what each way comes to on this device with these channels
         let how = Quick {
+            rows: vec![],
             kind: QuickKind::How,
             name: t("quick.how").into(),
             value: value(m.how_text(lang)),
@@ -207,20 +256,38 @@ impl Session {
                 off,
             ));
         }
-        for l in s.lines.iter().filter(|l| l.on).take(TRIGGER_LINES) {
-            for k in form.triggers.iter().filter(|k| edge_mark(k).is_some()) {
-                let x = Trigger {
-                    line: l.id.clone(),
-                    kind: k.clone(),
-                };
-                choices.push(QuickChoice::new(
-                    edge(&x),
-                    s.trigger.as_ref() == Some(&x),
-                    CaptureCmd::SetTrigger(Some(x)),
-                ));
-            }
+        // every line taken, with each condition the device can wait for on it (↑ ↓ H L); the one set pressed again
+        // takes it off
+        let kinds: Vec<&String> = form.triggers.iter().filter(|k| edge_mark(k).is_some()).collect();
+        let mut rows = vec![];
+        for l in s.lines.iter().filter(|l| l.on && !kinds.is_empty()) {
+            let choices = kinds
+                .iter()
+                .map(|k| {
+                    let x = Trigger {
+                        line: l.id.clone(),
+                        kind: (*k).clone(),
+                    };
+                    let on = s.trigger.as_ref() == Some(&x);
+                    let mut c = QuickChoice::new(
+                        edge_mark(k).unwrap_or(k),
+                        on,
+                        CaptureCmd::SetTrigger((!on).then_some(x)),
+                    );
+                    c.detail = crate::capture::TrigMark::of_kind(k)
+                        .map(|m| format!("{} {}", shown(&l.id), tr(m.text_key(), lang)))
+                        .unwrap_or_default();
+                    c
+                })
+                .collect();
+            rows.push(QuickRow {
+                name: shown(&l.id),
+                id: l.id.clone(),
+                choices,
+            });
         }
         let trigger = Quick {
+            rows,
             kind: QuickKind::Trigger,
             name: t("quick.trigger").into(),
             value: value(match (&s.trigger, &s.soft) {

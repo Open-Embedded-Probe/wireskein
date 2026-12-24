@@ -82,15 +82,23 @@ Long wires can add pulses that are not there (reflections, crosstalk). Keep them
 
 ### 4.1 The start screen
 
-`wireskein-gui` opens with the *Capture* tab of the band above and a large *● Capture* (F5) in the middle. With a device connected, that one press captures.
+`wireskein-gui` opens with the capture's setup in the middle, in the order of the work. Go down it, then press *● Capture* (F5) at its foot.
 
-- **● Capture** (F5): captures with what the band above shows (device, lines, how, trigger); under it a line says what it will capture with.
+- **① Device**: the devices connected. A press on a row chooses that device (the circle before it is filled, and it says "in use"). One just plugged in shows within a few seconds; *List again* looks at once. The device used last time, if connected, is chosen already.
+- **② Lines used**: the grid of lines, to choose the channels taken (§4.3).
+- **③ Rate and length**: *Auto* will do at first (§4.3).
+- **④ Trigger**: *At once* will do at first. *Wait for a change of a line…* opens a condition for each line (↑ ↓ H L).
+- **● Capture** (F5): captures with the settings above. It cannot be pressed until a device is chosen, and says why under it ("Choose a device", and so on). ② to ④ can be set once a device is chosen.
+
+Beside them (under them in a narrow window) are the other ways in.
+
 - **Open a file** (Ctrl+O): open a recording (§5).
-- **Try the demo**: the demo device chosen, no hardware needed.
+- **Try the demo**: no hardware needed. One press chooses the demo device and captures it.
+- The files opened lately, and the presets kept (a press puts that preset's settings in place).
 
-Below them are the files opened lately, the devices connected (a press chooses one) and the presets kept. With no device chosen yet, *● Capture* opens the capture's settings. *Channel settings (table)* below lists the lines before anything is captured: their names and the trigger can be set there. A device plugged in shows under *Device* on the band at once.
+The same settings are on the *Capture* tab's band above (changed in either place, they are one). *Channel settings (table)* below lists the lines before anything is captured: their names and the trigger can be set there.
 
-The example here is the demo. With a device, choose yours under *Device* on the band.
+The example here is the demo. With a device, choose yours in the list of ①.
 
 ### 4.2 The screen
 
@@ -130,7 +138,7 @@ The settings are on the *Capture* tab's band, left to right: device → lines us
 
    What is given is said while it is folded ("UART, I2C given · 2 conditions"), and *Clear what is given* lets it all go.
 
-A field with a problem (two channels of one name, a value the device does not have, and so on) shows ▲ and why; it does not capture until it is put right. Settings you use often can be kept as a named preset (*Presets*), the buses and the pass conditions with them.
+With a problem in the settings (two channels of one name, a value the device does not have, and so on) *● Capture* cannot be pressed and says why at the button (in *All settings…* the field shows ▲ and why too); put right, it can be pressed again. Settings you use often can be kept as a named preset (*Presets*), the buses and the pass conditions with them.
 
 ### 4.4 Capturing
 

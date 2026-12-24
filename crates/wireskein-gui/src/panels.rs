@@ -32,10 +32,16 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-/// The waveform's place when nothing is open: the start screen (docs/tutorial.md §4.1, the core's
-/// `start::start_view`) - New capture (F5), Open a file (Ctrl+O), Try the demo; the devices connected (listed
-/// again every few seconds while it shows: one plugged in shows at once), the recent files, the presets.
+/// The waveform's place when nothing is open: the start screen (docs/tutorial.md §4.1, docs/design.md §6), which
+/// is the capture's setup itself, in the order of the work and all in place (nothing drops over it): ① the device
+/// (a press chooses it; listed again every few seconds while it shows: one plugged in shows at once), ② the lines
+/// used, ③ the rate and the length, ④ the trigger, then the one "Capture". The steps after the device are quiet
+/// until one is chosen, each saying why; "Capture" is greyed until a capture can start, with why under it
+/// (`Session::capture_blocked`). Beside them: Open a file, Try the demo (one press: chosen and captured), the
+/// recent files, the presets. Every step is the core's `quick` model, the same the band's fields are made of.
 pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::capture::CaptureCmd as K;
+    use wireskein_view::quick::QuickKind;
     let now = ui.input(|i| i.time);
     if cx.s.capture.relist(now) {
         ui.ctx().request_repaint();
@@ -44,7 +50,19 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs_f64(wireskein_view::capture::RELIST_S));
     let v = wireskein_view::start::start_view(cx.s, &cx.u.recent);
+    let quick = cx.s.quick();
     let pal = cx.u.pal;
+    let lang = cx.s.lang;
+    let capturing = cx.s.capture.capturing();
+    let blocked = if capturing { None } else { cx.s.capture_blocked() };
+    // a capture asked for that could not start (F5): the step to put right brought into view
+    let nudge_id = egui::Id::unique("start-nudge");
+    let nudge = cx.s.capture.nudge;
+    let nudged = ui.data_mut(|d| {
+        let was: Option<u32> = d.get_temp(nudge_id);
+        d.insert_temp(nudge_id, nudge);
+        was.is_some_and(|was| was != nudge)
+    });
     let key = |cx: &Ctx, id: &str| {
         cx.s.keymap
             .keys_of(id)
@@ -52,98 +70,249 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
             .map(|k| k.to_string())
             .unwrap_or_default()
     };
-    egui::ScrollArea::vertical().id_salt("start").show(ui, |ui| {
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(520.0);
-            ui.add_space(14.0);
-            ui.heading(tr(cx, "start.title"));
-            ui.add_space(8.0);
-            // one press from the start to a capture, with what the band above shows
-            let capturing = cx.s.capture.capturing();
-            let go = format!("● {}  {}", tr(cx, "quick.capture"), key(cx, "capture.start"));
-            let b = crate::look::go_button(&go, &pal).min_size(egui::vec2(ui.available_width(), 46.0));
-            let r = ui.add_enabled(!capturing, b);
-            read_as(
-                ui,
-                &r,
-                format!("{} ({})", tr(cx, "start.new"), key(cx, "capture.start")),
-            );
-            if r.clicked() {
-                crate::ribbon::capture_now(cx);
-            }
-            let said = cx.s.start_said();
-            ui.add(egui::Label::new(RichText::new(said).color(pal.dim)).wrap());
-            if let Some(why) = &v.unavailable {
-                ui.label(RichText::new(why).color(pal.dim).small());
-            }
-            ui.add_space(6.0);
-            ui.columns(2, |c| {
+    let mut cmds: Vec<K> = vec![];
+    // the steps scroll; the one "Capture" and why it cannot start stay at the foot
+    let foot_h = 46.0 + 3.0 * ui.text_style_height(&egui::TextStyle::Body) + 16.0;
+    let room = (ui.available_height() - foot_h).max(80.0);
+    egui::ScrollArea::vertical()
+        .id_salt("start")
+        .max_height(room)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(760.0);
+                ui.add_space(10.0);
+                ui.heading(tr(cx, "start.title"));
+                ui.add_space(6.0);
+            });
+            let wide = ui.available_width() >= 640.0;
+            let side = |ui: &mut egui::Ui, cx: &mut Ctx| {
+                ui.strong(tr(cx, "start.other"));
                 let open = format!("{}  {}", tr(cx, "start.open"), key(cx, "app.open"));
-                let b = egui::Button::new(open).min_size(egui::vec2(c[0].available_width(), 30.0));
-                if c[0].add(b).clicked()
+                let b = egui::Button::new(open).min_size(egui::vec2(ui.available_width().min(260.0), 30.0));
+                if ui.add(b).clicked()
                     && let Some(cmd) = cx.s.command_for("app.open")
                 {
                     cx.run(cmd);
                 }
-                let b = egui::Button::new(tr(cx, "start.demo")).min_size(egui::vec2(c[1].available_width(), 30.0));
-                if c[1].add(b).on_hover_text(tr(cx, "start.demo_hint")).clicked() {
-                    cx.run(Command::Capture(wireskein_view::capture::CaptureCmd::Demo));
+                let b =
+                    egui::Button::new(tr(cx, "start.demo")).min_size(egui::vec2(ui.available_width().min(260.0), 30.0));
+                if ui
+                    .add_enabled(!capturing, b)
+                    .on_hover_text(tr(cx, "start.demo_hint"))
+                    .clicked()
+                {
+                    cx.run(Command::Capture(K::TryDemo));
                 }
-            });
-            ui.add_space(10.0);
-            ui.columns(3, |c| {
+                ui.add(egui::Label::new(RichText::new(tr(cx, "start.demo_hint")).color(pal.dim).small()).wrap());
                 // the files opened lately
-                c[0].strong(tr(cx, "start.recent"));
+                heading(ui, tr(cx, "start.recent"));
                 if v.recent.is_empty() {
-                    c[0].label(RichText::new(tr(cx, "start.no_recent")).color(pal.dim));
+                    ui.label(RichText::new(tr(cx, "start.no_recent")).color(pal.dim));
                 }
                 for p in v.recent.iter().take(8) {
                     let name = std::path::Path::new(p)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or(p.clone());
-                    if c[0].link(name).on_hover_text(p).clicked() {
+                    if ui.link(name).on_hover_text(p).clicked() {
                         cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
                     }
                 }
-                // the devices connected
-                c[1].horizontal(|ui| {
-                    ui.strong(tr(cx, "start.devices"));
-                    if v.listing {
-                        ui.spinner();
-                    }
-                });
-                if v.devices.is_empty() {
-                    c[1].label(RichText::new(tr(cx, "start.no_devices")).color(pal.dim));
-                }
-                for d in &v.devices {
-                    let r = c[1].link(&d.label).on_hover_text(format!("{}\n{}", d.detail, d.source));
-                    if r.clicked() {
-                        cx.run(Command::NewCapture {
-                            source: Some(d.source.clone()),
-                            preset: None,
-                        });
-                    }
-                }
-                for (kind, e) in &v.failures {
-                    c[1].label(RichText::new(format!("{kind}: {e}")).color(pal.dim).small());
-                }
                 // the presets kept
-                c[2].strong(tr(cx, "start.presets"));
+                heading(ui, tr(cx, "start.presets"));
                 if v.presets.is_empty() {
-                    c[2].label(RichText::new(tr(cx, "start.no_presets")).color(pal.dim));
+                    ui.label(RichText::new(tr(cx, "start.no_presets")).color(pal.dim));
                 }
                 for name in &v.presets {
-                    if c[2].link(name).clicked() {
-                        cx.run(Command::NewCapture {
-                            source: None,
-                            preset: Some(name.clone()),
-                        });
+                    if ui.link(name).clicked() {
+                        cx.run(Command::Capture(K::LoadPreset(name.clone())));
+                        cx.run(Command::Capture(K::Shown));
                     }
                 }
-            });
+            };
+            let mut setup = |ui: &mut egui::Ui, cx: &mut Ctx| {
+                const N: [&str; 4] = ["①", "②", "③", "④"];
+                for (n, q) in quick.iter().enumerate() {
+                    let missing = blocked.as_ref().is_some_and(|b| b.step == q.kind);
+                    let head = ui
+                        .horizontal(|ui| {
+                            let mark = RichText::new(N[n.min(3)]).strong();
+                            ui.label(if missing {
+                                mark.color(pal.alert)
+                            } else {
+                                mark.color(pal.accent)
+                            });
+                            let r = ui.strong(&q.name);
+                            ui.label(RichText::new(&q.value).color(pal.dim));
+                            if q.kind == QuickKind::Device {
+                                if v.listing {
+                                    ui.spinner();
+                                }
+                                if ui
+                                    .add_enabled(!capturing, egui::Button::new(tr(cx, "cap.refresh")).small())
+                                    .clicked()
+                                {
+                                    cmds.push(K::Refresh);
+                                }
+                            }
+                            r
+                        })
+                        .inner;
+                    read_as(ui, &head, format!("{} {} {}", N[n.min(3)], q.name, q.value));
+                    if nudged && missing {
+                        head.scroll_to_me(Some(egui::Align::TOP));
+                    }
+                    ui.indent(("start-step", n), |ui| {
+                        if !q.enabled {
+                            // quiet until a device is chosen, saying why
+                            let why = q.note.as_deref().unwrap_or(tr(cx, "start.after_device"));
+                            ui.add(egui::Label::new(RichText::new(why).color(pal.dim).small()).wrap());
+                            return;
+                        }
+                        ui.add_enabled_ui(!capturing, |ui| match q.kind {
+                            QuickKind::Device => {
+                                for d in &v.devices {
+                                    let said = d.said(lang);
+                                    let r = crate::look::Item {
+                                        on: d.chosen,
+                                        radio: true,
+                                        name: &d.label,
+                                        detail: &said,
+                                        ..Default::default()
+                                    }
+                                    .show(ui, &pal);
+                                    if r.on_hover_text(&d.source).clicked() {
+                                        cmds.push(K::OpenDevice(d.source.clone()));
+                                        cmds.push(K::Shown);
+                                    }
+                                }
+                                if v.devices.is_empty() {
+                                    let k = if v.listing { "cap.listing" } else { "start.no_devices" };
+                                    ui.label(RichText::new(tr(cx, k)).color(pal.dim));
+                                }
+                                for (kind, e) in &v.failures {
+                                    ui.label(RichText::new(format!("{kind}: {e}")).color(pal.dim).small());
+                                }
+                                if let Some(e) = &cx.s.capture.open_error {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(format!("▲ {e}")).color(pal.alert).small())
+                                            .wrap(),
+                                    );
+                                }
+                                if let Some(why) = &v.unavailable {
+                                    ui.label(RichText::new(why).color(pal.dim).small());
+                                }
+                            }
+                            QuickKind::Channels => crate::capture::channels(ui, cx.s, &pal, &mut cmds),
+                            QuickKind::How | QuickKind::Trigger => {
+                                for c in &q.choices {
+                                    let r = crate::look::Item {
+                                        on: c.on,
+                                        radio: true,
+                                        name: &c.label,
+                                        detail: &c.detail,
+                                        ..Default::default()
+                                    }
+                                    .show(ui, &pal);
+                                    if r.clicked() && !c.on {
+                                        cmds.push(c.cmd.clone());
+                                    }
+                                }
+                                if q.kind == QuickKind::How {
+                                    // by hand: the mode, the rate and the length here, in place
+                                    if cx.s.capture.settings.how == wireskein_view::rate::How::Hand {
+                                        let f = cx.s.capture.form(lang);
+                                        let s = cx.s.capture.settings.clone();
+                                        let note = cx.s.capture.rate_note(lang);
+                                        crate::capture::by_hand(ui, cx, &f, &s, note.as_ref(), &mut cmds);
+                                    }
+                                    if let Some(n) = &q.note {
+                                        crate::look::hint(ui, &pal, n);
+                                    }
+                                } else if q.rows.is_empty() {
+                                    if let Some(n) = &q.note {
+                                        crate::look::hint(ui, &pal, n);
+                                    }
+                                } else {
+                                    let open = cx.s.capture.settings.trigger.is_some();
+                                    crate::look::folded(
+                                        ui,
+                                        &pal,
+                                        "start-trigger",
+                                        tr(cx, "start.trigger_lines"),
+                                        None,
+                                        open,
+                                        |ui| {
+                                            if let Some(c) = crate::ribbon::trigger_rows(ui, &q.rows) {
+                                                cmds.push(c);
+                                            }
+                                            crate::look::hint(ui, &pal, tr(cx, "start.trigger_tip"));
+                                        },
+                                    );
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                }
+            };
+            if wide {
+                ui.horizontal_top(|ui| {
+                    let all = ui.available_width();
+                    let (left, right) = ((all * 0.6).min(520.0), (all * 0.34).min(300.0));
+                    ui.add_space(((all - left - right - 24.0) / 2.0).max(0.0));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(left, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.set_width(left);
+                            setup(ui, cx)
+                        },
+                    );
+                    ui.add_space(24.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(right, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.set_width(right);
+                            side(ui, cx)
+                        },
+                    );
+                });
+            } else {
+                setup(ui, cx);
+                ui.add_space(10.0);
+                side(ui, cx);
+            }
         });
+    // (in sight at the foot whatever the steps above are scrolled to)
+    ui.separator();
+    ui.vertical_centered(|ui| {
+        ui.set_max_width(520.0);
+        // the one "Capture": greyed until it can start, why said under it (and under the pointer)
+        let go = format!("● {}  {}", tr(cx, "quick.capture"), key(cx, "capture.start"));
+        let b = crate::look::go_button(&go, &pal).min_size(egui::vec2(ui.available_width(), 46.0));
+        let r = ui.add_enabled(!capturing && blocked.is_none(), b);
+        read_as(
+            ui,
+            &r,
+            format!("{} ({})", tr(cx, "start.new"), key(cx, "capture.start")),
+        );
+        let r = match &blocked {
+            Some(b) => r.on_disabled_hover_text(&b.text),
+            None => r,
+        };
+        if r.clicked() {
+            crate::ribbon::capture_now(cx);
+        }
+        let said = cx.s.start_said();
+        let color = if blocked.is_some() { pal.alert } else { pal.dim };
+        ui.add(egui::Label::new(RichText::new(said).color(color)).wrap());
     });
+    for c in cmds {
+        cx.run(Command::Capture(c));
+    }
 }
 
 /// Measurements: the pulse under the pointer, the cursors and what lies between them.

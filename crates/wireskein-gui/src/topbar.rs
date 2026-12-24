@@ -391,18 +391,16 @@ fn capture(ui: &mut egui::Ui, s: &Session, pal: &Pal, out: &mut Chosen) {
             out.ids.push("capture.stop".into());
         }
     } else {
+        // greyed until a capture can start, why under the pointer (the band and the start screen say it in words)
+        let blocked = s.capture_blocked();
         let b = look::go_button(&format!("● {}", t("quick.capture")), pal);
-        if ui.add(b).on_hover_text(key("capture.start")).clicked() {
-            // with nothing to capture from yet, or something wrong: the settings
-            if s.quick_ready() {
-                out.cmds.push(Command::Capture(CaptureCmd::Shown));
-                out.cmds.push(Command::Capture(CaptureCmd::Start));
-            } else {
-                out.cmds.push(Command::NewCapture {
-                    source: None,
-                    preset: None,
-                });
-            }
+        let r = ui.add_enabled(blocked.is_none(), b).on_hover_text(key("capture.start"));
+        let r = match &blocked {
+            Some(b) => r.on_disabled_hover_text(&b.text),
+            None => r,
+        };
+        if r.clicked() {
+            out.cmds.push(Command::Capture(CaptureCmd::Start));
         }
     }
     ui.add_space(4.0);

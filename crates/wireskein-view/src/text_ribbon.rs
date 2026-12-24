@@ -136,16 +136,34 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.taller", "Taller", "高く"),
     ("rb.lower", "Lower", "低く"),
     // the start
+    ("start.with", "Captures with {what}", "{what} で取り込みます"),
+    ("start.choose_device", "Choose a device", "デバイスを選んでください"),
     (
-        "start.with",
-        "Captures with {what}. Change it on the band above; names and the trigger of each line in the table below",
-        "{what} で取り込みます。変えるのは上の帯、線ごとの名前とトリガは下の表",
+        "start.open_device",
+        "The device chosen is not open: choose it again",
+        "選んだデバイスを開けていません。もう一度選んでください",
     ),
     (
-        "start.choose_device",
-        "Choose a device under Device on the band above, or try the demo",
-        "上の帯の「デバイス」で機材を選ぶか、デモを試してください",
+        "start.not_opened",
+        "The device could not be opened: {why}",
+        "デバイスを開けませんでした: {why}",
     ),
+    (
+        "start.after_device",
+        "Once a device is chosen",
+        "デバイスを選ぶと決められます",
+    ),
+    (
+        "start.trigger_lines",
+        "Wait for a change of a line…",
+        "線の変化を待ってから取り込む…",
+    ),
+    (
+        "start.trigger_tip",
+        "Each line taken, with the conditions the device can wait for: ↑ rising edge, ↓ falling edge, H high, L low. The device has one trigger: on another line it leaves the one before. Pressed again: off",
+        "取り込む線ごとに、デバイスが待てる条件を選びます: ↑ 立ち上がり、↓ 立ち下がり、H High の間、L Low の間。デバイスのトリガは 1 つで、別の線に付けると前の線から外れます。もう一度押すと外れます",
+    ),
+    ("start.other", "Or", "または"),
     // the trigger's mark
     ("trig.none", "No trigger on this line", "この線にトリガなし"),
     ("trig.rise", "Rising edge", "立ち上がり"),

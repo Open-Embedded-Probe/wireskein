@@ -549,6 +549,10 @@ pub fn state(s: &Session) -> Value {
         "detail": s.detail(),
         "quick": s.quick(),
         "quick_ready": s.quick_ready(),
+        // why "Capture" is greyed ({step, text}; null: it can start), and a count that goes up when one asked for
+        // could not start (the screen shows the setting to put right)
+        "capture_blocked": s.capture_blocked(),
+        "capture_nudge": s.capture.nudge,
         "tags": tags(s),
         // where the pointer is (else cursor A), as the ruler writes it
         "at": s.hover.map(|h| h.0).or(s.cursors[0].map(|t| t as f64))

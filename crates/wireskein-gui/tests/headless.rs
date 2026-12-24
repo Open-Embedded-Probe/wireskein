@@ -282,17 +282,16 @@ fn a_test_run_and_a_decode_by_hand() {
 fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages() {
     use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Field, Length, RunState};
     let mut h = harness(App::headless(args()));
-    // F5 the first time: the capture settings brought forward (a new capture), not started
-    h.key_press(Key::F5);
-    h.run_steps(4);
-    assert!(h.state().shows(&Tab::Capture));
-    assert!(h.state().s.capture.shown);
-    assert!(h.state().s.capture.refused.is_none());
-    // F5 again with no device: refused, said on its field
+    // (the captures of this test are taken in place, one after the other in one tab, as a session alone takes
+    // them: a capture in a tab of its own is `a_capture_goes_in_a_tab_of_its_own_and_closing_it_asks`)
+    h.state_mut().s.capture_in_tab = false;
+    // F5 with no device: no panel shown in its place; refused, said on its field, the setting to put right shown
     h.state_mut().s.capture.settings.source.clear();
     h.state_mut().s.capture.device = None;
     h.key_press(Key::F5);
-    h.run_steps(2);
+    h.run_steps(4);
+    assert!(!h.state().shows(&Tab::Capture));
+    assert_eq!(h.state().s.capture.nudge, 1);
     assert_eq!(h.state().s.capture.refused.as_ref().unwrap().field, Field::Device);
     // the panel lists the devices (the demo only in a test)
     h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
@@ -466,6 +465,78 @@ fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages(
         h.run_steps(3);
         assert_eq!(h.state().s.capture.settings.buses.len(), 4);
     }
+}
+
+/// The start screen is the capture's setup: a device of its list pressed is chosen (and opened), "Capture" is
+/// greyed with why until then, pressed it captures; a capture with a recording open goes in a tab of its own
+/// without a question, and closing a tab whose capture is not saved asks.
+#[test]
+fn a_capture_goes_in_a_tab_of_its_own_and_closing_it_asks() {
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut().s.capture.settings.source.clear();
+    h.state_mut().s.capture.device = None;
+    h.run_steps(4);
+    assert!(h.state().s.doc.is_none(), "the start screen drawn");
+    // nothing chosen: why "Capture" cannot start is said under it; pressed, nothing starts and no panel shows
+    assert_eq!(h.state().s.capture_blocked().unwrap().text, "Choose a device");
+    assert!(
+        h.query_all_by_label("Choose a device").count() >= 1,
+        "said beside the button"
+    );
+    h.get_by_label("New capture (F5)").click();
+    h.run_steps(3);
+    assert!(!h.state().s.capture.capturing() && h.state().s.doc.is_none());
+    assert!(!h.state().shows(&Tab::Capture));
+    // the first device of the list pressed: chosen, opened, its steps there, nothing in the way
+    h.query_all_by_label_contains("the demo device (a counter")
+        .next()
+        .expect("the devices listed on the start screen")
+        .click();
+    h.run_steps(4);
+    assert_eq!(h.state().s.capture.settings.source, "demo:counter");
+    assert!(h.state().s.capture.device.is_some() && h.state().s.quick_ready());
+    let len = wireskein_view::capture::Length::Seconds(0.05);
+    // (short and slow: the reading of it is not what is tested)
+    for cap in [
+        wireskein_view::capture::CaptureCmd::SetRate(1_000_000),
+        wireskein_view::capture::CaptureCmd::SetLength(len),
+    ] {
+        h.state_mut().s.apply(Command::Capture(cap)).unwrap();
+    }
+    h.run_steps(2);
+    // (the button is at the foot, in sight whatever the steps above are scrolled to)
+    let n = h.get_by_label("New capture (F5)");
+    assert!(n.rect().bottom() <= 900.0, "the button in sight: {:?}", n.rect());
+    n.click();
+    h.run_steps(5);
+    settle(&mut h);
+    assert!(
+        h.state().s.doc.is_some(),
+        "captured from the start screen: {:?}",
+        h.state().s.last_error
+    );
+    assert_eq!(h.state().tabs.len(), 1);
+    let first = h.state().s.doc.as_ref().unwrap().title.clone();
+    assert!(h.state().s.unsaved().is_some());
+    // again (F5): a tab of its own, nothing asked, the first as it was
+    h.key_press(Key::F5);
+    h.run_steps(6);
+    settle(&mut h);
+    assert_eq!(h.state().tabs.len(), 2, "the second capture in a new tab");
+    assert_eq!(h.state().active_tab(), 1);
+    assert!(h.state().s.confirm().is_none());
+    let second = h.state().s.doc.as_ref().expect("captured in the new tab").title.clone();
+    assert_ne!(first, second);
+    assert_eq!(h.state().tab_session(0).unwrap().doc.as_ref().unwrap().title, first);
+    assert!(h.state().tab_session(0).unwrap().confirm().is_none());
+    // the first tab closed: its capture was never saved, asked; cancelled, it stays
+    h.state_mut().close_tab(0);
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_some());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 2);
 }
 
 #[test]

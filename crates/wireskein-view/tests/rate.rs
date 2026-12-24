@@ -460,12 +460,10 @@ fn the_choices_say_what_they_come_to_and_one_the_same_is_left_out() {
             "Set by hand…"
         ]
     );
-    // by hand: as they are now, and shown where they are set
+    // by hand: as they are now. With nothing open they are set on the start screen, in place (nothing is shown
+    // over it); with a recording open the capture's settings are shown, where they are set
     let r = s.apply(Command::Capture(K::SetHow(How::Hand))).unwrap();
-    assert_eq!(
-        r,
-        wireskein_view::Outcome::Ui(wireskein_view::command::UiAction::Capture)
-    );
+    assert_eq!(r, wireskein_view::Outcome::None);
     let st = &s.capture.settings;
     assert_eq!(
         (st.mode, st.rate_hz, st.length),

@@ -126,6 +126,13 @@ pub enum Shape {
     Swatches,
 }
 
+/// A row of choices of one thing (`FieldModel::rows`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Rowed {
+    pub name: String,
+    pub choices: Vec<Choice>,
+}
+
 /// A field as it stands.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FieldModel {
@@ -146,6 +153,8 @@ pub struct FieldModel {
     /// said under it, dimmer
     pub notes: Vec<String>,
     pub choices: Vec<Choice>,
+    /// the choices of each thing of many, a row each (the trigger's: a line and the conditions it can be given)
+    pub rows: Vec<Rowed>,
     /// buttons beside or under it
     pub actions: Vec<Choice>,
     pub checks: Vec<Check>,
@@ -165,6 +174,7 @@ impl FieldModel {
             alert: None,
             notes: vec![],
             choices: vec![],
+            rows: vec![],
             actions: vec![],
             checks: vec![],
             typed: vec![],
@@ -316,6 +326,20 @@ impl Session {
                     }
                 })
                 .collect();
+            m.rows = q
+                .rows
+                .iter()
+                .map(|r| Rowed {
+                    name: r.name.clone(),
+                    choices: r
+                        .choices
+                        .iter()
+                        .map(|c| {
+                            Choice::cmd(c.label.clone(), c.on, Command::Capture(c.cmd.clone())).tip(c.detail.clone())
+                        })
+                        .collect(),
+                })
+                .collect();
         };
         // a setting that waits for a device to be open: the reason, which its field says under the pointer
         let open_first = t("cap.open_first");
@@ -411,8 +435,16 @@ impl Session {
                     )
                     .tip(self.key_text("capture.stop"))
                 } else {
+                    // greyed until a capture can start, why said under it and under the pointer
+                    let blocked = self.capture_blocked();
+                    m.enabled = blocked.is_none();
+                    if let Some(b) = blocked {
+                        m.why = b.text.clone();
+                        m.notes.push(b.text);
+                    }
                     Choice::new(format!("● {}", t("quick.capture")), false, Act::Ui("capture".into()))
                         .tip(self.key_text("capture.start"))
+                        .can(m.enabled)
                 };
                 m.value = Some(t(if capturing { "quick.stop" } else { "quick.capture" }));
                 m.actions.push(c);

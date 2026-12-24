@@ -1124,17 +1124,14 @@ impl Session {
             "file.reload" => Command::Reload,
             "reference.next_diff" => Command::NextDifference,
             "reference.prev_diff" => Command::PrevDifference,
-            // before the capture's settings were shown, F5 shows them ("New capture", the start screen's)
-            "capture.start" if !self.capture.shown => Command::NewCapture {
-                source: None,
-                preset: None,
-            },
+            // (F5 starts, or says why it cannot and shows the setting to put right: it never opens a panel instead;
+            // `Session::capture_blocked`, `CaptureModel::nudge`)
             "capture.start" => Command::Capture(CaptureCmd::Start),
             "capture.new" => Command::NewCapture {
                 source: None,
                 preset: None,
             },
-            "capture.demo" => Command::Capture(CaptureCmd::Demo),
+            "capture.demo" => Command::Capture(CaptureCmd::TryDemo),
             "analysis.use_for_capture" => Command::UseForCapture,
             "capture.stop" => Command::Capture(CaptureCmd::Stop),
             "capture.force" => Command::Capture(CaptureCmd::ForceTrigger),
@@ -1875,11 +1872,19 @@ impl Session {
         if let Err(p) = self.capture.check(lang) {
             let text = p.text.clone();
             self.capture.refused = Some(p);
-            return Err(text);
+            return Err(self.not_started(text));
         }
         self.capture.refused = None;
         self.capture_handoff = Some(self.capture.handoff());
+        self.capture.last = Some(self.capture.settings.clone());
         Ok(Outcome::Ui(UiAction::CaptureInTab))
+    }
+
+    /// A capture asked for that could not start: the frontends shown the setting to put right (`nudge`), and why in
+    /// the words every "Capture" button says while it is greyed (`capture_blocked`; `e`: the form's own otherwise).
+    fn not_started(&mut self, e: String) -> String {
+        self.capture.nudge = self.capture.nudge.wrapping_add(1);
+        self.capture_blocked().map(|b| b.text).unwrap_or(e)
     }
 
     /// The capture a session was handed (`CaptureCmd::StartFrom`) started once its device is open.
@@ -1916,7 +1921,7 @@ impl Session {
             C::CropToView => self.view_range().is_some() && self.cut_asks(),
             // a capture's recording replaces the one open, where it is taken in place (a session alone, a rule's:
             // `capture_in_tab`); a frontend with tabs takes it in a tab of its own and nothing is let go
-            C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => {
+            C::Capture(CaptureCmd::Start | CaptureCmd::RepeatLast | CaptureCmd::TryDemo) => {
                 !self.capture.capturing() && !self.captures_in_tab()
             }
             // another part read again from its source: the markers not written back go
@@ -3498,12 +3503,21 @@ impl Session {
             }
             C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
             C::Capture(c @ CaptureCmd::SetHow(crate::rate::How::Hand)) => {
-                // by hand: where it is set, shown
+                // by hand: where it is set, shown (with nothing open the start screen has it in place: nothing
+                // drops over the setup)
                 self.capture.apply(c, self.lang)?;
-                return Ok(Outcome::Ui(UiAction::Capture));
+                if self.doc.is_some() || self.run.is_some() {
+                    return Ok(Outcome::Ui(UiAction::Capture));
+                }
             }
             C::Capture(CaptureCmd::Start) if self.captures_in_tab() => return self.capture_to_tab(false),
             C::Capture(CaptureCmd::RepeatLast) if self.captures_in_tab() => return self.capture_to_tab(true),
+            C::Capture(CaptureCmd::TryDemo) if self.captures_in_tab() => {
+                // (the demo's form here too; its capture in a tab of its own: opened and fitted there)
+                self.capture.apply(CaptureCmd::Demo, self.lang)?;
+                self.capture_handoff = Some(self.capture.handoff());
+                return Ok(Outcome::Ui(UiAction::CaptureInTab));
+            }
             C::Capture(CaptureCmd::Demo) => {
                 self.capture.apply(CaptureCmd::Demo, self.lang)?;
                 return Ok(Outcome::Ui(UiAction::Capture));
@@ -3528,7 +3542,11 @@ impl Session {
             C::Capture(c) => {
                 let lang = self.lang;
                 let follow = matches!(c, CaptureCmd::FollowLive(true));
-                let r = self.capture.apply(c, lang);
+                let starts = matches!(c, CaptureCmd::Start | CaptureCmd::RepeatLast) && !self.capture.capturing();
+                let mut r = self.capture.apply(c, lang);
+                if starts && let Err(e) = r {
+                    r = Err(self.not_started(e));
+                }
                 if let Some(d) = self.capture.live_doc.take() {
                     self.open_live(d);
                 }

@@ -11,6 +11,7 @@ import { reloadFront } from './files';
 import { Icon } from './look';
 import { Pop, closePop, popIsOpen, togglePop } from './pop';
 import { captureNow } from './ribbon';
+import { blocked } from './start';
 import { change, detachList, fixed, keyNames, openTerminal, resetScreen, screenCmd, setFixed, shell, showPanel, showSettings, type Kind } from './screen';
 
 type Entry =
@@ -265,7 +266,8 @@ export function TopBar(p: { children?: unknown }) {
             </span>
           </button>
         </Show>
-        <button type="button" class={capturing() ? 'stop' : 'go'} data-capture title={capturing() ? keys().stop : keys().start} onClick={captureNow}>
+        {/* greyed until a capture can start, why under the pointer (the band and the start screen say it in words) */}
+        <button type="button" class={capturing() ? 'stop' : 'go'} data-capture disabled={!capturing() && !!blocked()} data-why={capturing() ? undefined : blocked()?.text} title={capturing() ? keys().stop : (blocked()?.text ?? keys().start)} onClick={captureNow}>
           {capturing() ? `■ ${t('quick.stop')}` : `● ${t('quick.capture')}`}
         </button>
         <button

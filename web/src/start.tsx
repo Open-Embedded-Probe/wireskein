@@ -72,61 +72,205 @@ const parseSi = (s: string) => {
   return Number.isFinite(v) && v > 0 ? v : null;
 };
 
-/** Where the waveform goes while no recording is open: one "Capture" that starts with what the band above shows (said
- * under it), Open a file, Try the demo; the devices, the presets (the web keeps no recent files). */
+/** A setting of the capture as the core has it for the bar (`quick::Quick`): the start screen's steps are drawn from
+ * the same (the band's fields are too, through `fields.rs`). */
+type QuickChoice = { label: string; detail: string; on: boolean; cmd: unknown };
+type Quick = {
+  kind: 'device' | 'channels' | 'how' | 'trigger';
+  name: string;
+  value: string;
+  enabled: boolean;
+  choices: QuickChoice[];
+  rows: { name: string; id: string; choices: QuickChoice[] }[];
+  note: string | null;
+};
+/** Why "Capture" cannot start now (the core's `Session::capture_blocked`; null: it can). */
+export const blocked = (): { step: Quick['kind']; text: string } | null => st()?.capture_blocked ?? null;
+
+/** A line with the conditions it can be given, a row each (the trigger: ↑ ↓ H L); the one set marked, pressed again
+ * off. Of the start screen (from `quick`) and of the band's trigger (from its field's model). */
+export function ChoiceGrid(p: { rows: { name: string; choices: { label: string; on: boolean; tip: string; run: () => void }[] }[]; off?: boolean }) {
+  return (
+    <div class="tgrid" data-trigger-rows>
+      <For each={p.rows} keyed={false}>
+        {(r) => (
+          <div class="tgrid-row" data-trigger-line={r().name}>
+            <span class="mono tgrid-name">{r().name}</span>
+            <span class="rseg" role="group" aria-label={r().name}>
+              <For each={r().choices} keyed={false}>
+                {(c) => (
+                  <button type="button" class={['rsegb', { on: c().on }]} disabled={p.off} title={c().tip || undefined} aria-label={c().tip || `${r().name} ${c().label}`} aria-pressed={c().on ? 'true' : 'false'} data-trigger-mark={c().label} onClick={() => c().run()}>
+                    {c().label}
+                  </button>
+                )}
+              </For>
+            </span>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
+const STEP = ['①', '②', '③', '④'];
+
+/** Where the waveform goes while no recording is open: the capture's setup itself, in the order of the work and all
+ * in place (nothing drops over it): ① the device (a press chooses it), ② the lines used, ③ the rate and the length,
+ * ④ the trigger, then the one "Capture". The steps after the device are quiet until one is chosen, each saying why;
+ * "Capture" is greyed until a capture can start, with why under it. Beside them: Open a file, Try the demo (one
+ * press: the demo device chosen and captured), the presets (the web keeps no recent files). Every step is the
+ * core's `quick` model, the same the band's fields are made of. */
 export function StartScreen() {
   const v = () => st()?.start;
   const key = (id: string) => keyNames()[id] ?? '';
+  const quick = (k: Quick['kind']) => ((st()?.quick ?? []) as Quick[]).find((x) => x.kind === k);
+  const capturing = () => !!st()?.setup?.capturing;
+  const why = () => (capturing() ? null : blocked());
+  let root!: HTMLDivElement;
+  // a capture asked for that could not start (F5, a script): the step to put right brought into view
+  createEffect(
+    () => st()?.capture_nudge as number | undefined,
+    (n, was) => {
+      if (was === undefined || n === was) return;
+      const el = root?.querySelector<HTMLElement>(`[data-step="${blocked()?.step ?? 'device'}"]`);
+      el?.scrollIntoView({ block: 'nearest' });
+      el?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+    },
+  );
+  const Step = (p: { n: number; kind: Quick['kind']; children: unknown; head?: unknown }) => {
+    const q = () => quick(p.kind);
+    return (
+      <section class={['start-step', { off: !q()?.enabled, missing: why()?.step === p.kind }]} data-step={p.kind} data-step-on={q()?.enabled ? '' : undefined} aria-label={q()?.name}>
+        <div class="row start-step-head">
+          <h4 class="grow">
+            <span class="start-n">{STEP[p.n - 1]}</span> {q()?.name} <span class="dim start-value" data-step-value>{q()?.value}</span>
+          </h4>
+          {p.head as never}
+        </div>
+        <Show when={q()?.enabled} fallback={<p class="dim small" data-step-why>{q()?.note ?? t('start.after_device')}</p>}>
+          {p.children as never}
+        </Show>
+      </section>
+    );
+  };
+  const Choices = (p: { kind: Quick['kind'] }) => (
+    <For each={quick(p.kind)?.choices ?? []} keyed={false}>
+      {(c) => <Item radio on={c().on} name={c().label} detail={c().detail} data={{ 'data-step-choice': c().label }} onClick={() => !c().on && C(c().cmd)} />}
+    </For>
+  );
   return (
-    <div class="empty start" data-start>
+    <div class="empty start" data-start ref={root}>
       <h2>{t('start.title')}</h2>
-      {/* one press from the start to a capture */}
-      <button type="button" class="go big start-go" data-start-new disabled={!!st()?.setup?.capturing} aria-label={`${t('start.new')} ${key('capture.start')}`.trim()} onClick={captureNow}>
-        <span>● {t('quick.capture')}</span>
-        <span class="small">{key('capture.start')}</span>
-      </button>
-      <p class="dim start-said" data-start-said>{st()?.start_said}</p>
-      <Show when={v()?.unavailable}>
-        <p class="dim small">{v().unavailable}</p>
-      </Show>
-      <div class="start-buttons">
-        <button type="button" data-start-open onClick={() => runId('app.open')}>
-          {t('start.open')} <span class="keys">{key('app.open')}</span>
-        </button>
-        <button type="button" data-start-demo onClick={() => C('Demo')} title={t('start.demo_hint')}>{t('start.demo')}</button>
-      </div>
-      <p class="dim small">{t('start.web')}</p>
       <div class="start-cols">
-        <div>
-          <h4>{t('start.devices')}</h4>
-          <Show when={(v()?.devices ?? []).length} fallback={<p class="dim">{t('start.no_devices')}</p>}>
-            <For each={v()?.devices ?? []}>
-              {(d: Setup['devices'][number]) => (
-                <button class="start-device" title={d.source} onClick={() => cmd({ NewCapture: { source: d.source, preset: null } })}>
-                  {d.label}
-                  <Show when={d.detail}>
-                    <br />
-                    <span class="dim small">{d.detail}</span>
-                  </Show>
-                </button>
+        <div class="start-setup" data-start-setup>
+          <Step
+            n={1}
+            kind="device"
+            head={
+              <button type="button" class="small" data-start-rescan disabled={capturing()} onClick={() => C('Refresh')}>
+                {t('cap.refresh')}
+              </button>
+            }
+          >
+            <For each={v()?.devices ?? []} keyed={false}>
+              {(d: () => Setup['devices'][number]) => (
+                <Item
+                  radio
+                  on={d().chosen}
+                  name={d().label}
+                  detail={[d().chosen ? t(d().open ? 'start.in_use' : 'start.not_open') : '', d().detail].filter(Boolean).join(' · ')}
+                  tip={d().source}
+                  data={{ 'data-start-device': d().source }}
+                  onClick={() => {
+                    if (capturing()) return;
+                    C({ OpenDevice: d().source });
+                    C('Shown');
+                  }}
+                />
               )}
             </For>
-          </Show>
+            <Show when={!(v()?.devices ?? []).length}>
+              <p class="dim small">{t(v()?.listing ? 'cap.listing' : 'start.no_devices')}</p>
+            </Show>
+            <For each={v()?.failures ?? []} keyed={false}>{(f: () => [string, string]) => <Hint>{`${f()[0]}: ${f()[1]}`}</Hint>}</For>
+            <Warn text={st()?.setup?.open_error} />
+            <Show when={v()?.unavailable}>
+              <p class="dim small">{v().unavailable}</p>
+            </Show>
+            <p class="dim small">{t('start.web')}</p>
+          </Step>
+          <Step n={2} kind="channels">
+            <ChannelGrid />
+          </Step>
+          <Step n={3} kind="how">
+            <Choices kind="how" />
+            {/* by hand: the mode, the rate and the length here, in place */}
+            <Show when={st()?.setup?.how === 'Hand'}>
+              <ByHand />
+            </Show>
+            <Show when={quick('how')?.note}>
+              <Hint>{quick('how')!.note}</Hint>
+            </Show>
+          </Step>
+          <Step n={4} kind="trigger">
+            <Choices kind="trigger" />
+            <Show when={quick('trigger')?.rows.length} fallback={<Hint>{quick('trigger')?.note}</Hint>}>
+              <Folded name={t('start.trigger_lines')} open={!!st()?.setup?.trigger} id="start-trigger">
+                <ChoiceGrid
+                  off={capturing()}
+                  rows={(quick('trigger')?.rows ?? []).map((r) => ({
+                    name: r.name,
+                    choices: r.choices.map((c) => ({ label: c.label, on: c.on, tip: c.detail, run: () => void C(c.cmd) })),
+                  }))}
+                />
+                <Hint>{t('start.trigger_tip')}</Hint>
+              </Folded>
+            </Show>
+          </Step>
+          {/* the one "Capture": greyed until it can start, why said under it (and under the pointer); it stays in
+              sight at the foot while the steps above scroll */}
+          <div class="start-foot" data-start-foot>
+          <button
+            type="button"
+            class="go big start-go"
+            data-start-new
+            disabled={capturing() || !!why()}
+            title={why()?.text ?? key('capture.start')}
+            data-why={why()?.text}
+            aria-label={`${t('start.new')} ${key('capture.start')}`.trim()}
+            aria-describedby="start-said"
+            onClick={captureNow}
+          >
+            <span>● {t('quick.capture')}</span>
+            <span class="small">{key('capture.start')}</span>
+          </button>
+          <p class={['start-said', why() ? 'warn' : 'dim']} id="start-said" data-start-said data-start-blocked={why()?.step}>
+            {st()?.start_said}
+          </p>
+          </div>
         </div>
-        <div>
+        <div class="start-side" data-start-side>
+          <h4>{t('start.other')}</h4>
+          <button type="button" data-start-open onClick={() => runId('app.open')}>
+            {t('start.open')} <span class="keys">{key('app.open')}</span>
+          </button>
+          <p class="dim small">{t('web.open_hint')}</p>
+          <button type="button" data-start-demo disabled={capturing()} onClick={() => C('TryDemo')} title={t('start.demo_hint')}>
+            {t('start.demo')}
+          </button>
+          <p class="dim small">{t('start.demo_hint')}</p>
           <h4>{t('start.presets')}</h4>
           <Show when={(v()?.presets ?? []).length} fallback={<p class="dim">{t('start.no_presets')}</p>}>
             <For each={v()?.presets ?? []}>
               {(p: string) => (
                 <p>
-                  <a href="#" onClick={(e) => { e.preventDefault(); cmd({ NewCapture: { source: null, preset: p } }); }}>{p}</a>
+                  <a href="#" data-start-preset={p} onClick={(e) => { e.preventDefault(); C({ LoadPreset: p }); C('Shown'); }}>{p}</a>
                 </p>
               )}
             </For>
           </Show>
         </div>
       </div>
-      <p class="dim small">{t('web.open_hint')}</p>
     </div>
   );
 }

@@ -46,6 +46,19 @@ type Models = FieldCx;
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> f32 {
     let pal = cx.u.pal;
     let tabs = Rect::from_min_max(area.min, pos2(area.right(), area.top() + TABS_H));
+    // a capture asked for that could not start (F5) while a recording is open: the Capture tab's band shown (with
+    // nothing open the start screen shows the step to put right)
+    let nudge = cx.s.capture.nudge;
+    let nudged = ui.data_mut(|d| {
+        let id = egui::Id::unique(("rb-nudge", salt));
+        let was: Option<u32> = d.get_temp(id);
+        d.insert_temp(id, nudge);
+        was.is_some_and(|was| was != nudge)
+    });
+    if nudged && cx.s.doc.is_some() {
+        cx.s.screen.apply(ScreenCmd::Tab(RibbonTab::Capture));
+        cx.s.screen.apply(ScreenCmd::Fold(false));
+    }
     let folded = cx.s.screen.folded;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -699,13 +712,26 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str, 
                     run_cap(cx, CaptureCmd::Stop);
                 }
             } else {
-                let text = format!("● {}\n{}", t(cx, "quick.capture"), key("capture.start"));
-                let b = look::go_button(&text, &pal).min_size(vec2(84.0, ROW_H * 2.0));
-                let r = ui.add(b);
-                crate::panels::read_as(ui, &r, format!("{} {}", t(cx, "quick.capture"), key("capture.start")));
-                if r.clicked() {
-                    capture_now(cx);
-                }
+                // greyed until a capture can start: why under it and under the pointer
+                let blocked = cx.s.capture_blocked();
+                let key = key("capture.start");
+                ui.vertical(|ui| {
+                    let text = format!("● {}\n{key}", t(cx, "quick.capture"));
+                    let b = look::go_button(&text, &pal).min_size(vec2(84.0, ROW_H * 2.0));
+                    let r = ui.add_enabled(blocked.is_none(), b);
+                    crate::panels::read_as(ui, &r, format!("{} {key}", t(cx, "quick.capture")));
+                    let r = match &blocked {
+                        Some(b) => r.on_disabled_hover_text(&b.text),
+                        None => r,
+                    };
+                    if r.clicked() {
+                        capture_now(cx);
+                    }
+                    if let Some(b) = &blocked {
+                        ui.set_max_width(170.0);
+                        ui.add(egui::Label::new(RichText::new(&b.text).color(pal.alert).small()).wrap());
+                    }
+                });
             }
         }
         // ---- the channels chosen
@@ -1137,18 +1163,40 @@ pub(crate) fn trig_marks(
     }
 }
 
-/// "Capture" pressed: started with what is set, or, with nothing to capture from yet or something wrong, the
-/// settings shown (the Capture tab, the first problem said).
+/// "Capture" pressed: started with what is set. It never shows a panel instead: with nothing to capture from yet
+/// or something wrong its buttons are greyed with why (`Session::capture_blocked`), and one asked for anyway (F5)
+/// is refused in the same words by the core, which has the screen show the setting to put right
+/// (`CaptureModel::nudge`).
 pub(crate) fn capture_now(cx: &mut Ctx) {
-    if cx.s.quick_ready() {
-        run_cap(cx, CaptureCmd::Shown);
-        run_cap(cx, CaptureCmd::Start);
-    } else {
-        cx.run(Command::NewCapture {
-            source: None,
-            preset: None,
+    run_cap(cx, CaptureCmd::Start);
+}
+
+/// A line and the conditions it can be given, a row each (the trigger's: ↑ ↓ H L), two rows side by side; the one
+/// set marked, pressed again off. What was pressed.
+pub(crate) fn trigger_rows(ui: &mut egui::Ui, rows: &[wireskein_view::quick::QuickRow]) -> Option<CaptureCmd> {
+    let mut picked = None;
+    egui::Grid::new("trigger-rows")
+        .num_columns(4)
+        .spacing([10.0, 2.0])
+        .show(ui, |ui| {
+            for (i, r) in rows.iter().enumerate() {
+                ui.label(RichText::new(&r.name).monospace());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for c in &r.choices {
+                        let b = ui.add(egui::Button::selectable(c.on, &c.label).small());
+                        b.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, c.on, &c.detail));
+                        if b.on_hover_text(&c.detail).clicked() {
+                            picked = Some(c.cmd.clone());
+                        }
+                    }
+                });
+                if i % 2 == 1 {
+                    ui.end_row();
+                }
+            }
         });
-    }
+    picked
 }
 
 /// The panel dropped below the band from a group (`Shell::drop`), over the waveform, until closed. `below`: the
