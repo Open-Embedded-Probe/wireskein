@@ -18,6 +18,7 @@ pub const UART_FIXED_BITS: f64 = 0.25;
 pub const UART_PACED: f64 = 0.5;
 pub const GRID_LOW: f64 = 0.88;
 pub const GRID_SPAN: f64 = 0.04;
+pub const GRID_TOLD: f64 = 0.95;
 pub const UART_PARITY_HOLDS: f64 = 0.98;
 pub const UART_PARITY_MIN: usize = 8;
 pub const UART_PARITY_BOTH: f64 = 0.05;
@@ -652,6 +653,16 @@ fn degenerate(values: &[i64]) -> f64 {
     }
 }
 
+/// The information of a character, in bits, by how often each value comes (`scoring.value_bits`).
+fn value_bits(values: &[i64]) -> f64 {
+    let n = values.len() as f64;
+    counts(values)
+        .into_iter()
+        .map(|c| c as f64 / n)
+        .map(|p| -p * p.log2())
+        .sum()
+}
+
 /// 1 when the two commonest values are TWO_VALUES of them or less (`scoring.two_values`).
 fn two_values(values: &[i64]) -> f64 {
     if values.len() < 4 {
@@ -939,7 +950,13 @@ fn read(
         .map(|b| framed_by_breaks(&b.3, view.rate / b.2))
         .fold(0.0, f64::max);
     let framed = ((framed_raw - UART_FRAMED) / (1.0 - UART_FRAMED)).max(0.0);
-    let clock_off = 0.5 * ((clock_like - UART_CLOCK_LIKE) / (0.7 - UART_CLOCK_LIKE)).clamp(0.0, 1.0);
+    // (a short text sent again and again has its rises at a few distances only, clock-like by that: where every
+    // character frames, every change is on the grid and the characters tell more than a clock's can - one or two
+    // values, a bit each at most - they are the evidence, and the likeness counts for nothing. Python's)
+    let told = ((framing - 0.9) / 0.1).clamp(0.0, 1.0)
+        * grid.map_or(0.0, |g| ((g - GRID_TOLD) / (1.0 - GRID_TOLD)).clamp(0.0, 1.0))
+        * (value_bits(&v8) - 1.0).clamp(0.0, 1.0);
+    let clock_off = 0.5 * (1.0 - told) * ((clock_like - UART_CLOCK_LIKE) / (0.7 - UART_CLOCK_LIKE)).clamp(0.0, 1.0);
     // (keeping to a clock counts against the line but where its bit is two of the clock's periods or more, both
     // clean: the data of a clock changes as often as once a period; a line of bits of several periods each - a UART
     // beside an unrelated clock that divides its bit time, every change of the line on the clock's edges - is read by
@@ -1001,6 +1018,7 @@ fn read(
         ("samples_per_bit", u),
         ("two_values", tv),
         ("fixed_bits", fixed),
+        ("told", told),
         ("framed_by_breaks", framed_raw),
         ("sync_with_clock", sync),
         ("tight_windows", tight),
@@ -1087,6 +1105,8 @@ pub const DMX_SHORT_RUNS: f64 = 0.1;
 pub const DMX_SQUARE: f64 = 0.9;
 pub const DMX_MIN_SLOTS: f64 = 8.0;
 pub const DMX_RATE_BITS: f64 = 5.0;
+pub const DMX_GRID_CHANCE: f64 = 0.5;
+pub const DMX_GRID_SPAN: f64 = 0.4;
 
 fn q4(n: f64) -> f64 {
     1.0 - (-n / 4.0).exp()
@@ -1228,12 +1248,18 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
         .map(|i| length[i] as f64 / u)
         .filter(|&a| a > DMX_SLOT_ACTIVE + 0.5 && a < brk)
         .count();
+    // the slots' changes on the grid of 4 us: a UART of another rate read at 250 kbaud (its idle a break of the other
+    // level) frames nine characters in ten by luck, its changes anywhere in the bits - half of them within a quarter
+    // bit of the grid by chance; a DMX512 line's 0.9 and more through the bench's noise (all but the worst bounces)
+    let grid = on_grid(ch.edges, &[(0, n, u, chs)]);
+    let gridded = grid.map_or(1.0, |g| ((g - DMX_GRID_CHANCE) / DMX_GRID_SPAN).clamp(0.0, 1.0));
     let info = 8.0 * zero as f64 + if rate_ok == 1.0 { DMX_RATE_BITS } else { 0.0 };
     let score = (zero as f64 / np as f64)
         * (framing_ok.saturating_sub(between) as f64 / nchars.max(1) as f64)
         * rate_ok
         * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS))
-        * q4(nchars as f64);
+        * q4(nchars as f64)
+        * gridded;
     let mut params = Map::new();
     params.insert("baud".into(), json!(baud));
     params.insert("idle".into(), json!(idle));
@@ -1248,6 +1274,7 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
     ] {
         evidence.insert(key.into(), json!(x));
     }
+    evidence.insert("on_grid".into(), json!(grid));
     Some(crate::Candidate {
         protocol: "dmx512".into(),
         roles: [("data".to_string(), ch.name.to_string())].into(),
@@ -1626,6 +1653,43 @@ mod tests {
         assert_eq!(lay["bytes"]["hex"], json!(hex));
         let baud = c.params["baud"].as_f64().unwrap();
         assert!((baud / (2e6 / 17.0) - 1.0).abs() < 0.01, "{baud}");
+    }
+
+    /// The same short text sent again and again, `pause` ticks between two, at a bit of `bit` ticks.
+    fn says(text: &[u8], times: usize, bit: i64, pause: i64) -> (Vec<i64>, i64) {
+        let (mut e, mut t) = (vec![], 0);
+        for _ in 0..times {
+            let (one, end) = uart(text, bit, pause, 0);
+            e.extend(one.iter().map(|x| x + t));
+            t += end + pause;
+        }
+        (e, t)
+    }
+
+    #[test]
+    fn a_short_text_again_and_again_is_confirmed() {
+        // few distances between its rises (clock-like by that: READY 0.45, AT 0.47), every character framed
+        for text in [&b"READY\r\n"[..], b"AT\r\n", b"PASS\r\n", b"OK\r\n"] {
+            let (e, n) = says(text, 20, 87, 50_000);
+            let v = View::new(1e7, n, vec![Channel::new("TX", 1, &e)]).unwrap();
+            let cs = crate::choose(candidates(&v));
+            assert_eq!(cs.len(), 1, "{cs:?}");
+            assert_eq!((&*cs[0].protocol, &*cs[0].verdict), ("uart", "confirmed"), "{cs:?}");
+        }
+    }
+
+    #[test]
+    fn a_uart_of_another_rate_is_no_dmx512() {
+        // 115200 baud read at 250 kbaud, its idle a break of the other level: nine characters in ten framed by luck,
+        // the changes anywhere in the bits (0.91, over which the UART was only likely)
+        let (e, n) = says(b"ok 42\r\n", 20, 87, 50_000);
+        let v = View::new(1e7, n, vec![Channel::new("TX", 1, &e)]).unwrap();
+        let cands = candidates(&v);
+        assert!(
+            cands.iter().all(|c| c.protocol != "dmx512" || c.score < 0.5),
+            "{cands:?}"
+        );
+        assert_eq!(crate::choose(cands)[0].verdict, "confirmed");
     }
 
     #[test]

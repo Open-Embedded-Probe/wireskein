@@ -46,7 +46,7 @@ from .jtag import JtagPlugin
 from .cjtag import CjtagPlugin
 from .model import Capture
 from . import survey as survey_mod
-from .scoring import DefaultScorer, degenerate, divided, two_values
+from .scoring import DefaultScorer, degenerate, divided, two_values, value_bits
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
 from .declarative import SELECT_USED, load_all
@@ -236,6 +236,7 @@ class SyncUnknownPlugin:
 
 # ---------------- async plugins (on Chars) ----------------
 
+GRID_TOLD = 0.95         # ... from this up to all of them, the characters evidence of their own (UartPlugin: told)
 GRID_LOW, GRID_SPAN = 0.88, 0.04   # the share of in-character changes on the bit grid: 0.92 or more counts whole
 
 
@@ -569,7 +570,15 @@ class UartPlugin:
         # bench a real UART's clock_like is under 0.37 and its keeping under 0.21 (99%), lines of pulses (1-Wire, LED)
         # 0.7 or more and synchronous data 0.45 or more. Below that both are the competing readings' to decide (by
         # the margin), not a share off every UART (they held right UARTs at 0.8, under confirmed)
-        clock_off = 0.5 * float(np.clip((clock_like - UART_CLOCK_LIKE) / (0.7 - UART_CLOCK_LIKE), 0, 1))
+        # (a short text sent again and again has its rises at a few distances only, clock-like by that - "READY" 0.45,
+        # "AT" 0.47: where every character frames, every change is on the grid and the characters tell more than a
+        # clock's can - one or two values, a bit each at most - they are the evidence, and the likeness counts for
+        # nothing)
+        told = (float(np.clip((framing - 0.9) / 0.1, 0, 1))
+                * (float(np.clip((grid - GRID_TOLD) / (1 - GRID_TOLD), 0, 1)) if grid is not None else 0.0)
+                * float(np.clip(value_bits(v & 0xFF) - 1, 0, 1)))
+        m["told"] = told
+        clock_off = 0.5 * (1 - told) * float(np.clip((clock_like - UART_CLOCK_LIKE) / (0.7 - UART_CLOCK_LIKE), 0, 1))
         sync_off = float(np.clip((sync - UART_SYNC) / 0.3, 0, 1))
         # a line whose runs are of one length for each level, in bits, is a clock divided (a counter's bit, a pulse
         # train), framed as the same characters again and again whatever noise does to them: no UART (scoring.divided,
@@ -614,6 +623,7 @@ DMX_CHAR_BITS = 10        # a slot read as a receiver does: start, 8 data bits, 
                           # second, part of the mark between slots, is no framing error)
 DMX_SHORT_RUNS = 0.1      # runs shorter than half a bit at 250 kbaud, this share of a DMX512 line's at most
 DMX_SQUARE = 0.9          # share of each level's runs at one length (the same at both) for a square wave
+DMX_GRID_CHANCE, DMX_GRID_SPAN = 0.5, 0.4   # the slots' changes within a quarter bit of the grid: half by chance; 0.9 whole
 DMX_MIN_SLOTS = 8         # slots a packet, by the median, at least
 DMX_ONE_PACKET = 24       # slots a packet, at least, for one packet alone to count (a short capture holds one)
 
@@ -921,11 +931,16 @@ class DmxPlugin:
             between = int(np.sum((act > DMX_SLOT_ACTIVE + 0.5) & (act < DMX_BREAK_S * DMX_BAUD * 0.97)))
             ck["between"] = between
             # the evidence in bits: a start code of 0 is 8 a packet
+            # the slots' changes on the grid of 4 us: a UART of another rate read at 250 kbaud (its idle a break of the
+            # other level) frames nine characters in ten by luck, its changes anywhere in the bits
+            grid = _on_grid(c.cap.channel(rb.pin), [((s0, s1, u), cands, ch)])
+            ck["on_grid"] = grid
+            gridded = float(np.clip((grid - DMX_GRID_CHANCE) / DMX_GRID_SPAN, 0, 1)) if grid is not None else 1.0
             info = 8 * ck["start_code_0"] + (DMX_RATE_BITS if rate_ok == 1.0 else 0)
             # and slots in them: a packet carries up to 512 (the bench's lines 30 or more a packet); breaks that
             # spikes make on another line hold two or three characters each
             score = ((ck["start_code_0"] / ck["packets"]) * (max(0, ck["framing_ok"] - between) / max(1, ck["chars"])) * rate_ok
-                     * (1 - 0.5 ** (info / EVIDENCE_BITS)) * q(ck["chars"], 4))
+                     * (1 - 0.5 ** (info / EVIDENCE_BITS)) * q(ck["chars"], 4) * gridded)
             out.append(Node("dmx512", {"baud": baud, "idle": rb.idle}, {"data": rb.pin},
                             Stream("dmx.packets", r["packets"]), dict(ck), layer_score=score, total=score))
         return out[:1]

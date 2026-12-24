@@ -318,6 +318,36 @@ class Builder:
         self.fastest = max(self.fastest, freq)
         self.t_end = max(self.t_end, t)
 
+    def add_says(self, idx: int) -> None:
+        """A board that says the same short thing again and again (a status word, a prompt, a reading, a poll of a few
+        bytes): 8N1, at an even pace or not. Few distances between its rises: clock-like, every character framed."""
+        r = self.rng
+        baud = float(r.choice([9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600])) * (1 + r.uniform(-0.01, 0.01))
+        words = ["OK", "READY", "AT", "PING", "PONG", "ERROR", "PASS", "FAIL", "boot", "tick", "ack", "idle", "T", "RUN",
+                 "STOP", "ok 42", "x=1", ">", "test", "ON", "OFF"]
+        kind = str(r.choice(["word", "word", "pair", "count", "reading", "bytes"]))
+        end = str(r.choice(["\r\n", "\r\n", "\n", ""]))
+        picked = [str(x) for x in r.choice(words, 2, replace=False)]
+        poll = bytes(r.integers(0, 256, int(r.integers(3, 9)), dtype=np.uint8))
+        name = f"uart{idx}_tx"
+        w = self.wave(name, 1)
+        t = r.uniform(0.2e-3, 2e-3)
+        pause, uneven = float(r.uniform(5, 80)), bool(r.random() < 0.5)      # characters between two
+        sent = b""
+        for k in range(int(r.integers(4, 40))):
+            data = {"word": picked[0] + end, "pair": picked[k % 2] + end, "count": f"{picked[0]} {k}{end}",
+                    "reading": f"{20 + int(r.integers(0, 9))}.{int(r.integers(0, 10))}{end}"}.get(kind)
+            data = poll if data is None else data.encode()
+            t = gen.uart(w, t, data, baud)
+            sent += data
+            t += pause * (float(r.uniform(0.5, 1.5)) if uneven else 1.0) / baud * 10
+        self.buses.append({"protocol": "uart", "roles": {"data": name},
+                           "params": {"baud": baud, "data_bits": 8, "parity": "none", "stop_bits": 1, "idle": 1,
+                                      "bit_order": "lsb", "payload": kind},
+                           "expect": {"bytes": sent.hex()}})
+        self.fastest = max(self.fastest, baud)
+        self.t_end = max(self.t_end, t)
+
     def add_uart_upper(self, idx: int) -> None:
         """UART carrying a known upper protocol (or none), 8N1."""
         from wireskein._engine.analyzers.upper import crc16_modbus
@@ -1062,7 +1092,7 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     b._deferred = []
     kinds = {"mixed": ["uart", "i2c", "spi"], "uart": ["uart"], "i2c": ["i2c"], "spi": ["spi"],
              "uartlike": ["uart", "lin", "dmx"], "duplex": ["scpi", "scpi", "uart"],
-             "upper": ["uart_upper"], "answers": ["answers"], "spinor": ["spinor", "spi"], "sdspi": ["sdspi"],
+             "upper": ["uart_upper"], "says": ["says"], "answers": ["answers"], "spinor": ["spinor", "spi"], "sdspi": ["sdspi"],
              "swd": ["swd"], "can": ["can"], "swdcan": ["swd", "can", "spi", "uart"],
              "pulse": ["onewire", "rgb", "uart"], "ir": ["nec"],
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],

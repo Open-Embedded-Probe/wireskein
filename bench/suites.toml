@@ -377,6 +377,20 @@ sources = ["gen:uartlike[1000:1060]"]
 transforms = ["", "spike:0.1", "spike:0.3", "xtalk:0.3", "bounce:0.1", "bounce:0.5"]
 cycle = [["spike:0.1", "spike:0.3"], ["bounce:0.1", "bounce:0.5"]]
 
+[suite.says]
+role = "tune"
+about = "a board that says the same short thing again and again (eval/synth.py's says: a word, two in turn, a count, a reading, a poll of 3-8 bytes, 4-39 times at 9600-921600 baud, beside up to three decoys), clean and with noise: every character framed, yet few distances between the line's rises, clock-like by that (READY, AT stayed likely, 2026-12-24)"
+sources = ["gen:says[0:120]"]
+transforms = ["", "spike:0.1", "bounce:0.1", "xtalk:0.3"]
+cycle = [["spike:0.1", "bounce:0.1", "xtalk:0.3"]]
+
+[suite.says-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:says[1000:1120]"]
+transforms = ["", "spike:0.1", "bounce:0.1", "xtalk:0.3"]
+cycle = [["spike:0.1", "bounce:0.1", "xtalk:0.3"]]
+
 [suite.answers]
 role = "tune"
 about = "an instrument's short numeric answers on a UART (eval/synth.py's answers: four answers of digits and signs, each sent in turn some 24 times, half the cases with the questions on a line of their own), clean and with noise: few distinct characters sent again and again, once read as SENT or SWIO by chance or not at all (rust plan notes §66, §68)"

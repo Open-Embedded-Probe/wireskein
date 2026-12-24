@@ -217,9 +217,8 @@ fn claims_rows_and_a_command_that_waits() {
     let claims = c["claims"].as_array().unwrap();
     let k = claims
         .iter()
-        .position(|c| c["protocol"] == "uart")
-        .unwrap_or_else(|| panic!("a UART claim: {c}"));
-    assert_eq!(claims[k]["roles"][0]["line"], json!("TX"));
+        .position(|c| c["protocol"] == "uart" && c["roles"][0]["line"] == "TX")
+        .unwrap_or_else(|| panic!("a UART claim on TX: {c}"));
     let layers = claims[k]["layers"].as_array().unwrap();
     // its bytes: a layer of a row a byte (24 × 6 on TX)
     let lk = layers

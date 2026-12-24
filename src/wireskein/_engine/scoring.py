@@ -83,6 +83,15 @@ def two_values(values: np.ndarray) -> float:
     return 1.0 if top <= TWO_VALUES else max(0.05, 1 - (top - TWO_VALUES) / (1 - TWO_VALUES))
 
 
+def value_bits(values: np.ndarray) -> float:
+    """The information of a character, in bits, by how often each value comes (0 for none or one value)."""
+    if not len(values):
+        return 0.0
+    p = np.bincount(values.astype(np.int64)) / len(values)
+    p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+
 class DefaultScorer:
     name = "default-v1"
     upper_weight = 0.5
