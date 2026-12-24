@@ -978,8 +978,8 @@ fn the_time_under_the_pointer_in_the_ruler_and_the_lanes_names_told() {
     );
 }
 
-/// I2C's START and STOP as the core lays them out (`scene::mark_rects`), the web drawing them alike: a mark at each
-/// instant and its name right of it, where it fits.
+/// I2C's START and STOP as the core lays them out (`scene::mark_rects`, on the bus's one row: `rows`), the web drawing
+/// them alike: a mark at each instant and its letter beside it, where it fits.
 #[test]
 fn an_instant_drawn_as_its_mark_with_its_name_beside_it() {
     let name = "i2c-controller-100k-nack.vcd";
@@ -1000,12 +1000,13 @@ fn an_instant_drawn_as_its_mark_with_its_name_beside_it() {
     let texts = j["texts"].as_array().unwrap();
     let t = texts
         .iter()
-        .find(|t| t[2] == json!("START"))
-        .unwrap_or_else(|| panic!("START written: {texts:?}"));
-    // right of its mark, room for capitals wider than the digit the page measures (`MARK_TEXT_SLACK`)
+        .find(|t| t[2] == json!("S"))
+        .unwrap_or_else(|| panic!("S written: {texts:?}"));
+    // beside its mark on the bus's one row (a START's letter left of it: its first word is right after it), room
+    // for a capital wider than the digit the page measures (`MARK_TEXT_SLACK`)
     let x = t[0].as_f64().unwrap();
     let maxw = t[7].as_f64().unwrap();
-    assert!(maxw >= 5.0 * 6.6 * 1.3, "{maxw}");
+    assert!(maxw >= 6.6 * 1.3, "{maxw}");
     assert!(x - maxw / 2.0 > j["areas"]["plot_l"].as_f64().unwrap(), "{x}");
 }
 
@@ -1065,12 +1066,21 @@ fn a_capture_is_said_before_it_is_run() {
     let s = state(&c);
     assert_eq!(s["result_line"]["working"], json!(false));
     assert_eq!(s["result_line"]["headline"], json!("4 buses read"));
-    // stopped while held: it ends without a recording of its own, and nothing is left held
-    c.apply_json(&json!({"Capture": "Start"}).to_string());
-    assert!(c.capture_held());
-    c.apply_json(&json!({"Capture": "Stop"}).to_string());
-    c.run_capture();
-    assert!(!c.capture_held() && !c.s.capture.capturing());
+    // started again with its recording open: not taken here (it would take the recording's place) but handed to a
+    // tab of its own (`take_capture_handoff`: the page gives it to a new tab's core), where it is held; stopped
+    // while held, it ends without a recording of its own and nothing is left held
+    let o = c.apply_json(&json!({"Capture": "Start"}).to_string());
+    assert_eq!(o["ok"], json!(true), "{o}");
+    assert!(!c.capture_held() && !c.s.capture.capturing(), "{o}");
+    let handed = c.take_capture_handoff().expect("handed over");
+    assert!(c.take_capture_handoff().is_none(), "once");
+    let mut two = Core::new();
+    assert_eq!(two.apply_json(&handed)["ok"], json!(true));
+    assert!(two.capture_held());
+    two.apply_json(&json!({"Capture": "Stop"}).to_string());
+    two.run_capture();
+    assert!(!two.capture_held() && !two.s.capture.capturing());
+    assert!(c.s.doc.is_some(), "the recording before is as it was");
 }
 
 /// The demo's scene captured (taken at once, as the web's capture is), not yet read.
@@ -1123,7 +1133,8 @@ fn the_screen_of_the_design_is_in_the_state() {
     assert_eq!(s["places"]["stats"], json!({"at": "under"}));
     assert_eq!(s["places"]["keys"], json!({"at": "settings", "of": "keys"}));
     assert_eq!(s["places"]["wave"], json!({"at": "middle"}));
-    assert!(s["start_said"].as_str().unwrap().contains("Device"));
+    assert_eq!(s["start_said"], json!("Choose a device"));
+    assert_eq!(s["capture_blocked"]["step"], json!("device"));
     let last: Vec<&str> = s["ribbon"][0]["groups"]
         .as_array()
         .unwrap()
