@@ -32,6 +32,29 @@ def test_rgb_led_frames_and_times():
     assert ok is False and "#1 want 102031, got 102030" in why
 
 
+DSHOT150 = dict(t0h_min_s=1.94e-6, t0h_max_s=3.06e-6, t1h_min_s=4.44e-6, t1h_max_s=5.56e-6, period_min_s=6.3e-6,
+                period_max_s=7e-6, reset_min_s=13e-6, latch_safe_s=None)
+
+
+@pytest.mark.parametrize("frame, zeros", [
+    ("ffee", (50, 51)),      # two 0s a sample apart in width: each width once
+    ("ffee", (50, 50)),
+    ("fffe", (50,)),         # one 0 alone
+    ("0001", None), ("ffff", ()), ("0000", None)])
+def test_rgb_led_a_few_bits_of_one_kind(frame, zeros):
+    """A short frame (DShot's 16 bits) whose 0s, or 1s, are one or two: read by the check's limits."""
+    w, t, k = gen.Wave(0), 1000, 0
+    for b in f"{int(frame, 16):016b}":
+        high = 101 if b == "1" else (zeros[k] if zeros else 50)
+        k += b == "0"
+        w.set(t / 20e6, 1)
+        w.set((t + high) / 20e6, 0)
+        t += 133
+    cap = _cap(w, (t + 1000) / 20e6, 20e6)
+    ok, got, why = _judge(cap, rgb_led("D", frame, **DSHOT150))
+    assert ok is True and got["frames"] == [frame], why
+
+
 def test_rgb_led_bits_out_of_the_datasheet():
     cap = _leds(["00ff00"], t1h=1.1e-6, period=1.4e-6)
     ok, _, why = _judge(cap, rgb_led("D", "00ff00"))

@@ -47,10 +47,32 @@ RGB_WIDTH_SHARE = 0.02    # a high width taken for the split when this share of 
 RGB_PACE = 0.25         # a bit's period within this share of the bit: it keeps the string's pace
 
 
-def rgb_led(ch: Channel, n: int, rate: float) -> dict:
+def _split_few(u: np.ndarray, cnt: np.ndarray, step: int, least: float, limits, ratio: float = 1.3) -> float | None:
+    """The width between two kinds of pulse where one kind is a few pulses: widths a sample apart are one kind,
+    counted together, and a kind counts with `least` pulses, or with any width within a (min, max) of `limits`
+    (ticks, None: open; what the caller says a 0 and a 1 are)."""
+    kinds: list[list[int]] = []                 # first width, last width, pulses, within the limits
+    for w, c in zip(u.tolist(), cnt.tolist()):
+        told = any((lo is not None or hi is not None) and (lo is None or w >= lo - step)
+                   and (hi is None or w <= hi + step) for lo, hi in limits)
+        if kinds and w - kinds[-1][1] <= step:
+            kinds[-1] = [kinds[-1][0], w, kinds[-1][2] + c, kinds[-1][3] or told]
+        else:
+            kinds.append([w, w, c, told])
+    kept = [k for k in kinds if k[2] >= least or k[3]]
+    best, at = 0.0, None
+    for a, b in zip(kept, kept[1:]):
+        r = b[0] / max(a[1], 1)
+        if r > best:
+            best, at = r, float(np.sqrt(a[1] * b[0]))
+    return at if best >= ratio else None
+
+
+def rgb_led(ch: Channel, n: int, rate: float, limits=None) -> dict:
     """A WS2812-like line (idle low, a bit = a high of T0H or T1H then a low, MSB first): frames between lows of
     more than 5 bit periods. The split between 0 and 1 is the widest gap between the highs' widths; when every high
-    is alike, every bit is one kind: a 1 when the highs are over half the bit period."""
+    is alike, every bit is one kind: a 1 when the highs are over half the bit period. `limits` (a check's: the
+    (min, max) of T0H and of T1H in ticks) lets a kind of a few pulses be one (DShot's ffee has two 0s)."""
     st, w = pulses(ch, n, 1)
     out = {"frames": [], "t0h": [], "t1h": [], "period": [], "resets": [], "pauses": [], "paced": []}
     if len(st) < 2:
@@ -60,7 +82,10 @@ def rgb_led(ch: Channel, n: int, rate: float) -> dict:
     # the split from the widths most pulses have: a few leftovers of a noise (a couple of ticks) would put the widest
     # ratio below every real high, and every bit would read as a 1
     u, cnt = np.unique(w, return_counts=True)
-    split = _split(u[cnt >= max(2, RGB_WIDTH_SHARE * len(w))])
+    least = max(2, RGB_WIDTH_SHARE * len(w))
+    split = _split(u[cnt >= least])
+    if limits is not None and (split is None or split > bit):
+        split = _split_few(u, cnt, ch.step, least, limits)
     if split is None or split > bit:
         # every high alike: all one kind of bit, a 1 when the highs are over half the period (not split at half: a
         # clock's highs of half the period would fall either side of it, and read as varied bits)

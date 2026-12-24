@@ -110,7 +110,45 @@ fn split_of(u: &[i64], ratio: f64) -> Option<f64> {
     }
 }
 
-fn rgb_led(ch: &Ch, n: i64) -> Rgb {
+/// The width between two kinds of pulse where one kind is a few pulses: widths a sample apart are one kind, counted
+/// together, and a kind counts with `least` pulses, or with any width within a (min, max) of `limits` (ticks, None:
+/// open; what the check says a 0 and a 1 are).
+fn split_few(
+    u: &[(i64, usize)],
+    step: i64,
+    least: f64,
+    limits: &[(Option<f64>, Option<f64>)],
+    ratio: f64,
+) -> Option<f64> {
+    // first width, last width, pulses, within the limits
+    let mut kinds: Vec<(i64, i64, usize, bool)> = vec![];
+    for &(w, c) in u {
+        let told = limits.iter().any(|&(lo, hi)| {
+            (lo.is_some() || hi.is_some())
+                && lo.is_none_or(|l| w as f64 >= l - step as f64)
+                && hi.is_none_or(|h| w as f64 <= h + step as f64)
+        });
+        match kinds.last_mut() {
+            Some(k) if w - k.1 <= step => {
+                k.1 = w;
+                k.2 += c;
+                k.3 |= told;
+            }
+            _ => kinds.push((w, w, c, told)),
+        }
+    }
+    kinds.retain(|k| k.2 as f64 >= least || k.3);
+    let (mut best, mut at) = (0.0, None);
+    for k in kinds.windows(2) {
+        let r = k[1].0 as f64 / k[0].1.max(1) as f64;
+        if r > best {
+            (best, at) = (r, Some(((k[0].1 * k[1].0) as f64).sqrt()));
+        }
+    }
+    at.filter(|_| best >= ratio)
+}
+
+fn rgb_led(ch: &Ch, n: i64, limits: &[(Option<f64>, Option<f64>)]) -> Rgb {
     let p = pulses(ch, 1);
     let mut o = Rgb {
         frames: vec![],
@@ -140,6 +178,9 @@ fn rgb_led(ch: &Ch, n: i64) -> Rgb {
     let lim = 2f64.max(0.02 * w.len() as f64);
     let common: Vec<i64> = uw.iter().filter(|c| c.1 as f64 >= lim).map(|c| c.0).collect();
     let mut split = split_of(&common, 1.3);
+    if split.is_none_or(|sp| sp > bit) {
+        split = split_few(&uw, ch.step, lim, limits, 1.3);
+    }
     if split.is_none_or(|sp| sp > bit) {
         split = Some(if !w.is_empty() && median_i(&w) > bit / 2.0 {
             0.0
@@ -188,7 +229,11 @@ fn check_rgb_led(cap: &Cap, x: &J) -> Out {
         return out(V::Unchecked, J::dict(), "pin not captured");
     };
     let rate = cap.rate;
-    let r = rgb_led(ch, cap.n);
+    let limits = ["t0h", "t1h"].map(|k| {
+        let t = |m: &str| x.get(&format!("{k}_{m}_s")).f().map(|v| v * rate);
+        (t("min"), t("max"))
+    });
+    let r = rgb_led(ch, cap.n, &limits);
     let res = ch.step;
     let frames: Vec<J> = r.frames.iter().map(|f| J::from(f.2.clone())).collect();
     let mut got = jd! {"frames" => frames.clone(), "bits" => r.frames.iter().map(|f| f.1).collect::<Vec<_>>(),
@@ -1894,4 +1939,40 @@ fn check_i2c_timing(cap: &Cap, x: &J) -> Out {
     }
     let (v, why) = verdicts(&parts);
     out(v, got, why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame of 16 bits, its 1s 101 ticks high and its 0s as `zeros` says in turn, every 133 ticks.
+    fn read(bits: u16, zeros: &[i64], limits: &[(Option<f64>, Option<f64>)]) -> String {
+        let (mut e, mut t, mut z) = (vec![], 1000, zeros.iter().cycle());
+        for k in (0..16).rev() {
+            let high = if bits >> k & 1 == 1 { 101 } else { *z.next().unwrap() };
+            e.extend([t, t + high]);
+            t += 133;
+        }
+        rgb_led(&Ch::new("D", 0, e), t + 1000, limits).frames[0].2.clone()
+    }
+
+    /// As tests/test_pulse_codes.py's (the Python engine): one or two bits of a kind, read by the check's limits.
+    #[test]
+    fn a_few_bits_of_one_kind() {
+        let dshot = [(Some(38.8), Some(61.2)), (Some(88.8), Some(111.2))];
+        for (bits, zeros) in [
+            (0xffee, &[50, 51][..]),
+            (0xffee, &[50]),
+            (0xfffe, &[50]),
+            (0x0001, &[50]),
+            (0xffff, &[50]),
+            (0x0000, &[50]),
+        ] {
+            assert_eq!(read(bits, zeros, &dshot), format!("{bits:04x}"), "{zeros:?}");
+        }
+        // with nothing told, two widths a sample apart are still one kind of two; a lone one is a leftover
+        let open = [(None, None), (None, None)];
+        assert_eq!(read(0xffee, &[50, 51], &open), "ffee");
+        assert_eq!(read(0xfffe, &[50], &open), "ffff");
+    }
 }

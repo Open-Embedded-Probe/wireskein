@@ -1097,7 +1097,10 @@ def check_rgb_led(cap, x):
     ch = _ch(cap, x["pin"])
     if ch is None:
         return None, {}, "pin not captured"
-    r = pulsecode.rgb_led(ch, cap.n_samples, cap.rate)
+    rate = float(cap.rate)
+    limits = [tuple(None if x.get(f"{k}_{m}_s") is None else x[f"{k}_{m}_s"] * rate for m in ("min", "max"))
+              for k in ("t0h", "t1h")]
+    r = pulsecode.rgb_led(ch, cap.n_samples, cap.rate, limits)
     res = ch.step
     got = {"frames": [f["data"] for f in r["frames"]], "bits": [f["bits"] for f in r["frames"]],
            **{k: _times(r[k], cap.rate) for k in ("t0h", "t1h", "period", "resets", "pauses")},
