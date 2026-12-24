@@ -259,8 +259,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // what a panel's button opens
     (
         "tip.panel.capture",
-        "Opens every setting of the capture: rate and length by hand, software trigger, threshold, where to save, presets",
-        "取り込みの設定を全部開きます: 手で決めるレートと長さ、ソフトウェアトリガ、しきい値、保存先、プリセット",
+        "Opens every setting of the capture: each line's name, hints of buses, pass conditions, rate and length by hand, software trigger, threshold, where to save, presets",
+        "取り込みの設定を全部開きます: 線ごとの名前、バスの手がかり、合否の条件、手で決めるレートと長さ、ソフトウェアトリガ、しきい値、保存先、プリセット",
     ),
     (
         "tip.panel.auto",

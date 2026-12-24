@@ -493,16 +493,13 @@ const CAPTURE: &[Shape] = &[
     ("lines", "rb.g.lines", &[F(Field::Lines, "")]),
     ("how", "rb.g.how", &[F(Field::How, "")]),
     ("trigger", "quick.trigger", &[F(Field::Trigger, "")]),
-    ("go", "rb.go", &[F(Field::Go, "")]),
+    // (every setting of the capture beside "Capture": under "More" it was not found)
+    ("go", "rb.go", &[F(Field::Go, ""), P("capture", "quick.more", Drop)]),
 ];
 
 const CAPTURE_MORE: &[Shape] = &[
     ("optional", "rb.g.optional", &[F(Field::Optional, "")]),
-    (
-        "settings",
-        "rb.g.settings",
-        &[P("capture", "quick.more", Drop), P("auto", "rb.rules", Drop)],
-    ),
+    ("settings", "rb.g.settings", &[P("auto", "rb.rules", Drop)]),
     // (not beside "Capture": the two could not be told apart there)
     ("again", "rb.g.again", &[C("capture.repeat")]),
 ];

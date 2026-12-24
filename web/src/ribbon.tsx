@@ -16,7 +16,7 @@ import { PANELS, type Single } from './kinds';
 import { LaneHeight } from './laneheight';
 import { Hint, Item as Row, levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
-import { ChannelGrid, blocked } from './start';
+import { ChannelGrid, ChoiceGrid, blocked } from './start';
 import { sideScroll } from './touch';
 import { KINDS, TITLE, change, coreScreen, fixed, keyNames, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
@@ -545,6 +545,22 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; said?: string
             <div class="rline">
               <For each={m().choices} keyed={false}>{(c) => <ChoiceButton c={c()} />}</For>
             </div>
+            <Notes />
+          </>
+        );
+      case 'trigger':
+        // at once, or every line taken with the conditions the device can wait for (the list stays open while they
+        // are tried)
+        return (
+          <>
+            <Opens text={m().value ?? ''} width={300}>
+              <ChoiceRows />
+              <Show when={m().rows.length}>
+                <b>{t('start.trigger_lines')}</b>
+                <ChoiceGrid rows={m().rows.map((r) => ({ name: r.name, choices: r.choices.map((c) => ({ label: c.label, on: c.on, tip: c.tip, run: () => void runAct(c.act) })) }))} />
+                <Hint>{t('start.trigger_tip')}</Hint>
+              </Show>
+            </Opens>
             <Notes />
           </>
         );

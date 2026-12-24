@@ -117,7 +117,7 @@ The sizes are kept for the next time. The arrangement is fixed; to move the pane
 
 ### 4.3 The capture's settings
 
-The settings are on the *Capture* tab's band, left to right: device → lines used → rate and length → trigger → capture. What the band does not hold (hints of buses, names and pass conditions; every setting: a rate and a length by hand, a software trigger, the threshold, where to save, presets; rules) opens from *More ▾* at the band's right end.
+The settings are on the *Capture* tab's band, left to right: device → lines used → rate and length → trigger → capture. *All settings…* beside *● Capture* opens every setting of the capture (each line's name, hints of buses, pass conditions, a rate and a length by hand, a software trigger, the threshold, where to save, presets). The button that opens only the hints of buses, the names and the pass conditions, and the rules, are under *More ▾* at the band's right end. With nothing open the same settings are also in the middle, on the start screen (§4.1).
 
 **Choosing the channels and capturing** is all there is to it. No bus or line name has to be given: the app finds them after the capture.
 
@@ -128,7 +128,7 @@ The settings are on the *Capture* tab's band, left to right: device → lines us
    - **Fine**: the fastest the device gives. Its own memory then lasts a shorter time; a device that sends as it takes may lose data.
    - **Longer**: about a tenth of the rate, for a longer time (a smaller recording where it goes until stopped).
    - **Set by hand…**: the mode, the rate and the length, from what they are now. The rate is used as you set it, and you are told when the device has no room at it. The length is in seconds or samples; 0 in *Stream* is until stopped.
-   - **Trigger**: to start at a given change. None will do at first. With one, it is taken once, from that change. The trigger mark on a lane's label, the channel's card and the *Trigger* column of *Channel settings (table)* below change the same setting (a device has one trigger line: put on another line, it leaves the first).
+   - **Trigger**: to start at a given change. *At once* (none) will do at first. Opened, the field lists every line taken with the conditions the device can wait for (↑ rising edge, ↓ falling edge, H while high, L while low). With one, it is taken once, from that change; pressed again, it is off. The trigger mark on a lane's label, the channel's card and the *Trigger* column of *Channel settings (table)* below change the same setting (a device has one trigger line: put on another line, it leaves the first).
    - Under the choices is why the rate is what it is. With a bus too fast for it (§2.3's rule, 10 / T), the results say the rate is too low, and which to use.
    - *More settings* holds what else the device lets you set: the threshold, where to save, and so on.
 4. **Optional** (not needed to capture), opened by *More ▾* → *Bus hints, names, pass conditions…*:

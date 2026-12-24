@@ -1237,6 +1237,49 @@ process.on('uncaughtException', (e) => {
   }
   const named = await page.evaluate(() => window.__wsk.state()?.doc?.title);
   check(/^demo-buses-\d+\.wireskein$/.test(named ?? ''), `start: named as the desktop names it (${named})`);
+  // the band's own fields open the full controls: the grid of lines, the ways with their numbers, the trigger's
+  // rows for every line taken; every setting of the capture is beside "Capture", saying what is in it
+  {
+    const openField = async (f) => {
+      await bandPress(page, `[data-band="capture"] [data-field-open="${f}"]`);
+      return until(() => page.evaluate((f) => !!document.querySelector(`[data-band="capture"] [data-pop$="/f:${f}"].open .field-pop`), f), 4000);
+    };
+    check(await openField('lines') && (await page.evaluate(() => document.querySelectorAll('[data-band="capture"] .field-pop [data-channel-grid] [data-line]').length)) >= 8, 'band: Lines used opens the grid of lines');
+    await page.keyboard.press('Escape');
+    check(await openField('how') && (await page.evaluate(() => [...document.querySelectorAll('[data-band="capture"] .field-pop [data-choice]')].filter((e) => /\d/.test(e.textContent)).length)) >= 2, 'band: Rate and length lists the ways with their numbers');
+    await page.keyboard.press('Escape');
+    const trig = (await openField('trigger')) && (await page.evaluate(() => ({
+      rows: document.querySelectorAll('[data-band="capture"] .field-pop [data-trigger-line]').length,
+      marks: [...document.querySelectorAll('[data-band="capture"] .field-pop [data-trigger-line]:first-child [data-trigger-mark]')].map((e) => e.dataset.triggerMark).join(''),
+      lines: window.__wsk.state()?.setup?.lines.filter((l) => l.on).length,
+    })));
+    check(trig && trig.rows === trig.lines && trig.marks === '↑↓HL', `band: Trigger opens a condition for every line taken, ↑ ↓ H L (${JSON.stringify(trig)})`);
+    await page.evaluate(() => document.querySelector('[data-band="capture"] .field-pop [data-trigger-line]:nth-child(2) [data-trigger-mark="H"]').click());
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.setup?.trigger?.kind === 'high')), 'band: a condition pressed there is the trigger');
+    await page.evaluate(() => document.querySelector('[data-band="capture"] .field-pop [data-trigger-line]:nth-child(2) [data-trigger-mark="H"]').click());
+    await until(() => page.evaluate(() => window.__wsk.state()?.setup?.trigger === null));
+    await page.keyboard.press('Escape');
+    const all = await page.evaluate(() => {
+      const e = document.querySelector('[data-band="capture"] [data-group="go"] [data-open="capture"]');
+      return e ? { title: e.title, text: e.textContent.trim(), repeat: !!document.querySelector('[data-band="capture"] [data-group="go"] [data-cmd="capture.repeat"]') } : null;
+    });
+    check(all && /threshold/.test(all.title) && /presets/.test(all.title) && !all.repeat, `band: every setting of the capture beside Capture, saying what is in it; "again" not beside it (${JSON.stringify(all)})`);
+  }
+  // captured again with its recording open: taken in a tab of its own, nothing asked, the first as it was
+  {
+    const before = await page.evaluate(() => ({ tabs: window.__wsk.tabs().length, title: window.__wsk.state()?.doc?.title }));
+    await page.evaluate(() => document.querySelector('.top [data-capture]').click());
+    check(await until(() => page.evaluate((b) => {
+      const st = window.__wsk.state();
+      return window.__wsk.tabs().length === b.tabs + 1 && !!st?.doc && !st?.setup?.capturing && st.doc.changes > 0 && st.doc.title !== b.title;
+    }, before), 60000), 'capture: again with a recording open, taken in a new tab');
+    check(await page.evaluate(() => !document.querySelector('.modal.unsaved') && !window.__wsk.state()?.confirm), 'capture: starting a capture asks nothing');
+    const names = await page.evaluate(() => [...document.querySelectorAll('nav.tabs .tab')].map((e) => e.textContent));
+    check(names.some((n) => n.includes(before.title)), `capture: the recording before stays in its tab (${JSON.stringify(names)})`);
+    // (back to the first for what follows)
+    await page.evaluate(() => window.__wsk.switchTab(window.__wsk.tabs()[0]));
+    await until(() => page.evaluate((t) => window.__wsk.state()?.doc?.title === t, before.title));
+  }
   const verdict = await until(() => page.evaluate(() => {
     const v = window.__wsk.state()?.summary?.doc?.verdict;
     return v && !window.__wsk.state()?.busy ? v : null;
