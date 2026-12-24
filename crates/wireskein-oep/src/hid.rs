@@ -437,7 +437,7 @@ fn hid_in(
         } else if matches!(c.status, Err(nusb::transfer::TransferError::Cancelled)) {
             continue;
         } else {
-            std::thread::sleep(Duration::from_millis(10));
+            wireskein_capture::clock::sleep(Duration::from_millis(10));
         }
         let mut b = c.buffer;
         b.clear();

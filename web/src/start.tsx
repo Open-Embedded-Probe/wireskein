@@ -1,10 +1,12 @@
 // The start screen and the capture's settings in full (docs/tutorial.md §4.1-4.2, the desktop app's capture.rs), drawn
 // from the core's models (state.rs: `start` = start::start_view, `setup` = start::setup_view); every change goes back
-// as the core's command (`Capture: ...`). In the browser the demo device stands in for hardware
-// (wireskein_capture::demo_now: its samples made at once): the same flow, Try the demo -> Capture -> the results.
+// as the core's command (`Capture: ...`). In the browser the devices are the OEP probes the user gives the page (WebUSB:
+// `AddProbe`, usb.ts) and the demo device (wireskein_capture::demo_now: its samples made at once): the same flow for
+// both, a device -> Capture -> the results.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { cmd, runId, st, t } from './core';
+import { chooseProbe, usbReach } from './capture';
+import { cmd, runId, setNotice, st, t } from './core';
 import { Folded, Hint, Item, Said, Title } from './look';
 import { captureNow } from './ribbon';
 import { keyNames, setUnfoldOptional, showPanel, unfoldOptional } from './screen';
@@ -200,7 +202,7 @@ export function StartScreen() {
             <Show when={v()?.unavailable}>
               <p class="dim small">{v().unavailable}</p>
             </Show>
-            <p class="dim small">{t('start.web')}</p>
+            <AddProbe where="start" />
           </Step>
           <Step n={2} kind="channels">
             <ChannelGrid />
@@ -279,6 +281,35 @@ export function StartScreen() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** The browser's list of USB probes, asked for by a press: the one chosen is this page's from then on, and the capture's
+ * device. Where the browser cannot, why, in its place. */
+export function AddProbe(p: { where: 'start' | 'setup' | 'band' }) {
+  const reach = usbReach();
+  const add = async () => {
+    try {
+      const source = await chooseProbe();
+      if (!source) return;
+      await C('Refresh');
+      await C({ OpenDevice: source });
+      await C('Shown');
+    } catch (e) {
+      setNotice(String((e as Error).message ?? e));
+    }
+  };
+  return (
+    <>
+      <Show when={reach === 'ok'}>
+        <button type="button" class="small" data-add-probe={p.where} disabled={!!st()?.setup?.capturing} title={t('web.usb_add_tip')} onClick={() => void add()}>
+          {t('web.usb_add')}
+        </button>
+      </Show>
+      <Show when={p.where !== 'band'}>
+        <p class="dim small" data-usb-reach={reach}>{t(`web.usb_${reach}`)}</p>
+      </Show>
+    </>
   );
 }
 
@@ -385,7 +416,7 @@ export function SetupPanel() {
         </Show>
         <Warn text={s()!.open_error} />
         <Warn text={problemOn('Device')} />
-        <Hint>{t('web.capture_native')}</Hint>
+        <AddProbe where="setup" />
 
         <Show when={s()!.device}>
           <h4>{t('quick.channels')}</h4>

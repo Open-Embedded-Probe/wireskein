@@ -11,6 +11,7 @@ use crate::paint::{self, Areas};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+use wireskein_view::capture::CaptureTask;
 use wireskein_view::command::{Command, KeyChord, ViewId};
 use wireskein_view::digital::Block;
 use wireskein_view::document::{Document, Source};
@@ -91,7 +92,16 @@ pub struct Core {
     api_deliveries: Vec<Delivery>,
     /// a capture taken (the session says it runs) and not run yet: the frontend shows that it captures, then has it
     /// run (`run_capture`)
-    capture: Option<wireskein_view::capture::CaptureTask>,
+    capture: Option<CaptureTask>,
+    /// the page's USB is there (`give_usb`): a listing and an OEP probe's tasks wait on the browser
+    usb: bool,
+    /// such a task taken and not given back yet (`take_held`), as it was: none other is taken meanwhile
+    out: Option<CaptureTask>,
+}
+
+/// A source whose tasks wait on the browser (its promises: the call suspended, never in place).
+fn on_usb(source: Option<&str>) -> bool {
+    source.is_none_or(|s| s.starts_with("oep:"))
 }
 
 impl Default for Core {
@@ -126,17 +136,68 @@ impl Core {
             api_wait: None,
             api_deliveries: vec![],
             capture: None,
+            usb: false,
+            out: None,
         }
     }
 
-    /// Whether a capture waits to be run (`run_capture`). What a device does at once (a listing, the demo opened)
-    /// is done here in place; a capture is only taken: the web has no thread for it, and a capture run inside the
-    /// command that started it left the screen as it was until the recording was there (it looked hung).
+    /// The OEP probes the user gives the page (`page`: its WebUSB) are devices here from now on, beside the demo;
+    /// listed again. Their tasks, and every listing, are to be run apart (`capture_apart`).
+    pub fn give_usb(&mut self, page: std::sync::Arc<dyn wireskein_oep::browser::Page>) {
+        let r = wireskein_capture::Registry::new()
+            .with(Box::new(wireskein_oep::browser::WebOep::new(page)))
+            .with(Box::new(wireskein_capture::demo_now::DemoNow));
+        self.s.set_capture_registry(r);
+        self.usb = true;
+        let _ = self.apply(Command::Capture(wireskein_view::capture::CaptureCmd::Refresh));
+    }
+
+    /// Whether a capture waits to be run (`run_capture`), or a task that waits on the browser (`capture_apart`).
+    /// What a device does at once (a listing, the demo opened) is done here in place; a capture is only taken: the
+    /// web has no thread for it, and a capture run inside the command that started it left the screen as it was
+    /// until the recording was there (it looked hung).
     pub fn capture_held(&mut self) -> bool {
-        if self.capture.is_none() {
-            self.capture = self.s.step_device_tasks();
+        if self.capture.is_none() && self.out.is_none() {
+            let usb = self.usb;
+            self.capture = self.s.step_device_tasks(|_, source| usb && on_usb(source));
         }
         self.capture.is_some()
+    }
+
+    /// Whether the task held waits on the browser: it is run apart from this core (`take_held`, `CaptureTask::run`
+    /// in a call that can be suspended), which answers the screen meanwhile, and given back (`finish_held`).
+    pub fn capture_apart(&self) -> bool {
+        self.usb && self.capture.as_ref().is_some_and(|t| on_usb(t.source()))
+    }
+
+    /// The task held, to be run apart.
+    pub fn take_held(&mut self) -> Option<CaptureTask> {
+        let t = self.capture.take()?;
+        self.out = Some(t.twin());
+        Some(t)
+    }
+
+    /// A task run apart given back (true: its recording was opened).
+    pub fn finish_held(&mut self, t: CaptureTask) -> bool {
+        self.out = None;
+        let opened = self.s.finish_capture_task(t);
+        self.capture_held();
+        opened
+    }
+
+    /// The task run apart never came back (its call threw `why`: the module stopped where it panicked): ended as
+    /// failed, what it had taken kept.
+    pub fn lost_held(&mut self, why: &str) {
+        if let Some(mut t) = self.out.take() {
+            t.fail(wireskein_view::text::tr("cap.broke", self.s.lang).replace("{why}", why));
+            self.s.finish_capture_task(t);
+        }
+    }
+
+    /// What the capture running apart has taken since the last call put into its growing recording (true: something
+    /// came).
+    pub fn pump_live(&mut self) -> bool {
+        self.s.pump_live()
     }
 
     /// The capture held run to its end and given back to the session (true: its recording was opened). The
@@ -464,7 +525,7 @@ impl Core {
 
     /// Jobs queued or out.
     pub fn busy(&self) -> bool {
-        self.s.busy() || self.capture.is_some()
+        self.s.busy() || self.capture.is_some() || self.out.is_some()
     }
 
     /// The frame of wave view `view` over a panel `w` x `h` CSS px (`char_px`: a character's width in the

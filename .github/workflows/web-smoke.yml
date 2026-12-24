@@ -22,6 +22,8 @@ on:
     paths:
       - "crates/wireskein-view/**"
       - "crates/wireskein-view-wasm/**"
+      - "crates/wireskein-capture/**"
+      - "crates/wireskein-oep/**"
       - "web/**"
       - "src/wireskein/gui.py"
       - "src/wireskein/gui_remote.py"
@@ -98,6 +100,14 @@ jobs:
           "$chrome" --version
           mkdir -p pictures/smoke
           node web/tools/smoke.mjs --chrome "$chrome" --timeout 1500 --shot pictures/smoke \
+            --python "$PWD/.venv/bin/python"
+
+      # capturing from an OEP probe over WebUSB, with no probe: oep-client-python's virtual bench behind a stand-in for
+      # the browser's USB (web/tools/webusb.mjs); on its own, so it runs when the smoke test failed too
+      - name: A USB probe, stood in for by the virtual bench
+        if: ${{ !cancelled() }}
+        run: |
+          node web/tools/webusb.mjs --chrome /usr/bin/google-chrome --shot pictures/webusb \
             --python "$PWD/.venv/bin/python"
 
       # the screen at a desktop's width and a phone's, in Japanese and English; a picture is to be looked at, so a

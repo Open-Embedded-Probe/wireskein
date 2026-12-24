@@ -37,6 +37,7 @@
 //!   samples it is at; the ring keeps what its pretrigger needs till then. SPI's words are counted from each
 //!   transfer's start (CS, or a pause in the clock without one).
 
+use crate::clock::Instant;
 use crate::error::{Error, Result};
 use crate::parts::Acquired;
 use crate::request::{Field, Refused};
@@ -44,7 +45,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The ring's bound by default: the samples before a trigger, and what the evaluator has not reached yet.
 pub const RING_BYTES: u64 = 64 << 20;
@@ -1734,6 +1735,74 @@ pub fn slice_bits(src: &[u8], from: usize, n: usize) -> Vec<u8> {
     out
 }
 
+/// The evaluator of a gate's stream: each piece read, its triggers handed over (`Shared`).
+struct Judge {
+    ev: Evaluator,
+    /// a test's slow evaluator
+    hold: Option<Duration>,
+    post: i64,
+    /// a trigger before this is let go
+    next_ok: i64,
+    end: i64,
+    out: Vec<i64>,
+    sh: Arc<Shared>,
+}
+
+impl Judge {
+    fn give(&mut self) {
+        let mut keep = vec![];
+        for &x in &self.out {
+            if x >= self.next_ok {
+                keep.push(x);
+                self.next_ok = x.saturating_add(self.post);
+            }
+        }
+        self.out.clear();
+        if !keep.is_empty() {
+            self.sh.found.fetch_add(keep.len() as u64, Ordering::Relaxed);
+            self.sh.triggers.lock().expect("triggers").extend(keep);
+        }
+    }
+
+    /// A piece handed over -> false once the gate wants no more.
+    fn take(&mut self, (t, n, w): Handed) -> bool {
+        if self.sh.stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.end = t + n as i64;
+        let to = match w.upgrade() {
+            Some(p) => {
+                if let Some(h) = self.hold {
+                    crate::clock::sleep(h);
+                }
+                self.ev.feed(&p, &mut self.out);
+                self.give();
+                self.sh.evaluated.fetch_add(n, Ordering::Relaxed);
+                // (a decoded value's window still to be read holds its ticks back)
+                self.end.min(self.ev.settled())
+            }
+            None if self.sh.stop.load(Ordering::Relaxed) => return false,
+            None => {
+                // let go before it was reached: the evaluation is dropped, not the data
+                self.ev.skip();
+                self.sh.skipped.fetch_add(n, Ordering::Relaxed);
+                self.end
+            }
+        };
+        self.sh.done_to.store(to, Ordering::Release);
+        true
+    }
+
+    /// The stream's end: what the evaluator still holds read.
+    fn end(&mut self) {
+        if !self.sh.stop.load(Ordering::Relaxed) {
+            self.ev.flush(&mut self.out);
+            self.give();
+            self.sh.done_to.store(self.end, Ordering::Release);
+        }
+    }
+}
+
 /// A stream's samples kept around its software triggers (on the spool's thread; `spool::Spool::gate`).
 pub struct Gate {
     run: Arc<SoftRun>,
@@ -1744,6 +1813,8 @@ pub struct Gate {
     ring_bytes: u64,
     tx: Option<Sender<Handed>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// the evaluator where there are no threads (`clock::THREADS`): each piece read as it is put
+    here: Option<Judge>,
     shared: Arc<Shared>,
     state: State,
     /// a window may start no earlier (the last one's end)
@@ -1756,8 +1827,19 @@ impl Gate {
     /// A gate over a capture's lines (`names`) at `rate_hz`, its evaluator started; `stop` the capture's own stop,
     /// set when the count is reached.
     pub fn new(run: Arc<SoftRun>, names: &[String], rate_hz: f64, stop: Arc<AtomicBool>) -> Result<Gate> {
+        Gate::new_on(run, names, rate_hz, stop, crate::clock::THREADS)
+    }
+
+    /// `new`, its evaluator on a thread of its own or (`threads` false) in place.
+    pub(crate) fn new_on(
+        run: Arc<SoftRun>,
+        names: &[String],
+        rate_hz: f64,
+        stop: Arc<AtomicBool>,
+        threads: bool,
+    ) -> Result<Gate> {
         let t = &run.trigger;
-        let mut ev = Evaluator::new(&t.condition, names, rate_hz)?;
+        let ev = Evaluator::new(&t.condition, names, rate_hz)?;
         let pre = t.pre.samples(rate_hz) as i64;
         let post = (t.post.samples(rate_hz) as i64).max(1);
         let hold = t.hold;
@@ -1765,64 +1847,36 @@ impl Gate {
             done_to: AtomicI64::new(i64::MIN),
             ..Default::default()
         });
-        let sh = shared.clone();
-        let (tx, rx): (Sender<Handed>, Receiver<Handed>) = channel();
-        let thread = std::thread::Builder::new()
-            .name("capture-soft-trigger".into())
-            .spawn(move || {
-                let mut out = vec![];
-                // a trigger found within a window's length of the last is of no use (the window is open then)
-                let mut next_ok = i64::MIN;
-                let give = |out: &[i64], next_ok: &mut i64| {
-                    let mut keep = vec![];
-                    for &x in out {
-                        if x >= *next_ok {
-                            keep.push(x);
-                            *next_ok = x.saturating_add(post);
-                        }
-                    }
-                    if !keep.is_empty() {
-                        sh.found.fetch_add(keep.len() as u64, Ordering::Relaxed);
-                        sh.triggers.lock().expect("triggers").extend(keep);
-                    }
-                };
-                let mut end = i64::MIN;
-                for (t, n, w) in rx {
-                    if sh.stop.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    end = t + n as i64;
-                    let to = match w.upgrade() {
-                        Some(p) => {
-                            if let Some(h) = hold {
-                                std::thread::sleep(h);
+        let mut judge = Judge {
+            ev,
+            hold,
+            post,
+            // a trigger found within a window's length of the last is of no use (the window is open then)
+            next_ok: i64::MIN,
+            end: i64::MIN,
+            out: vec![],
+            sh: shared.clone(),
+        };
+        let (mut tx, mut thread, mut here) = (None, None, None);
+        if threads {
+            let (to, rx): (Sender<Handed>, Receiver<Handed>) = channel();
+            tx = Some(to);
+            thread = Some(
+                std::thread::Builder::new()
+                    .name("capture-soft-trigger".into())
+                    .spawn(move || {
+                        for h in rx {
+                            if !judge.take(h) {
+                                return;
                             }
-                            out.clear();
-                            ev.feed(&p, &mut out);
-                            give(&out, &mut next_ok);
-                            sh.evaluated.fetch_add(n, Ordering::Relaxed);
-                            // (a decoded value's window still to be read holds its ticks back)
-                            end.min(ev.settled())
                         }
-                        None if sh.stop.load(Ordering::Relaxed) => return,
-                        None => {
-                            // let go before it was reached: the evaluation is dropped, not the data
-                            ev.skip();
-                            sh.skipped.fetch_add(n, Ordering::Relaxed);
-                            end
-                        }
-                    };
-                    sh.done_to.store(to, Ordering::Release);
-                }
-                // the stream's end: what the evaluator still holds read
-                if !sh.stop.load(Ordering::Relaxed) {
-                    out.clear();
-                    ev.flush(&mut out);
-                    give(&out, &mut next_ok);
-                    sh.done_to.store(end, Ordering::Release);
-                }
-            })
-            .expect("a thread");
+                        judge.end();
+                    })
+                    .expect("a thread"),
+            );
+        } else {
+            here = Some(judge);
+        }
         run.with(|r| r.installed = true);
         Ok(Gate {
             bound: t.ring(),
@@ -1831,8 +1885,9 @@ impl Gate {
             post,
             ring: VecDeque::new(),
             ring_bytes: 0,
-            tx: Some(tx),
-            thread: Some(thread),
+            tx,
+            thread,
+            here,
             shared,
             state: State::Waiting,
             rearm: i64::MIN,
@@ -1875,8 +1930,11 @@ impl Gate {
                 cols: pc,
             });
             self.ring_bytes += p.bytes();
-            if let Some(tx) = &self.tx {
-                let _ = tx.send((p.t, p.n, Arc::downgrade(&p)));
+            let handed = (p.t, p.n, Arc::downgrade(&p));
+            if let Some(j) = &mut self.here {
+                j.take(handed);
+            } else if let Some(tx) = &self.tx {
+                let _ = tx.send(handed);
             }
             self.ring.push_back(p);
             at += k;
@@ -2039,11 +2097,14 @@ impl Gate {
     /// window still open closed short.
     pub fn finish(&mut self, out: &mut Vec<Out>) {
         self.tx = None;
+        if let Some(mut j) = self.here.take() {
+            j.end();
+        }
         if !self.done() {
             let end = self.ring_end();
             let t0 = Instant::now();
             while end.is_some_and(|e| self.shared.done_to.load(Ordering::Acquire) < e) && t0.elapsed() < EVAL_END {
-                std::thread::sleep(Duration::from_millis(2));
+                crate::clock::sleep(Duration::from_millis(2));
             }
             self.step(out, false);
             if self.run.trigger.condition == Condition::End {
@@ -2344,40 +2405,43 @@ mod tests {
 
     #[test]
     fn a_gate_keeps_a_decoded_values_window_and_its_pretrigger() {
-        // the decoded value is read when the line rests, after the stream has gone on: the ring keeps what its
-        // pretrigger needs until then, and the window opens at the byte's stop bit
-        let mut l = uart_line(b"abcdeUfgh", 10, 25);
-        l.extend(std::iter::repeat_n(1, 4000));
-        let at = decoded_uart(&l, 100e3).iter().find(|c| c.1 == 0x55).unwrap().0 + 95;
-        let mut t = SoftTrigger::parse("uart(RX,100k)=0x55").unwrap();
-        t.pre = Len::Samples(200);
-        t.post = Len::Samples(300);
-        let run = SoftRun::new(t);
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut g = Gate::new(run.clone(), &["RX".into()], 1e6, stop.clone()).unwrap();
-        let mut out = vec![];
-        for (k, c) in l.chunks(128).enumerate() {
-            g.put(k as i64 * 128, c.len() as u64, vec![pack(c)], &mut out);
+        // the evaluator on a thread of its own, and in place (the web has no threads)
+        for threads in [true, false] {
+            // the decoded value is read when the line rests, after the stream has gone on: the ring keeps what its
+            // pretrigger needs until then, and the window opens at the byte's stop bit
+            let mut l = uart_line(b"abcdeUfgh", 10, 25);
+            l.extend(std::iter::repeat_n(1, 4000));
+            let at = decoded_uart(&l, 100e3).iter().find(|c| c.1 == 0x55).unwrap().0 + 95;
+            let mut t = SoftTrigger::parse("uart(RX,100k)=0x55").unwrap();
+            t.pre = Len::Samples(200);
+            t.post = Len::Samples(300);
+            let run = SoftRun::new(t);
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut g = Gate::new_on(run.clone(), &["RX".into()], 1e6, stop.clone(), threads).unwrap();
+            let mut out = vec![];
+            for (k, c) in l.chunks(128).enumerate() {
+                g.put(k as i64 * 128, c.len() as u64, vec![pack(c)], &mut out);
+            }
+            g.finish(&mut out);
+            let opened: Vec<(i64, i64)> = out
+                .iter()
+                .filter_map(|o| match o {
+                    Out::Open { tick0, trigger } => Some((*tick0, *trigger)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(opened, vec![(at - 200, at)]);
+            let written: u64 = out
+                .iter()
+                .map(|o| match o {
+                    Out::Write { n, .. } => *n,
+                    _ => 0,
+                })
+                .sum();
+            assert_eq!(written, 500);
+            assert!(stop.load(Ordering::SeqCst));
+            assert_eq!(run.report().missed, 0);
         }
-        g.finish(&mut out);
-        let opened: Vec<(i64, i64)> = out
-            .iter()
-            .filter_map(|o| match o {
-                Out::Open { tick0, trigger } => Some((*tick0, *trigger)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(opened, vec![(at - 200, at)]);
-        let written: u64 = out
-            .iter()
-            .map(|o| match o {
-                Out::Write { n, .. } => *n,
-                _ => 0,
-            })
-            .sum();
-        assert_eq!(written, 500);
-        assert!(stop.load(Ordering::SeqCst));
-        assert_eq!(run.report().missed, 0);
     }
 
     /// I2C transactions (an address, R/W, data bytes), each from a START to a STOP; and the tick of each one's
@@ -2496,48 +2560,51 @@ mod tests {
 
     #[test]
     fn trigger_now_opens_a_window_at_the_newest_sample() {
-        // a condition that never holds: "trigger now" asked after 1024 samples opens a window there, once
-        let l = vec![0u8; 4096];
-        let mut t = SoftTrigger::parse("A=rise").unwrap();
-        t.pre = Len::Samples(100);
-        t.post = Len::Samples(300);
-        t.count = Some(1);
-        let force = Arc::new(AtomicBool::new(false));
-        let run = SoftRun::forced_by(t, force.clone());
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut g = Gate::new(run.clone(), &["A".into()], 1e6, stop.clone()).unwrap();
-        let mut out = vec![];
-        for (k, c) in l.chunks(128).enumerate() {
-            if k == 8 {
-                force.store(true, Ordering::SeqCst);
+        // the evaluator on a thread of its own, and in place (the web has no threads)
+        for threads in [true, false] {
+            // a condition that never holds: "trigger now" asked after 1024 samples opens a window there, once
+            let l = vec![0u8; 4096];
+            let mut t = SoftTrigger::parse("A=rise").unwrap();
+            t.pre = Len::Samples(100);
+            t.post = Len::Samples(300);
+            t.count = Some(1);
+            let force = Arc::new(AtomicBool::new(false));
+            let run = SoftRun::forced_by(t, force.clone());
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut g = Gate::new_on(run.clone(), &["A".into()], 1e6, stop.clone(), threads).unwrap();
+            let mut out = vec![];
+            for (k, c) in l.chunks(128).enumerate() {
+                if k == 8 {
+                    force.store(true, Ordering::SeqCst);
+                }
+                g.put(k as i64 * 128, c.len() as u64, vec![pack(c)], &mut out);
             }
-            g.put(k as i64 * 128, c.len() as u64, vec![pack(c)], &mut out);
+            g.finish(&mut out);
+            let opened: Vec<(i64, i64)> = out
+                .iter()
+                .filter_map(|o| match o {
+                    Out::Open { tick0, trigger } => Some((*tick0, *trigger)),
+                    _ => None,
+                })
+                .collect();
+            // (asked before the ninth piece: the eighth's end is the newest when the gate next looks)
+            assert_eq!(opened.len(), 1);
+            let (w0, at) = opened[0];
+            assert!(at == 1024 || at == 1152, "{at}");
+            assert_eq!(w0, at - 100);
+            let written: u64 = out
+                .iter()
+                .map(|o| match o {
+                    Out::Write { n, .. } => *n,
+                    _ => 0,
+                })
+                .sum();
+            assert_eq!(written, 400);
+            assert!(stop.load(Ordering::SeqCst));
+            let r = run.report();
+            assert_eq!((r.forced, r.found, r.kept), (1, 0, 1));
+            assert!(!force.load(Ordering::SeqCst), "taken once");
         }
-        g.finish(&mut out);
-        let opened: Vec<(i64, i64)> = out
-            .iter()
-            .filter_map(|o| match o {
-                Out::Open { tick0, trigger } => Some((*tick0, *trigger)),
-                _ => None,
-            })
-            .collect();
-        // (asked before the ninth piece: the eighth's end is the newest when the gate next looks)
-        assert_eq!(opened.len(), 1);
-        let (w0, at) = opened[0];
-        assert!(at == 1024 || at == 1152, "{at}");
-        assert_eq!(w0, at - 100);
-        let written: u64 = out
-            .iter()
-            .map(|o| match o {
-                Out::Write { n, .. } => *n,
-                _ => 0,
-            })
-            .sum();
-        assert_eq!(written, 400);
-        assert!(stop.load(Ordering::SeqCst));
-        let r = run.report();
-        assert_eq!((r.forced, r.found, r.kept), (1, 0, 1));
-        assert!(!force.load(Ordering::SeqCst), "taken once");
     }
 
     #[test]

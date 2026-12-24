@@ -69,6 +69,8 @@ From a GitHub release, choose what suits you.
 
 Both hold the command line, `wireskein-rs` (in `/usr/bin` from the `.deb`, beside the app in the portable one; in the app's folder from the Windows and macOS installers, not added to PATH). With Python, `pip install wireskein` gives the `wireskein` command line and a web app to look at recordings in the browser (`wireskein gui`).
 
+**With nothing installed**, the [web app](https://open-embedded-probe.github.io/wireskein/) has the same screen in the browser. It opens recordings, captures from the demo device and, in Chrome or Edge on a computer, from an OEP probe plugged in over USB: press *Add a USB probe…* beside the device list and choose the probe in the browser's list (once; after that it is in the device list whenever it is plugged in). Other devices need the desktop app.
+
 ### 3.2 Wiring
 
 1. **Connect GND.** Always connect the analyzer's GND to the board's GND. Without it, the 0s and 1s are not read right.

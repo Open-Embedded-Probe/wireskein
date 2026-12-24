@@ -5,7 +5,8 @@ use crate::kept::KeptSession;
 use crate::link::{Framing, Link};
 use crate::msg::{self, Error, Reader, Result};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wireskein_capture::clock::Instant;
 
 pub const CORE_FN: u16 = 0;
 pub const OP_CONFIRM: u8 = 0x01;
@@ -147,6 +148,7 @@ pub fn monotonic_ns() -> i128 {
 }
 
 /// A random u32, never 0 (a session id, core §6.1), from the standard library's randomly keyed hasher.
+#[cfg(not(target_arch = "wasm32"))]
 fn random_u32() -> u32 {
     use std::hash::{BuildHasher, Hasher};
     loop {
@@ -157,6 +159,12 @@ fn random_u32() -> u32 {
             return v;
         }
     }
+}
+
+/// A random u32, never 0, of the page's (the standard library's hasher has fixed keys there).
+#[cfg(target_arch = "wasm32")]
+fn random_u32() -> u32 {
+    wireskein_capture::clock::random_u32().max(1)
 }
 
 pub struct Host {
@@ -453,7 +461,7 @@ impl Host {
         if let Some(t) = self.link.last_write {
             let left = (t + RESYNC_WAIT).saturating_duration_since(Instant::now());
             if !left.is_zero() {
-                std::thread::sleep(left);
+                wireskein_capture::clock::sleep(left);
             }
         }
         let corr = self.next_corr();
@@ -892,7 +900,7 @@ impl Host {
                             "the probe is in use by {who} (lease {ms} ms left, kept going)"
                         )));
                     }
-                    std::thread::sleep(left.min(Duration::from_millis(ms as u64 + 50)));
+                    wireskein_capture::clock::sleep(left.min(Duration::from_millis(ms as u64 + 50)));
                 }
                 other => return other,
             }

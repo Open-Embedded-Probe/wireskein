@@ -38,6 +38,8 @@ export type ToCore = { id?: number } & (
   | { t: 'fit'; asked: unknown }
   // every text made longer by so many percent of its length (a screen tried for a language of longer words)
   | { t: 'stretch'; percent: number }
+  // the ids of the sessions left open with the page's probes, by unit (usb.ts)
+  | { t: 'kept'; kept: Record<string, string> }
   | { t: 'key'; ctrl: boolean; shift: boolean; alt: boolean; key: string }
   | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number; origin?: string }
   | { t: 'runCapture'; capture: number; name: string; bytes: ArrayBuffer; part: number; origin: string }

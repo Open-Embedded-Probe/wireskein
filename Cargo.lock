@@ -4453,6 +4453,7 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "wireskein-capture",
+ "wireskein-oep",
  "wireskein-view",
 ]
 

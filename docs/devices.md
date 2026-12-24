@@ -55,6 +55,8 @@ To add a kind:
 
 A driver runs on every platform WireSkein is built for (Linux, macOS, Windows). nusb works on all three; on Windows it reaches a vendor interface only when the WinUSB driver is bound to it. Put what differs by OS (finding a device's serial port, opening one, a lock, the clock) behind one function with a `#[cfg]` body for each OS, as `crates/wireskein-oep` does (`transport::cdc_ports`, `transport::open_serial`, `host::monotonic_ns`). Where an OS has no equivalent, the error says so. The behaviour never changes silently. Keep the logic that is not an OS call (names, parsing) outside the `#[cfg]` so its tests run on Linux, and check the other targets with `cargo check --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin`.
 
+**In the browser** (wasm32) there are no threads and no blocking read. A capture is the same code run in place: `wireskein_capture::clock` gives the time and the sleep the page lends (`clock::install`), and where `clock::THREADS` is false the flow, the spool and the software trigger do their work inside the calls that hand them data. A driver there waits only through its page (`wireskein-oep`'s `browser::Link::wait`), which suspends the wasm stack (JavaScript Promise Integration) while the worker goes on answering the screen; so no lock may be held across a wait. The OEP driver is the one built that way (`crates/wireskein-oep/src/browser.rs`; the page's side: `crates/wireskein-view-wasm/src/usb.rs`, `web/src/usb.ts`).
+
 Python reaches every Rust driver through `wireskein_core.capture_source(source, request, owner)`; a kind with no Python implementation (the demo) is a module under `src/wireskein/sources/` that calls it.
 
 ## 3. Two other shapes of device

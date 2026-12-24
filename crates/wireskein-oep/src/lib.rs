@@ -19,6 +19,7 @@
 //! kept session's lock as Python's, DNS-SD on every interface. Not here (oep-client-python's, which wireskein's
 //! Python source keeps using for them): brokers; HID off Linux (the system's HID driver keeps the interface there:
 //! the open says so).
+//! In a browser (wasm32) the probe is reached by the page's WebUSB, the rest the same (`browser`).
 //!
 //! ```no_run
 //! let req = wireskein_oep::Request::new(vec![("A".into(), "GPIO30".into())], 20_000_000, 100_000);
@@ -29,11 +30,14 @@
 pub mod acquire;
 pub mod assemble;
 pub mod blocks;
+pub mod browser;
 pub mod capture;
 pub mod cobs;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod discovery;
 pub mod flow;
 pub mod formats;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod hid;
 pub mod host;
 pub mod kept;
@@ -42,10 +46,14 @@ pub mod learn;
 pub mod link;
 pub mod msg;
 pub mod ratio;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod reach;
 pub mod speed;
 pub mod transport;
 
-pub use acquire::{Acquired, Address, Mode, Request, capture_at, parse_address};
+#[cfg(not(target_arch = "wasm32"))]
+pub use acquire::capture_at;
+pub use acquire::{Acquired, Address, Mode, Request, parse_address};
 pub use assemble::{AnalogChan, Chan, Data, Loss, Part};
 pub use msg::{Error, Result};
 

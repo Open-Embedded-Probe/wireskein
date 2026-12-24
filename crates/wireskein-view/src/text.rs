@@ -954,8 +954,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "cap.native_only",
-        "Capturing from a device needs the native app (no device's driver runs in a browser yet).",
-        "デバイスからの取り込みにはデスクトップ版が必要です（ブラウザで動くデバイスドライバはまだありません）。",
+        "Capturing from a device is not possible here; the desktop app can.",
+        "ここではデバイスから取り込めません。デスクトップ版なら取り込めます。",
+    ),
+    (
+        "cap.broke",
+        "WireSkein stopped on an error of its own while it used the device ({why}). Load the page again before the next \
+         capture",
+        "デバイスを使っている間に、WireSkein 自身のエラーで止まりました（{why}）。次の取り込みの前に、ページを読み込み直してください",
     ),
     (
         "cap.no_kinds",
@@ -1156,16 +1162,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "unsaved.changed_gone",
         "The file changed where it is and the recording from there is no longer open: it was downloaded instead",
         "元のファイルが変更されており、その記録はもう開かれていないため、代わりにダウンロードしました",
-    ),
-    (
-        "web.capture_native",
-        "Capturing from a device runs in the desktop app and the command line, not in the browser yet.",
-        "デバイスからの取り込みは、デスクトップ版とコマンドラインで行えます（ブラウザではまだ使えません）。",
-    ),
-    (
-        "web.webusb",
-        "A device reached over WebUSB is for later.",
-        "WebUSB によるデバイス接続は今後対応予定です。",
     ),
     (
         "web.run_native",

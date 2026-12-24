@@ -259,6 +259,7 @@ pub type RawSegment = (crate::capture::Segment, Vec<u8>);
 /// as they came (the formats a WireSkein file does not hold yet - 2, 3, 4 - read by the functions above): the lease
 /// taken as `owner`, `plan` (role, channel) applied to the logic track (or the analog one), configured, started,
 /// waited for `timeout`, read, the session ended. A tool's or a test's.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn take_raw(
     address: &str,
     analog: bool,
@@ -269,7 +270,7 @@ pub fn take_raw(
 ) -> Result<(crate::capture::Config, Vec<RawSegment>)> {
     use crate::capture::Logic;
     let addr = crate::acquire::address_of(address)?;
-    let mut hst = crate::acquire::open(&addr)?;
+    let mut hst = crate::reach::open(&addr)?;
     hst.take(30_000, Some(owner), std::time::Duration::from_secs(5))?;
     let run = |hst: &mut crate::host::Host| -> Result<(crate::capture::Config, Vec<RawSegment>)> {
         let mut t = if analog { Logic::analog(hst)? } else { Logic::new(hst)? };

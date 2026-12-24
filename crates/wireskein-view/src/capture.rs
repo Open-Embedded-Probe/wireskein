@@ -910,6 +910,7 @@ pub struct Captured {
 }
 
 #[allow(clippy::large_enum_variant)] // a few in the queue at most
+#[derive(Clone)]
 enum TaskWhat {
     List,
     Open {
@@ -955,6 +956,34 @@ impl CaptureTask {
             TaskWhat::Open { .. } => TaskKind::Open,
             TaskWhat::Capture { .. } => TaskKind::Capture,
         }
+    }
+
+    /// The device it is of (None: a listing).
+    pub fn source(&self) -> Option<&str> {
+        match &self.what {
+            TaskWhat::List => None,
+            TaskWhat::Open { source, .. } | TaskWhat::Capture { source, .. } => Some(source),
+        }
+    }
+
+    /// The same task, not run: kept by a frontend whose call of `run` may never come back (the web's, whose module
+    /// stops where it panics), to be given to the session in its place once it has failed (`fail`).
+    pub fn twin(&self) -> CaptureTask {
+        CaptureTask {
+            id: self.id,
+            what: self.what.clone(),
+            registry: self.registry.clone(),
+            out: None,
+        }
+    }
+
+    /// Ended in `why`, whatever it was doing.
+    pub fn fail(&mut self, why: String) {
+        self.out = Some(match self.what {
+            TaskWhat::List => TaskOut::Listed(Err(why)),
+            TaskWhat::Open { .. } => TaskOut::Opened(Err(why)),
+            TaskWhat::Capture { .. } => TaskOut::Captured(Err(why)),
+        });
     }
 
     /// Its work, to the end (it blocks: a capture lasts as long as asked, or until stopped).
@@ -1479,6 +1508,11 @@ impl CaptureModel {
     /// The kind of the next task queued (None: none).
     pub fn next_task(&self) -> Option<TaskKind> {
         self.pending.front().map(|t| t.kind())
+    }
+
+    /// The device the next task is of (None: a listing, or none queued).
+    pub fn next_source(&self) -> Option<&str> {
+        self.pending.front()?.source()
     }
 
     /// The next task, for the frontend's thread.

@@ -13,7 +13,8 @@ use crate::transport;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wireskein_capture::clock::Instant;
 
 pub use wireskein_capture::request::{ANALOG_TRIGGERS, Keep, Mode, REDUCTIONS, Request, TRIGGERS};
 use wireskein_capture::tally::{Taker, Tally};
@@ -195,7 +196,10 @@ pub fn parse_address(text: &str) -> Result<Option<Address>> {
 
 /// The probing rule on a transport just opened (transports §3): confirm first, nothing else until a valid answer;
 /// a serial port's confirms at the boot speed for port_speed_idle_ms + host_wait_add_ms first.
-fn probe_link(t: transport::Transport, serial: bool, tcp: Option<(String, u16)>) -> Result<Host> {
+///
+/// `reopen`: a TCP connection opened again (transports §5: one whose framing broke is closed and opened again).
+pub(crate) fn probe_link(t: transport::Transport, serial: bool, reopen: Option<crate::link::Reopener>) -> Result<Host> {
+    let tcp = reopen.is_some();
     let quiet = !t.keeps_boundaries && !serial && !t.whole_frames;
     let mut link = if serial {
         let mut lk = Link::with_framing(t, crate::link::Framing::Cobs);
@@ -205,10 +209,7 @@ fn probe_link(t: transport::Transport, serial: bool, tcp: Option<(String, u16)>)
     } else {
         Link::new(t)
     };
-    if let Some((h, p)) = tcp.clone() {
-        // transports §5: a connection whose framing broke is closed and opened again
-        link.reopener = Some(Box::new(move || transport::open_tcp(&h, p)));
-    }
+    link.reopener = reopen;
     if quiet {
         // pushes of a session before may still come: they stop with its lease (transports §5)
         link.discard_until_quiet(Duration::from_millis(50), Duration::from_secs(61));
@@ -230,293 +231,15 @@ fn probe_link(t: transport::Transport, serial: bool, tcp: Option<(String, u16)>)
         ))
     })?;
     hst.probing = false;
-    if tcp.is_some() {
+    if tcp {
         // behind a broker: outlast its own retry towards the probe (oep-client-python's TCP_TIMEOUT)
         hst.link.timeout = Duration::from_secs(15);
     }
     Ok(hst)
 }
 
-/// A probe found by its unit_id as the USB serial: its ways in by `via` (vendor bulk, then HID, then its one CDC
-/// port - oep-client-python's `_open_address`).
-fn open_usb_ways(unit: &str, via: Via) -> Result<Host> {
-    let info = transport::find_usb(unit)?;
-    let (vid, pid) = (info.vendor_id(), info.product_id());
-    let kinds: &[&str] = match via {
-        Via::Bulk => &["vendor"],
-        Via::Hid => &["hid"],
-        Via::Cdc => &[],
-        _ => &["vendor", "hid"],
-    };
-    let (mut errors, mut probed) = (vec![], false);
-    for &k in kinds {
-        let t = match k {
-            "vendor" => {
-                let plan = transport::urbs_planned(info.speed());
-                transport::open_usb(&info, &plan)
-            }
-            _ => crate::hid::open_hid(&info),
-        };
-        let t = match t {
-            Ok(mut t) => {
-                t.bytes_per_s = Some(transport::usb_bytes_per_s(k, info.speed()));
-                t
-            }
-            Err(e) => {
-                errors.push(format!("{k}: {e}"));
-                continue;
-            }
-        };
-        match probe_link(t, false, None) {
-            Ok(h) => return Ok(h),
-            Err(e) => {
-                errors.push(format!("{k}: {e}"));
-                probed = true;
-            }
-        }
-    }
-    if !kinds.is_empty() && (probed || matches!(via, Via::Bulk | Via::Hid)) {
-        let m = format!("no way in to {vid:04x}:{pid:04x}: {}", errors.join("; "));
-        return Err(if probed { Error::Runtime(m) } else { Error::NotFound(m) });
-    }
-    let ports = if (vid, pid) == transport::PROJECT_VID_PID {
-        transport::cdc_ports(unit)
-    } else {
-        vec![]
-    };
-    if ports.len() != 1 {
-        return Err(Error::NotFound(format!(
-            "oep://{unit}: {} CDC port(s) of this USB device to open{}",
-            if ports.is_empty() {
-                "no".to_string()
-            } else {
-                ports.len().to_string()
-            },
-            if ports.is_empty() {
-                ""
-            } else {
-                ": name one with via=tty:<path>"
-            }
-        )));
-    }
-    let mut t = transport::open_serial(&ports[0], transport::BASE_BAUD)?;
-    t.bytes_per_s = Some(transport::usb_bytes_per_s("cdc", info.speed()));
-    probe_link(t, true, None)
-}
-
-/// One USB device on the project's VID:PID, whatever ways in it has (oep-client-python's `link.UsbProbe`): its USB
-/// serial (the unit_id; None when it could not be read), its ways in (vendor, hid, cdc in that order), its CDC
-/// serial ports and its USB location (bus-ports).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct UsbProbe {
-    pub unit_id: Option<String>,
-    pub ways: Vec<&'static str>,
-    pub ports: Vec<String>,
-    pub location: Option<String>,
-}
-
-impl std::fmt::Display for UsbProbe {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let who = match &self.unit_id {
-            Some(u) => u.clone(),
-            None => format!(
-                "no USB serial (at {})",
-                self.location.as_deref().unwrap_or("an unknown place")
-            ),
-        };
-        let ways: Vec<String> = self
-            .ways
-            .iter()
-            .map(|w| {
-                if *w == "cdc" && !self.ports.is_empty() {
-                    format!("cdc {}", self.ports.join(" "))
-                } else {
-                    w.to_string()
-                }
-            })
-            .collect();
-        let ways = if ways.is_empty() {
-            "no way in".to_string()
-        } else {
-            ways.join(", ")
-        };
-        write!(f, "{who}: {ways}")
-    }
-}
-
-/// Every USB device on the project's VID:PID (`link.usb_probes`), each once, with the device to open it by.
-pub fn usb_probes() -> Result<Vec<(UsbProbe, nusb::DeviceInfo)>> {
-    use nusb::MaybeFuture;
-    let list = nusb::list_devices()
-        .wait()
-        .map_err(|e| Error::Io(format!("USB devices: {e}")))?;
-    let mut out = vec![];
-    for d in list {
-        if (d.vendor_id(), d.product_id()) != transport::PROJECT_VID_PID {
-            continue;
-        }
-        let has = |w: &str| {
-            d.interfaces().any(|i| match w {
-                "vendor" => {
-                    (i.class(), i.subclass(), i.protocol())
-                        == (
-                            transport::VENDOR_CLASS,
-                            transport::VENDOR_SUBCLASS,
-                            transport::VENDOR_PROTOCOL,
-                        )
-                }
-                "hid" => i.class() == 3,
-                _ => i.class() == 2 || i.class() == 0x0A,
-            })
-        };
-        let unit_id = d.serial_number().filter(|s| !s.is_empty()).map(str::to_string);
-        let ports = unit_id.as_deref().map(transport::cdc_ports).unwrap_or_default();
-        // bus-ports.ports: the bus as Linux numbers it (sysfs's "3-1.4"), else nusb's bus id (macOS: the location
-        // id's top byte in hex; Windows: the root hub's place from its location paths)
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        let location = (!d.port_chain().is_empty()).then(|| {
-            #[cfg(target_os = "linux")]
-            let bus = d.busnum().to_string();
-            #[cfg(not(target_os = "linux"))]
-            let bus = d.bus_id().to_string();
-            let chain: Vec<String> = d.port_chain().iter().map(|p| p.to_string()).collect();
-            format!("{bus}-{}", chain.join("."))
-        });
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        let location = None;
-        let p = UsbProbe {
-            ways: ["vendor", "hid", "cdc"].into_iter().filter(|w| has(w)).collect(),
-            unit_id,
-            ports,
-            location,
-        };
-        out.push((p, d));
-    }
-    Ok(out)
-}
-
-/// How a bare `usb` opens what `usb_probes` found (`link._open_host`'s): one device with vendor bulk or HID by
-/// those (Some(None): none found, the error says so), one with a CDC port only by that port (Err when it has
-/// none or several), several: refused, not guessed.
-pub fn choose_usb(probes: &[UsbProbe]) -> Result<std::result::Result<Option<usize>, String>> {
-    let (vid, pid) = transport::PROJECT_VID_PID;
-    if probes.len() > 1 {
-        let list: Vec<String> = probes.iter().map(|p| p.to_string()).collect();
-        return Err(Error::Value(format!(
-            "{} probes on {vid:04x}:{pid:04x} ({}); not choosing one: name one as oep://<unit_id>",
-            probes.len(),
-            list.join("; ")
-        )));
-    }
-    let Some(one) = probes.first() else {
-        return Ok(Ok(None));
-    };
-    if one.ways.iter().any(|w| *w == "vendor" || *w == "hid") {
-        return Ok(Ok(Some(0)));
-    }
-    match one.ports.len() {
-        1 => Ok(Err(one.ports[0].clone())),
-        0 => Err(Error::NotFound(format!(
-            "the probe on {vid:04x}:{pid:04x} ({one}) has no serial port this host can open"
-        ))),
-        n => Err(Error::Value(format!(
-            "the probe on {vid:04x}:{pid:04x} ({one}) has {n} serial ports: name one"
-        ))),
-    }
-}
-
-/// A bare `usb` opened (`link._open_host`): the one probe on the project's VID:PID by vendor bulk then HID, else its
-/// one CDC port; none, or several, is said.
-fn open_bare_usb() -> Result<Host> {
-    let (vid, pid) = transport::PROJECT_VID_PID;
-    let found = usb_probes()?;
-    let probes: Vec<UsbProbe> = found.iter().map(|(p, _)| p.clone()).collect();
-    match choose_usb(&probes)? {
-        Ok(None) => Err(Error::NotFound(format!(
-            "no way in to {vid:04x}:{pid:04x}: vendor: no USB device on {vid:04x}:{pid:04x}; hid: no USB device on \
-             {vid:04x}:{pid:04x}; cdc: no serial port on {vid:04x}:{pid:04x}"
-        ))),
-        Ok(Some(k)) => {
-            let (one, info) = &found[k];
-            let mut errors = vec![];
-            let mut probed = false;
-            for kind in ["vendor", "hid"] {
-                let t = match kind {
-                    "vendor" => {
-                        let plan = transport::urbs_planned(info.speed());
-                        transport::open_usb(info, &plan)
-                    }
-                    _ => crate::hid::open_hid(info),
-                };
-                let t = match t {
-                    Ok(mut t) => {
-                        t.bytes_per_s = Some(transport::usb_bytes_per_s(kind, info.speed()));
-                        t
-                    }
-                    Err(e) => {
-                        errors.push(format!("{kind}: {e}"));
-                        continue;
-                    }
-                };
-                match probe_link(t, false, None) {
-                    Ok(h) => return Ok(h),
-                    Err(e) => {
-                        errors.push(format!("{kind}: {e}"));
-                        probed = true;
-                    }
-                }
-            }
-            let m = format!("no way in to {vid:04x}:{pid:04x}: {}", errors.join("; "));
-            if probed {
-                return Err(Error::Runtime(m));
-            }
-            Err(Error::NotFound(if one.ports.is_empty() {
-                format!("{m}; cdc: no serial port on {vid:04x}:{pid:04x}")
-            } else {
-                // a raw CDC may sit beside vendor bulk / HID: only the one their describe declares is OEP
-                format!(
-                    "{m}; its serial port ({}) is not opened unless named: a CDC beside vendor bulk / HID is OEP only \
-                     when their describe declares it",
-                    one.ports.join(", ")
-                )
-            }))
-        }
-        Err(port) => probe_link(transport::open_serial(&port, transport::BASE_BAUD)?, true, None),
-    }
-}
-
-/// Open the link to the probe at `addr` and confirm it (the probing rule, transports §3); an oep:// address's
-/// unit_id checked against describe's.
-pub fn open(addr: &Address) -> Result<Host> {
-    let mut hst = match addr {
-        Address::UsbAny => open_bare_usb()?,
-        Address::TcpFind { host, text } => {
-            let port = crate::discovery::port_of(host, Duration::from_secs(2))?.ok_or_else(|| {
-                Error::NotFound(format!(
-                    "{text}: no port given and no _oep._tcp probe found on {host} by DNS-SD; name it as \
-                     tcp://{host}:PORT (the probe's port: a TCP probe need not advertise, transports §3; the reference \
-                     probe listens on 7450)"
-                ))
-            })?;
-            probe_link(transport::open_tcp(host, port)?, false, Some((host.clone(), port)))?
-        }
-        Address::Usb { unit, via: Via::Net } => {
-            let (h, p) = crate::discovery::find_unit(unit)?;
-            probe_link(transport::open_tcp(&h, p)?, false, Some((h, p)))?
-        }
-        Address::Usb { unit, via } => match open_usb_ways(unit, *via) {
-            // not on USB: the host's next choice is DNS-SD
-            Err(Error::NotFound(_)) if *via == Via::Any && transport::find_usb(unit).is_err() => {
-                let (h, p) = crate::discovery::find_unit(unit)?;
-                probe_link(transport::open_tcp(&h, p)?, false, Some((h, p)))?
-            }
-            r => r?,
-        },
-        Address::Tcp { host, port, .. } => {
-            probe_link(transport::open_tcp(host, *port)?, false, Some((host.clone(), *port)))?
-        }
-        Address::Serial { path, .. } => probe_link(transport::open_serial(path, transport::BASE_BAUD)?, true, None)?,
-    };
+/// An oep:// address's unit_id checked against describe's, on the link just confirmed.
+pub(crate) fn checked(mut hst: Host, addr: &Address) -> Result<Host> {
     if let Some(unit) = addr.unit() {
         let said = hst
             .describe(host::CORE_FN)?
@@ -625,17 +348,12 @@ fn clock_info(before: Option<ClockReading>, after: Option<ClockReading>) -> Map<
     let mut out = Map::new();
     // the host's wall clock at each reading: the monotonic clock's offset from it now (within microseconds; a wall
     // clock stepped during the capture moves both readings alike)
-    let wall = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as i128 - crate::host::monotonic_ns())
-        .ok();
+    let wall = wireskein_capture::clock::unix().as_nanos() as i128 - crate::host::monotonic_ns();
     for (name, r) in [("before", before), ("after", after)] {
         if let Some(r) = r {
             let mut v = json!({"host_ns": r.host_ns() as i64, "uptime_ns": r.uptime_ns, "boot_id": r.boot_id,
                                "uncertainty_ns": r.uncertainty_ns() as i64});
-            if let Some(off) = wall {
-                v["unix_ns"] = json!((r.host_ns() + off) as i64);
-            }
+            v["unix_ns"] = json!((r.host_ns() + wall) as i64);
             out.insert(name.into(), v);
         }
     }
@@ -1096,7 +814,7 @@ impl Run<'_> {
                             parts.len()
                         )));
                     }
-                    std::thread::sleep(Duration::from_millis(2));
+                    wireskein_capture::clock::sleep(Duration::from_millis(2));
                     continue;
                 }
                 let mut ready = ready;
@@ -1206,41 +924,49 @@ impl Run<'_> {
         };
         // a tally keeps nothing on disk (`Keep::Losses`)
         if self.req.keep == Keep::Losses {
-            return self.stream_into(&cfg, acfg.as_ref(), None);
+            return self.stream_into(&cfg, acfg.as_ref(), Place::Nowhere);
+        }
+        if !wireskein_capture::clock::THREADS {
+            // a browser: no disk of the page's to write a stream on as it comes
+            return self.stream_into(&cfg, acfg.as_ref(), Place::Memory);
         }
         let base = self.req.spool_dir.clone().unwrap_or_else(std::env::temp_dir);
         let dir = make_temp_dir(&base, ".oep-acquire-stream-")?;
-        let out = self.stream_into(&cfg, acfg.as_ref(), Some(&dir));
+        let out = self.stream_into(&cfg, acfg.as_ref(), Place::Dir(&dir));
         if out.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
         out
     }
 
-    /// A stream collected and put together in `dir` (None: tallied, nothing kept, `Keep::Losses`); with `acfg`, the
+    /// A stream collected and put together in `place`; with `acfg`, the
     /// analog track streamed beside it in one group (acquire's `_group_stream_result`). The session is kept alive a
     /// second at a time from the start to the end, while the stream is put together after it too (`Keeper`, §91: a
     /// slow disk's split of a long stream outlasted the lease). A failure part way (the link gone, the probe refusing
     /// a request) keeps what was taken: the record is made of it, the failure a loss there that stopped the stream
     /// (and meta.stream.failed); only with nothing taken is it the capture's error.
-    fn stream_into(&mut self, cfg: &Config, acfg: Option<&Config>, dir: Option<&std::path::Path>) -> Result<Acquired> {
+    fn stream_into(&mut self, cfg: &Config, acfg: Option<&Config>, place: Place) -> Result<Acquired> {
         let req = self.req;
         let format = Self::format(cfg);
         let bits = match &format {
             Format::Packed { width, .. } => Some(*width),
             Format::Blocks(_) => None,
         };
-        let mut spool: Taker = match dir {
-            None => Taker::Tally(Tally::new(self.names.clone(), bits, req.on_loss_stop)),
+        let dir = match place {
+            Place::Dir(d) => Some(d),
+            _ => None,
+        };
+        let mut spool: Taker = match place {
+            Place::Nowhere => Taker::Tally(Tally::new(self.names.clone(), bits, req.on_loss_stop)),
             // the spool's backlog counted with the transport's: its IN side sees the whole of it
-            Some(dir) => Taker::Spool(SpoolWorker::start_with(
+            _ => Taker::Spool(SpoolWorker::start_with(
                 Spool::new(
                     self.names.clone(),
                     self.ids.clone(),
                     cfg.rate,
                     format,
                     req.on_loss_stop,
-                    Some(dir),
+                    dir,
                 ),
                 self.hst.link.t.flow.clone(),
             )),
@@ -1521,6 +1247,16 @@ impl Run<'_> {
     }
 }
 
+/// Where a stream is put together.
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    /// tallied, nothing kept (`Keep::Losses`)
+    Nowhere,
+    Memory,
+    /// this directory's files
+    Dir(&'a std::path::Path),
+}
+
 /// How often a stream's session is kept alive (its lease, LEASE_MS, is 30 s).
 const KEEP_EVERY: Duration = Duration::from_secs(1);
 
@@ -1572,12 +1308,19 @@ impl Keeper {
 }
 
 /// `job` run on a thread of its own while this one keeps the session alive (`Keeper`, a second at a time; after a
-/// keepalive failed it asks no more: the job goes on, the failure is reported) -> what `job` came to.
+/// keepalive failed it asks no more: the job goes on, the failure is reported) -> what `job` came to. With no threads
+/// the session is kept alive just before it, and the job run in place.
 fn kept_while<T: Send>(hst: &mut Host, keeper: &mut Keeper, job: impl FnOnce() -> T + Send) -> T {
+    if !wireskein_capture::clock::THREADS {
+        if keeper.failed.is_none() {
+            let _ = keeper.keep(hst);
+        }
+        return job();
+    }
     std::thread::scope(|s| {
         let h = s.spawn(job);
         while !h.is_finished() {
-            std::thread::sleep(Duration::from_millis(10));
+            wireskein_capture::clock::sleep(Duration::from_millis(10));
             if keeper.due() && keeper.failed.is_none() {
                 let _ = keeper.keep(hst);
             }
@@ -2788,12 +2531,14 @@ pub fn probe_error(address: &str, e: Error) -> Error {
 }
 
 /// Open the probe at `address`, take its lease, run one capture and let it all go (acquire.capture_at).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn capture_at(address: &str, req: &Request, owner: &str) -> Result<Acquired> {
     req.check()?;
     let addr = address_of(address)?;
     capture_on(&addr, address, req, owner).map_err(|e| probe_error(address, e))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn capture_on(addr: &Address, target: &str, req: &Request, owner: &str) -> Result<Acquired> {
     let mut held = Held::open(addr, target, owner)?;
     let res = held.capture(req, &wireskein_capture::Ctl::new());
@@ -2838,11 +2583,24 @@ impl Held {
 
     /// The probe at `addr` opened, the session a run before left ended, its lease taken for `owner` (waiting up to
     /// 5 s for one who holds it).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(addr: &Address, target: &str, owner: &str) -> Result<Held> {
-        let t_open = Instant::now();
-        let mut hst = open(addr)?;
         // the session kept per probe: a run killed half way does not leave its lock to the next (host guide §5)
-        hst.kept = Some(crate::kept::KeptSession::new(None));
+        let kept = crate::kept::KeptSession::new(None);
+        Held::open_by(crate::reach::open, kept, addr, target, owner)
+    }
+
+    /// `open`, the link opened and confirmed by `reach` (a system's `reach::open`, a browser's).
+    pub(crate) fn open_by(
+        reach: impl FnOnce(&Address) -> Result<Host>,
+        kept: crate::kept::KeptSession,
+        addr: &Address,
+        target: &str,
+        owner: &str,
+    ) -> Result<Held> {
+        let t_open = Instant::now();
+        let mut hst = reach(addr)?;
+        hst.kept = Some(kept);
         let taken = hst
             .take(LEASE_MS, Some(owner), Duration::from_secs(5))
             .map_err(|e| match e {
@@ -3162,44 +2920,6 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("is not a port")
-        );
-    }
-
-    /// A bare usb: none (said by the opener), one by vendor bulk / HID, one with only a CDC port by that port (none
-    /// or several of them said), several refused with the list (`link._open_host`'s words).
-    #[test]
-    fn a_bare_usb_chooses_as_open_host_does() {
-        let p = |u: Option<&str>, ways: &[&'static str], ports: &[&str]| UsbProbe {
-            unit_id: u.map(Into::into),
-            ways: ways.to_vec(),
-            ports: ports.iter().map(|s| s.to_string()).collect(),
-            location: Some("1-2".into()),
-        };
-        assert_eq!(choose_usb(&[]).unwrap(), Ok(None));
-        assert_eq!(
-            choose_usb(&[p(Some("ab"), &["vendor", "hid", "cdc"], &["/dev/ttyACM0"])]).unwrap(),
-            Ok(Some(0))
-        );
-        assert_eq!(choose_usb(&[p(Some("ab"), &["hid"], &[])]).unwrap(), Ok(Some(0)));
-        assert_eq!(
-            choose_usb(&[p(Some("ab"), &["cdc"], &["/dev/ttyACM1"])]).unwrap(),
-            Err("/dev/ttyACM1".to_string())
-        );
-        let e = choose_usb(&[p(Some("ab"), &["cdc"], &["/dev/ttyACM1", "/dev/ttyACM2"])]).unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "the probe on 1209:4f45 (ab: cdc /dev/ttyACM1 /dev/ttyACM2) has 2 serial ports: name one"
-        );
-        let e = choose_usb(&[p(None, &["cdc"], &[])]).unwrap_err();
-        assert!(matches!(e, Error::NotFound(_)));
-        assert_eq!(
-            e.to_string(),
-            "the probe on 1209:4f45 (no USB serial (at 1-2): cdc) has no serial port this host can open"
-        );
-        let e = choose_usb(&[p(Some("ab"), &["vendor"], &[]), p(Some("cd"), &[], &[])]).unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "2 probes on 1209:4f45 (ab: vendor; cd: no way in); not choosing one: name one as oep://<unit_id>"
         );
     }
 

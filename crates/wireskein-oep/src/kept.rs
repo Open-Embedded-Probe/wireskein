@@ -118,12 +118,32 @@ pub struct Previous {
     pub corr: u16,
 }
 
+/// Where a session's text is kept where there are no files (a page's storage). The probe's USB interface is one
+/// page's at a time, so what is found there for it is no running host's.
+pub trait Keeps: Send + Sync {
+    fn get(&self, unit: &str) -> Option<String>;
+    fn set(&self, unit: &str, text: &str);
+}
+
+/// A `Keeps`, and the unit it is asked for once that is known.
+struct Store {
+    at: std::sync::Arc<dyn Keeps>,
+    unit: Option<String>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Store({:?})", self.unit)
+    }
+}
+
 /// One host's kept session id (`Host::kept`).
 #[derive(Debug, Default)]
 pub struct KeptSession {
     pub directory: Option<PathBuf>,
     pub path: Option<PathBuf>,
     file: Option<File>,
+    store: Option<Store>,
     /// before_open ran (kept or not)
     pub done: bool,
     /// the id found from the run before (None: none) and the corr it reserved
@@ -145,6 +165,14 @@ impl KeptSession {
         }
     }
 
+    /// Kept in `at` (None: nowhere, as `new` without files).
+    pub fn at(at: Option<std::sync::Arc<dyn Keeps>>) -> KeptSession {
+        KeptSession {
+            store: at.map(|at| Store { at, unit: None }),
+            ..Default::default()
+        }
+    }
+
     /// Once before the first open: the file for `unit` found and locked. -> the session the run before left there
     /// (with a reserved corr), when it is not `current`, for the host to end.
     pub fn take_file(&mut self, unit: Option<&str>, current: Option<u32>) -> Option<Previous> {
@@ -159,6 +187,11 @@ impl KeptSession {
                 return None;
             }
         };
+        if let Some(s) = self.store.as_mut() {
+            let text = s.at.get(&unit).unwrap_or_default();
+            s.unit = Some(unit);
+            return self.found(&text, current);
+        }
         let dir = self.directory.clone().unwrap_or_else(default_dir);
         let path = dir.join(format!("{unit}.session"));
         let opened = (|| -> std::io::Result<File> {
@@ -179,6 +212,13 @@ impl KeptSession {
         let mut text = String::new();
         let _ = f.seek(SeekFrom::Start(0));
         let _ = (&f).take(64).read_to_string(&mut text);
+        self.path = Some(path);
+        self.file = Some(f);
+        self.found(&text, current)
+    }
+
+    /// What the run before left, as `text` says it.
+    fn found(&mut self, text: &str, current: Option<u32>) -> Option<Previous> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let sid = words.first().and_then(|w| u32::from_str_radix(w, 16).ok());
         let corr = words.get(1).and_then(|w| u16::from_str_radix(w, 16).ok());
@@ -188,8 +228,6 @@ impl KeptSession {
         } else {
             (sid.filter(|&s| s != 0), corr)
         };
-        self.path = Some(path);
-        self.file = Some(f);
         match (self.previous, self.previous_corr) {
             (Some(s), Some(c)) if Some(s) != current && c != 0 => Some(Previous { sid: s, corr: c }),
             _ => None,
@@ -197,6 +235,9 @@ impl KeptSession {
     }
 
     fn write(&mut self, text: &str) {
+        if let Some(Store { at, unit: Some(u) }) = &self.store {
+            at.set(u, text);
+        }
         if let Some(f) = self.file.as_mut() {
             let _ = f.seek(SeekFrom::Start(0));
             let _ = f.set_len(0);

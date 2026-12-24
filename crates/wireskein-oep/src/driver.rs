@@ -3,77 +3,92 @@
 //! `capture_at` does (the same steps, the same result: §45 moved them behind the interface without a change).
 
 use crate::acquire::{self, Held};
-use crate::transport::{VENDOR_CLASS, VENDOR_PROTOCOL, VENDOR_SUBCLASS};
-use nusb::MaybeFuture;
 use serde_json::{Map, Value, json};
-use wireskein_capture::driver::{Caps, Ctl, Device, Driver, Found, Hold, LineCap, Open, Thresholds};
+use wireskein_capture::driver::{Caps, Ctl, Device, Hold, LineCap, Thresholds};
 use wireskein_capture::{Acquired, Request, Result};
 
 /// How long a lease lasts unless renewed (the capture renews it while it runs).
 const LEASE_MS: u32 = 30_000;
 
-pub struct Oep;
+/// A probe as a list of devices names it.
+pub(crate) fn label(unit: &str, product: Option<&str>) -> String {
+    format!(
+        "OEP probe {unit}{}",
+        product.map(|p| format!(" ({p})")).unwrap_or_default()
+    )
+}
 
-impl Driver for Oep {
-    fn kind(&self) -> &'static str {
-        "oep"
-    }
-    fn about(&self) -> &'static str {
-        "an OEP probe: oep:oep://UNIT_ID[?via=usb|bulk|hid|cdc|net|tcp:HOST:PORT|tty:PATH], oep:tcp://HOST[:PORT], oep:usb, \
-         oep:/dev/... (a serial port by its path)"
-    }
-    /// The probes on USB: a device with OEP's vendor bulk interface, or any on the project's VID:PID (HID or CDC
-    /// only); the serial number is the unit_id, `ways` its ways in (vendor, hid, cdc). Probes on a network (DNS-SD)
-    /// or a UART bridge are not listed.
-    fn list(&self) -> Result<Vec<Found>> {
-        let list = nusb::list_devices()
-            .wait()
-            .map_err(|e| wireskein_capture::Error::Io(format!("USB devices: {e}")))?;
-        let mut out = vec![];
-        for d in list {
-            let vendor = d.interfaces().any(|i| {
-                i.class() == VENDOR_CLASS && i.subclass() == VENDOR_SUBCLASS && i.protocol() == VENDOR_PROTOCOL
-            });
-            let ours = vendor || (d.vendor_id(), d.product_id()) == crate::transport::PROJECT_VID_PID;
-            let Some(serial) = d.serial_number().filter(|_| ours) else {
-                continue;
-            };
-            let unit = serial.to_ascii_lowercase();
-            let mut ways = vec![];
-            if vendor {
-                ways.push("vendor");
-            }
-            if d.interfaces().any(|i| i.class() == 3) {
-                ways.push("hid");
-            }
-            if d.interfaces().any(|i| i.class() == 2 || i.class() == 0x0A) {
-                ways.push("cdc");
-            }
-            let mut facts = Map::new();
-            facts.insert("unit_id".into(), json!(unit));
-            facts.insert("ways".into(), json!(ways));
-            facts.insert(
-                "vid_pid".into(),
-                json!(format!("{:04x}:{:04x}", d.vendor_id(), d.product_id())),
-            );
-            if let Some(p) = d.product_string() {
-                facts.insert("product".into(), json!(p));
-            }
-            out.push(Found {
-                source: format!("oep:oep://{unit}"),
-                label: format!(
-                    "OEP probe {unit}{}",
-                    d.product_string().map(|p| format!(" ({p})")).unwrap_or_default()
-                ),
-                facts,
-            });
+#[cfg(not(target_arch = "wasm32"))]
+pub use system::Oep;
+
+/// A probe reached by the system (a browser's page: `crate::browser::WebOep`).
+#[cfg(not(target_arch = "wasm32"))]
+mod system {
+    use super::*;
+    use crate::transport::{VENDOR_CLASS, VENDOR_PROTOCOL, VENDOR_SUBCLASS};
+    use nusb::MaybeFuture;
+    use wireskein_capture::driver::{Driver, Found, Open};
+
+    pub struct Oep;
+
+    impl Driver for Oep {
+        fn kind(&self) -> &'static str {
+            "oep"
         }
-        Ok(out)
-    }
-    fn open(&self, address: &str, how: &Open) -> Result<Box<dyn Device>> {
-        let addr = acquire::address_of(address)?;
-        let held = Held::open(&addr, address, &how.owner).map_err(|e| acquire::probe_error(address, e))?;
-        Ok(Box::new(OepDevice { held: Some(held) }))
+        fn about(&self) -> &'static str {
+            "an OEP probe: oep:oep://UNIT_ID[?via=usb|bulk|hid|cdc|net|tcp:HOST:PORT|tty:PATH], oep:tcp://HOST[:PORT], oep:usb, \
+             oep:/dev/... (a serial port by its path)"
+        }
+        /// The probes on USB: a device with OEP's vendor bulk interface, or any on the project's VID:PID (HID or CDC
+        /// only); the serial number is the unit_id, `ways` its ways in (vendor, hid, cdc). Probes on a network (DNS-SD)
+        /// or a UART bridge are not listed.
+        fn list(&self) -> Result<Vec<Found>> {
+            let list = nusb::list_devices()
+                .wait()
+                .map_err(|e| wireskein_capture::Error::Io(format!("USB devices: {e}")))?;
+            let mut out = vec![];
+            for d in list {
+                let vendor = d.interfaces().any(|i| {
+                    i.class() == VENDOR_CLASS && i.subclass() == VENDOR_SUBCLASS && i.protocol() == VENDOR_PROTOCOL
+                });
+                let ours = vendor || (d.vendor_id(), d.product_id()) == crate::transport::PROJECT_VID_PID;
+                let Some(serial) = d.serial_number().filter(|_| ours) else {
+                    continue;
+                };
+                let unit = serial.to_ascii_lowercase();
+                let mut ways = vec![];
+                if vendor {
+                    ways.push("vendor");
+                }
+                if d.interfaces().any(|i| i.class() == 3) {
+                    ways.push("hid");
+                }
+                if d.interfaces().any(|i| i.class() == 2 || i.class() == 0x0A) {
+                    ways.push("cdc");
+                }
+                let mut facts = Map::new();
+                facts.insert("unit_id".into(), json!(unit));
+                facts.insert("ways".into(), json!(ways));
+                facts.insert(
+                    "vid_pid".into(),
+                    json!(format!("{:04x}:{:04x}", d.vendor_id(), d.product_id())),
+                );
+                if let Some(p) = d.product_string() {
+                    facts.insert("product".into(), json!(p));
+                }
+                out.push(Found {
+                    source: format!("oep:oep://{unit}"),
+                    label: label(&unit, d.product_string()),
+                    facts,
+                });
+            }
+            Ok(out)
+        }
+        fn open(&self, address: &str, how: &Open) -> Result<Box<dyn Device>> {
+            let addr = acquire::address_of(address)?;
+            let held = Held::open(&addr, address, &how.owner).map_err(|e| acquire::probe_error(address, e))?;
+            Ok(Box::new(OepDevice::holding(held)))
+        }
     }
 }
 
@@ -88,6 +103,10 @@ impl OepDevice {
         OepDevice {
             held: Some(Held::on(hst)),
         }
+    }
+    /// A device on a probe opened, its lease taken.
+    pub(crate) fn holding(held: Held) -> OepDevice {
+        OepDevice { held: Some(held) }
     }
     fn held(&mut self) -> Result<&mut Held> {
         self.held

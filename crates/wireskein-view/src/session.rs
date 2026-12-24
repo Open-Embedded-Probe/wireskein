@@ -2229,12 +2229,17 @@ impl Session {
     /// The device tasks queued before the first capture (a listing, a device opened) run here in turn, and the
     /// capture after them taken (its run is `Running` from here on) but not run: a frontend without threads (the
     /// web) shows that it captures first, then runs it (`CaptureTask::run`) and gives it back
-    /// (`finish_capture_task`), so the press is answered on the screen before the work begins.
-    pub fn step_device_tasks(&mut self) -> Option<CaptureTask> {
+    /// (`finish_capture_task`), so the press is answered on the screen before the work begins. A task `apart` says
+    /// so of (its kind, its device) is taken and not run either: one that waits on the browser.
+    pub fn step_device_tasks(
+        &mut self,
+        apart: impl Fn(crate::capture::TaskKind, Option<&str>) -> bool,
+    ) -> Option<CaptureTask> {
         use crate::capture::TaskKind;
         while let Some(k) = self.capture.next_task() {
+            let held = k == TaskKind::Capture || apart(k, self.capture.next_source());
             let mut t = self.take_capture_task()?;
-            if k == TaskKind::Capture {
+            if held {
                 return Some(t);
             }
             t.run();

@@ -11,7 +11,8 @@ use crate::msg::{self, Error, Reader, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wireskein_capture::clock::Instant;
 
 pub const NAME: &str = "oep.fixture.logic";
 pub const ANALOG_NAME: &str = "oep.fixture.analog";
@@ -838,7 +839,7 @@ impl Logic {
                     st.error_name()
                 )));
             }
-            std::thread::sleep(Duration::from_millis(2));
+            wireskein_capture::clock::sleep(Duration::from_millis(2));
         }
         match trigger {
             Some(t) if state == STATE_WAITING => Err(Error::Timeout(format!(
@@ -1135,7 +1136,7 @@ impl Group {
             if st.state == STATE_ERROR {
                 return Err(Error::Failed("the group's capture stopped with an error".into()));
             }
-            std::thread::sleep(Duration::from_millis(2));
+            wireskein_capture::clock::sleep(Duration::from_millis(2));
         }
         let _ = last;
         Err(Error::Timeout("the group's capture did not finish".into()))

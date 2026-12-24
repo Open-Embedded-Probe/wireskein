@@ -44,10 +44,33 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{model}{serial} ({n} lines, {cli})",
         "{model}{serial}（{n} 本、{cli}）",
     ),
+    ("web.usb_add", "Add a USB probe…", "USB のプローブを追加…"),
     (
-        "start.web",
-        "In the browser the demo device stands in for hardware: capturing from a real device needs the desktop app",
-        "ブラウザでは実機の代わりにデモデバイスを使います（実機からの取り込みはデスクトップアプリで）",
+        "web.usb_add_tip",
+        "Choose an OEP probe in the browser's list. It is asked once: from then on the probe is listed here whenever it \
+         is plugged in",
+        "ブラウザの一覧から OEP プローブを選びます。選ぶのは最初の 1 回だけで、次からはつなぐとここに表示されます",
+    ),
+    (
+        "web.usb_ok",
+        "An OEP probe on USB can be captured from in this browser. Other devices need the desktop app",
+        "USB につないだ OEP プローブから、このブラウザで取り込めます（ほかの機器はデスクトップアプリで）",
+    ),
+    (
+        "web.usb_no_usb",
+        "This browser cannot reach USB devices (Chrome and Edge on a computer can). Use the demo device here, or the \
+         desktop app for a real one",
+        "このブラウザは USB 機器を使えません（パソコンの Chrome か Edge なら使えます）。ここではデモデバイスを、実機にはデスクトップアプリを使ってください",
+    ),
+    (
+        "web.usb_no_wait",
+        "This version of the browser cannot capture from a USB probe: update it, or use the desktop app",
+        "このバージョンのブラウザでは USB のプローブから取り込めません。ブラウザを更新するか、デスクトップアプリを使ってください",
+    ),
+    (
+        "web.usb_insecure",
+        "A USB probe can be used only on a page opened over HTTPS or from this computer (localhost)",
+        "USB のプローブは、HTTPS で開いたページか、このパソコン自身（localhost）のページでだけ使えます",
     ),
     // the capture's settings, step by step
     ("plan.step_device", "1. Device", "1. デバイス"),

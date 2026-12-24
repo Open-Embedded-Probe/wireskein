@@ -13,7 +13,8 @@ use crate::msg::{self, Error, Result};
 use crate::transport::Transport;
 use std::collections::VecDeque;
 use std::sync::mpsc::RecvTimeoutError;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wireskein_capture::clock::Instant;
 
 /// The longest a length-prefixed frame can say until a confirm answer gives the probe's max_frame.
 pub const MAX_FRAME: usize = 0xFFFF;

@@ -22,7 +22,8 @@ use crate::msg::{self, Error, Reader, Result};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use wireskein_capture::clock::Instant;
 
 /// acquire's default candidates (fastest first) and how many one capture tries
 pub const FAST: [u32; 3] = [1_500_000, 921_600, 500_000];
@@ -445,10 +446,7 @@ pub fn parse_iso(t: &str) -> Option<i64> {
 }
 
 fn now_s() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    wireskein_capture::clock::unix().as_secs() as i64
 }
 
 fn result_of(v: &Value) -> Option<&'static str> {
@@ -708,7 +706,7 @@ impl Host {
             }
         }
         self.link.baud = Some(rate);
-        std::thread::sleep(SWITCH_SETTLE);
+        wireskein_capture::clock::sleep(SWITCH_SETTLE);
         self.link.discard_input();
         Ok(rate)
     }
@@ -1617,7 +1615,7 @@ impl Host {
                 Err(e) => {
                     trial.why = format!("the OS refuses {rate} and {actual}: {e}");
                     self.link.baud = Some(rate);
-                    std::thread::sleep(Duration::from_millis(wait as u64));
+                    wireskein_capture::clock::sleep(Duration::from_millis(wait as u64));
                     self.report().trials[at] = trial.clone();
                     self.back(rate, false, wait)?;
                     self.trial_note(&trial, false, "try");

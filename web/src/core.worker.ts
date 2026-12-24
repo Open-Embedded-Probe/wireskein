@@ -7,6 +7,8 @@
 
 import init, { WebCore } from './wasm-pkg/wireskein_view_wasm.js';
 import type { FrameReply, FrameRequest, ToCore } from './protocol';
+import { usbReach } from './capture';
+import { giveUsb, onPlug, setKept } from './usb';
 import { sendWasm, startWasm, takeWasm } from './wasm';
 
 const post = (m: unknown, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
@@ -190,7 +192,9 @@ let captureWaits = false;
 let captureTimer: ReturnType<typeof setTimeout> | null = null;
 const CAPTURE_UNSEEN_MS = 300;
 function wantCapture() {
-  if (captureWaits || !readyDone || !core.capture_held()) return;
+  if (captureWaits || deviceOut || !readyDone || !core.capture_held()) return;
+  // (one that waits on the browser - an OEP probe's: the screen goes on by itself while it runs)
+  if (core.capture_apart()) return void runDevice();
   captureWaits = true;
   stateDirty = true;
   post({ t: 'changed' });
@@ -216,6 +220,61 @@ function runCapture() {
   post({ t: 'changed' });
   schedule();
   // (another one queued meanwhile: a repeat)
+  wantCapture();
+}
+
+// A task that waits on the browser (a listing of the page's probes, a probe opened, a capture from it) runs apart from
+// the core: its call is suspended whenever it waits, and this worker goes on with the frames and the commands (a press
+// on Stop) meanwhile. One at a time.
+let deviceOut = false;
+/** a probe came or went while a task ran: listed again after it */
+let plugged = false;
+const LIVE_MS = 100;
+async function runDevice() {
+  const task = core.take_held();
+  if (!task) return;
+  deviceOut = true;
+  stateDirty = true;
+  const t0 = performance.now();
+  const captures = task.captures();
+  // how it goes and what it has taken so far, shown while it runs
+  const live = captures
+    ? setInterval(() => {
+        core.pump_live();
+        stateDirty = true;
+        post({ t: 'changed' });
+        schedule();
+      }, LIVE_MS)
+    : null;
+  let broke: string | null = null;
+  try {
+    await task.run();
+  } catch (e) {
+    console.error('a device\'s task:', e);
+    broke = String((e as Error)?.message ?? e);
+  }
+  if (live !== null) clearInterval(live);
+  deviceOut = false;
+  // (one that threw is still borrowed by the call that never returned: left there)
+  if (broke === null) core.finish_held(task);
+  else core.lost_held(broke);
+  if (captures) timings.captureMs = performance.now() - t0;
+  stateDirty = true;
+  opened();
+  cancelled();
+  post({ t: 'changed' });
+  schedule();
+  if (plugged) relist();
+  else wantCapture();
+}
+
+/** The page's probes listed again (one plugged in or out, one given in the window); after the task running, if any. */
+function relist() {
+  plugged = deviceOut;
+  if (deviceOut) return;
+  core.apply(JSON.stringify({ Capture: 'Refresh' }));
+  stateDirty = true;
+  post({ t: 'changed' });
   wantCapture();
 }
 
@@ -419,6 +478,9 @@ function handle(m: ToCore) {
       break;
     case 'typed':
       replyOutcome(core.typed(m.edit, m.text));
+      break;
+    case 'kept':
+      setKept(m.kept);
       break;
     case 'stretch':
       core.stretch(m.percent);
@@ -629,6 +691,12 @@ startWasm(async (x) => {
   memory = w.memory;
   core = new WebCore();
   core.set_summaries_apart(nSummary > 0);
+  // the probes the user gave the page, beside the demo device
+  if (usbReach() === 'ok') {
+    giveUsb((unit, text) => post({ t: 'session', v: { unit, text } }));
+    core.give_usb();
+    onPlug(relist);
+  }
   readyDone = true;
   // (the first look at the session tells nothing: what is there from now on is told)
   core.events(performance.now() / 1e3);

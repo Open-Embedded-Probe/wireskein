@@ -126,6 +126,28 @@ const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefi
 
 const STRETCH = Math.min(300, Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('stretch') ?? 0) || 0)));
 
+/** The ids of the sessions open with OEP probes, by unit, kept in this browser's storage: a page closed in the middle of
+ * a capture leaves its probe locked until its lease runs out, and the next one ends that session by its id. */
+const SESSIONS = 'wireskein.oepSessions';
+function sessions(): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(SESSIONS) ?? '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+function keepSession(unit: string, text: string) {
+  const all = { ...sessions(), [unit]: text };
+  if (!text) delete all[unit];
+  try {
+    localStorage.setItem(SESSIONS, JSON.stringify(all));
+  } catch {
+    // no storage here (a private window): the lease runs out by itself
+  }
+  for (const x of tabList) x.worker.postMessage({ t: 'kept', kept: all });
+}
+
 function makeTab(): Tab {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });
   void wasmModule.then((m) => sendWasm(w, m));
@@ -134,6 +156,7 @@ function makeTab(): Tab {
   const tab: Tab = { key: nextTab++, worker: w, ready: false, whenReady, setReadyTab, state: null };
   w.onmessage = (e: MessageEvent) => onMessage(tab, e);
   w.onerror = (e) => console.error('core worker:', e.message);
+  w.postMessage({ t: 'kept', kept: sessions() });
   // (stretch=50 in the URL: every text half as long again, to try the screen for a language of longer words)
   if (STRETCH > 0) w.postMessage({ t: 'stretch', percent: STRETCH });
   // the shared settings first (the keys bound, in order; the language)
@@ -753,6 +776,11 @@ function onMessage(tab: Tab, e: MessageEvent) {
   // its session changed by itself (the rules of automated actions): the tab in front drawn again
   if (m.t === 'changed') {
     if (tab.worker === worker) requestDraw();
+    return;
+  }
+  if (m.t === 'session') {
+    const s = m.v as { unit: string; text: string };
+    keepSession(s.unit, s.text);
     return;
   }
   // a frame of a tab no longer in front is not drawn

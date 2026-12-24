@@ -6,7 +6,6 @@ import { For, Show, createEffect, createSignal } from 'solid-js';
 import { cmd, draftInfo, draftTemplates, keysChanged, type DraftInfo, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import { showMenu, type MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
-import { capture } from './capture';
 import { SetupPanel, fmtRate } from './start';
 import { Acts, Hint, Item, Said, Title, levelDot, type Level } from './look';
 import { openTerminal, openTools, setUnfoldOptional, showPanel, type Kind } from './screen';
@@ -1480,14 +1479,9 @@ export async function rememberDefaultKeys() {
   defaultBindings = rows.flatMap((r) => r.keys.map((k) => [chord(k), r.id]));
 }
 
-/** The capture side (`start.tsx`): the demo device in the browser; hardware is the desktop app's. */
+/** The capture side (`start.tsx`). */
 export function CapturePanel() {
-  return (
-    <>
-      <SetupPanel />
-      <Hint>{`${t('web.webusb')} ${capture.available() ? '(WebUSB: ✓)' : '(WebUSB: –)'}`}</Hint>
-    </>
-  );
+  return <SetupPanel />;
 }
 
 interface RunSection {

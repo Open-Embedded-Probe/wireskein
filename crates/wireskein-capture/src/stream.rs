@@ -7,6 +7,7 @@
 //! try_put`), which the next position shows as a loss. A device read out at the host's pace (a memory) waits instead
 //! (`Inlet::put`).
 
+use crate::clock::Instant;
 use crate::driver::{Ctl, Progress, Stage};
 use crate::error::{Error, Result};
 use crate::flow::{self, Flow};
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Bytes at a stream position (the device's count of bytes since the start).
 #[derive(Debug, Clone, PartialEq)]
@@ -223,10 +224,7 @@ pub fn collect(
 
 /// A new directory of its own under `base` (tempfile.mkdtemp's): where a stream's lines are kept while it runs.
 pub fn temp_dir(base: &Path, prefix: &str) -> Result<PathBuf> {
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0) as u64;
+    let seed = crate::clock::unix().subsec_nanos() as u64;
     for k in 0..100u64 {
         let p = base.join(format!(
             "{prefix}{}{k}",

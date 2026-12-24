@@ -7,6 +7,7 @@
 //! - [`paint`]: a wave panel's frame as GPU instances and texts
 //! - [`input`]: a wave panel's pointer as commands
 //! - [`state`]: the state the panels show
+//! - `usb` (wasm32 only): an OEP probe by the page's WebUSB, its tasks run apart (`WebTask`)
 //! - `web` (wasm32 only): the wasm-bindgen classes `WebCore` and `WebEngine`
 
 // the state's one `json!` (`state::state`) is deeper than serde_json's macro goes by default
@@ -17,5 +18,7 @@ pub mod input;
 pub mod paint;
 pub mod state;
 pub mod tools;
+#[cfg(target_arch = "wasm32")]
+pub mod usb;
 #[cfg(target_arch = "wasm32")]
 pub mod web;

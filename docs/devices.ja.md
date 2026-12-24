@@ -55,6 +55,8 @@ wireskein-rs capture --list
 
 ドライバは、WireSkein をビルドするすべてのプラットフォーム（Linux、macOS、Windows）で動くようにします。nusb は 3 つすべてで動きますが、Windows でベンダー固有のインターフェースにアクセスできるのは、そこに WinUSB ドライバが割り当てられているときだけです。OS によって異なる処理（デバイスのシリアルポートの検出、オープン、ロック、時計）は、`crates/wireskein-oep` のように（`transport::cdc_ports`、`transport::open_serial`、`host::monotonic_ns`）、1 つの関数の中に OS ごとの `#[cfg]` の本体として置きます。相当する機能がない OS では、エラーでその旨を示します。黙って動作を変えることはしません。OS の呼び出しではない処理（名前、解析）は `#[cfg]` の外に置いてそのテストを Linux で実行できるようにし、ほかのターゲットは `cargo check --target x86_64-pc-windows-gnu` と `--target aarch64-apple-darwin` で確かめます。
 
+**ブラウザの中**（wasm32）では、スレッドも、読み取りを待って止まることも使えません。取り込みは同じコードをその場で動かします。時刻と待ちは、ページが貸すものを `wireskein_capture::clock` が渡し（`clock::install`）、`clock::THREADS` が false の所では、流量の制御・スプール・ソフトウェアトリガが、データを受け取った呼び出しの中で仕事をします。そこでのドライバは、ページを通してだけ待ちます（`wireskein-oep` の `browser::Link::wait`）。待つ間は wasm のスタックごと中断し（JavaScript Promise Integration）、worker は画面に答え続けます。そのため、待ちをまたいでロックを持ってはいけません。この形で作ってあるのは OEP のドライバです（`crates/wireskein-oep/src/browser.rs`。ページの側は `crates/wireskein-view-wasm/src/usb.rs` と `web/src/usb.ts`）。
+
 Python からは、どの Rust ドライバも `wireskein_core.capture_source(source, request, owner)` で呼び出します。Python の実装がない種類（デモデバイス）は、`src/wireskein/sources/` の下にそれを呼び出すモジュールを置きます。
 
 ## 3. ほかの 2 つのタイプのデバイス

@@ -21,6 +21,14 @@ export const wasmModule = (): Promise<WebAssembly.Module | null> => given;
 
 /** The wasm started: from the module sent (else fetched here), up to three tries a moment apart. */
 export async function startWasm<T>(init: Init<T>): Promise<T> {
+  // (a browser without JavaScript Promise Integration: the module's imports that would suspend are given as they are;
+  // nothing calls them there, `usbReach`)
+  const w = WebAssembly as unknown as { Suspending?: unknown };
+  w.Suspending ??= class {
+    constructor(f: object) {
+      return f;
+    }
+  };
   const m = await given;
   let last: unknown = null;
   for (let k = 0; k < 3; k++) {

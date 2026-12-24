@@ -149,12 +149,14 @@ fn from_the_press_to_the_results_the_screen_says_what_runs() {
     );
 
     // taken to be run (a frontend without threads shows this state, then runs it): "Capturing"
-    let mut task = s.step_device_tasks().expect("the capture, taken and not run");
+    let mut task = s
+        .step_device_tasks(|_, _| false)
+        .expect("the capture, taken and not run");
     let live = s.result_line().live.expect("capturing");
     assert_eq!(live.state, "Capturing");
     assert!(live.rate.ends_with("S/s") && live.elapsed.ends_with(" s"), "{live:?}");
     assert!(s.wave_note().is_some() && s.capture.capturing());
-    assert!(s.step_device_tasks().is_none(), "one capture at a time");
+    assert!(s.step_device_tasks(|_, _| false).is_none(), "one capture at a time");
 
     // run and given back: the recording is there, and it is being read
     task.run();
@@ -175,7 +177,7 @@ fn from_the_press_to_the_results_the_screen_says_what_runs() {
     cap(&mut s, K::Start);
     assert!(s.wave_note().unwrap().contains("取り込み中"));
     assert_eq!(s.result_line().live.unwrap().state, "待機中");
-    let t = s.step_device_tasks().unwrap();
+    let t = s.step_device_tasks(|_, _| false).unwrap();
     assert_eq!(s.result_line().live.unwrap().state, "取り込み中");
     drop(t);
 }

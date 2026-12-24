@@ -18,8 +18,10 @@
 //! - `parts`, `save`: the capture put together, and written out (wireskein-io)
 //! - `room`: a stream ended before the disk or the memory runs out
 //! - `source`: `<kind>:<address>` and the registry of kinds
+//! - `clock`: the clock, the wait and whether there are threads (the web: the page's, in place of threads)
 //! - `demo`: the demo device (`demo:`), a counter as packed samples, streaming or kept in memory
 
+pub mod clock;
 pub mod demo;
 pub mod demo_buses;
 pub mod demo_now;

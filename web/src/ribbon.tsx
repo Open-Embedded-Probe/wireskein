@@ -16,7 +16,7 @@ import { PANELS, type Single } from './kinds';
 import { LaneHeight } from './laneheight';
 import { Hint, Item as Row, levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
-import { ChannelGrid, ChoiceGrid, blocked } from './start';
+import { AddProbe, ChannelGrid, ChoiceGrid, blocked } from './start';
 import { sideScroll } from './touch';
 import { KINDS, TITLE, change, coreScreen, fixed, keyNames, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
@@ -524,6 +524,7 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; said?: string
           <>
             <Opens text={m().value ?? ''} width={330} onOpen={() => !st()?.setup?.capturing && void cmd({ Capture: 'Refresh' })}>
               <ChoiceRows />
+              <AddProbe where="band" />
             </Opens>
             <div class="rline">
               <i class={`dot ${levelDot(m().level ?? 'dim')}`} />

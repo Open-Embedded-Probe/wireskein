@@ -33,6 +33,7 @@
 //!   `budget=MIB` the stream's budget (else `WIRESKEIN_CAPTURE_FLOW`'s), `disk=MBPS` the spool's writes paced at that
 //!   many MB/s (a disk slower than the stream: the reader drops what the spool cannot take, a loss on the host, §91)
 
+use crate::clock::Instant;
 use crate::demo_buses::Scene;
 use crate::driver::{
     self, Caps, Ctl, Device, Driver, FirmwareNeed, Found, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind,
@@ -51,7 +52,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub struct Demo;
 
@@ -550,7 +551,7 @@ impl DemoDevice {
                 let due = t0 + Duration::from_secs_f64((at + n as u64) as f64 / bytes_per_s);
                 let now = Instant::now();
                 if due > now {
-                    std::thread::sleep(due - now);
+                    crate::clock::sleep(due - now);
                 }
             }
             let c = Chunk {
@@ -720,7 +721,7 @@ impl DemoDevice {
                 backlog: 0,
                 losses: 0,
             });
-            std::thread::sleep(Duration::from_secs_f64(
+            crate::clock::sleep(Duration::from_secs_f64(
                 (secs - t0.elapsed().as_secs_f64()).clamp(0.0, 0.05),
             ));
         }
@@ -772,7 +773,7 @@ impl DemoDevice {
                 backlog: 0,
                 losses: 0,
             });
-            std::thread::sleep(Duration::from_millis(10));
+            crate::clock::sleep(Duration::from_millis(10));
         }
     }
 

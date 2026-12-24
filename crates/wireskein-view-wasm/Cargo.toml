@@ -16,6 +16,8 @@ crate-type = ["cdylib", "rlib"]
 wireskein-view = { path = "../wireskein-view", default-features = false }
 # the demo device taken at once (`demo_now`): the web's capture
 wireskein-capture = { path = "../wireskein-capture" }
+# an OEP probe reached by the page's WebUSB (`usb`)
+wireskein-oep = { path = "../wireskein-oep" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

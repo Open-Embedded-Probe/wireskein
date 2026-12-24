@@ -54,6 +54,7 @@ fn local_now() -> String {
 #[wasm_bindgen(start)]
 pub fn start() {
     std::panic::set_hook(Box::new(|p| error(&format!("wireskein-view-wasm: {p}"))));
+    crate::usb::clock();
 }
 
 /// The session of the web app.
@@ -126,6 +127,32 @@ impl WebCore {
     /// The capture held run to its end (it blocks) and its recording opened (true then).
     pub fn run_capture(&mut self) -> bool {
         self.core.run_capture()
+    }
+    /// The page's WebUSB is there (`globalThis.wskUsb`): the probes the user gives it are devices here.
+    pub fn give_usb(&mut self) {
+        self.core.give_usb(Arc::new(crate::usb::WebUsb));
+    }
+    /// Whether the task held waits on the browser: run apart (`take_held`), not by `run_capture`.
+    pub fn capture_apart(&self) -> bool {
+        self.core.capture_apart()
+    }
+    pub fn take_held(&mut self) -> Option<crate::usb::WebTask> {
+        self.core.take_held().map(crate::usb::WebTask::new)
+    }
+    /// A task run apart given back (true: its recording was opened).
+    pub fn finish_held(&mut self, t: crate::usb::WebTask) -> bool {
+        match t.task.into_inner().ok().flatten() {
+            Some(t) => self.core.finish_held(t),
+            None => false,
+        }
+    }
+    /// The task run apart threw `why` and is lost: ended as failed.
+    pub fn lost_held(&mut self, why: &str) {
+        self.core.lost_held(why)
+    }
+    /// What the capture running apart has taken put into its growing recording (true: something came).
+    pub fn pump_live(&mut self) -> bool {
+        self.core.pump_live()
     }
     pub fn busy(&self) -> bool {
         self.core.busy()

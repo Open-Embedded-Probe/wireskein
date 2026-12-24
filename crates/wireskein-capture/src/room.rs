@@ -7,7 +7,8 @@
 //!   change of a line, or what the driver says it holds: `Room::holds`), or when only [`MEMORY_LEFT`] is free (half
 //!   of what was, when that is less).
 //!
-//! Where an amount cannot be asked (a browser) it is not watched.
+//! In a browser there is no disk, and the memory is the page's own ([`PAGE_BYTES`]). Where an amount cannot be asked it
+//! is not watched.
 
 use crate::live::{Changes, Live};
 use std::path::PathBuf;
@@ -17,6 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const DISK_LEFT: u64 = 1 << 30;
 /// Free bytes left of the memory.
 pub const MEMORY_LEFT: u64 = 1 << 30;
+/// What a page's module may take of its 4 GiB while it captures (a stream is held in it): the rest is for putting the
+/// recording together, which takes it once or twice over.
+pub const PAGE_BYTES: u64 = 2 << 30;
 /// What a change of a line takes in memory as it is put together and read (its tick, twice over at the most).
 pub const EDGE_BYTES: u64 = 16;
 
@@ -51,8 +55,17 @@ pub struct Room {
 impl Room {
     /// The disk `dir` is on (None: the system's temporary directory's) and this computer's memory.
     pub fn of(dir: Option<PathBuf>) -> Room {
-        let dir = dir.unwrap_or_else(std::env::temp_dir);
-        Room::with(move || disk_free(&dir), memory_free)
+        // (no directory to ask of in a browser: `temp_dir` panics there)
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = dir;
+            Room::with(|| None, memory_free)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = dir.unwrap_or_else(std::env::temp_dir);
+            Room::with(move || disk_free(&dir), memory_free)
+        }
     }
     /// With the free bytes of the disk and of the memory asked of these.
     pub fn with(
@@ -162,7 +175,12 @@ pub fn memory_free() -> Option<u64> {
         let ok = unsafe { GlobalMemoryStatusEx(&mut m) };
         (ok != 0).then_some(m.ullAvailPhys)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        // (pages of 64 KiB; it never gives any back)
+        Some(PAGE_BYTES.saturating_sub((core::arch::wasm32::memory_size(0) as u64) << 16))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows, target_arch = "wasm32")))]
     {
         None
     }

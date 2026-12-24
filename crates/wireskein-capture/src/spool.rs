@@ -4,6 +4,7 @@
 //! line's values; a block layout's segment whose samples are not a multiple of every D starts a new part without a
 //! loss (the next segment's grid restarts, OEP capture §1.3).
 
+use crate::clock::Instant;
 use crate::error::{Error, Result};
 use crate::flow::Flow;
 use crate::packed::{self, BitBuf};
@@ -13,7 +14,6 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 /// A segment's record as the device says it: where it begins in the stream, its samples, when it started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +150,7 @@ impl Write for Timed {
         if let (Some(w), Some(fl)) = (&self.writer, &self.flow) {
             while fl.writing.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                 w.failed()?;
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                crate::clock::sleep(std::time::Duration::from_millis(1));
             }
             w.failed()?;
         }
@@ -1319,16 +1319,64 @@ enum Job {
     Gate(Arc<crate::soft::SoftRun>, Arc<std::sync::atomic::AtomicBool>),
 }
 
+impl Spool {
+    /// A worker's piece of work, counted in `fl`; `lost` set once the spool found a loss.
+    fn job(&mut self, job: Job, fl: &Flow, lost: &std::sync::atomic::AtomicBool) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        let t = Instant::now();
+        // a test's stall, on the first job whatever it is (a run, as soon as the first bytes came: where
+        // the stream is when the stall starts does not hang on when the reader first asks for work)
+        let stall = fl.stall.lock().expect("stall").take();
+        if let Some(s) = stall {
+            s.hold(fl);
+        }
+        match job {
+            Job::Segment(i) => self.segment(i),
+            Job::Run(p, d, range) => {
+                // counted as pending before it leaves `behind`: the backlog is never seen smaller
+                // than it is
+                let n = range.len() as u64;
+                let r = self.run(p, &d[range]);
+                fl.pending.store(self.pending.len() as u64, Ordering::Relaxed);
+                fl.taken(n);
+                r?;
+                // a pending run past WORK_PIECE put together now, not at the next poll: a piece of
+                // work stays short whatever the stream's rate (§84)
+                if self.pending.len() >= WORK_PIECE {
+                    self.work(false, None)?;
+                }
+            }
+            Job::Dropped(p, n) => self.host_dropped(p, n),
+            Job::Work => {
+                self.work(false, None)?;
+                self.live_flush(false);
+            }
+            Job::Watch(run, q) => self.watch(run, q),
+            Job::Gate(run, stop) => self.gate_with(run, stop)?,
+        }
+        fl.pending.store(self.pending.len() as u64, Ordering::Relaxed);
+        fl.worked(t);
+        if self.lost_any() {
+            lost.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+
 /// A spool on a thread of its own (acquire._Spool's worker): the reader hands the pushes over and goes on reading.
 /// It never waits for the worker (but in the first shape, `Shape::counts`): what the worker has not yet taken counts
 /// in the stream's backlog (`Flow`), which the transport's IN side keeps within its budget.
 pub struct SpoolWorker {
     tx: Option<std::sync::mpsc::Sender<Job>>,
     thread: Option<std::thread::JoinHandle<Result<Spool>>>,
+    /// the spool itself where there are no threads (`clock::THREADS`): its work done as it is handed over
+    here: Option<Box<Spool>>,
     lost: Arc<std::sync::atomic::AtomicBool>,
     flow: Arc<Flow>,
     /// a watcher's queue and the thread that calls it (`watch`)
     watcher: Option<Watcher>,
+    /// ... and with no threads, the queue and what is called, after each piece of work
+    watcher_here: Option<(Arc<crate::live::LiveQueue>, crate::driver::Watch)>,
     /// a software trigger handed over (`watch`)
     gated: bool,
     /// a device read at the host's pace (a memory read out): the reader hands everything over and the IN side waits
@@ -1353,67 +1401,44 @@ impl SpoolWorker {
     }
 
     /// A worker counting in `flow` (the transport's: its IN side sees the whole backlog).
-    pub fn start_with(mut spool: Spool, flow: Arc<Flow>) -> SpoolWorker {
-        use std::sync::atomic::Ordering;
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    pub fn start_with(spool: Spool, flow: Arc<Flow>) -> SpoolWorker {
+        SpoolWorker::start_on(spool, flow, crate::clock::THREADS)
+    }
+
+    /// `start_with`, on a thread of its own or (`threads` false: the web has none) in place: each piece of work done
+    /// as it is handed over.
+    pub(crate) fn start_on(mut spool: Spool, flow: Arc<Flow>, threads: bool) -> SpoolWorker {
         let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = lost.clone();
         spool.flow = Some(flow.clone());
-        let fl = flow.clone();
+        let mut w = SpoolWorker {
+            tx: None,
+            thread: None,
+            here: None,
+            lost,
+            flow,
+            watcher: None,
+            watcher_here: None,
+            gated: false,
+            waits: false,
+        };
+        if !threads {
+            w.here = Some(Box::new(spool));
+            return w;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let (fl, flag) = (w.flow.clone(), w.lost.clone());
         let thread = std::thread::Builder::new()
             .name("capture-spool".into())
             .spawn(move || {
                 crate::flow::nicer(fl.shape.spool_nice);
                 for job in rx {
-                    let t = Instant::now();
-                    // a test's stall, on the first job whatever it is (a run, as soon as the first bytes came: where
-                    // the stream is when the stall starts does not hang on when the reader first asks for work)
-                    let stall = fl.stall.lock().expect("stall").take();
-                    if let Some(s) = stall {
-                        s.hold(&fl);
-                    }
-                    match job {
-                        Job::Segment(i) => spool.segment(i),
-                        Job::Run(p, d, range) => {
-                            // counted as pending before it leaves `behind`: the backlog is never seen smaller
-                            // than it is
-                            let n = range.len() as u64;
-                            let r = spool.run(p, &d[range]);
-                            fl.pending.store(spool.pending.len() as u64, Ordering::Relaxed);
-                            fl.taken(n);
-                            r?;
-                            // a pending run past WORK_PIECE put together now, not at the next poll: a piece of
-                            // work stays short whatever the stream's rate (§84)
-                            if spool.pending.len() >= WORK_PIECE {
-                                spool.work(false, None)?;
-                            }
-                        }
-                        Job::Dropped(p, n) => spool.host_dropped(p, n),
-                        Job::Work => {
-                            spool.work(false, None)?;
-                            spool.live_flush(false);
-                        }
-                        Job::Watch(run, q) => spool.watch(run, q),
-                        Job::Gate(run, stop) => spool.gate_with(run, stop)?,
-                    }
-                    fl.pending.store(spool.pending.len() as u64, Ordering::Relaxed);
-                    fl.worked(t);
-                    if spool.lost_any() {
-                        flag.store(true, Ordering::SeqCst);
-                    }
+                    spool.job(job, &fl, &flag)?;
                 }
                 Ok(spool)
             })
             .expect("a thread");
-        SpoolWorker {
-            tx: Some(tx),
-            thread: Some(thread),
-            lost,
-            flow,
-            watcher: None,
-            gated: false,
-            waits: false,
-        }
+        (w.tx, w.thread) = (Some(tx), Some(thread));
+        w
     }
 
     /// For a device read at the host's pace (a memory read out, whose IN side waits for room): what the spool has
@@ -1440,10 +1465,15 @@ impl SpoolWorker {
             let _ = self.send(Job::Gate(run, ctl.stop_flag()));
         }
         let Some(f) = ctl.watcher() else { return };
-        if self.watcher.is_some() {
+        if self.watcher.is_some() || self.watcher_here.is_some() {
             return;
         }
         let q: Arc<crate::live::LiveQueue> = Arc::new(crate::live::LiveQueue::new(crate::live::QUEUE));
+        if self.here.is_some() {
+            self.watcher_here = Some((q.clone(), f));
+            let _ = self.send(Job::Watch(ctl.next_run(), q));
+            return;
+        }
         let q2 = q.clone();
         let (done, ended) = std::sync::mpsc::channel::<()>();
         let th = std::thread::Builder::new()
@@ -1460,9 +1490,21 @@ impl SpoolWorker {
         let _ = self.send(Job::Watch(ctl.next_run(), q));
     }
 
+    /// With no threads: the watcher told what the spool has queued for it.
+    fn tell_here(&self) {
+        if let Some((q, f)) = &self.watcher_here {
+            while let Some((mut l, missed)) = q.try_pop() {
+                l.missed = missed;
+                f(&l);
+            }
+        }
+    }
+
     /// The watcher told the rest and let go: its thread ends once it took what is queued, waited for a while
     /// (`WATCH_END`: a watcher that keeps up has the last `Live` before the capture's result), never longer.
     fn end_watch(&mut self) {
+        self.tell_here();
+        self.watcher_here = None;
         if let Some((q, th, ended)) = self.watcher.take() {
             q.close();
             if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = ended.recv_timeout(WATCH_END) {
@@ -1486,11 +1528,20 @@ impl SpoolWorker {
             if !self.flow.spool_room() {
                 let t = Instant::now();
                 while !self.flow.spool_room() && self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    crate::clock::sleep(std::time::Duration::from_millis(1));
                 }
                 Flow::longest(&self.flow.hand_max_us, t);
             }
             self.flow.hand(d.len() as u64);
+        }
+        if let Some(spool) = self.here.as_mut() {
+            let r = spool.job(job, &self.flow, &self.lost);
+            if r.is_err() {
+                // stopped in error, as its thread would: nothing more is taken
+                self.here = None;
+            }
+            self.tell_here();
+            return r;
         }
         match &self.tx {
             Some(tx) => match tx.send(job) {
@@ -1517,7 +1568,11 @@ impl SpoolWorker {
     /// The end: everything handed over put together (`write_pos`: an error stop's). -> (parts, losses)
     pub fn finish(mut self, write_pos: Option<u64>) -> Result<(Vec<Part>, Vec<Loss>)> {
         self.tx = None;
-        let mut spool = match self.thread.take().map(|t| t.join()) {
+        let joined = match self.here.take() {
+            Some(s) => Some(Ok(Ok(*s))),
+            None => self.thread.take().map(|t| t.join()),
+        };
+        let mut spool = match joined {
             Some(Ok(Ok(s))) => s,
             Some(Ok(Err(e))) => {
                 self.end_watch();
@@ -1796,7 +1851,7 @@ mod tests {
             let end = pos;
             let write_pos = end - 50_001;
             let positions: Vec<usize> = (0..lines).rev().collect();
-            let run = |dir: Option<&Path>, shape: &str| {
+            let run_on = |dir: Option<&Path>, shape: &str, threads: bool| {
                 let s = Spool::new(
                     (0..lines).map(|k| format!("L{k}")).collect(),
                     (0..lines as u16).collect(),
@@ -1808,7 +1863,8 @@ mod tests {
                     false,
                     dir,
                 );
-                let mut w = SpoolWorker::start_with(s, Arc::new(Flow::new(crate::flow::Shape::parse(shape))));
+                let flow = Arc::new(Flow::new(crate::flow::Shape::parse(shape)));
+                let mut w = SpoolWorker::start_on(s, flow.clone(), threads);
                 for (k, &(p, n)) in pushes.iter().enumerate() {
                     if k % 7 == 0 {
                         w.segment(info(p, n / b, 1_000 + p * 5));
@@ -1822,8 +1878,11 @@ mod tests {
                         Feed::work(&mut w).unwrap();
                     }
                 }
-                w.finish(Some(write_pos)).unwrap()
+                let out = w.finish(Some(write_pos)).unwrap();
+                assert_eq!(flow.backlog(), 0);
+                out
             };
+            let run = |dir: Option<&Path>, shape: &str| run_on(dir, shape, true);
             let dir = std::env::temp_dir().join(format!("wsk-shapes-{}-{width}", std::process::id()));
             let disk = [
                 "",
@@ -1866,6 +1925,8 @@ mod tests {
             for (r, shape) in records[..mem].iter().zip(disk) {
                 assert!(seen(r) == want, "width {width}, {shape:?}");
             }
+            // with no threads (the web): its work done as it is handed over, the same record
+            assert!(seen(&run_on(None, "", false)) == want, "width {width}, in place");
             // the bits are the samples': each part from its first byte, line k at bit positions[k]; the last part
             // ends before the write position
             for ((p0, part), lines_bits) in [0, pushes[3].0].iter().zip(&want.0).zip(&want.1) {
@@ -2104,5 +2165,44 @@ mod tests {
         assert_eq!(round_div(7, 2), 4);
         assert_eq!(round_div(-5, 2), -2);
         assert_eq!(round_div(10, 3), 3);
+    }
+
+    /// With no threads (`clock::THREADS`) a watcher is told in place, by the time the work that found it is done,
+    /// and the last of it before the capture's end; an error stops the spool as it stops its thread.
+    #[test]
+    fn a_spool_in_place_tells_its_watcher_as_it_goes() {
+        let spool = || {
+            Spool::new(
+                vec!["A".into()],
+                vec![0],
+                (1_000_000, 1),
+                Format::Packed {
+                    width: 8,
+                    positions: vec![0],
+                },
+                false,
+                None,
+            )
+        };
+        let told = Arc::new(std::sync::Mutex::new(vec![]));
+        let t2 = told.clone();
+        let ctl = crate::driver::Ctl::new().watching(move |l| t2.lock().unwrap().push((l.last, l.missed)));
+        let mut w = SpoolWorker::start_on(spool(), Arc::new(Flow::default()), false);
+        w.watch(&ctl);
+        for k in 0..4u64 {
+            let d: Vec<u8> = (0..1000u64).map(|i| (i / 10 % 2) as u8).collect();
+            Feed::run(&mut w, k * 1000, d).unwrap();
+            Feed::work(&mut w).unwrap();
+            assert_eq!(told.lock().unwrap().len() as u64, k + 1, "told at each poll");
+        }
+        assert!(!Feed::lost_any(&w));
+        Feed::run(&mut w, 5000, vec![0; 100]).unwrap();
+        Feed::work(&mut w).unwrap();
+        assert!(Feed::lost_any(&w), "the stretch skipped is known at once");
+        let (parts, lost) = w.finish(None).unwrap();
+        assert_eq!((parts.len(), lost.len()), (2, 1));
+        let told = told.lock().unwrap();
+        assert!(told.last().unwrap().0, "the last says it is the end: {told:?}");
+        assert!(told.iter().all(|t| t.1 == 0), "{told:?}");
     }
 }

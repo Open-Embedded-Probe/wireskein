@@ -13,9 +13,10 @@
 //! whatever the host keeps up with. (What the reader took into its own buffer and has not yet handed on - Link::recv
 //! takes 8 MiB at most at a time - is not counted: the bound is the budget and that.)
 
+use crate::clock::Instant;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The backlog a stream may build up by default: bytes received and not yet written out. 512 MiB is 13 s at
 /// 40 MB/s, more than oep-client-python's UsbProcessStream holds in its two processes and its spool (64 + 64 +
@@ -214,11 +215,11 @@ impl Stall {
     /// Hold the calling thread (the spool's) as this stall says.
     pub fn hold(&self, flow: &Flow) {
         match self {
-            Stall::For(d) => std::thread::sleep(*d),
+            Stall::For(d) => crate::clock::sleep(*d),
             Stall::Until(cond) => {
                 let t = Instant::now();
                 while !cond(flow) && t.elapsed() < STALL_CAP {
-                    std::thread::sleep(Duration::from_millis(1));
+                    crate::clock::sleep(Duration::from_millis(1));
                 }
             }
         }
@@ -272,7 +273,7 @@ impl Flow {
             t
         };
         if until > now {
-            std::thread::sleep(until - now);
+            crate::clock::sleep(until - now);
         }
     }
 
@@ -411,7 +412,7 @@ pub fn deliver<T>(tx: &Sender<T>, item: T, n: u64, flow: &Flow, held: &AtomicU64
             if stop.load(Ordering::SeqCst) {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            crate::clock::sleep(Duration::from_millis(1));
         }
         Flow::longest(&flow.held_max_us, t);
     }

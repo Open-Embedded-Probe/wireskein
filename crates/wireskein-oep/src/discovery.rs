@@ -11,7 +11,8 @@
 use crate::msg::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wireskein_capture::clock::Instant;
 
 pub const SERVICE: &str = "_oep._tcp.local.";
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
@@ -521,7 +522,7 @@ pub fn browse(timeout: Duration) -> Result<Vec<Found>> {
             }
         }
         if !got {
-            std::thread::sleep(Duration::from_millis(10));
+            wireskein_capture::clock::sleep(Duration::from_millis(10));
         }
     }
     Ok(b.found())
@@ -561,7 +562,7 @@ pub fn check(f: &Found) -> Option<String> {
         port,
         unit: Some(unit.to_string()),
     };
-    match crate::acquire::open(&addr) {
+    match crate::reach::open(&addr) {
         Ok(_) => None,
         Err(e) => Some(e.to_string()),
     }

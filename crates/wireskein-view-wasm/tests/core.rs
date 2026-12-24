@@ -1641,3 +1641,69 @@ fn the_frame_says_where_the_bits_were_read() {
     assert_eq!(c.run_id("view.read_marks")["ok"], json!(true));
     assert!(state(&c)["layout"].get("read_marks_off").is_none());
 }
+
+/// With the page's USB there (`give_usb`) a listing and an OEP probe's tasks are held to be run apart from the core
+/// (they wait on the browser), one at a time, the core answering meanwhile; the demo's stay as they were: done in
+/// place.
+#[test]
+fn a_probe_s_tasks_run_apart_and_the_demo_s_in_place() {
+    use std::sync::Arc;
+    use wireskein_oep::browser::{Inlet, Link, Page, WebProbe};
+    struct Given;
+    impl Page for Given {
+        fn list(&self) -> wireskein_oep::Result<Vec<WebProbe>> {
+            Ok(vec![WebProbe {
+                serial: "30EDA0EA068B".into(),
+                product: Some("a probe".into()),
+                vid: 0x1209,
+                pid: 0x4F45,
+            }])
+        }
+        fn open(&self, _: &str, _: Inlet) -> wireskein_oep::Result<Box<dyn Link>> {
+            Err(wireskein_oep::Error::Io("unplugged".into()))
+        }
+    }
+    let capture =
+        |c: &mut Core, what: serde_json::Value| c.apply_json(&serde_json::json!({ "Capture": what }).to_string());
+    let sources = |c: &Core| -> Vec<String> { c.s.capture.devices.iter().map(|d| d.source.clone()).collect() };
+    let mut c = Core::new();
+    assert!(!c.capture_held() && !c.busy());
+    c.give_usb(Arc::new(Given));
+    assert!(
+        c.capture_held() && c.capture_apart(),
+        "the listing waits on the browser"
+    );
+    let mut t = c.take_held().unwrap();
+    assert!(
+        !c.capture_held() && c.busy(),
+        "one task at a time, and the core says it goes on"
+    );
+    // (a press meanwhile is taken, its task after this one)
+    capture(&mut c, serde_json::json!({"OpenDevice": "oep:oep://30eda0ea068b"}));
+    assert!(!c.capture_held());
+    t.run();
+    c.finish_held(t);
+    let all = sources(&c);
+    assert!(all.contains(&"oep:oep://30eda0ea068b".to_string()), "{all:?}");
+    assert!(all.iter().any(|s| s.starts_with("demo:")), "{all:?}");
+    assert!(c.capture_held() && c.capture_apart(), "the probe opened, apart too");
+    let mut t = c.take_held().unwrap();
+    t.run();
+    c.finish_held(t);
+    let e = c.s.capture.open_error.clone().unwrap();
+    assert!(e.contains("unplugged"), "{e}");
+    // one whose call never came back is ended as failed, and the next goes on
+    capture(&mut c, serde_json::json!({"OpenDevice": "oep:oep://30eda0ea068b"}));
+    assert!(c.capture_held());
+    let lost = c.take_held().unwrap();
+    c.lost_held("unreachable");
+    drop(lost);
+    let e = c.s.capture.open_error.clone().unwrap();
+    assert!(e.contains("unreachable"), "{e}");
+    assert!(!c.busy(), "nothing left running");
+    assert!(!c.busy());
+    // the demo: opened in place, its capture run by the core
+    capture(&mut c, serde_json::json!("TryDemo"));
+    assert!(c.capture_held() && !c.capture_apart());
+    assert!(c.run_capture(), "its recording opened");
+}
