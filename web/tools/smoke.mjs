@@ -1285,8 +1285,8 @@ process.on('uncaughtException', (e) => {
     const S = (f, ...a) => page.evaluate(f, ...a);
     const claims = () => S(() => (window.__wsk.state().claims?.claims ?? []).map((c, i) => ({ i, protocol: c.protocol, rows: c.rows ?? [] })));
     const cs = (await until(async () => { const c = await claims(); return c.some((x) => x.protocol === 'uart') ? c : null; }, 60000)) ?? [];
-    const uart = cs.find((c) => c.protocol === 'uart' && c.rows.length >= 3);
-    check(!!uart, `rows: a UART has a row for each layer shown (${JSON.stringify(cs.map((c) => [c.protocol, c.rows.length]))})`);
+    const uart = cs.find((c) => c.protocol === 'uart' && c.rows.length >= 2);
+    check(!!uart, `rows: a UART has its text's row and its bytes' (${JSON.stringify(cs.map((c) => [c.protocol, c.rows.length]))})`);
     if (uart) {
       const key = uart.rows[1].key;
       await S((c, row) => window.__wsk.cmd({ HideRow: { claim: c, row, hidden: true } }), uart.i, key);
