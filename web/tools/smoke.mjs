@@ -555,8 +555,12 @@ process.on('uncaughtException', (e) => {
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.xy?.view?.pieces ?? []).length > 1 && document.querySelectorAll('.xy path').length > 1)), 'xy: coloured by time');
   const xyBox = await page.evaluate(() => {
     const el = document.querySelector('.xy svg');
+    // (the lists below keep one height: the square is taller than its panel, so its top is brought into the panel and
+    // the presses kept to the part of it in sight)
+    el.scrollIntoView({ block: 'start' });
     const r = el.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
+    const seen = Math.min(r.bottom, el.closest('.upanel, .dv-content-container, body').getBoundingClientRect().bottom, window.innerHeight) - r.top;
+    return { x: r.left, y: r.top, w: r.width, h: Math.min(r.height, seen / 0.35) };
   });
   // (in its upper part: the square's lower part can be below the page's window, and scrolling to it moves the rest)
   await page.mouse.click(xyBox.x + xyBox.w * 0.25, xyBox.y + xyBox.h * 0.3);
@@ -2443,6 +2447,8 @@ process.on('uncaughtException', (e) => {
   const ev = await S(() => window.wireskein.events({ since: 0, kinds: ['marker'], timeout: 5 }));
   check(ev.events.length === 1 && ev.events[0].name === 'from a script' && ev.next >= ev.events[0].id, 'script: the marker by a long poll');
   // the header's undo names the edit; clicked, the marker gone, the redo names it, clicked, back
+  // (the state waited for: the event comes before the page's copy of the state has the marker)
+  await until(() => S(() => window.__wsk.state().markers.some((m) => m.name === 'from a script')), 4000);
   const nm = await S(() => window.__wsk.state().markers.length);
   // (in the Edit menu)
   const inEdit = async (sel) => {

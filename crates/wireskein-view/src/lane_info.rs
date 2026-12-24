@@ -165,11 +165,14 @@ pub fn label_lanes(lanes: &mut [Lane], a: Option<&Analysis>, ref_analysis: Optio
     }
 }
 
-/// A bus's speed as its claim tells it: a UART's baud, else the rate its clock ran at (`Claim::clock_rate`: an SPI
+/// A bus's speed as its claim tells it: a UART's baud (to four significant digits), else the rate its clock ran at (`Claim::clock_rate`: an SPI
 /// clock's, an I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
 pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     if let Some(b) = c.params["baud"].as_f64().filter(|b| *b > 0.0) {
-        return Some(format!("{} baud", b.round()));
+        // four significant digits, as a clock's rate is said: the estimate from the edges is a few ppm off the
+        // rate set ("115202"), and every usual rate is whole at four (115200, 57600, 921600, 31250)
+        let unit = 10f64.powf((b.log10().floor() - 3.0).max(0.0));
+        return Some(format!("{} baud", (b / unit).round() * unit));
     }
     c.clock_rate(tick_hz).map(crate::time::fmt_speed)
 }
