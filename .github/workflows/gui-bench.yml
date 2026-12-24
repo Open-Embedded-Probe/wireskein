@@ -7,8 +7,9 @@ name: GUI bench
 # runners: the numbers to compare are CPU-side (the frame's main-thread CPU, the waveform's CPU, the opening's times,
 # memory, the core's parts); fps there are a software renderer's. Every report and summary.json (each metric's median
 # per machine and scenario, the runner's CPU and OS) go into the artifact gui-bench-<UTC time>-<commit>-gh<run id>;
-# python bench/gui_compare.py OLD NEW compares two of them unpacked. Started by hand, and on a push to main that
-# touches the GUI (memory: heavy runs on main, not on branches).
+# python bench/gui_compare.py OLD NEW compares two of them unpacked. Started by hand only, at a point worth comparing
+# (the screen's structure settled, before a release, after a change to the drawing): on every push that touched the
+# GUI its numbers had nothing steady to be compared with while the screen is being reworked.
 
 on:
   workflow_dispatch:
@@ -23,16 +24,6 @@ on:
         description: "The web app's synthetic 1e8 too (about 12 minutes a run on the runner's SwiftShader)"
         type: boolean
         default: false
-  push:
-    branches:
-      - main
-    paths:
-      - "crates/wireskein-view/**"
-      - "crates/wireskein-view-wasm/**"
-      - "crates/wireskein-gui/**"
-      - "web/**"
-      - "bench/gui_bench.py"
-      - ".github/workflows/gui-bench.yml"
 
 # one run at a time; a newer push replaces one still waiting
 concurrency:
