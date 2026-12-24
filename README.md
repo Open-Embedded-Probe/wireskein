@@ -198,7 +198,7 @@ wireskein-gui --synth 1e8 --bench out.txt   # its bench: zooms and a sweep, the 
 ```
 
 The "GUI bench" workflow runs this bench, the web app's and the GUI core's on GitHub's Linux and Windows runners
-(on a push to main touching the GUI, or by hand; CPU-side numbers, no GPU there), its reports and a summary.json in the
+(started by hand; CPU-side numbers, no GPU there), its reports and a summary.json in the
 artifact `gui-bench-<run id>`; `python bench/gui_compare.py OLD_DIR NEW_DIR` compares two of them unpacked.
 
 The native app (egui on wgpu), in each release's installers and portable archive beside `wireskein-rs` (one app per user: a file opened while it is open goes to it, in a tab). A frontend of the GUI
