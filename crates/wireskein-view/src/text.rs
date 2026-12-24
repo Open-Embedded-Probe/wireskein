@@ -917,7 +917,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "No capture waiting for a trigger it can be given now (a software trigger, or a device that can)",
         "今すぐトリガをかけられる取り込みがありません（ソフトウェアトリガ、または強制トリガに対応したデバイスでトリガ待ちのもの）",
     ),
-    ("cap.repeat", "Again as last time", "前回と同じ設定で"),
+    (
+        "cap.repeat",
+        "Capture with the last capture's settings",
+        "前回の設定に戻して取り込む",
+    ),
     ("cap.state_queued", "Waiting", "待機中"),
     ("cap.state_running", "Capturing", "取り込み中"),
     ("cap.state_done", "Done", "完了"),

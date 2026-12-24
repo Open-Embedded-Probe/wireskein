@@ -493,7 +493,7 @@ const CAPTURE: &[Shape] = &[
     ("lines", "rb.g.lines", &[F(Field::Lines, "")]),
     ("how", "rb.g.how", &[F(Field::How, "")]),
     ("trigger", "quick.trigger", &[F(Field::Trigger, "")]),
-    ("go", "rb.go", &[F(Field::Go, ""), C("capture.repeat")]),
+    ("go", "rb.go", &[F(Field::Go, "")]),
 ];
 
 const CAPTURE_MORE: &[Shape] = &[
@@ -503,6 +503,8 @@ const CAPTURE_MORE: &[Shape] = &[
         "rb.g.settings",
         &[P("capture", "quick.more", Drop), P("auto", "rb.rules", Drop)],
     ),
+    // (not beside "Capture": the two could not be told apart there)
+    ("again", "rb.g.again", &[C("capture.repeat")]),
 ];
 
 const ANALYSIS: &[Shape] = &[

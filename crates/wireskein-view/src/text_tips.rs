@@ -74,7 +74,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.do.xy", "See as XY", "XY で見る"),
     ("rb.do.persist", "See with persistence", "残光で見る"),
     // a command's short name on a band (`ribbon::short_label`)
-    ("rb.short.capture.repeat", "Again, as last time", "同じ設定でもう一度"),
+    (
+        "rb.short.capture.repeat",
+        "Capture with the last capture's settings",
+        "前回の設定に戻して取り込む",
+    ),
+    ("rb.g.again", "The last capture", "前回の取り込み"),
     ("rb.short.analysis.run", "Read again", "読み直す"),
     ("rb.short.analysis.range", "Read the selection only", "選択範囲だけ読む"),
     ("rb.short.analysis.whole", "Read all of it", "全体を読む"),
@@ -98,8 +103,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // what a press of a command does
     (
         "tip.capture.repeat",
-        "Captures once more with the settings of the last capture",
-        "前回の取り込みと同じ設定で、もう一度取り込みます",
+        "Puts the settings back to those of the last capture (what was changed since is dropped), then captures. \"Capture\" takes the settings as they are now",
+        "設定を前回取り込んだときのものに戻して（その後に変えた分は捨てて）取り込みます。今の設定のまま取り込むのは「取り込む」です",
     ),
     (
         "tip.analysis.run",

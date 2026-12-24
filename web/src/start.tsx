@@ -198,7 +198,7 @@ export function SetupPanel() {
           <Hint>{s()!.unavailable}</Hint>
         </Show>
         <Show when={s()!.last && !s()!.capturing}>
-          <button data-setup-repeat onClick={() => C('RepeatLast')} title="Ctrl+F5">{t('cap.repeat')}</button>
+          <button data-setup-repeat onClick={() => C('RepeatLast')} title={`${t('tip.capture.repeat')} (Ctrl+F5)`}>{t('cap.repeat')}</button>
         </Show>
         <Show when={s()!.progress}>{(p) => <Said level={p().failed ? 'fail' : 'ok'} text={p().state} />}</Show>
         <Show when={s()!.ended}>

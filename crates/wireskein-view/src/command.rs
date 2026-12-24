@@ -1045,8 +1045,8 @@ pub const CATALOGUE: &[CommandInfo] = &[
     ),
     c(
         "capture.repeat",
-        "Capture again as last time",
-        "前回と同じ設定で取り込む",
+        "Capture with the last capture's settings (changes since dropped)",
+        "前回取り込んだ設定に戻して取り込む（その後の変更は捨てる）",
         Some("Ctrl+F5"),
     ),
     c(

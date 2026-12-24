@@ -1637,7 +1637,7 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                             .map(|c| c.label(cx.s.lang))
                             .unwrap_or_default(),
                     )
-                    .on_hover_text(key("capture.repeat"))
+                    .on_hover_text(format!("{} ({})", t(cx, "tip.capture.repeat"), key("capture.repeat")))
                     .clicked()
             {
                 cmds.push(K::RepeatLast);
