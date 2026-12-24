@@ -12,7 +12,6 @@ use wireskein_view::command::{Command, Cursor, ViewId};
 use wireskein_view::layout::{LaneKind, RowKey};
 use wireskein_view::markers::MarkerId;
 use wireskein_view::scene::{CalloutPart, CalloutShape};
-use wireskein_view::search::ItemRef;
 use wireskein_view::{Session, Tick};
 
 /// The pixels a marker or cursor is grabbed across.
@@ -374,7 +373,7 @@ impl WaveInput {
                                     .then(|| s.lane_at(y - a.lanes_top + self.ptr.scroll_y))
                                     .flatten()
                                     .and_then(|(lane, _)| match lane.kind {
-                                        LaneKind::Ann { claim, .. } => Some(claim),
+                                        LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => Some(claim),
                                         _ => None,
                                     });
                             } else if b == 0 {
@@ -569,16 +568,13 @@ impl WaveInput {
             }
         } else if a.in_plot(x, y) {
             let t = vp.t_of(x - a.plot_l);
+            // (the item as the lane is drawn: of an I2C bus's one row its word, START / STOP or transaction)
             if let Some((lane, _)) = s.lane_at(lane_y)
-                && let LaneKind::Ann { claim, layer } = lane.kind
-                && let Some(l) = s.analysis().and_then(|an| an.layer(claim, layer))
-                && let Some(row) = l.track.hit(t as Tick)
+                && let Some(item) = s.ann_hit(&lane.kind, t as Tick, &vp)
+                && let Some(l) = s.analysis().and_then(|an| an.layer(item.claim, item.layer))
             {
-                let it = *l.track.item(row);
-                cmds.push(Command::SelectItem {
-                    item: ItemRef { claim, layer, row },
-                    from: None,
-                });
+                let it = *l.track.item(item.row);
+                cmds.push(Command::SelectItem { item, from: None });
                 if double {
                     let w = (it.e - it.s).max(1) as f64;
                     cmds.push(Command::ShowRange {

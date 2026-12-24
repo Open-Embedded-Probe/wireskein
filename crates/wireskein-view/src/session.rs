@@ -715,6 +715,15 @@ impl Session {
         ))
     }
 
+    /// The item of an annotation lane at tick `t` as the lane is drawn in view `vp` (a press there chooses it): of
+    /// an I2C bus's one row the word, the START / STOP or the transaction (`rows::hit`), of another its layer's.
+    pub fn ann_hit(&self, kind: &LaneKind, t: Tick, vp: &Viewport) -> Option<ItemRef> {
+        let LaneKind::Ann { claim, layer } = *kind else {
+            return None;
+        };
+        crate::rows::hit(self.analysis()?.claims.get(claim)?, claim, layer, t, vp)
+    }
+
     /// A claim's lines named by their roles (`Command::NameByRoles`).
     fn name_by_roles(&mut self, i: usize) -> Result<(), String> {
         let c = self.analysis().and_then(|a| a.claims.get(i)).ok_or("no such bus")?;

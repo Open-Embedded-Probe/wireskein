@@ -617,3 +617,64 @@ fn a_results_list_is_read_as_a_table_or_as_text() {
         }
     }
 }
+
+/// An I2C bus's two rows as the app draws them at three zooms (docs/design.md §6): close, its words with S / Sr / P
+/// and its bits; further out, a box a transaction; the whole recording, counts. The rows are the core's
+/// (`wireskein_view::rows`); here they are drawn and a press on a word chooses it in the results list.
+#[test]
+fn an_i2c_bus_is_drawn_in_two_rows_at_three_zooms() {
+    use wireskein_view::layout::LaneKind;
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        let (i2c, tx, words) = {
+            let a = h.state().s.analysis().unwrap();
+            let i = a.claims.iter().position(|c| c.protocol == "i2c").expect("an I2C bus");
+            let at = |n: &str| a.claims[i].layers.iter().position(|l| l.name == n).unwrap();
+            (i, at("transactions"), at("words"))
+        };
+        let item =
+            |h: &Harness<'static, App>, k: usize| *h.state().s.analysis().unwrap().claims[i2c].layers[tx].track.item(k);
+        // the bus's rows: its one row and its bits
+        let rows: Vec<LaneKind> = h
+            .state()
+            .s
+            .lanes()
+            .into_iter()
+            .map(|l| l.kind)
+            .filter(|k| matches!(k, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if *claim == i2c))
+            .collect();
+        assert_eq!(
+            rows,
+            [LaneKind::Ann { claim: i2c, layer: tx }, LaneKind::Bits { claim: i2c }]
+        );
+        let (a, b, f) = (item(&h, 0), item(&h, 1), item(&h, 5));
+        run(
+            &mut h,
+            Command::ShowRange {
+                t0: a.s as f64 - 40.0,
+                t1: b.e as f64 + 40.0,
+            },
+        );
+        keep(&mut h, "30-i2c-close", lang);
+        // a press on the first word (on the bus's one row) chooses the word
+        let view = h.state().s.focus;
+        let vp = h.state().s.view_by(view).unwrap().vp;
+        let w0 = *h.state().s.analysis().unwrap().claims[i2c].layers[words].track.item(0);
+        let hit = h
+            .state()
+            .s
+            .ann_hit(&rows[0], (w0.s + w0.e) / 2, &vp)
+            .expect("a word under the pointer");
+        assert_eq!((hit.layer, hit.row), (words, 0));
+        run(
+            &mut h,
+            Command::ShowRange {
+                t0: a.s as f64 - 400.0,
+                t1: f.e as f64 + 400.0,
+            },
+        );
+        keep(&mut h, "31-i2c-transactions", lang);
+        run(&mut h, Command::Fit);
+        keep(&mut h, "32-i2c-whole", lang);
+    }
+}

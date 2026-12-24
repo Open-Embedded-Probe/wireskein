@@ -957,14 +957,14 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
         });
         // the label
         match (&l.lane.kind, &l.content) {
-            (LaneKind::Ann { claim, layer }, _) => {
-                let name = if *layer == 0 {
+            (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }, _) => {
+                let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
                     format!("  {}", l.lane.label)
                 };
                 p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
-                if *layer == 0
+                if l.lane.head
                     && let Some(cl) = analysis.and_then(|an| an.claims.get(*claim))
                 {
                     let v = verdict(cl.verdict.status());
@@ -972,14 +972,14 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 }
             }
             // the compared recording's annotations: its claim's verdict from its own analysis
-            (LaneKind::RefAnn { claim, layer }, _) => {
-                let name = if *layer == 0 {
+            (LaneKind::RefAnn { claim, .. }, _) => {
+                let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
                     format!("  {}", l.lane.label)
                 };
                 p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
-                if *layer == 0
+                if l.lane.head
                     && let Some(cl) = s.reference_analysis().and_then(|an| an.claims.get(*claim))
                 {
                     let v = verdict(cl.verdict.status());
@@ -1372,7 +1372,7 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
         if let (Some(b), Some(kind)) = (wireskein_view::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
             && let Some(row) = b.row
         {
-            text = s.item_tip(kind, row);
+            text = s.item_tip(&b.lane_of(kind), row);
         }
     }
     // a mark where a bit was read, under the pointer: what was read there, before the pulse's

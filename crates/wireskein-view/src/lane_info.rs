@@ -155,6 +155,19 @@ pub fn roles_text(c: &Claim) -> String {
 pub fn label_lanes(lanes: &mut [Lane], a: Option<&Analysis>, ref_analysis: Option<&Analysis>, lang: Lang) {
     for l in lanes {
         let (an, claim, layer) = match l.kind {
+            // an I2C bus's one row is called by the bus ("I2C"), its bits "bits" (`rows`)
+            LaneKind::Ann { claim, layer }
+                if a.and_then(|a| a.claims.get(claim))
+                    .and_then(crate::rows::merge_of)
+                    .is_some_and(|m| m.over == layer) =>
+            {
+                l.label = protocol_name(&a.unwrap().claims[claim].protocol);
+                continue;
+            }
+            LaneKind::Bits { .. } => {
+                l.label = layer_name("bits", lang);
+                continue;
+            }
             LaneKind::Ann { claim, layer } => (a, claim, layer),
             LaneKind::RefAnn { claim, layer } => (ref_analysis, claim, layer),
             _ => continue,
@@ -269,7 +282,25 @@ impl crate::Session {
             LaneKind::Digital(i) => self.channel_tip(&doc.lines.get(i)?.name),
             LaneKind::Analog(i) => self.channel_tip(&doc.analog.get(i)?.name),
             LaneKind::Ann { claim, layer } => {
-                layer_tip(self.analysis()?.claims.get(claim)?, layer, Some(doc.tick_hz), self.lang)
+                let c = self.analysis()?.claims.get(claim)?;
+                let tip = layer_tip(c, layer, Some(doc.tick_hz), self.lang)?;
+                // an I2C bus's one row: what it shows at a zoom
+                Some(match crate::rows::merge_of(c).filter(|m| m.over == layer) {
+                    Some(_) => format!("{tip}\n{}", tr("lane.i2c_row", self.lang)),
+                    None => tip,
+                })
+            }
+            LaneKind::Bits { claim } => {
+                let c = self.analysis()?.claims.get(claim)?;
+                let n = c.reads.as_ref()?.t.len();
+                let mut out = vec![format!(
+                    "{}: {}",
+                    layer_name("bits", self.lang),
+                    crate::plan::fill(tr("lane.items", self.lang), &[("n", n.to_string())])
+                )];
+                out.extend(layer_about("bits", self.lang).map(String::from));
+                out.push(tr("lane.bits_room", self.lang).to_string());
+                Some(out.join("\n"))
             }
             LaneKind::RefAnn { claim, layer } => {
                 let r = self.reference.as_ref()?;

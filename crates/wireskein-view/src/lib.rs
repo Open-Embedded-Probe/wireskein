@@ -89,6 +89,7 @@ pub mod reads;
 pub mod remote;
 pub mod results;
 pub mod ribbon;
+pub mod rows;
 pub mod run;
 pub mod scene;
 pub mod search;

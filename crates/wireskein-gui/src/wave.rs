@@ -20,7 +20,6 @@ use wireskein_view::layout::{LaneKind, RowKey};
 use wireskein_view::markers::MarkerId;
 use wireskein_view::overview::{MarkKind, SpanKind};
 use wireskein_view::scene::{CalloutPart, CalloutShape, LaneContent, Scene};
-use wireskein_view::search::ItemRef;
 use wireskein_view::shapes::Seg;
 use wireskein_view::time::TimeBase;
 use wireskein_view::{Session, Tick};
@@ -1115,7 +1114,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         cx.t.menu_claim = if p.y >= lanes_top {
             cx.s.lane_at(p.y - lanes_top + st.scroll_y)
                 .and_then(|(lane, _)| match lane.kind {
-                    LaneKind::Ann { claim, .. } => Some(claim),
+                    LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => Some(claim),
                     _ => None,
                 })
         } else {
@@ -1180,7 +1179,7 @@ fn draw_lanes(
         // what is chosen (its details shown): the channel, or a bus's lanes
         let chosen = match (&subject, &l.lane.kind) {
             (Subject::Channel(k), kind) => matches!(row_key(s, kind), Some(RowKey::Channel(c)) if c == *k),
-            (Subject::Bus(i), LaneKind::Ann { claim, .. }) => claim == i,
+            (Subject::Bus(i), LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) => claim == i,
             _ => false,
         };
         if chosen {
@@ -1196,8 +1195,8 @@ fn draw_lanes(
         }
         // the label
         match (&l.lane.kind, &l.content) {
-            (LaneKind::Ann { claim, layer }, _) => {
-                let name = if *layer == 0 {
+            (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }, _) => {
+                let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
                     format!("  {}", l.lane.label)
@@ -1209,7 +1208,7 @@ fn draw_lanes(
                     FontId::proportional(crate::theme::px(11.0)),
                     pal.dim,
                 );
-                if *layer == 0
+                if l.lane.head
                     && let Some(cl) = analysis.and_then(|a| a.claims.get(*claim))
                 {
                     label_painter.circle_filled(
@@ -1220,8 +1219,8 @@ fn draw_lanes(
                 }
             }
             // the compared recording's annotations: its claim's verdict from its own analysis
-            (LaneKind::RefAnn { claim, layer }, _) => {
-                let name = if *layer == 0 {
+            (LaneKind::RefAnn { claim, .. }, _) => {
+                let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
                     format!("  {}", l.lane.label)
@@ -1233,7 +1232,7 @@ fn draw_lanes(
                     FontId::proportional(crate::theme::px(11.0)),
                     pal.dim,
                 );
-                if *layer == 0
+                if l.lane.head
                     && let Some(cl) = s.reference_analysis().and_then(|a| a.claims.get(*claim))
                 {
                     label_painter.circle_filled(
@@ -1885,7 +1884,7 @@ fn pointer_tip(
         if let (Some(b), Some(kind)) = (wireskein_view::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
             && let Some(row) = b.row
         {
-            text = s.item_tip(kind, row);
+            text = s.item_tip(&b.lane_of(kind), row);
         }
     }
     // a mark where a bit was read, under the pointer: what was read there, before the pulse's
@@ -2270,7 +2269,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 });
             } else if let Some(lane) = lane {
                 // a bus's name clicked: chosen, its details shown
-                if let LaneKind::Ann { claim, .. } = &lane.kind {
+                if let LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } = &lane.kind {
                     cx.run(Command::Choose(Subject::Bus(*claim)));
                 }
             }
@@ -2287,16 +2286,13 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             st.edit_callout = text.map(|t| (id, t, true));
         } else if in_plot(p) {
             let t = vp.t_of(p.x - a.plot_l);
+            // (the item as the lane is drawn: of an I2C bus's one row its word, START / STOP or transaction)
             if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
-                && let LaneKind::Ann { claim, layer } = lane.kind
-                && let Some(l) = cx.s.analysis().and_then(|an| an.layer(claim, layer))
-                && let Some(row) = l.track.hit(t as Tick)
+                && let Some(item) = cx.s.ann_hit(&lane.kind, t as Tick, &vp)
+                && let Some(l) = cx.s.analysis().and_then(|an| an.layer(item.claim, item.layer))
             {
-                let it = *l.track.item(row);
-                cx.run(Command::SelectItem {
-                    item: ItemRef { claim, layer, row },
-                    from: None,
-                });
+                let it = *l.track.item(item.row);
+                cx.run(Command::SelectItem { item, from: None });
                 if resp.double_clicked() {
                     let w = (it.e - it.s).max(1) as f64;
                     cx.run(Command::ShowRange {

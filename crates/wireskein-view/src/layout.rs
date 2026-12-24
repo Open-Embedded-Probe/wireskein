@@ -190,8 +190,10 @@ pub enum LaneKind {
     Bus(BusId),
     /// a group's header
     Group(GroupId),
-    /// a claim's layer of annotations
+    /// a claim's layer of annotations (an I2C bus's one row is its transactions' lane: `rows::merge_of`)
     Ann { claim: usize, layer: usize },
+    /// each bit a claim read (`rows`: an I2C bus's second row)
+    Bits { claim: usize },
     /// what a claim's lines did that it did not read
     Unread { claim: usize },
     /// the reference recording's header (`compare`): its title and how it is aligned
@@ -219,6 +221,8 @@ pub struct Lane {
     /// a hidden channel's lane (`ChannelStyle::hidden`): `THIN_H` high at any scale, its name and the mark that
     /// brings it back, no waveform
     pub thin: bool,
+    /// the first row of its bus (`rows`): the one that carries the bus's verdict; the others are written under it
+    pub head: bool,
 }
 
 /// The layout of a recording's channels.
@@ -475,15 +479,24 @@ impl Layout {
         let ann_color = Rgba::rgb(0x90, 0x90, 0x90);
         let add_claim = |out: &mut Vec<Lane>, ci: usize| {
             let c = &claims[ci];
-            for li in 0..c.layers.len().min(self.ann_layers) {
-                let label = format!("{} {}", c.protocol, c.layers[li].name);
+            // its rows (`rows`: a layer each, an I2C bus's two); their labels are put in words by `label_lanes`
+            for (n, r) in crate::rows::shown_of(c, self).iter().enumerate() {
+                let kind = match r.kind {
+                    crate::rows::RowKind::Layer(li) => LaneKind::Ann { claim: ci, layer: li },
+                    crate::rows::RowKind::Merged(m) => LaneKind::Ann {
+                        claim: ci,
+                        layer: m.over,
+                    },
+                    crate::rows::RowKind::Bits => LaneKind::Bits { claim: ci },
+                };
                 out.push(Lane {
-                    kind: LaneKind::Ann { claim: ci, layer: li },
+                    kind,
                     height: ANN_H,
-                    label,
+                    label: format!("{} {}", c.protocol, r.key),
                     color: ann_color,
                     tag: String::new(),
                     thin: false,
+                    head: n == 0,
                 });
             }
             if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
@@ -494,6 +507,7 @@ impl Layout {
                     color: ann_color,
                     tag: String::new(),
                     thin: false,
+                    head: false,
                 });
             }
         };
@@ -512,6 +526,7 @@ impl Layout {
                                 color: st.color,
                                 tag: String::new(),
                                 thin: false,
+                                head: false,
                             });
                         }
                         if g.collapsed {
@@ -534,6 +549,7 @@ impl Layout {
                                 color: st.color,
                                 tag: String::new(),
                                 thin: true,
+                                head: false,
                             });
                         }
                         continue;
@@ -547,6 +563,7 @@ impl Layout {
                                 color: st.color,
                                 tag: String::new(),
                                 thin: false,
+                                head: false,
                             });
                         }
                         continue;
@@ -565,6 +582,7 @@ impl Layout {
                             .map(|a| crate::lane_info::tag(&crate::lane_info::roles_of(a, key), st.shown_name()))
                             .unwrap_or_default(),
                         thin: false,
+                        head: false,
                     });
                     for (ci, c) in claims.iter().enumerate() {
                         if c.anchor == Some(i) && shown(ci) {
@@ -581,6 +599,7 @@ impl Layout {
                             color: b.color,
                             tag: String::new(),
                             thin: false,
+                            head: false,
                         });
                     }
                 }

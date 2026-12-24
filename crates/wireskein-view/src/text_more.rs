@@ -110,6 +110,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("layer_about.messages", "Each message", "メッセージごと"),
     // a lane's tip (`Session::lane_tip`)
     ("lane.items", "{n} items", "{n} 件"),
+    (
+        "lane.i2c_row",
+        "This row follows the zoom: each word (the address with W or R, a byte, NAK when not acknowledged) with S, Sr and P at START, repeated START and STOP where the words have room; a transaction as one box where not",
+        "この行は拡大率に合わせて変わります: ワードに幅があればワードごと（アドレスは W か R 付き、ほかはバイト、応答なしは NAK）と、START・繰り返し START・STOP の位置に S・Sr・P。幅がなければトランザクションごとの箱",
+    ),
+    (
+        "lane.bits_room",
+        "Drawn at a zoom where each bit has room; zoom in to see them",
+        "1 ビットずつに幅がある拡大率でだけ出ます。見るには拡大してください",
+    ),
     ("lane.recorded_as", "recorded as", "記録での名前"),
     ("lane.analog", "Analog channel", "アナログチャンネル"),
     (

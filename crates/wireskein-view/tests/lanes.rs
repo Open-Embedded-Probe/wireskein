@@ -128,6 +128,7 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
     assert_eq!(tag("SCL"), "(I2C)");
     assert_eq!(tag("SCLK"), "(SPI CLK)");
     assert!(tag("RX").starts_with("(UART DATA"), "{}", tag("RX"));
+    let claim_of_i2c = claim(&s, "i2c", "SDA");
     // the annotation lanes named in words, the bus's first layer what it read
     let ann: Vec<&str> = lanes
         .iter()
@@ -135,13 +136,28 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
         .map(|l| l.label.as_str())
         .collect();
     assert_eq!(&ann[..3], ["UART text lines", "UART bytes", "UART characters"]);
+    // an I2C bus is two rows: its one row called by the bus (its transactions, words and START / STOP in it), and
+    // its bits; its layers are not a row each
+    assert!(ann.contains(&"I2C"), "{ann:?}");
     assert!(
-        ann.contains(&"I2C transactions") && ann.contains(&"I2C START/STOP"),
+        !ann.iter()
+            .any(|a| a.starts_with("I2C ") && *a != "I2C" || *a == "I2C words"),
         "{ann:?}"
     );
-    // a line's words named by it where the bus has words of another; I2C's only of SDA
+    let i2c_rows: Vec<(&LaneKind, &str, bool)> = lanes
+        .iter()
+        .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if claim == claim_of_i2c))
+        .map(|l| (&l.kind, l.label.as_str(), l.head))
+        .collect();
+    assert_eq!(i2c_rows.len(), 2, "{i2c_rows:?}");
+    assert_eq!((i2c_rows[0].1, i2c_rows[0].2), ("I2C", true));
+    assert_eq!(
+        (i2c_rows[1].0, i2c_rows[1].1, i2c_rows[1].2),
+        (&LaneKind::Bits { claim: claim_of_i2c }, "bits", false)
+    );
+    // a line's words named by it where the bus has words of another
     assert!(
-        ann.contains(&"SPI words MOSI") && ann.contains(&"SPI words MISO") && ann.contains(&"I2C words"),
+        ann.contains(&"SPI words MOSI") && ann.contains(&"SPI words MISO"),
         "{ann:?}"
     );
 
@@ -165,6 +181,12 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
     let i2c = claim(&s, "i2c", "SDA");
     let layer_tip = s.lane_tip(&LaneKind::Ann { claim: i2c, layer: 0 }).unwrap();
     assert!(layer_tip.contains("transactions: 40 items"), "{layer_tip}");
+    assert!(layer_tip.contains("This row follows the zoom"), "{layer_tip}");
+    let bits_tip = s.lane_tip(&LaneKind::Bits { claim: i2c }).unwrap();
+    assert!(
+        bits_tip.starts_with("bits: ") && bits_tip.contains("zoom in"),
+        "{bits_tip}"
+    );
     // the roles once where the lines are called by them, the bus's speed
     assert!(
         layer_tip.starts_with("I2C (SCL, SDA) · 100 kHz — confirmed"),
@@ -219,25 +241,23 @@ fn an_instant_a_mark_its_text_beside_it_in_the_scene() {
     use wireskein_view::scene::{LaneContent, mark_rects};
     let mut s = demo();
     let i2c = claim(&s, "i2c", "SDA");
-    let cond = s.analysis().unwrap().claims[i2c]
-        .layers
-        .iter()
-        .position(|l| l.name == "conditions")
-        .unwrap();
-    // the first transaction close: START, repeated START, STOP marks, each called by its name
+    let layer = |name: &str| {
+        s.analysis().unwrap().claims[i2c]
+            .layers
+            .iter()
+            .position(|l| l.name == name)
+            .unwrap()
+    };
+    let (cond, tx) = (layer("conditions"), layer("transactions"));
+    // the first transaction close: START, repeated START, STOP marks on the bus's one row, between its words, each
+    // called by its letter (its name under the pointer)
     s.apply(Command::ShowRange { t0: 3960.0, t1: 5000.0 }).unwrap();
     let v = s.focus;
     let sc = s.scene(v, 7.0).unwrap();
     let lane = sc
         .lanes
         .iter()
-        .find(|l| {
-            l.lane.kind
-                == LaneKind::Ann {
-                    claim: i2c,
-                    layer: cond,
-                }
-        })
+        .find(|l| l.lane.kind == LaneKind::Ann { claim: i2c, layer: tx })
         .unwrap();
     let LaneContent::Ann(boxes) = &lane.content else {
         panic!("{:?}", lane.content)
@@ -245,18 +265,37 @@ fn an_instant_a_mark_its_text_beside_it_in_the_scene() {
     let marks: Vec<_> = boxes.iter().filter(|b| b.at.is_some()).collect();
     assert_eq!(marks.len(), 3, "{boxes:?}");
     let texts: Vec<&str> = marks.iter().map(|b| b.text.as_deref().unwrap_or("")).collect();
-    assert_eq!(texts, ["START", "repeated START", "STOP"]);
+    // (the repeated START stands between two words a bit apart: no room for its letter at this zoom)
+    assert_eq!(texts, ["S", "", "P"]);
     assert!(
         (marks[0].at.unwrap() - sc.viewport.x_of(4000.0)).abs() < 1.0,
         "the START's instant"
     );
-    for b in &marks {
+    for b in marks.iter().filter(|b| b.text.is_some()) {
         let x = b.at.unwrap();
-        assert_eq!(b.x0, x - MARK_HALF);
+        // its letter beside it: right of the mark, or left of it (the START's: its first word is right after it)
         let (t0, t1) = b.text_span();
-        assert_eq!(t0, x + MARK_HALF + MARK_GAP);
+        if b.text.as_deref() == Some("S") {
+            assert_eq!((t1, b.x1), (x - MARK_HALF - MARK_GAP, x + MARK_HALF), "{b:?}");
+        } else {
+            assert_eq!((b.x0, t0), (x - MARK_HALF, x + MARK_HALF + MARK_GAP), "{b:?}");
+        }
         assert!(t1 - t0 >= b.text.as_ref().unwrap().len() as f32 * 7.0, "{b:?}");
+        // (no box of a word under it)
+        assert!(
+            boxes
+                .iter()
+                .filter(|o| o.at.is_none())
+                .all(|o| o.x1 <= t0 || o.x0 >= t1),
+            "{b:?}"
+        );
+    }
+    for b in &marks {
         assert!(b.row.is_some());
+        // its item is the START / STOP layer's: the pointer's tip and a press go there
+        assert_eq!(b.layer, Some(cond));
+        let tip = s.item_tip(&b.lane_of(&lane.lane.kind), b.row.unwrap()).unwrap();
+        assert!(tip.contains("(I2C START/STOP)"), "{tip}");
     }
     // the pointer finds a mark anywhere on it
     let x = marks[0].at.unwrap();
@@ -744,5 +783,137 @@ fn a_results_list_reads_its_bus_as_a_table_or_as_text() {
                 "{b:?}"
             );
         }
+    }
+}
+
+/// An I2C bus is read in two rows (docs/design.md §6). Its one row follows the zoom: close, each word of a
+/// transaction (the address with its direction, the bytes, NAK) with S / Sr / P between them; further out a
+/// transaction is one box with its summary; over the whole recording they merge into counts. The bits' row has
+/// each bit read only where each has room. A press goes to the item drawn: the word, the event, the transaction.
+#[test]
+fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
+    use wireskein_view::scene::{AnnBox, LaneContent};
+    let mut s = demo();
+    let view = s.focus;
+    let i2c = claim(&s, "i2c", "SDA");
+    let layer = |s: &Session, name: &str| {
+        s.analysis().unwrap().claims[i2c]
+            .layers
+            .iter()
+            .position(|l| l.name == name)
+            .unwrap()
+    };
+    let (tx, words, cond) = (layer(&s, "transactions"), layer(&s, "words"), layer(&s, "conditions"));
+    let row = LaneKind::Ann { claim: i2c, layer: tx };
+    let rows = |s: &mut Session| -> (Vec<AnnBox>, Vec<AnnBox>) {
+        let sc = s.scene(view, 7.0).unwrap();
+        let of = |k: &LaneKind| {
+            let l = sc.lanes.iter().find(|l| l.lane.kind == *k).unwrap();
+            match &l.content {
+                LaneContent::Ann(b) => b.clone(),
+                c => panic!("{c:?}"),
+            }
+        };
+        (of(&row), of(&LaneKind::Bits { claim: i2c }))
+    };
+    let item = |s: &Session, i: usize| *s.analysis().unwrap().claims[i2c].layers[tx].track.item(i);
+    let (first, second) = (item(&s, 0), item(&s, 1));
+
+    // 1. close (the write and the read after its repeated START across the view): their words and their events,
+    // and every bit
+    s.apply(Command::ShowRange {
+        t0: first.s as f64 - 40.0,
+        t1: second.e as f64 + 40.0,
+    })
+    .unwrap();
+    let (one, bits) = rows(&mut s);
+    let texts: Vec<&str> = one.iter().filter_map(|b| b.text.as_deref()).collect();
+    assert_eq!(
+        texts[..2],
+        ["S", "W 0x50"],
+        "the address with its direction after START: {texts:?}"
+    );
+    assert!(texts[2].starts_with("0x"), "then a byte: {texts:?}");
+    assert!(
+        texts.contains(&"R 0x50"),
+        "the address again after the repeated START: {texts:?}"
+    );
+    assert_eq!(
+        one.iter().filter(|b| b.at.is_some()).count(),
+        3,
+        "START, repeated START, STOP"
+    );
+    assert_eq!(*texts.last().unwrap(), "P", "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t.ends_with(" NAK")),
+        "the last byte read is not acknowledged: {texts:?}"
+    );
+    assert!(
+        one.iter().all(|b| b.layer == Some(words) || b.layer == Some(cond)),
+        "{one:?}"
+    );
+    assert!(one.windows(2).all(|w| w[0].x0 <= w[1].x0), "in order");
+    let n_words = one.iter().filter(|b| b.layer == Some(words)).count();
+    assert_eq!(bits.len(), 9 * n_words, "nine bits a word");
+    assert!(
+        bits.iter().all(|b| matches!(b.text.as_deref(), Some("0" | "1"))),
+        "{bits:?}"
+    );
+    // 0x50 written: 1010 0000 and the acknowledge
+    let first_bits: String = bits[..9].iter().map(|b| b.text.clone().unwrap()).collect();
+    assert_eq!(first_bits, "101000000");
+    // a press on a word chooses the word, on the START the event, and the tip says which
+    let vp = s.view_by(view).unwrap().vp;
+    let w0 = one.iter().find(|b| b.layer == Some(words)).unwrap();
+    let t = vp.t_of((w0.x0 + w0.x1) / 2.0) as i64;
+    let hit = s.ann_hit(&row, t, &vp).unwrap();
+    assert_eq!((hit.layer, hit.row), (words, w0.row.unwrap()));
+    let tip = s.item_tip(&w0.lane_of(&row), w0.row.unwrap()).unwrap();
+    assert!(tip.starts_with("0xa0 ACK  (I2C words)"), "{tip}");
+    let start = s.analysis().unwrap().claims[i2c].layers[cond].track.item(0).s;
+    let hit = s.ann_hit(&row, start, &vp).unwrap();
+    assert_eq!((hit.layer, hit.row), (cond, 0), "the START, before its first word");
+
+    // 2. further out (six transactions in view): each one box, with its summary where it fits; no words, no bits
+    let sixth = item(&s, 5);
+    s.apply(Command::ShowRange {
+        t0: first.s as f64 - 400.0,
+        t1: sixth.e as f64 + 400.0,
+    })
+    .unwrap();
+    let (one, bits) = rows(&mut s);
+    assert_eq!(one.len(), 6, "{one:?}");
+    assert!(
+        one.iter().all(|b| b.layer.is_none() && b.at.is_none() && b.count == 1),
+        "{one:?}"
+    );
+    assert_eq!(one[0].row, Some(0));
+    let full = s.analysis().unwrap().claims[i2c].layers[tx].track.text(0).to_string();
+    let short = s.analysis().unwrap().claims[i2c].layers[tx].track.short(0).to_string();
+    assert!(
+        one[0].text.as_ref().is_none_or(|said| *said == full || *said == short),
+        "{:?}",
+        one[0].text
+    );
+    assert!(bits.is_empty(), "the bits have no room: none is drawn");
+    let vp = s.view_by(view).unwrap().vp;
+    let hit = s.ann_hit(&row, first.s + 100, &vp).unwrap();
+    assert_eq!((hit.layer, hit.row), (tx, 0), "a press chooses the transaction");
+
+    // 3. the whole recording: transactions too close to tell apart are counted
+    s.apply(Command::Fit).unwrap();
+    s.apply(Command::Resize { width: 60.0 }).unwrap();
+    let (one, bits) = rows(&mut s);
+    assert!(bits.is_empty());
+    assert!(one.iter().any(|b| b.row.is_none() && b.count > 1), "{one:?}");
+    assert_eq!(
+        one.iter().map(|b| b.count).sum::<u32>(),
+        40,
+        "every transaction counted"
+    );
+    let merged = one.iter().find(|b| b.count > 1 && b.text.is_some());
+    if let Some(m) = merged {
+        // (its count: a frontend writes it "×N")
+        assert_eq!(m.text.as_deref(), Some(m.count.to_string().as_str()));
     }
 }

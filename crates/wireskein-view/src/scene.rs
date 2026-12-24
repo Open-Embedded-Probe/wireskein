@@ -40,12 +40,26 @@ pub struct AnnBox {
     /// an event at an instant (I2C's START, STOP): its x, drawn as a mark there (`mark_rects`), its text right of it
     /// (`text_span`); its box (x0, x1) the mark and the text, where the pointer finds it
     pub at: Option<f32>,
+    /// the layer its item is of, where it is not the lane's own (a row of several layers, `rows`: an I2C bus's
+    /// words and START / STOP on its transactions' lane); None: the lane's
+    pub layer: Option<usize>,
 }
 
 impl AnnBox {
-    /// Where its text goes (x0, x1): right of an event's mark, else the box.
+    /// The lane its item is of: `lane`, or its own layer's of the same claim (`layer`).
+    pub fn lane_of(&self, lane: &LaneKind) -> LaneKind {
+        match (lane, self.layer) {
+            (LaneKind::Ann { claim, .. }, Some(layer)) => LaneKind::Ann { claim: *claim, layer },
+            _ => lane.clone(),
+        }
+    }
+    /// Where its text goes (x0, x1): right of an event's mark (left of it where its box begins before the mark:
+    /// `rows::letters`), else the box.
     pub fn text_span(&self) -> (f32, f32) {
         match self.at {
+            Some(x) if x - self.x0 > crate::ann::MARK_HALF + 0.5 => {
+                (self.x0, x - crate::ann::MARK_HALF - crate::ann::MARK_GAP)
+            }
             Some(x) => (x + crate::ann::MARK_HALF + crate::ann::MARK_GAP, self.x1),
             None => (self.x0, self.x1),
         }
@@ -550,12 +564,24 @@ impl Session {
                         continue;
                     };
                     let (search, item) = (&self.search, self.item);
-                    ann_content(l, &vp, char_px, |i| {
+                    let mark = |layer: usize, i: usize| {
                         (
-                            search.is_hit(*claim, *layer, i),
-                            item.is_some_and(|it| (it.claim, it.layer, it.row) == (*claim, *layer, i)),
+                            search.is_hit(*claim, layer, i),
+                            item.is_some_and(|it| (it.claim, it.layer, it.row) == (*claim, layer, i)),
                         )
-                    })
+                    };
+                    // an I2C bus's one row: its transactions, words and START / STOP as the zoom has room for
+                    let c = doc.analysis.as_ref().and_then(|a| a.claims.get(*claim));
+                    match c.and_then(crate::rows::merge_of).filter(|m| m.over == *layer) {
+                        Some(m) => crate::rows::merged_content(c.unwrap(), m, &vp, char_px, mark),
+                        None => ann_content(l, &vp, char_px, |i| mark(*layer, i)),
+                    }
+                }
+                LaneKind::Bits { claim } => {
+                    let Some(c) = doc.analysis.as_ref().and_then(|a| a.claims.get(*claim)) else {
+                        continue;
+                    };
+                    crate::rows::bits_content(c, &vp, char_px)
                 }
                 // the reference's lanes are put under these by `reference_lanes`
                 LaneKind::RefHeader
@@ -997,6 +1023,7 @@ fn header_of(r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Op
         color: Rgba::rgb(0x90, 0x90, 0x90),
         tag: String::new(),
         thin: false,
+        head: false,
     }
 }
 
@@ -1039,6 +1066,7 @@ fn ann_content(
                         hit,
                         selected,
                         at: None,
+                        layer: None,
                     }
                 }
                 AnnShape::Mark {
@@ -1072,6 +1100,7 @@ fn ann_content(
                         hit,
                         selected,
                         at: Some(x),
+                        layer: None,
                     }
                 }
                 AnnShape::Busy {
@@ -1094,6 +1123,7 @@ fn ann_content(
                         hit: false,
                         selected: false,
                         at: None,
+                        layer: None,
                     }
                 }
             })
