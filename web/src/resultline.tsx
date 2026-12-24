@@ -7,7 +7,7 @@
 // What the line leaves out when it has no room is the core's to say (`fitLine`: `results::fit_line`), from the widths
 // measured here on a copy not seen.
 
-import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { cmd, fitLine, runId, st, t, type LineFit } from './core';
 import { levelDot, type Level } from './look';
 import { showPanel } from './screen';
@@ -88,12 +88,19 @@ function Capturing(p: { l: Live }) {
       <span class="mono">{q.value}</span>
     </span>
   );
+  // the time run, counted here too: a capture made in this page (the demo's) keeps the core busy to its end, and says
+  // nothing on the way
+  const t0 = performance.now();
+  const [ran, setRan] = createSignal(0);
+  const timer = setInterval(() => setRan((performance.now() - t0) / 1000), 100);
+  onCleanup(() => clearInterval(timer));
+  const elapsed = () => ((parseFloat(p.l.elapsed) || 0) > 0 ? p.l.elapsed : `${ran().toFixed(1)} s`);
   return (
     <>
       <i class="spin" aria-hidden="true" />
       <b class="live-state" data-live-state>{p.l.state}</b>
       <div class="live-facts">
-        <Fact name={t('cap.elapsed')} value={p.l.elapsed} />
+        <Fact name={t('cap.elapsed')} value={elapsed()} />
         <Fact name="" value={p.l.rate} />
         <Fact name={t('rl.taken')} value={p.l.taken} />
         <Fact name={t('rl.backlog')} value={p.l.backlog} />

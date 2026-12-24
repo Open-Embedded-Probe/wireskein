@@ -30,8 +30,12 @@ export function Pop(p: { cls: string; width?: number; children: unknown }) {
   let el!: HTMLDivElement;
   onSettled(() => {
     const at = el.parentElement!.getBoundingClientRect();
+    // as wide as it wants (measured from the window's left: beside a button at the right it was given the little room
+    // there), its left edge at its button's; of a button in the right half, its right edge at its button's
+    el.style.left = '4px';
     const w = el.offsetWidth;
-    el.style.left = `${Math.max(4, Math.min(at.left, window.innerWidth - w - 4))}px`;
+    const x = at.left + at.right > window.innerWidth ? at.right - w : at.left;
+    el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - w - 4))}px`;
     // under its button; where the window ends too soon below it (a sheet's foot), over it
     const below = window.innerHeight - at.bottom - 10;
     if (below >= 160 || below >= at.top) {

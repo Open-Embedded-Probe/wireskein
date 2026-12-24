@@ -135,7 +135,8 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
         .filter(|l| matches!(l.kind, LaneKind::Ann { .. }))
         .map(|l| l.label.as_str())
         .collect();
-    assert_eq!(&ann[..3], ["UART text lines", "UART bytes", "UART characters"]);
+    // (a UART of text: its text called by the bus, its bytes)
+    assert_eq!(&ann[..2], ["UART", "UART bytes"]);
     // an I2C bus is two rows: its one row called by the bus (its transactions, words and START / STOP in it), and
     // its bits; its layers are not a row each
     assert!(ann.contains(&"I2C"), "{ann:?}");
@@ -155,11 +156,9 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
         (i2c_rows[1].0, i2c_rows[1].1, i2c_rows[1].2),
         (&LaneKind::Bits { claim: claim_of_i2c }, "bits", false)
     );
-    // a line's words named by it where the bus has words of another
-    assert!(
-        ann.contains(&"SPI words MOSI") && ann.contains(&"SPI words MISO"),
-        "{ann:?}"
-    );
+    // an SPI bus: a row for each data line, by its role
+    let spi: Vec<&&str> = ann.iter().filter(|a| a.starts_with("SPI")).collect();
+    assert_eq!(spi, [&"SPI MOSI", &"SPI MISO"], "{ann:?}");
 
     let d = s.doc.as_ref().unwrap();
     let scl = d.line_index("SCL").unwrap();
@@ -220,7 +219,7 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
         tip.contains("I2C SCL · 100 kHz — 確定") && tip.contains("変化"),
         "{tip}"
     );
-    assert!(lanes.iter().any(|l| l.label == "SPI ワード MOSI"));
+    assert!(lanes.iter().any(|l| l.label == "SPI MOSI"));
     let layer_tip = s.lane_tip(&LaneKind::Ann { claim: i2c, layer: 0 }).unwrap();
     assert!(layer_tip.contains("トランザクション: 40 件"), "{layer_tip}");
 }
@@ -918,6 +917,108 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
     }
 }
 
+/// The boxes of a claim's lane of layer `layer` in the session's view.
+fn boxes(s: &mut Session, claim: usize, layer: usize) -> Vec<wireskein_view::scene::AnnBox> {
+    let sc = s.scene(s.focus, 7.0).unwrap();
+    let kind = LaneKind::Ann { claim, layer };
+    let l = sc.lanes.iter().find(|l| l.lane.kind == kind).expect("its lane");
+    match &l.content {
+        wireskein_view::scene::LaneContent::Ann(b) => b.clone(),
+        c => panic!("{c:?}"),
+    }
+}
+
+/// An SPI bus is a row for each data line and a UART of text its text and its bytes (docs/design.md §6): each
+/// follows the zoom as an I2C bus's one row does - the words or characters where they have room, what the line
+/// carried in the transfer or the text line as one box where not - and a press goes to the item drawn.
+#[test]
+fn an_spi_bus_and_a_uart_are_two_rows_that_follow_the_zoom() {
+    let mut s = demo();
+    let layer = |s: &Session, c: usize, name: &str, pin: Option<&str>| {
+        let ls = &s.analysis().unwrap().claims[c].layers;
+        ls.iter()
+            .position(|l| l.name == name && (pin.is_none() || l.pin.as_deref() == pin))
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    let show = |s: &mut Session, a: i64, b: i64, margin: f64| {
+        let w = (b - a) as f64 * margin;
+        let (t0, t1) = (a as f64 - w, b as f64 + w);
+        s.apply(Command::ShowRange { t0, t1 }).unwrap();
+    };
+
+    // SPI: the lanes are the words' (one a data line), both of the same transfers
+    let spi = claim(&s, "spi", "MOSI");
+    let over = layer(&s, spi, "transfers", None);
+    let first = *s.analysis().unwrap().claims[spi].layers[over].track.item(0);
+    for line in ["MOSI", "MISO"] {
+        let words = layer(&s, spi, "words", Some(line));
+        let row = LaneKind::Ann {
+            claim: spi,
+            layer: words,
+        };
+        let values: Vec<String> = {
+            let t = &s.analysis().unwrap().claims[spi].layers[words].track;
+            t.range(first.s, first.e).map(|i| t.short(i).to_string()).collect()
+        };
+        assert!(values.len() > 1, "{values:?}");
+        // the transfer across the view: its words
+        show(&mut s, first.s, first.e, 0.1);
+        let b = boxes(&mut s, spi, words);
+        assert!(b.iter().all(|b| b.layer == Some(words) && b.count == 1), "{b:?}");
+        let texts: Vec<String> = b.iter().filter_map(|b| b.text.clone()).collect();
+        assert_eq!(texts, values.iter().map(|v| format!("0x{v}")).collect::<Vec<_>>());
+        let vp = s.view_by(s.focus).unwrap().vp;
+        let at = |x: f32| vp.t_of(x) as i64;
+        let hit = s.ann_hit(&row, at((b[1].x0 + b[1].x1) / 2.0), &vp).unwrap();
+        assert_eq!((hit.layer, hit.row), (words, b[1].row.unwrap()));
+        // further out: one box a transfer, saying what this line carried
+        let w = (first.e - first.s) as f64 * (1000.0 / (14.0 * values.len() as f64));
+        let (t0, t1) = (first.s as f64 - 10.0, first.s as f64 - 10.0 + w);
+        s.apply(Command::ShowRange { t0, t1 }).unwrap();
+        let b = boxes(&mut s, spi, words);
+        assert!(b.iter().all(|b| b.layer.is_none()), "{b:?}");
+        assert_eq!(b[0].row, Some(0));
+        let said = b[0].text.clone().expect("room for some of it");
+        let whole = values.join(" ");
+        assert!(
+            said == whole || whole.starts_with(said.strip_suffix('…').expect("cut")),
+            "{said} of {whole}"
+        );
+        let vp = s.view_by(s.focus).unwrap().vp;
+        let hit = s.ann_hit(&row, (first.s + first.e) / 2, &vp).unwrap();
+        assert_eq!((hit.layer, hit.row), (over, 0), "a press chooses the transfer");
+    }
+
+    // a UART: its text, and its bytes
+    let uart = claim(&s, "uart", "TX");
+    let (lines, chars) = (layer(&s, uart, "lines", None), layer(&s, uart, "chars", None));
+    let line = *s.analysis().unwrap().claims[uart].layers[lines].track.item(1);
+    let text = s.analysis().unwrap().claims[uart].layers[lines]
+        .track
+        .text(1)
+        .to_string();
+    show(&mut s, line.s, line.e, 0.1);
+    let b = boxes(&mut s, uart, lines);
+    let said: String = b
+        .iter()
+        .filter(|b| b.layer == Some(chars))
+        .filter_map(|b| b.text.as_deref())
+        .map(|t| t.trim_matches('\''))
+        .filter(|t| t.chars().count() == 1)
+        .collect();
+    assert!(said.contains(&text), "its characters: {said} of {text}");
+    // out until its characters have no room: the line, one box
+    let w = (line.e - line.s) as f64 * (1000.0 / (9.0 * (text.len() + 2) as f64));
+    let (t0, t1) = (line.s as f64 - 10.0, line.s as f64 - 10.0 + w);
+    s.apply(Command::ShowRange { t0, t1 }).unwrap();
+    let b = boxes(&mut s, uart, lines);
+    let one = b
+        .iter()
+        .find(|b| b.row == Some(1) && b.layer.is_none())
+        .expect("the line");
+    assert_eq!(one.text.as_deref(), Some(text.as_str()));
+}
+
 /// A row of a bus can be hidden (docs/design.md §6): a UART as its text alone. The bus's first row says how many
 /// are hidden; hidden wins over the count of layers shown; a bus's last row is not hidden; what is hidden is kept
 /// for the kind of bus in the layout (the file's `view/layout.json`) and carried to the next capture, in a tab of
@@ -941,11 +1042,7 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     };
     assert_eq!(
         rows_of(&s, uart),
-        [
-            ("UART text lines".to_string(), true, 0),
-            ("UART bytes".to_string(), false, 0),
-            ("UART characters".to_string(), false, 0)
-        ]
+        [("UART".to_string(), true, 0), ("UART bytes".to_string(), false, 0)]
     );
     // the bus's rows as its details list them, a tick each
     let ticks: Vec<(String, String, bool)> = s
@@ -956,46 +1053,39 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     assert_eq!(
         ticks,
         [
-            ("lines".to_string(), "text lines".to_string(), true),
-            ("bytes".to_string(), "bytes".to_string(), true),
-            ("chars".to_string(), "characters".to_string(), true)
+            ("lines".to_string(), "UART".to_string(), true),
+            ("bytes".to_string(), "bytes".to_string(), true)
         ]
     );
-    // its bytes and characters hidden: the text alone, saying two are hidden
+    // its bytes hidden: the text alone, saying one is hidden
     s.apply(hide("bytes", true, uart)).unwrap();
-    s.apply(hide("chars", true, uart)).unwrap();
-    assert_eq!(rows_of(&s, uart), [("UART text lines".to_string(), true, 2)]);
+    assert_eq!(rows_of(&s, uart), [("UART".to_string(), true, 1)]);
     assert_eq!(
         s.bus_rows(uart).iter().map(|r| r.shown).collect::<Vec<_>>(),
-        [true, false, false]
+        [true, false]
     );
-    // the "+2" of its first row: as written, in words, and what a press does
+    // the "+1" of its first row: as written, in words, and what a press does
     let head = s
         .lanes()
         .into_iter()
         .find(|l| l.more > 0)
         .expect("the first row says so");
     let (text, said, show) = s.row_more(&head).unwrap();
-    assert_eq!((text.as_str(), said.as_str()), ("+2", "Rows hidden: 2. Press to show"));
+    assert_eq!((text.as_str(), said.as_str()), ("+1", "Rows hidden: 1. Press to show"));
     assert_eq!(show, Command::ShowRows { claim: Some(uart) });
     let (said, eye) = s.row_eye(&head).unwrap();
-    assert_eq!(said, "Hide UART text lines");
+    assert_eq!(said, "Hide UART");
     assert_eq!(eye, hide("lines", true, uart));
     // the last row shown of a bus is not hidden: said why
     let e = s.apply(eye).unwrap_err();
     assert!(e.contains("last row"), "{e}");
     assert_eq!(rows_of(&s, uart).len(), 1);
-    // hidden wins over the count of layers: with four counted, the fourth shows and the hidden two do not
-    s.apply(Command::SetAnnLayers(4)).unwrap();
-    assert_eq!(
-        rows_of(&s, uart),
-        [
-            ("UART text lines".to_string(), true, 2),
-            ("UART bit time".to_string(), false, 0)
-        ],
-        "the count is of the rows before any is hidden"
-    );
-    s.apply(Command::SetAnnLayers(3)).unwrap();
+    // hidden wins over the count of layers, which is of the rows before any is hidden: one counted, the text's, none
+    // of those counted is hidden; more counted, the bytes stay hidden
+    for (n, more) in [(1, 0), (4, 1), (3, 1)] {
+        s.apply(Command::SetAnnLayers(n)).unwrap();
+        assert_eq!(rows_of(&s, uart), [("UART".to_string(), true, more)], "{n} counted");
+    }
     // another bus is as it was; an I2C bus's bits hidden leave its one row
     assert_eq!(rows_of(&s, i2c).len(), 2);
     let bits = s
@@ -1004,19 +1094,17 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
         .find(|l| l.kind == LaneKind::Bits { claim: i2c })
         .unwrap();
     assert_eq!(s.row_eye(&bits).unwrap().0, "Hide I2C bits");
-    let bytes = s.lanes().into_iter().find(|l| l.label == "UART bit time");
-    assert!(bytes.is_none(), "(the count is three again)");
     s.apply(hide("bits", true, i2c)).unwrap();
     assert_eq!(rows_of(&s, i2c), [("I2C".to_string(), true, 1)]);
     // the other UART (RX, another line) has its rows: hidden is by the bus's protocol and lines
     let rx = claim(&s, "uart", "RX");
-    assert_eq!(rows_of(&s, rx).len(), 3);
+    assert_eq!(rows_of(&s, rx).len(), 2);
     // kept in the layout as the file has it (`view/layout.json`), and read back
     let json = serde_json::to_value(&s.layout).unwrap();
     assert_eq!(
         json["hidden_rows"],
         serde_json::json!([
-            {"protocol": "uart", "lines": ["TX"], "rows": ["bytes", "chars"]},
+            {"protocol": "uart", "lines": ["TX"], "rows": ["bytes"]},
             {"protocol": "i2c", "lines": ["SCL", "SDA"], "rows": ["bits"]}
         ])
     );
@@ -1050,12 +1138,12 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     while two.step_jobs(1 << 12) {}
     assert!(two.analysis().is_some_and(|a| a.error.is_none()));
     let uart2 = claim(&two, "uart", "TX");
-    assert_eq!(rows_of(&two, uart2), [("UART text lines".to_string(), true, 2)]);
+    assert_eq!(rows_of(&two, uart2), [("UART".to_string(), true, 1)]);
     assert_eq!(rows_of(&two, claim(&two, "i2c", "SDA")), [("I2C".to_string(), true, 1)]);
 
     // shown again: the bus's, then every bus's
     s.apply(Command::ShowRows { claim: Some(uart) }).unwrap();
-    assert_eq!(rows_of(&s, uart).len(), 3);
+    assert_eq!(rows_of(&s, uart).len(), 2);
     assert_eq!(rows_of(&s, i2c).len(), 1);
     assert_eq!(
         s.command_for("lanes.rows_show"),

@@ -455,16 +455,16 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
                   </div>
                 )}
               </Show>
-              <Show when={x().m.above > 0}>
-                <button type="button" class="lanes-more up" data-lanes-more="above" style={{ top: `${Math.max(0, x().top - 21)}px`, width: `${x().left - 2}px` }} aria-label={x().m.above_said} title={x().m.above_said} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(-1)}>
-                  <span>{x().m.above_text}</span>
-                </button>
-              </Show>
-              <Show when={x().m.below > 0}>
-                <button type="button" class="lanes-more down" data-lanes-more="below" style={{ width: `${x().left - 2}px` }} aria-label={x().m.below_said} title={x().m.below_said} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(1)}>
-                  <span>{x().m.below_text}</span>
-                </button>
-              </Show>
+              {/* side by side beside the ruler, where the labels' column has no lane */}
+              <div class="lanes-more" style={{ top: `${Math.max(0, x().top - 21)}px`, width: `${x().left - 2}px` }}>
+                <For each={(['above', 'below'] as const).filter((k) => x().m[k] > 0)}>
+                  {(k) => (
+                    <button type="button" data-lanes-more={k} aria-label={x().m[`${k}_said`]} title={x().m[`${k}_said`]} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onClick={() => page(k === 'above' ? -1 : 1)}>
+                      {x().left < 170 ? x().m[`${k}_short`] : x().m[`${k}_text`]}
+                    </button>
+                  )}
+                </For>
+              </div>
             </>
           )}
         </Show>

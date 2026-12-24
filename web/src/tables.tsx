@@ -289,7 +289,10 @@ export function ChanTablePanel() {
           onCompositionEnd={(e) => narrow(e.currentTarget.value)}
         />
         <span class="dim grow" data-chan-note>{table()?.note}</span>
-        <Hint>{t('ct.many_hint')}</Hint>
+        {/* (how several rows are ticked: once there are rows) */}
+        <Show when={(table()?.rows ?? []).length}>
+          <Hint>{t('ct.many_hint')}</Hint>
+        </Show>
       </div>
       <Show when={(table()?.rows ?? []).length}>
         <div class="tscroll">

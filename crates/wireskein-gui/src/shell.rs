@@ -589,7 +589,9 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                                 let b = bottom_of(tab);
                                 // (the tables of settings: after a divider, quieter than what is looked at)
                                 if *tab == Tab::Channels {
-                                    ui.separator();
+                                    let (r, _) = ui.allocate_exact_size(egui::vec2(17.0, 16.0), Sense::hover());
+                                    let line = Stroke::new(1.0, pal.dim.gamma_multiply(0.7));
+                                    ui.painter().vline(r.center().x, r.y_range(), line);
                                 }
                                 let on = open && front.as_ref() == Some(tab);
                                 let mut name = under_name(cx, tab, &all);

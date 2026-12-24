@@ -115,6 +115,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "This row follows the zoom: each word (the address with W or R, a byte, NAK when not acknowledged) with S, Sr and P at START, repeated START and STOP where the words have room; a transaction as one box where not",
         "この行は拡大率に合わせて変わります: ワードに幅があればワードごと（アドレスは W か R 付き、ほかはバイト、応答なしは NAK）と、START・繰り返し START・STOP の位置に S・Sr・P。幅がなければトランザクションごとの箱",
     ),
+    (
+        "lane.spi_row",
+        "This row follows the zoom: each word this data line carried where the words have room; what it carried in a transfer as one box where not",
+        "この行は拡大率に合わせて変わります: ワードに幅があれば、このデータ線のワードごと。幅がなければ、転送ごとに、この線が運んだ値を 1 つの箱",
+    ),
+    (
+        "lane.uart_row",
+        "This row follows the zoom: each character where the characters have room; a text line as one box where not",
+        "この行は拡大率に合わせて変わります: 文字に幅があれば 1 文字ずつ。幅がなければ、テキスト行ごとに 1 つの箱",
+    ),
     ("rows.hide", "Hide {row}", "{row} を隠す"),
     (
         "rows.more",

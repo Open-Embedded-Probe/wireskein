@@ -1305,7 +1305,7 @@ process.on('uncaughtException', (e) => {
       await S((c) => window.__wsk.cmd({ Choose: { Bus: c } }), uart.i);
       check(await until(() => S((row) => {
         const e = document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`);
-        return !!e && e.checked === false && document.querySelectorAll('[data-bus-rows] [data-bus-row]').length >= 3;
+        return !!e && e.checked === false && document.querySelectorAll('[data-bus-rows] [data-bus-row]').length >= 2;
       }, key)), 'rows: the bus\'s details have a tick for each row, the hidden ones unticked');
       await S((row) => document.querySelector(`[data-bus-rows] [data-bus-row="${row}"]`).click(), key);
       check(await until(() => S((c, row) => window.__wsk.state().claims.claims[c].rows.find((r) => r.key === row)?.shown === true, uart.i, key)), 'rows: ticked again, the row is shown');
@@ -1682,13 +1682,13 @@ process.on('uncaughtException', (e) => {
     await S(() => window.__wsk.cmd({ PickChannels: { keys: [] } }));
     await S(() => window.__wsk.cmd({ Screen: { Bottom: 'results' } }));
   }
-  // more lanes than the view holds (made taller for it): "▼ N more" at the foot of the labels, a press scrolls a
-  // view's height and "▲ N more" is at their top; a bar at the right says where the view is
+  // more lanes than the view holds (made taller for it): "▼ N more" beside the ruler, a press scrolls a
+  // view's height and "▲ N more" is beside it; a bar at the right says where the view is
   {
     await S(() => window.__wsk.cmd({ SetLaneScale: { scale: 5 } }));
     const more = (k) => S((k) => { const e = document.querySelector(`[data-lanes-more="${k}"]`); if (!e) return null; const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: e.textContent.trim(), front: e.contains(top) }; }, k);
     const below = await until(() => more('below'), 5000);
-    check(!!below && /^▼ .*\d/.test(below.text) && below.front && !(await more('above')), `lanes: those below the view are said at the foot of the labels (${JSON.stringify(below)})`);
+    check(!!below && /^▼ .*\d/.test(below.text) && below.front && !(await more('above')), `lanes: those below the view are said beside the ruler (${JSON.stringify(below)})`);
     check(await S(() => { const b = document.querySelector('[data-lanes-bar] i'); return !!b && b.getBoundingClientRect().height > 0; }), 'lanes: a bar at the right for where the view is');
     const n0 = Number(below?.text.match(/\d+/)?.[0] ?? 0);
     await press('[data-lanes-more="below"]');

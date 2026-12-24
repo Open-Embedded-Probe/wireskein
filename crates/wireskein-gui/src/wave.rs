@@ -1811,9 +1811,8 @@ fn lane_marks(
     }
 }
 
-/// What of the lanes is out of sight (the core's `Session::lanes_more`): "▲ N more" at the top of the labels'
-/// column and "▼ N more" at its foot, each scrolling a view's height when pressed, and a thin bar at the plot's
-/// right edge for where the view is among all its lanes.
+/// What of the lanes is out of sight (the core's `Session::lanes_more`): "▲ N more" and "▼ N more" above the labels'
+/// column, beside the ruler, each scrolling a view's height when pressed, and a thin bar at the plot's right edge for where the view is among all its lanes.
 fn lanes_more(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId, rect: Rect, plot: Rect, lanes_rect: Rect) {
     let room = plot.height();
     let m = cx.s.lanes_more(view, room);
@@ -1836,29 +1835,30 @@ fn lanes_more(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId, rect: Rect, plot: R
     }
     let font = FontId::proportional(crate::theme::px(11.0));
     let label_w = plot.left() - rect.left() - 2.0;
-    for (text, said, up) in [
-        (&m.above_text, &m.above_said, true),
-        (&m.below_text, &m.below_said, false),
-    ] {
-        if text.is_empty() {
-            continue;
-        }
-        let g = painter.layout_no_wrap(text.clone(), font.clone(), pal.text);
-        let size = egui::vec2((g.size().x + 14.0).min(label_w), 18.0);
-        let x = rect.left() + ((label_w - size.x) / 2.0).max(0.0);
-        // (the one for above beside the ruler, where the labels' column is empty: over the first lane's label it
-        // hid the name of a line in full view)
-        let y = if up {
-            (lanes_rect.top() - size.y - 2.0).max(rect.top())
-        } else {
-            rect.bottom() - size.y - 1.0
-        };
+    // side by side beside the ruler, where the labels' column has no lane: over a lane's label they hid the name of
+    // a line in full view. In words where both have room, else their marks and counts
+    let sized = |a: &str, b: &str| {
+        let of = |t: &str| (!t.is_empty()).then(|| painter.layout_no_wrap(t.to_string(), font.clone(), pal.text));
+        let g = [of(a), of(b)];
+        let w: f32 = g.iter().flatten().map(|g| g.size().x + 14.0).sum();
+        (g, w + 4.0)
+    };
+    let (mut gs, mut w) = sized(&m.above_text, &m.below_text);
+    if w > label_w {
+        (gs, w) = sized(&m.above_short, &m.below_short);
+    }
+    let mut x = rect.left() + ((label_w - w) / 2.0).max(0.0);
+    let over = ui.painter().with_clip_rect(rect);
+    for (g, (said, up)) in gs.into_iter().zip([(&m.above_said, true), (&m.below_said, false)]) {
+        let Some(g) = g else { continue };
+        let size = egui::vec2(g.size().x + 14.0, 18.0);
+        let y = (lanes_rect.top() - size.y - 2.0).max(rect.top());
         let at = Rect::from_min_size(pos2(x, y), size);
+        x += size.x + 4.0;
         let id = ui.scope_id().with(("lanes-more", view, up));
         let r = ui.interact(at, id, Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, said));
-        let over = ui.painter().with_clip_rect(rect);
-        let p = if up { &over } else { &painter };
+        let p = &over;
         p.rect_filled(at, 9.0, if r.hovered() { pal.on } else { pal.panel });
         p.rect_stroke(at, 9.0, Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
         p.galley(at.center() - g.size() / 2.0, g, pal.text);

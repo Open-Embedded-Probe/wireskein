@@ -155,20 +155,20 @@ pub fn roles_text(c: &Claim) -> String {
 pub fn label_lanes(lanes: &mut [Lane], a: Option<&Analysis>, ref_analysis: Option<&Analysis>, lang: Lang) {
     for l in lanes {
         let (an, claim, layer) = match l.kind {
-            // an I2C bus's one row is called by the bus ("I2C"), its bits "bits" (`rows`)
-            LaneKind::Ann { claim, layer }
-                if a.and_then(|a| a.claims.get(claim))
-                    .and_then(crate::rows::merge_of)
-                    .is_some_and(|m| m.over == layer) =>
-            {
-                l.label = protocol_name(&a.unwrap().claims[claim].protocol);
-                continue;
-            }
+            // (an I2C bus's bits)
             LaneKind::Bits { .. } => {
                 l.label = layer_name("bits", lang);
                 continue;
             }
-            LaneKind::Ann { claim, layer } => (a, claim, layer),
+            LaneKind::Ann { claim, layer } => {
+                // a row of several layers is called by the bus ("I2C", "SPI MOSI")
+                let c = a.and_then(|a| a.claims.get(claim));
+                if let Some((c, m)) = c.and_then(|c| Some((c, crate::rows::merge_at(c, layer)?))) {
+                    l.label = crate::rows::merged_label(c, m);
+                    continue;
+                }
+                (a, claim, layer)
+            }
             LaneKind::RefAnn { claim, layer } => (ref_analysis, claim, layer),
             _ => continue,
         };
@@ -284,9 +284,16 @@ impl crate::Session {
             LaneKind::Ann { claim, layer } => {
                 let c = self.analysis()?.claims.get(claim)?;
                 let tip = layer_tip(c, layer, Some(doc.tick_hz), self.lang)?;
-                // an I2C bus's one row: what it shows at a zoom
-                Some(match crate::rows::merge_of(c).filter(|m| m.over == layer) {
-                    Some(_) => format!("{tip}\n{}", tr("lane.i2c_row", self.lang)),
+                // a row of several layers: what it shows at a zoom
+                Some(match crate::rows::merge_at(c, layer) {
+                    Some(m) => {
+                        let key = match m.of {
+                            crate::rows::Of::I2c => "lane.i2c_row",
+                            crate::rows::Of::Spi => "lane.spi_row",
+                            crate::rows::Of::Text => "lane.uart_row",
+                        };
+                        format!("{tip}\n{}", tr(key, self.lang))
+                    }
                     None => tip,
                 })
             }

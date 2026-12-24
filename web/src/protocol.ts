@@ -161,6 +161,8 @@ export interface LanesMore {
   below: number;
   above_text: string;
   below_text: string;
+  above_short: string;
+  below_short: string;
   above_said: string;
   below_said: string;
   page: number;

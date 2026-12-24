@@ -120,7 +120,9 @@ pub fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
         ui.label(RichText::new(&table.note).color(pal.dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            look::hint(ui, &pal, t(cx, "ct.many_hint"));
+            if !table.rows.is_empty() {
+                look::hint(ui, &pal, t(cx, "ct.many_hint"));
+            }
         });
     });
     if let Some(words) = filter {

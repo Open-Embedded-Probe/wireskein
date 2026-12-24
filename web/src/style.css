@@ -353,39 +353,38 @@ table.mk-table td.mk-act button {
   color: var(--text);
   pointer-events: none;
 }
-/* lanes out of sight above or below (the core's `lanes_more`): said over the labels' column at its top and foot,
-   a press scrolls a view's height; a thin bar at the right for where the view is among all its lanes */
+/* lanes out of sight above or below (the core's `lanes_more`): said side by side beside the ruler, over the labels'
+   column where it has no lane, a press scrolls a view's height; a thin bar at the right for where the view is among
+   all its lanes */
 .canvas-box .lanes-more {
   position: absolute;
   left: 0;
   z-index: 1;
   display: flex;
   justify-content: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  min-height: 0;
+  gap: 4px;
   height: 20px;
-  cursor: pointer;
+  pointer-events: none;
 }
-.canvas-box .lanes-more.down {
-  bottom: 1px;
-}
-.canvas-box .lanes-more span {
-  max-width: 100%;
+.canvas-box .lanes-more button {
+  pointer-events: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
   line-height: 16px;
-  padding: 0 8px;
+  padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--panel);
   color: var(--text);
+  cursor: pointer;
 }
-.canvas-box .lanes-more:hover span,
-.canvas-box .lanes-more:focus-visible span {
+.canvas-box .lanes-more button:hover,
+.canvas-box .lanes-more button:focus-visible {
   border-color: var(--accent);
 }
 .canvas-box .lanes-bar {
@@ -480,7 +479,9 @@ table.mk-table td.mk-act button {
 .start-half {
   min-width: 0;
 }
-@container start (min-width: 960px) {
+/* (two columns wherever two fit: in one, the third step went under the foot of a window 900 px wide;
+   the side goes under them where there is no room beside) */
+@container start (min-width: 640px) {
   .start-setup {
     flex: 1 1 44em;
     max-width: 62em;
@@ -2213,6 +2214,18 @@ meter.backlog {
   flex: 1;
   min-height: 0;
   position: relative;
+  container: under / size;
+}
+/* (the pictures of the tools whole in the lists' height, under their two rows of settings: as tall as they like
+   elsewhere, they were cut there) */
+@container under (min-height: 0px) {
+  .xy {
+    max-width: clamp(140px, 100cqh - 76px, 480px);
+  }
+  :root .persist {
+    aspect-ratio: auto;
+    height: clamp(120px, 100cqh - 76px, 400px);
+  }
 }
 /* the lists below scroll with a bar that stays in sight while there is more (an overlay bar that fades away leaves
    a table cut at its foot looking like its end): a thin bar of the page's own, in every browser */

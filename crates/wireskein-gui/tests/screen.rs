@@ -703,23 +703,21 @@ fn a_bus_s_row_is_hidden_by_its_eye_and_shown_by_the_count() {
             .map(|l| (l.label, l.more))
             .collect()
     };
-    assert_eq!(rows(&h).len(), 3);
-    // the eyes of its bytes and its characters pressed: the text alone, "+2" on its name
+    assert_eq!(rows(&h).len(), 2);
+    // the eye of its bytes pressed: the text alone, "+1" on its name
     h.get_by_label("Hide UART bytes").click();
     h.run_steps(3);
-    h.get_by_label("Hide UART characters").click();
-    h.run_steps(3);
-    assert_eq!(rows(&h), [("UART text lines".to_string(), 2)]);
+    assert_eq!(rows(&h), [("UART".to_string(), 1)]);
     keep(&mut h, "33-rows-hidden", Lang::En);
-    // the bus's details: a tick each, the hidden two unticked
+    // the bus's details: a tick each, the hidden one unticked
     run(&mut h, Command::Choose(Subject::Bus(uart)));
     let ticks: Vec<bool> = h.state().s.bus_rows(uart).iter().map(|r| r.shown).collect();
-    assert_eq!(ticks, [true, false, false]);
+    assert_eq!(ticks, [true, false]);
     h.get_by_label("Rows on the waveform");
     keep(&mut h, "34-rows-detail", Lang::En);
     // the count pressed: all back
-    h.get_by_label("Rows hidden: 2. Press to show").click();
+    h.get_by_label("Rows hidden: 1. Press to show").click();
     h.run_steps(3);
-    assert_eq!(rows(&h).len(), 3);
+    assert_eq!(rows(&h).len(), 2);
     assert!(rows(&h).iter().all(|r| r.1 == 0));
 }

@@ -244,10 +244,13 @@ pub struct LanesMore {
     /// lanes out of sight above, below
     pub above: usize,
     pub below: usize,
-    /// "▲ 3 more", "▼ 12 more" (empty: none): written at the top and the foot of the labels' column; a press
-    /// scrolls by `page` (`Command::ScrollLanes`)
+    /// "▲ 3 more", "▼ 12 more" (empty: none): written side by side beside the ruler, where the labels' column has
+    /// no lane (over a lane it hid its name); a press scrolls by `page` (`Command::ScrollLanes`)
     pub above_text: String,
     pub below_text: String,
+    /// "▲ 3", "▼ 12": where the column has no room for the two in words
+    pub above_short: String,
+    pub below_short: String,
     /// as read out: "12 more lanes below: show them"
     pub above_said: String,
     pub below_said: String,
@@ -570,10 +573,10 @@ impl Session {
                             item.is_some_and(|it| (it.claim, it.layer, it.row) == (*claim, layer, i)),
                         )
                     };
-                    // an I2C bus's one row: its transactions, words and START / STOP as the zoom has room for
+                    // a row of several layers: an I2C bus's transactions, words and START / STOP, as the zoom has room
                     let c = doc.analysis.as_ref().and_then(|a| a.claims.get(*claim));
-                    match c.and_then(crate::rows::merge_of).filter(|m| m.over == *layer) {
-                        Some(m) => crate::rows::merged_content(c.unwrap(), m, &vp, char_px, mark),
+                    match c.and_then(|c| Some((c, crate::rows::merge_at(c, *layer)?))) {
+                        Some((c, m)) => crate::rows::merged_content(c, m, &vp, char_px, mark),
                         None => ann_content(l, &vp, char_px, |i| mark(*layer, i)),
                     }
                 }
@@ -854,6 +857,16 @@ impl Session {
             below,
             above_text: said("ll.more_above", above),
             below_text: said("ll.more_below", below),
+            above_short: if above > 0 {
+                format!("▲ {above}")
+            } else {
+                String::new()
+            },
+            below_short: if below > 0 {
+                format!("▼ {below}")
+            } else {
+                String::new()
+            },
             above_said: said("ll.more_above_said", above),
             below_said: said("ll.more_below_said", below),
             page: (room * 0.85).max(20.0),

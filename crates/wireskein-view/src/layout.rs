@@ -190,7 +190,7 @@ pub enum LaneKind {
     Bus(BusId),
     /// a group's header
     Group(GroupId),
-    /// a claim's layer of annotations (an I2C bus's one row is its transactions' lane: `rows::merge_of`)
+    /// a claim's layer of annotations (a row of several layers is one of them's lane: `rows::merge_at`)
     Ann { claim: usize, layer: usize },
     /// each bit a claim read (`rows`: an I2C bus's second row)
     Bits { claim: usize },
@@ -487,14 +487,14 @@ impl Layout {
         let ann_color = Rgba::rgb(0x90, 0x90, 0x90);
         let add_claim = |out: &mut Vec<Lane>, ci: usize| {
             let c = &claims[ci];
-            // its rows (`rows`: a layer each, an I2C bus's two); their labels are put in words by `label_lanes`
+            // its rows (`rows`: a layer each, or several in one: an I2C bus's, an SPI bus's, a UART's); their labels are put in words by `label_lanes`
             let (rows, more) = crate::rows::shown_of(c, self);
             for (n, r) in rows.iter().enumerate() {
                 let kind = match r.kind {
                     crate::rows::RowKind::Layer(li) => LaneKind::Ann { claim: ci, layer: li },
                     crate::rows::RowKind::Merged(m) => LaneKind::Ann {
                         claim: ci,
-                        layer: m.over,
+                        layer: m.lane,
                     },
                     crate::rows::RowKind::Bits => LaneKind::Bits { claim: ci },
                 };

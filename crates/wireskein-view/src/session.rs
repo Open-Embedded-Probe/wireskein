@@ -1300,7 +1300,7 @@ impl Session {
                 let c = self.analysis()?.claims.get(it.claim)?;
                 let row = crate::rows::rows_of(c).into_iter().find(|r| match r.kind {
                     crate::rows::RowKind::Layer(li) => li == it.layer,
-                    crate::rows::RowKind::Merged(m) => [Some(m.over), Some(m.words), m.marks].contains(&Some(it.layer)),
+                    crate::rows::RowKind::Merged(m) => m.has(it.layer),
                     crate::rows::RowKind::Bits => false,
                 })?;
                 Command::HideRow {
