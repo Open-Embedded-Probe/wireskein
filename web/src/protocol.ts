@@ -102,6 +102,10 @@ export interface Outcome {
   /** the claim of the annotation band a menu was asked over: its index and title */
   claim?: { index: number; title: string } | null;
   menu?: [number, number];
+  /** the menu's place on the waveform (the tick and the line under it; null outside the plot) and its entries, made
+   * for that place (`Session::wave_menu`): an entry's `cmd` is what choosing it sends, null: nothing to do now */
+  at?: { t: number; line: number | null } | null;
+  items?: { id: string; label: string; keys: string | null; cmd: unknown }[];
   /** a callout's text to edit in place (a double click on its box): its id, its box in the panel's pixels, its text */
   edit_callout?: { id: number; box: [number, number, number, number]; text: string };
   /** the trigger's mark on a channel's label pressed: where (the panel's pixels), the line, the marks to choose from */

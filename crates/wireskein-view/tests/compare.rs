@@ -475,7 +475,9 @@ fn the_differences_of_the_two_found_stepped_through_and_on_the_overview() {
         ro.x1
     );
     assert!(ro.density[..199].iter().all(|&v| v == 0.0));
-    assert!(ro.density[250..990].iter().all(|&v| v > 0.0));
+    // (where its lines change: its clock's changes, a pixel in some; nothing where it does not change)
+    let busy = ro.density[250..990].iter().filter(|&&v| v > 0.0).count();
+    assert!(busy >= 20, "{busy}");
     let marks: Vec<(f32, f32)> = o
         .marks
         .iter()

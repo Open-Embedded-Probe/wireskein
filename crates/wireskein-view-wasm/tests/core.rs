@@ -1103,7 +1103,7 @@ fn the_screen_of_the_design_is_in_the_state() {
     assert_eq!(tabs, ["capture", "analysis", "tools", "view"]);
     assert_eq!(
         s["screen"],
-        json!({"tab": "capture", "folded": false, "bottom": "results", "bottom_open": true, "card": false})
+        json!({"tab": "capture", "folded": false, "bottom": "results", "bottom_open": true, "card": false, "tools": []})
     );
     let fields: Vec<&str> = s["fields"]
         .as_array()
@@ -1156,7 +1156,7 @@ fn the_screen_of_the_design_is_in_the_state() {
     let s = state(&c);
     assert_eq!(
         s["screen"],
-        json!({"tab": "view", "folded": true, "bottom": {"tool": "stats"}, "bottom_open": true, "card": false})
+        json!({"tab": "view", "folded": true, "bottom": {"tool": "stats"}, "bottom_open": true, "card": false, "tools": ["stats"]})
     );
     assert!(s["fields"].as_array().unwrap().iter().any(|f| f["field"] == "radix"));
     // a text typed into a field is the command the core makes of it
@@ -1420,7 +1420,7 @@ fn a_tab_pressed_unfolds_or_folds_the_band() {
     let s = state(&c);
     assert_eq!(
         s["screen"],
-        json!({"tab": "analysis", "folded": false, "bottom": "results", "bottom_open": true, "card": false})
+        json!({"tab": "analysis", "folded": false, "bottom": "results", "bottom_open": true, "card": false, "tools": []})
     );
 }
 

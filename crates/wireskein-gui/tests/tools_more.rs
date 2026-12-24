@@ -285,6 +285,8 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     let mut h = harness(App::headless(a));
     settle(&mut h);
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    // (the area below dragged tall: the form and the items' rows in sight; a tool opens at the lists' height)
+    h.state_mut().u.sizes.list = 0.7;
     front(&mut h, Tab::Stats);
     h.state_mut()
         .s

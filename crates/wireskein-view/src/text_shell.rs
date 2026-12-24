@@ -68,7 +68,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("detail.from", "From", "始まり"),
     ("detail.to", "To", "終わり"),
     // why a reading is not confirmed (`lane_info::why_unsure`)
-    ("unsure.sep", " ", ""),
     (
         "unsure.frames_all",
         "All {n} of its frames read.",

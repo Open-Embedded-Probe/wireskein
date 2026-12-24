@@ -75,9 +75,14 @@ fn started(lang: Lang, w: f32, hh: f32) -> Harness<'static, App> {
 
 /// The demo opened as the device and captured by the top line's button.
 fn captured(lang: Lang, w: f32, hh: f32, source: &str) -> Harness<'static, App> {
+    captured_for(lang, w, hh, source, 0.02)
+}
+
+/// A capture of `seconds` taken from `source` and read.
+fn captured_for(lang: Lang, w: f32, hh: f32, source: &str, seconds: f64) -> Harness<'static, App> {
     let mut h = started(lang, w, hh);
     run(&mut h, Command::Capture(K::OpenDevice(source.into())));
-    run(&mut h, Command::Capture(K::SetLength(Length::Seconds(0.02))));
+    run(&mut h, Command::Capture(K::SetLength(Length::Seconds(seconds))));
     let go = wireskein_view::text::tr("quick.capture", lang);
     h.get_all_by_label_contains(go).next().unwrap().click();
     h.run_steps(4);
@@ -419,13 +424,18 @@ fn a_results_list_is_chosen_by_chips_and_layer_buttons() {
         h.run_steps(3);
         assert_eq!(shows(&h), (other.claim, l.layer));
         keep(&mut h, "45-list-pick-layer", lang);
-        // the switch: the candidates' side, then back
+        // the switch: the candidates' side, then back (the demo's four buses are all confirmed at this length, and
+        // the switch is not there; in two scenes of it, 10 ms, the second UART is a candidate)
+        assert!(p.sides.is_empty(), "{:?}", p.sides);
+        let mut h = captured_for(lang, W, H, "demo:buses?type=memory&pace=fast", 0.01);
+        let list = h.state().s.lists[0].id;
+        let pick = |h: &Harness<'static, App>| h.state().s.list_pick(list).expect("buses read");
         let p = pick(&h);
         let cand = p
             .sides
             .iter()
             .find(|x| !x.sure)
-            .expect("the demo has a candidate")
+            .expect("two scenes of the demo have a candidate")
             .clone();
         h.get_by_label(cand.label.as_str()).click();
         h.run_steps(3);

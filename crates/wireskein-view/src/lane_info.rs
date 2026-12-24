@@ -220,7 +220,9 @@ pub fn why_unsure(c: &Claim, lang: Lang) -> Option<String> {
         out.push(t("unsure.margin").to_string());
     }
     out.push(t("unsure.do").to_string());
-    Some(out.join(t("unsure.sep")))
+    // (sentences one after another: a space between them where the language's sentences are set apart by one)
+    let sep = if t("unsure.do").ends_with('。') { "" } else { " " };
+    Some(out.join(sep))
 }
 
 /// What a pointer over an annotation lane's name shows: the bus, how sure the reading is, what the layer's items
