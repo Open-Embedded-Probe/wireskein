@@ -29,6 +29,10 @@
 - (JA) 修正、両方のアプリ: 電圧から作ったデジタルの線を消したとき（しきい値を空にする、元の計算の線を消す）、その線でバスを読んでいると、デスクトップ版が落ち、web 版の画面が止まることがありました。次の解析が終わるまで、バスが別の線の下に出ることもありました。
 - (EN) Fix, both apps: every period of a digital line made of a voltage, and its delay from another line, stayed those of the threshold before when the threshold was changed; so did the spectrum, the XY view and the overlaid periods of a math line whose expression was changed.
 - (JA) 修正、両方のアプリ: 電圧から作ったデジタルの線のしきい値を変えても、「周期」と「遅延」の表が前のしきい値のままでした。計算の線の式を変えたときのスペクトル・XY・周期の重ね描きも同じでした。
+- (EN) Fix, both apps: a range narrowed to, or a setting of the analysis changed, while the recording was still being analyzed: the older analysis could end last and be shown over the newer one, the whole recording's in place of the range's. The older one is stopped now.
+- (JA) 修正、両方のアプリ: 記録の解析が終わる前に、範囲を絞ったり解析の設定を変えたりすると、前の解析が後から終わって、新しい結果の代わりに出ることがありました（範囲だけのはずが、記録全体の結果になる）。前の解析は、その時点で止めるようにしました。
+- (EN) Fix, both apps: writing a results list to a file when nothing was read ended the desktop app and stopped the page of the web app; it says that nothing was read.
+- (JA) 修正、両方のアプリ: 何も読めていないときに「読んだ結果」をファイルに書き出すと、デスクトップ版が落ち、web 版の画面が止まっていました。読んだものがないと言うようにしました。
 - (EN) Fix: a command whose output is closed part way (`wireskein analyze FILE | head`) ends quietly, exit 141. `wireskein-rs` printed a panic, `wireskein` a *BrokenPipeError*.
 - (JA) 修正: 出力を途中で閉じられたコマンド（`wireskein analyze FILE | head` など）は、何も言わずに終わります（終了コード 141）。前は、`wireskein-rs` がパニックの文を、`wireskein` が *BrokenPipeError* を出していました。
 - (EN) Fix: `wireskein-rs --definitions DIR`: a score raised by a table of one's own could be 0.0001 off `wireskein`'s (it went on from the rounded score). The two command lines are compared on every CI run now.

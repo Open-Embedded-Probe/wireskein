@@ -310,7 +310,7 @@ impl Session {
                     .doc
                     .as_ref()
                     .and_then(|d| d.analysis.as_ref())
-                    .ok_or("no analysis")?;
+                    .ok_or(crate::text::tr("msg.no_analysis", self.lang))?;
                 let term = self
                     .terminals
                     .iter_mut()

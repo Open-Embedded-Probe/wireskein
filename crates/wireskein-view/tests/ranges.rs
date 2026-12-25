@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::document::{Document, Source};
+use wireskein_view::job::JobKind;
 use wireskein_view::overview::MarkKind;
 use wireskein_view::range::{NoteKind, RangeFrom};
 use wireskein_view::stats::Scope;
@@ -850,4 +851,41 @@ fn narrowed_keeps_inside() {
         ])
     );
     assert!(note(&s, NoteKind::Shown).is_some() && note(&s, NoteKind::Analyzed).is_some());
+}
+
+/// A range asked for while the whole recording is still being read: the range's reading is what is shown, whichever
+/// ends last (the whole recording's took its place when it ended after it).
+#[test]
+fn a_reading_asked_for_takes_the_place_of_the_one_before() {
+    let mut s = Session::new();
+    s.open(Document::from_bytes("long.wireskein", Arc::new(file_bytes()), 0).unwrap());
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    // the whole recording's on a thread of the frontend's, the summaries done
+    let mut whole = None;
+    while let Some(mut j) = s.take_job() {
+        if j.kind == JobKind::Analysis {
+            whole = Some(j);
+        } else {
+            j.run();
+            s.finish_job(j);
+        }
+    }
+    let mut whole = whole.expect("the recording opened is read");
+    s.apply(Command::Narrow(RangeFrom::Ticks(SECOND - 1000, SECOND + 7000)))
+        .unwrap();
+    assert!(whole.ctl.is_cancelled(), "not read on for nothing");
+    let readings = |s: &Session| s.jobs().iter().filter(|j| j.kind == JobKind::Analysis).count();
+    assert_eq!(readings(&s), 1, "one reading listed");
+    run_jobs(&mut s);
+    assert_eq!(items_on(&s, "TX").len(), 6);
+    whole.run();
+    s.finish_job(whole);
+    assert_eq!(items_on(&s, "TX").len(), 6);
+    assert!(!s.analysing());
+    // both still queued: one is left
+    s.apply(Command::ShowWhole).unwrap();
+    s.apply(Command::Narrow(RangeFrom::Ticks(SECOND - 1000, SECOND + 7000)))
+        .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(items_on(&s, "TX").len(), 6);
 }

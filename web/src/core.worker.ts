@@ -26,7 +26,7 @@ let engineBytes: { name: string; bytes: ArrayBuffer } | null = null;
 // the question about the recording open is answered)
 let pendingOpen: { name: string; bytes: ArrayBuffer } | null = null;
 let lastGen = -1;
-const out = new Map<number, number>(); // job id -> when sent (the main recording's jobs)
+const out = new Map<number, unknown>(); // job id -> what was sent for it (the main recording's jobs)
 
 // the compared recording's analysis: an engine of its own, opened on its bytes (the reference's generation it holds)
 let refEngine: Worker | null = null;
@@ -299,7 +299,7 @@ function pump() {
       continue;
     }
     if (!engine) newEngine();
-    out.set(j.id, performance.now());
+    out.set(j.id, run);
     engine!.postMessage(run);
   }
   // frames first: while the screen asks for frames, the steps go only where they end before the next request is
@@ -367,10 +367,12 @@ function checkApi() {
 function cancelled() {
   const ids = Array.from(core.take_cancelled_remote());
   cancelSummaries(ids);
-  // the engine that ran a cancelled job is made again (its work let go); the other one's go on
+  // the engine that ran a cancelled job is made again (its work let go); the other one's go on. What it had besides
+  // (an export asked for) is sent to the new one
   if (ids.some((id) => out.has(id))) {
-    out.clear();
+    for (const id of ids) out.delete(id);
     newEngine();
+    for (const run of out.values()) engine!.postMessage(run);
   }
   // (and once the reference is closed, its engine with its bytes let go)
   if (ids.some((id) => refOut.has(id)) || (refEngine && !core.reference_name())) {

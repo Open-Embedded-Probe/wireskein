@@ -3022,6 +3022,12 @@ await section('3z', async () => {
   const got = await until(() => fs.readdirSync(dir).find((f) => f.endsWith('.wireskein')));
   check(!!got, `ranges: the stretch downloaded as a file (${got})`);
   check((await S(() => window.__wsk.state().doc.n_ticks)) === n, 'ranges: saving a range leaves the recording as it is');
+  // the view narrowed while the recording is read again and an analysis to keep is worked out: the older reading is
+  // stopped with its worker, the file still comes
+  for (const c of [{ AnalyzeRange: { range: null } }, 'ExportAnalysis', { Narrow: { Ticks: [a, b] } }]) await S((c) => window.__wsk.cmd(c), c);
+  check(await until(() => S(() => !!window.__wsk.state()?.shown && !window.__wsk.state().busy)), 'ranges: narrowed while the recording is read, and the work ends');
+  const kept = await until(() => fs.readdirSync(dir).find((f) => f.endsWith('.analysis.json')));
+  check(!!kept, `ranges: the analysis asked for before it still comes (${kept})`);
   fs.rmSync(dir, { recursive: true, force: true });
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-ranges.png') });
   await page.close();

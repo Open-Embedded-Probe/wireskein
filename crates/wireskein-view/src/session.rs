@@ -1476,6 +1476,19 @@ impl Session {
     // jobs
 
     fn queue(&mut self, mut job: Job) -> JobId {
+        // a reading asked for takes the place of the one before it, not yet done: were both to run, the one that ends
+        // last would be what is shown (a whole recording's, after its range's)
+        let reads = |k: JobKind| matches!(k, JobKind::Analysis | JobKind::Decode);
+        if reads(job.kind) {
+            let before: Vec<JobId> = (self.entries.iter())
+                .filter(|e| e.generation == job.generation && reads(e.info.kind))
+                .filter(|e| matches!(e.info.state, JobState::Pending | JobState::Running))
+                .map(|e| e.info.id)
+                .collect();
+            for id in before {
+                self.cancel_quietly(id);
+            }
+        }
         self.next_job += 1;
         job.id = JobId(self.next_job);
         self.entries.push(JobEntry {
@@ -3461,7 +3474,7 @@ impl Session {
     }
 
     fn jump_error(&mut self, forward: bool) -> Result<(), String> {
-        let a = self.analysis().ok_or("no analysis")?;
+        let a = self.analysis().ok_or(crate::text::tr("msg.no_analysis", self.lang))?;
         let vp = self.view().vp;
         let center = vp.t_of(vp.width / 2.0) as Tick;
         let mut best: Option<(Tick, ItemRef)> = None;
@@ -5231,7 +5244,10 @@ impl Session {
         let axis = self.axis();
         let radix = self.layout.radix;
         let doc = self.doc.as_ref().ok_or("no recording open")?;
-        let a = doc.analysis.as_ref().ok_or("no analysis")?;
+        let a = doc
+            .analysis
+            .as_ref()
+            .ok_or(crate::text::tr("msg.no_analysis", self.lang))?;
         let i = self
             .lists
             .iter()
@@ -5240,6 +5256,10 @@ impl Session {
         let l = &mut self.lists[i];
         let rows = l.rows(a).to_vec();
         let model = l.clone();
+        let c = a.claims.get(model.claim);
+        let (c, y) = c
+            .and_then(|c| Some((c, c.layers.get(model.layer)?)))
+            .ok_or(crate::text::tr("msg.no_claims", self.lang))?;
         let (text, ext, mime) = match format {
             TableFormat::Csv => (
                 crate::export::table_csv(a, &model, &rows, &axis, radix),
@@ -5252,9 +5272,7 @@ impl Session {
                 "application/json",
             ),
         };
-        let c = &a.claims[model.claim];
-        let name =
-            format!("{}-{}-{}.{ext}", doc.title, c.protocol, c.layers[model.layer].name).replace(['/', '\\', ' '], "_");
+        let name = format!("{}-{}-{}.{ext}", doc.title, c.protocol, y.name).replace(['/', '\\', ' '], "_");
         Ok(Outcome::Text { name, mime, text })
     }
 
@@ -5352,7 +5370,7 @@ impl Session {
             .doc
             .as_ref()
             .and_then(|d| d.analysis.as_ref())
-            .ok_or("no analysis")?;
+            .ok_or(crate::text::tr("msg.no_analysis", self.lang))?;
         let l = self
             .lists
             .iter_mut()
@@ -5360,7 +5378,7 @@ impl Session {
             .ok_or(format!("no list {}", list.0))?;
         let rows = l.rows(a).to_vec();
         let (cols, radix) = (l.columns(a), l.radix.unwrap_or(layout_radix));
-        let y = l.layer(a).ok_or("nothing read")?;
+        let y = l.layer(a).ok_or(crate::text::tr("msg.no_claims", lang))?;
         let bytes: Vec<bool> = cols.iter().map(|c| crate::list::holds_bytes(y, c)).collect();
         let heads: Vec<String> = cols.iter().map(|c| crate::list::column_title(c, lang)).collect();
         let mut text = heads.join("\t") + "\n";
