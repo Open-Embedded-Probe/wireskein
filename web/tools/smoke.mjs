@@ -133,6 +133,8 @@ async function open(url, name, full = null, ready = true) {
   page.on('request', (r) => {
     if (r.url().endsWith('.wasm')) wasmFetches.set(name, (wasmFetches.get(name) ?? 0) + 1);
   });
+  // (no dialog of the system's here: files come from an <input> and go to the downloads, but in 3z, which has its own)
+  if (name !== 'places') await page.evaluateOnNewDocument(() => ['showOpenFilePicker', 'showSaveFilePicker'].forEach((k) => (window[k] = undefined)));
   const t0 = Date.now();
   await page.goto(full ?? base + url, { waitUntil: 'load' });
   if (ready) {
@@ -3092,6 +3094,91 @@ await section('3y', async () => {
   check(!!names, `missing: two files dropped open in two tabs (${names || (await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].map((x) => x.textContent)))})`);
   const left = await until(() => page.evaluate(() => ((t) => /notes\.txt/.test(t) && t)(document.querySelector('footer .message .err')?.textContent)));
   check(!!left, `missing: the one between them that did not open is named (${left})`);
+  await page.close();
+});
+
+// 3z. files with their places (Chrome's file access, on files of the page's own store in place of the system's
+// dialogs): one chosen is saved back to itself; changed by another tool, it is told, read again, and not written over
+// unasked; a first save asks where, let go it is unsaved still, and the next goes back there
+await section('3z', async () => {
+  const page = await open('?gpu=webgl2&lang=en', 'places', null, false);
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  await S(async () => {
+    const root = await navigator.storage.getDirectory();
+    const file = (n) => root.getFileHandle(n, { create: true });
+    const put = async (n, bytes) => {
+      const w = await (await file(n)).createWritable();
+      await w.write(bytes);
+      await w.close();
+    };
+    // every file asked for: the names chosen, or null (the dialog closed)
+    const closed = () => Promise.reject(new DOMException('', 'AbortError'));
+    window.__files = { put, open: null, save: null, asked: 0, read: async (n) => (await (await file(n)).getFile()).text() };
+    window.showOpenFilePicker = async () => (window.__files.open ? Promise.all(window.__files.open.map(file)) : closed());
+    window.showSaveFilePicker = async () => (window.__files.asked++, window.__files.save ? file(window.__files.save) : closed());
+    await put('kept.wireskein', await (await fetch('files/examples/mixed-1.wireskein')).arrayBuffer());
+    await put('lines.csv', 'Time [s],A,B\n0,0,1\n0.001,1,1\n0.002,0,0\n');
+  });
+  const title = () => S(() => window.__wsk.state()?.doc?.title);
+  const unsaved = () => S(() => !!window.__wsk.state()?.unsaved);
+  const has = (n, text) => S(async (n, text) => (await window.__files.read(n)).includes(text), n, text);
+  const run = (cmd) => S((c) => window.__wsk.cmd(c), cmd);
+  const mark = async (t) => {
+    await run({ AddMarker: { t, name: null } });
+    await until(unsaved);
+  };
+  const ctrlS = async () => {
+    await page.keyboard.down('Control');
+    await page.keyboard.press('KeyS');
+    await page.keyboard.up('Control');
+  };
+  const pick = async (names) => {
+    await S((n) => { window.__files.open = n; document.querySelector('[data-start-open]')?.click(); }, names);
+  };
+  // the dialog closed: nothing; a file chosen: open
+  await pick(null);
+  check(await S(() => !document.querySelector('[data-start-error]')), 'places: the dialog closed, nothing said');
+  await pick(['kept.wireskein']);
+  check(await until(async () => (await title()) === 'kept.wireskein'), `places: a file chosen opens (${await title()})`);
+  check(!(await has('kept.wireskein', 'markers/markers.json')), 'places: it has no marker yet');
+  await mark(1000);
+  await ctrlS();
+  check(await until(() => has('kept.wireskein', 'markers/markers.json')), 'places: saved into the file itself');
+  check(await until(async () => !(await unsaved()) && (await S(() => window.__wsk.notice() ?? '')).includes('kept.wireskein')), 'places: and said so');
+  check(await S(() => window.__files.asked === 0), 'places: nothing asked');
+  // changed by another tool: told; a save asks and writes nothing until answered
+  const bar = () => S(() => !!document.querySelector('.disk-changed'));
+  await S(async () => window.__files.put('kept.wireskein', await (await fetch('files/examples/mixed-0.wireskein')).arrayBuffer()));
+  check(await until(bar, 10000), 'places: another tool\'s change told in a bar');
+  await mark(2000);
+  await ctrlS();
+  const asked = () => S(() => !!document.querySelector('.modal.unsaved.changed'));
+  check(await until(asked), 'places: a save over it asks');
+  check(!(await has('kept.wireskein', 'markers/markers.json')), 'places: nothing written while asked');
+  await S(() => document.querySelector('.modal.unsaved.changed [data-answer="overwrite"]').click());
+  check(await until(() => has('kept.wireskein', 'markers/markers.json')), 'places: overwritten when told to');
+  check(await until(async () => !(await bar())), 'places: the bar gone');
+  // another format's: the first save asks where; let go, unsaved still; given a place, the next goes back there
+  await run('Close');
+  await until(() => S(() => !!document.querySelector('[data-start-open]')));
+  await pick(['lines.csv']);
+  check(await until(async () => (await title()) === 'lines.csv'), 'places: a CSV chosen');
+  await mark(1);
+  await ctrlS();
+  check(await until(() => S(() => window.__files.asked === 1)), 'places: its first save asks where');
+  check(await until(unsaved), 'places: the dialog closed, it is unsaved still');
+  await S(() => { window.__files.save = 'mine.wireskein'; });
+  await ctrlS();
+  check(await until(async () => (await title()) === 'mine.wireskein'), `places: saved where the user says, under that name (${await title()})`);
+  check(await has('mine.wireskein', 'markers/markers.json'), 'places: with its marker');
+  await until(async () => !(await unsaved()));
+  const size = () => S(async () => (await window.__files.read('mine.wireskein')).length);
+  const was = await size();
+  await mark(2);
+  await ctrlS();
+  check(await until(async () => (await size()) !== was && !(await unsaved())), 'places: the next save goes back there');
+  check(await S(() => window.__files.asked === 2), 'places: without asking');
+  check((await S(() => window.__files.read('lines.csv'))).startsWith('Time [s]'), 'places: the CSV as it was');
   await page.close();
 });
 

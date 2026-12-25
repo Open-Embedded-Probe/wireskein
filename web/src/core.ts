@@ -9,6 +9,7 @@
 import { createSignal } from 'solid-js';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 import { tell } from './events';
+import { onDisk } from './places';
 import { compileOnce, sendWasm } from './wasm';
 import wasmUrl from './wasm-pkg/wireskein_view_wasm_bg.wasm?url';
 
@@ -73,12 +74,15 @@ const showTabs = () => {
   }
   return rows;
 };
-/** The names given to the tabs, by their recording (its URL, else its name and length), kept in this browser's
+/** The names given to the tabs, by their recording (its URL, else its name and length: a file's key is this page's
+ * alone), kept in this browser's
  * storage: a recording opened again gets its tab's name back. */
 const TAB_NAMES = 'wireskein.tabNames';
 const TAB_NAMES_MAX = 200;
 const recordingKey = (s: State): string | null =>
-  s?.doc ? (s.doc.origin || `${s.doc.title}|${s.doc.n_ticks}`) : null;
+  s?.doc ? (urlOf(s) ?? `${s.doc.title}|${s.doc.n_ticks}`) : null;
+/** The URL a tab's recording was fetched from, if it was. */
+const urlOf = (s: State): string | null => (onDisk(s?.doc?.origin) ? null : s?.doc?.origin || null);
 function tabNames(): [string, string][] {
   try {
     const v = JSON.parse(localStorage.getItem(TAB_NAMES) ?? '[]');
@@ -269,7 +273,7 @@ export function stepTab(forward: boolean) {
 export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
   const x = tabList.find((t) => t.key === key);
   const s = x?.state;
-  const url = s?.doc?.origin;
+  const url = urlOf(s);
   if (!x || !url) return 'no-url';
   const q = new URLSearchParams(location.search);
   for (const k of ['file', 'synth', 'run', 'ref', 'bench', 'part', 'name']) q.delete(k);
@@ -295,7 +299,7 @@ export function tabsInfo() {
       title: x.name ?? s?.doc?.title ?? '',
       name: x.name ?? null,
       recording: s?.doc?.title ?? null,
-      file: s?.doc?.origin ?? null,
+      file: urlOf(s),
       front: x.key === front,
       busy: !!s?.busy,
       unsaved: !!s?.unsaved,

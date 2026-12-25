@@ -13,6 +13,12 @@ extern "C" {
 
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(js_namespace = Math)]
+    fn random() -> f64;
+}
+
+#[wasm_bindgen]
+extern "C" {
     type Date;
     #[wasm_bindgen(constructor)]
     fn new() -> Date;
@@ -55,6 +61,8 @@ fn local_now() -> String {
 pub fn start() {
     std::panic::set_hook(Box::new(|p| error(&format!("wireskein-view-wasm: {p}"))));
     crate::usb::clock();
+    // (the ids of the captures taken here)
+    wireskein_io::write::lend_random(|| random().to_bits());
 }
 
 /// The session of the web app.

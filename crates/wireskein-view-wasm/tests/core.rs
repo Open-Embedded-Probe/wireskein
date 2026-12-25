@@ -1707,3 +1707,59 @@ fn a_probe_s_tasks_run_apart_and_the_demo_s_in_place() {
     assert!(c.capture_held() && !c.capture_apart());
     assert!(c.run_capture(), "its recording opened");
 }
+
+/// The first save of a recording with no place yet: its file given; put where the user says, the next goes back there
+/// under its name there; let go, it is unsaved again. A cut, held in memory, is given as a file as well, and so are the
+/// lines of another format's file with what was added.
+#[test]
+fn a_first_save_goes_where_the_user_says_and_a_cut_is_given_too() {
+    let mut c = Core::new();
+    let mark = |c: &mut Core, t: i64| {
+        let m = json!({"AddMarker": {"t": t, "name": "here"}});
+        assert_eq!(c.apply_json(&m.to_string()), json!({"ok": true}));
+    };
+    assert_eq!(
+        c.open_bytes("c.wireskein", data("i2c_bench/x035_100k/c0001.wireskein"), 0),
+        json!({"ok": true})
+    );
+    mark(&mut c, 100);
+    let r = c.run_id("app.save");
+    assert_eq!(
+        (&r["file"]["name"], &r["file"]["origin"]),
+        (&json!("c.wireskein"), &Value::Null)
+    );
+    assert!(c.take_file().is_some() && state(&c)["unsaved"].is_null());
+    // the dialog closed without a place
+    assert_eq!(c.apply_json(r#"{"SavedTo": {"origin": null}}"#), json!({"ok": true}));
+    assert_eq!(state(&c)["unsaved"]["markers"], json!(true));
+    // put at a place, under another name
+    c.run_id("app.save");
+    let placed = json!({"SavedTo": {"origin": "file:1/mine.wireskein", "name": "mine.wireskein"}});
+    assert_eq!(c.apply_json(&placed.to_string()), json!({"ok": true}));
+    let s = state(&c);
+    assert_eq!(
+        (&s["doc"]["title"], &s["unsaved"]),
+        (&json!("mine.wireskein"), &Value::Null)
+    );
+    mark(&mut c, 200);
+    let r = c.run_id("app.save");
+    assert_eq!(
+        (&r["file"]["name"], &r["file"]["origin"]),
+        (&json!("mine.wireskein"), &json!("file:1/mine.wireskein"))
+    );
+
+    // a cut of it: a recording of its own, in no file; asked about, its save is a file of what is left
+    c.apply_json(r#"{"SelectRange": {"t0": 0, "t1": 1000}}"#);
+    assert_eq!(c.apply_json("\"CropToRange\"")["ok"], json!(true));
+    let s = state(&c);
+    assert_eq!(
+        (&s["unsaved"]["capture"], &s["doc"]["origin"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(c.apply_json("\"Close\""), json!({"ok": true}));
+    let r = c.apply_json(r#"{"Unsaved": {"Save": {"path": null}}}"#);
+    assert_eq!(r["file"]["origin"], Value::Null, "{r}");
+    let cut = c.take_file().expect("the cut's file");
+    let d = wireskein_view::document::Document::from_bytes("cut", cut, 0).unwrap();
+    assert_eq!((d.n_ticks, d.markers.len()), (1000, 2));
+}

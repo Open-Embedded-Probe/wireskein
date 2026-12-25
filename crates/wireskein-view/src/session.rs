@@ -1198,10 +1198,9 @@ impl Session {
             "app.open" => Command::Ui(UiAction::OpenFile),
             // a capture in memory, another format's file: asked where at its first save; else its markers, notes, hints and layout written
             // into its file (or, opened from bytes, the file given back)
-            "app.save" => match self.doc.as_ref()?.saved_as_new() {
-                true => Command::Ui(UiAction::SaveRecording),
-                false => Command::SaveMarkers,
-            },
+            "app.save" if self.doc.is_none() => return None,
+            "app.save" if self.asks_path() => Command::Ui(UiAction::SaveRecording),
+            "app.save" => Command::SaveMarkers,
             "app.summary" => Command::Ui(UiAction::ShowSummary),
             "app.theme" => Command::Ui(UiAction::ToggleTheme),
             // the languages in the settings' order, around (the settings list them all)
@@ -1925,11 +1924,17 @@ impl Session {
         (capture || markers || notes).then(|| Unsaved {
             title: d.title.clone(),
             capture,
-            new_file: d.saved_as_new(),
+            new_file: self.asks_path(),
             other_format: !capture && !d.in_wireskein(),
             markers,
             notes,
         })
+    }
+
+    /// Whether a save of the recording open needs a path from the user (`Document::saved_as_new`): not where the
+    /// recordings are a file's bytes (the web: `CaptureModel::as_bytes`), whose save gives a file (`Outcome::File`).
+    fn asks_path(&self) -> bool {
+        !self.capture.as_bytes && self.doc.as_ref().is_some_and(|d| d.saved_as_new())
     }
 
     /// Whether the file of the recording open changed on its disk since it was read or written here (another tool
@@ -2119,7 +2124,8 @@ impl Session {
                 self.save_captured(p.trim())?;
             }
             Answer::Save { .. } => {
-                if c.unsaved.markers || c.unsaved.notes || c.reason == Reason::Changed {
+                // (a capture's: a cut held in memory, given as a file)
+                if c.unsaved.markers || c.unsaved.notes || c.unsaved.capture || c.reason == Reason::Changed {
                     match self.save_markers(false)? {
                         Some(o) => saved = o,
                         None => {
@@ -2186,8 +2192,10 @@ impl Session {
         // the channel layout goes with them (`view/layout.json`)
         let layout = self.layout_for_file();
         let layout = layout.as_ref();
+        // (a recording of the web's held in memory, a cut, is given as a file too)
+        let given = self.capture.as_bytes;
         let d = self.doc_mut()?;
-        if matches!(d.source, crate::document::Source::Bytes { .. }) {
+        if d.held_as_bytes() || (given && d.saved_as_new()) {
             let (name, bytes) = d.save_markers_bytes(layout)?;
             return Ok(Some(Outcome::File {
                 name,
@@ -2218,8 +2226,10 @@ impl Session {
         let lang = self.lang;
         let layout = self.layout_for_file();
         let layout = layout.as_ref();
+        // (a recording of the web's held in memory, a cut, is given as a file too)
+        let given = self.capture.as_bytes;
         let d = self.doc_mut()?;
-        if matches!(d.source, crate::document::Source::Bytes { .. }) {
+        if d.held_as_bytes() || (given && d.saved_as_new()) {
             let (name, bytes) = d.save_markers_bytes(layout)?;
             return Ok(Outcome::File {
                 name,
@@ -4075,7 +4085,7 @@ impl Session {
             }
             C::SaveAnnotations => {
                 let d = self.doc()?;
-                if d.saved_as_new() {
+                if d.kind.is_some() && !d.in_wireskein() {
                     return Err(crate::text::tr("save.as_wireskein_first", self.lang).into());
                 }
                 let j = d.export_job(crate::analysis_export::ExportWhat::Annotations, self.job_hints(), None)?;
@@ -4493,7 +4503,7 @@ impl Session {
                 let t = self.next_marker(here, fwd).ok_or("no more markers")?;
                 self.go_to(t);
             }
-            C::SaveMarkers if self.doc()?.saved_as_new() => return Ok(Outcome::Ui(UiAction::SaveRecording)),
+            C::SaveMarkers if self.asks_path() => return Ok(Outcome::Ui(UiAction::SaveRecording)),
             C::SaveMarkers => {
                 return match self.save_markers(false)? {
                     Some(o) => Ok(o),
@@ -4517,6 +4527,13 @@ impl Session {
                 d.unkeep();
                 self.discard_ok = None;
                 self.ask_changed(Then::Stay);
+            }
+            C::SavedTo { origin, name } => {
+                let d = self.doc_mut()?;
+                match origin {
+                    Some(o) => d.placed(o, name),
+                    None => d.unkeep(),
+                }
             }
             C::AddNote { text } => {
                 // (a wasm core has no clock: the web gives the time, `AddNoteAt`)

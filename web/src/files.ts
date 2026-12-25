@@ -5,7 +5,8 @@
 // then its verification).
 
 import { createSignal } from 'solid-js';
-import { cmd, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, sayNotOpened, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
+import { cmd, frontStateNow, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, sayNotOpened, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
+import { askPlace, droppedOf, keepHandle, pickHandles, placeOf, stampOf } from './places';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -18,23 +19,28 @@ export function download(name: string, data: BlobPart, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** A file of the user's opened in a tab of its own; one the browser cannot read (a folder dropped, a file gone since)
- * is said so there. Gives why it did not open, or null. */
-export async function openFile(f: File): Promise<string | null> {
-  const bytes = await f.arrayBuffer().catch(() => null);
-  if (bytes) {
-    const o = await openBytes(f.name, bytes);
+/** A file of the user's opened in a tab of its own, with its place when the browser gave it (a save goes back there);
+ * one the browser cannot read (a folder dropped, a file gone since) is said so there. Gives why it did not open, or
+ * null. */
+export async function openFile(from: File | FileSystemFileHandle): Promise<string | null> {
+  try {
+    const f = from instanceof File ? from : await from.getFile();
+    const bytes = await f.arrayBuffer();
+    const key = from instanceof File ? undefined : keepHandle(from);
+    if (key) stamps.set(key, stampOf(f));
+    const o = await openBytes(f.name, bytes, 0, key);
     return o.ok ? null : (o.error ?? null);
+  } catch {
+    await tabToOpenIn();
+    const why = t('file.unread').replace('{name}', from.name).replace('{why}', t('file.no_bytes'));
+    sayNotOpened(why);
+    return why;
   }
-  await tabToOpenIn();
-  const why = t('file.unread').replace('{name}', f.name).replace('{why}', t('file.no_bytes'));
-  sayNotOpened(why);
-  return why;
 }
 
 /** Files opened one after another, each in a tab of its own. Those that did not open are said together at the end:
  * one that opens after them, in the tab they left empty, would hide why. */
-export async function openFiles(files: Iterable<File>) {
+export async function openFiles(files: Iterable<File | FileSystemFileHandle>) {
   const why: string[] = [];
   for (const f of [...files]) {
     const w = await openFile(f);
@@ -43,7 +49,9 @@ export async function openFiles(files: Iterable<File>) {
   if (why.length) sayNotOpened(why.join('\n'));
 }
 
-export function pickFile() {
+export async function pickFile() {
+  const chosen = await pickHandles();
+  if (chosen !== undefined) return openFiles(chosen ?? []);
   const i = document.createElement('input');
   i.type = 'file';
   i.accept = '.wireskein,.sr,.vcd,.csv,application/zip';
@@ -72,16 +80,16 @@ export function originOf(url: string): string | undefined {
 
 const nameOf = (url: string) => decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'recording');
 
-/** The ETag each recording came with (by its origin, `Document::origin`: `wireskein gui` gives one with a
- * recording), sent back as `If-Match` when it is saved there, so that a file another tool changed since is not
- * written over (412: the core asks, `Reason::Changed`); a save written there gives the next one. */
-const etags = new Map<string, string>();
+/** What tells each recording's file as it was read from as it is now, by the recording's place (`Document::origin`;
+ * `Place::stamp`): checked when it is saved there, so that a file another tool changed since is not written over (the
+ * core asks, `Reason::Changed`); a save written there gives the next one. */
+const stamps = new Map<string, string>();
 
 /** The ETag of a recording fetched from this page's server kept for its save. */
 export function keepEtag(url: string, r: Response) {
   const o = originOf(url);
   const tag = r.headers.get('ETag');
-  if (o && tag) etags.set(o, tag);
+  if (o && tag) stamps.set(o, tag);
 }
 
 /** What a URL gives, or null with the reason said (`tell`: where): a page that is not there is no recording (its own
@@ -118,11 +126,48 @@ export async function openReferenceUrl(url: string) {
   return openReference(nameOf(url), await r.arrayBuffer());
 }
 
+/** A question about what is unsaved being answered: what it saves is a download when it has no place, not asked about
+ * (the recording goes with the answer: a place not given would lose it). */
+let answering = false;
+export async function answerUnsaved(a: unknown) {
+  answering = true;
+  try {
+    return await cmd({ Unsaved: a });
+  } finally {
+    answering = false;
+  }
+}
+
+/** A recording saved for the first time (a capture, a file without its place, another format's made a WireSkein
+ * one): the user asked where, and the next saves go back there. False when there is no asking here: a download. */
+async function saveFirst(f: { name: string; bytes: ArrayBuffer }): Promise<boolean> {
+  const d = (await frontStateNow())?.doc;
+  // (a copy of a recording that has its place is a download, as its button says)
+  if (!d || d.origin || d.title !== f.name) return false;
+  const h = await askPlace(f.name);
+  if (h === undefined) return false;
+  if (h === null) {
+    await cmd({ SavedTo: { origin: null } });
+    return true;
+  }
+  const key = keepHandle(h);
+  const w = await placeOf(key)!.write(f.bytes, null);
+  if (w === 'changed' || 'error' in w) {
+    setLastError(`${t('web.save_failed')}: ${w === 'changed' ? h.name : w.error}`);
+    return false;
+  }
+  if (w.stamp) stamps.set(key, w.stamp);
+  await cmd({ SavedTo: { origin: key, name: h.name } });
+  setNotice(`${t('web.saved')} ${h.name}`);
+  return true;
+}
+
 /** A file the core gave back to keep (a recording with its markers, notes and layout written in): written back to
- * the file it came from when the app is served by `wireskein gui` (`PUT /api/file`: atomically, on the server);
- * otherwise, or when that fails, a download (what was saved is never lost). Only while the file is as it was
- * fetched (`If-Match`, its ETag): when another tool changed it since, the server writes nothing (412) and the core
- * asks (`SaveRefused`: overwrite anyway, `If-Match: *` / a download / cancel). */
+ * the file it came from when its place is known (`places.ts`: served by `wireskein gui`, or a file of the user's
+ * chosen or dropped where the browser gives its place); at its first save, to where the user says (`saveFirst`);
+ * otherwise, or when that fails, a download (what was saved is never lost). Only while the file is as it was read:
+ * when another tool changed it since, nothing is written and the core asks (`SaveRefused`: overwrite anyway / a
+ * download / cancel). */
 export async function keepFile(f: {
   name: string;
   mime: string;
@@ -130,39 +175,26 @@ export async function keepFile(f: {
   origin: string | null;
   overwrite?: boolean;
 }) {
-  if (served()?.save && f.origin?.startsWith('/files/')) {
+  const place = placeOf(f.origin);
+  if (place && f.origin) {
     const origin = f.origin;
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
-      const tag = f.overwrite ? '*' : etags.get(origin);
-      if (tag) headers['If-Match'] = tag;
-      const r = await fetch('/api/file?path=' + encodeURIComponent(origin), {
-        method: 'PUT',
-        headers,
-        body: f.bytes,
-        credentials: 'same-origin',
-      });
-      if (r.ok) {
-        const j = await r.json();
-        const now = r.headers.get('ETag') ?? j.etag;
-        if (now) etags.set(origin, now);
-        setLastError(null);
-        setNotice(`${t('web.saved')} ${j.saved}`);
-        return;
-      }
-      if (r.status === 412) {
-        // changed on the server's disk since it was fetched: nothing written; the core asks what to do
-        const o = await cmd({ SaveRefused: { origin } });
-        if (o.ok) return;
-        // the recording from there is no longer open (or another question waits): kept as a download
-        setLastError(`${t('web.save_failed')}: ${o.error ?? r.status}`);
-        download(f.name, f.bytes, f.mime);
-        return;
-      }
-      setLastError(`${t('web.save_failed')}: ${r.status} ${(await r.text()).trim()}`);
-    } catch (e) {
-      setLastError(`${t('web.save_failed')}: ${e}`);
+    const w = await place.write(f.bytes, f.overwrite ? null : (stamps.get(origin) ?? null)).catch((e) => ({ error: String(e) }));
+    if (w === 'changed') {
+      // changed since it was read: nothing written; the core asks what to do
+      const o = await cmd({ SaveRefused: { origin } });
+      if (o.ok) return;
+      // the recording from there is no longer open (or another question waits): kept as a download
+      setLastError(`${t('web.save_failed')}: ${o.error ?? place.name}`);
+    } else if ('error' in w) {
+      setLastError(`${t('web.save_failed')}: ${w.error}`);
+    } else {
+      if (w.stamp) stamps.set(origin, w.stamp);
+      setLastError(null);
+      setNotice(`${t('web.saved')} ${place.name}`);
+      return;
     }
+  } else if (!f.origin && !answering && (await saveFirst(f))) {
+    return;
   }
   download(f.name, f.bytes, f.mime);
 }
@@ -284,10 +316,9 @@ export function acceptDrops(onOver: (on: boolean) => void) {
   });
   window.addEventListener('drop', (e) => {
     onOver(false);
-    const files = e.dataTransfer?.files;
-    if (!files?.length) return;
+    if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
-    void openFiles(files);
+    void droppedOf(e.dataTransfer).then(openFiles);
   });
 }
 
@@ -329,10 +360,10 @@ export async function exportRange() {
 
 // ------------------------------------------------------------------------------------------------ the file changed
 
-/** The recording in front changed on the server's disk since it was fetched (its ETag not the one kept), and was
+/** The file of the recording in front changed since it was read (its stamp not the one kept), and the recording was
  * not kept over the change: the bar that offers to read it again. */
 export const [diskChanged, setDiskChanged] = createSignal(false);
-/** By origin: the ETag the user kept the recording open over (`keepOpen`), the one last read again by itself (each
+/** By place: the stamp the user kept the recording open over (`keepOpen`), the one last read again by itself (each
  * change read once: a question cancelled leaves the bar until the next change), and the last seen. */
 const keptOver = new Map<string, string>();
 const triedTag = new Map<string, string>();
@@ -348,31 +379,29 @@ export async function setAutoReload(on: boolean) {
   await cmd({ SetAutoReload: on });
 }
 
-/** A read again waiting on the question about what is unsaved: its ETag becomes the recording's once the tab holds
+/** A read again waiting on the question about what is unsaved: its stamp becomes the recording's once the tab holds
  * another opening (`generation`), and is dropped when the question went with the recording kept. */
 let reading: { origin: string; tag: string | null; generation: number } | null = null;
 
-/** The recording in front read again from the server, in its tab (what is unsaved asked about first). Its ETag is
+/** The recording in front read again from its place, in its tab (what is unsaved asked about first). Its stamp is
  * kept only once it is open: a question cancelled leaves the file told as changed. */
 export async function reloadFront() {
   const d = st()?.doc;
-  if (!d?.origin) return;
-  const r = await fetch(d.origin, { cache: 'no-store' });
-  if (!r.ok) {
-    setLastError(`${d.origin}: ${r.status}`);
-    return;
-  }
-  reading = { origin: d.origin, tag: r.headers.get('ETag'), generation: d.generation };
+  const place = placeOf(d?.origin);
+  if (!place) return;
+  const r = await place.read();
+  if ('error' in r) return setLastError(r.error);
+  reading = { origin: d.origin, tag: r.stamp, generation: d.generation };
   // (settled at the next look: the tab's state comes with a frame)
-  await openBytes(nameOf(d.origin), await r.arrayBuffer(), d.part ?? 0, d.origin, true);
+  await openBytes(place.name, r.bytes, d.part ?? 0, d.origin, true);
 }
 
-/** The read again waiting: its ETag kept once the recording was read again, let go once the question went. */
+/** The read again waiting: its stamp kept once the recording was read again, let go once the question went. */
 function settleReading() {
   const s = st();
   if (!reading || s?.confirm) return;
   if (s?.doc?.origin === reading.origin && s.doc.generation !== reading.generation) {
-    if (reading.tag) etags.set(reading.origin, reading.tag);
+    if (reading.tag) stamps.set(reading.origin, reading.tag);
     setDiskChanged(false);
   }
   reading = null;
@@ -386,27 +415,22 @@ export function keepOpen() {
   setDiskChanged(false);
 }
 
-/** The file of the recording in front looked at on the server about every 2 s (`HEAD`, its ETag; when served by
- * `wireskein gui`; the desktop app's `Session::watch_disk`): told, or with *read again when it changes* read again
- * at once, once a change. */
-export function watchServer() {
+/** The file of the recording in front looked at in its place about every 2 s (`Place::stamp`; the desktop app's
+ * `Session::watch_disk`): told, or with *read again when it changes* read again at once, once a change. */
+export function watchFile() {
   const look = async () => {
     settleReading();
     if (reading) return;
     const o: string | undefined = st()?.doc?.origin ?? undefined;
-    if (!served()?.save || !o?.startsWith('/files/') || !etags.get(o)) {
+    const place = placeOf(o);
+    if (!place || !o || !stamps.get(o)) {
       setDiskChanged(false);
       return;
     }
-    let tag: string | null = null;
-    try {
-      tag = (await fetch(o, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' })).headers.get('ETag');
-    } catch {
-      return;
-    }
+    const tag = await place.stamp().catch(() => null);
     if (!tag) return;
     seenTag.set(o, tag);
-    const changed = tag !== etags.get(o) && keptOver.get(o) !== tag;
+    const changed = tag !== stamps.get(o) && keptOver.get(o) !== tag;
     if (changed && st()?.auto_reload && !st()?.confirm && triedTag.get(o) !== tag) {
       triedTag.set(o, tag);
       await reloadFront();

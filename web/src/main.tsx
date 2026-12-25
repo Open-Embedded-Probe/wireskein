@@ -18,7 +18,8 @@ import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTer
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
+import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchFile } from './files';
+import { placeOf } from './places';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
 import { restoreDrafts } from './drafts';
@@ -37,7 +38,7 @@ const params = new URLSearchParams(location.search);
 function outcome(o: Outcome) {
   if (o.copy) void copyText(o.copy.text).then((ok) => setNotice(ok ? o.copy!.said : t('msg.no_clipboard')));
   if (o.text) download(o.text.name, o.text.text, o.text.mime);
-  // a recording given back to keep: to its file when served by `wireskein gui`, else a download
+  // a recording given back to keep: to its file, else where the user says or a download
   if (o.file) keepFile(o.file);
   switch (o.ui) {
     case 'OpenPalette':
@@ -193,14 +194,14 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-/** Whether a save of the recording open goes back to its file (served by `wireskein gui`, fetched from it). */
-const inPlace = () => !!served()?.save && !!st()?.doc?.origin?.startsWith('/files/');
+/** Whether a save of the recording open goes back to its file. */
+const inPlace = () => !!placeOf(st()?.doc?.origin);
 
 /** The core's question before a recording with something unsaved is let go (opening another, closing): save (the
  * recording with its markers as a download), discard or cancel; what waited goes on once answered. */
 function UnsavedQuestion() {
   const c = () => st()?.confirm;
-  const answer = (a: unknown) => cmd({ Unsaved: a });
+  const answer = answerUnsaved;
   return (
     <Show when={c()}>
       <div class="modal-back">
@@ -466,7 +467,7 @@ async function start() {
   watchOpening();
   // the recording's file on the server looked at, read again by itself when that was left on
   if (autoReloadKept()) await setAutoReload(true);
-  watchServer();
+  watchFile();
   const gpu = await gpuDevice();
   const renderer = () => (params.get('gpu') === 'webgl2' || !gpu ? 'WebGL2' : 'WebGPU');
   if (params.get('bench') === '1') startBench(renderer);

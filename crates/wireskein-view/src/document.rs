@@ -453,6 +453,17 @@ impl Document {
         self.given = (false, false);
     }
 
+    /// The file last given back is kept at a place of its own (`origin`), under `name` there: a save goes there from
+    /// now on.
+    pub fn placed(&mut self, origin: String, name: Option<String>) {
+        self.origin = Some(origin);
+        self.given = (false, false);
+        if let (Some(n), Source::Bytes { name, .. }) = (name.filter(|n| !n.is_empty()), &mut self.source) {
+            *name = n.clone();
+            self.title = n;
+        }
+    }
+
     /// A recording on a disk: part `part`, its markers and notes.
     #[cfg(feature = "native")]
     pub fn open_path(path: &std::path::Path, part: usize) -> Result<Document, String> {
@@ -640,6 +651,11 @@ impl Document {
             Source::Bytes { .. } => self.kind == Some(wireskein_io::Kind::WireSkein),
             _ => false,
         }
+    }
+
+    /// Whether it comes from a file's bytes held in memory (the web, which has no disk).
+    pub fn held_as_bytes(&self) -> bool {
+        matches!(self.source, Source::Bytes { .. })
     }
 
     /// Whether a save makes a file of its own, at a path to be given (`save_as`): a capture held in memory, or a file
@@ -1387,16 +1403,16 @@ impl Document {
         Ok(())
     }
 
-    /// Bytes of another format (.sr, .vcd, .csv) made a WireSkein file's, with the notes added: what the recording
-    /// comes from from then on, under a name of its own and of no place yet (`origin`: the file it came from stays as
-    /// it is).
+    /// Bytes of another format (.sr, .vcd, .csv), or a recording held in memory (a cut), made a WireSkein file's, with
+    /// the notes added: what the recording comes from from then on, under a name of its own and of no place yet
+    /// (`origin`: the file it came from stays as it is).
     fn make_wireskein(&mut self) -> Result<(), String> {
-        let Source::Bytes { name, bytes } = &self.source else {
-            return Err("not a file held in memory".into());
+        let (name, mut cap) = match &self.source {
+            Source::Bytes { name, bytes } => (name, wireskein_io::read_bytes(bytes)?),
+            Source::Memory(cap) => (&self.title, (**cap).clone()),
+            _ => return Err("not a file held in memory".into()),
         };
-        let mut cap = wireskein_io::read_bytes(bytes)?;
-        // (an id by what it holds: a wasm core has no clock to make one by)
-        let id = cap.id.take().unwrap_or_else(|| id_of(bytes));
+        let id = cap.id.take().unwrap_or_else(wireskein_io::write::new_id);
         cap.id = Some(id.clone());
         let mut out = std::io::Cursor::new(vec![]);
         wireskein_io::write::write_wireskein_to(&mut out, &cap, &self.carried)?;
@@ -1415,10 +1431,10 @@ impl Document {
 
     /// The markers (and the channel layout when given) written into a WireSkein file held in memory (opened from
     /// bytes: the web, which has no disk): its name and its new bytes, which the recording now comes from (another
-    /// part opened again keeps them). The frontend gives them to the user to keep (a download). Bytes of another
-    /// format become a WireSkein file's first.
+    /// part opened again keeps them). The frontend gives them to the user to keep (a download, or a place the user
+    /// is asked for: `placed`). Bytes of another format, and a cut held in memory, become a WireSkein file's first.
     pub fn save_markers_bytes(&mut self, layout: Option<&Value>) -> Result<(String, Arc<Vec<u8>>), String> {
-        if matches!(self.source, Source::Bytes { .. }) && !self.in_wireskein() {
+        if !self.in_wireskein() {
             self.make_wireskein()?;
         }
         let part = (self.n_file_parts() > 1).then(|| self.part_number());
@@ -1593,17 +1609,6 @@ fn wireskein_file(name: &str) -> String {
         return name.into();
     }
     format!("{}.wireskein", name.rsplit_once('.').map(|x| x.0).unwrap_or(name))
-}
-
-/// A capture id by what a file holds (the same file, the same id): FNV-1a's way over 128 bits, 8 bytes at a time.
-fn id_of(bytes: &[u8]) -> String {
-    let mut h: u128 = 0x6c62272e07bb014262b821756295c58d;
-    for c in bytes.chunks(8) {
-        let mut w = [0u8; 8];
-        w[..c.len()].copy_from_slice(c);
-        h = (h ^ u64::from_le_bytes(w) as u128).wrapping_mul(0x1000000000000000000013b);
-    }
-    format!("{h:032x}")
 }
 
 fn layout_value(data: &[u8]) -> Option<Value> {

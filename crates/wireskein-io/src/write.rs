@@ -77,15 +77,23 @@ fn obj(m: &Map<String, Value>) -> J {
     j_of(&Value::Object(m.clone()))
 }
 
+static HOST_RANDOM: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
+
+/// The host's randomness lent to `new_id`, once, where the standard library has none: a browser's wasm, whose hasher's
+/// keys are the same in every page (two captures taken in two tabs had one id).
+pub fn lend_random(random: fn() -> u64) {
+    let _ = HOST_RANDOM.set(random);
+}
+
 /// A new capture id (wireskein-format §3): 128 bits as 32 lowercase hex digits, from the standard library's
-/// randomly keyed hasher (the time and a counter mixed in).
+/// randomly keyed hasher (the time, a counter and the host's randomness, when lent, mixed in).
 pub fn new_id() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
-    // (a browser's wasm has neither a clock nor a process id in std: they panic there; its hasher's keys and the
-    // counter alone)
+    // (a browser's wasm has neither a clock nor a process id in std: they panic there; the counter and what the page
+    // lends, `lend_random`)
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     let (now, pid) = (
         std::time::SystemTime::now()
@@ -103,6 +111,9 @@ pub fn new_id() -> String {
         h.write_u64(k);
         h.write_u64(salt);
         h.write_u32(pid);
+        if let Some(random) = HOST_RANDOM.get() {
+            h.write_u64(random());
+        }
         h.finish()
     };
     format!("{:016x}{:016x}", half(1), half(2))

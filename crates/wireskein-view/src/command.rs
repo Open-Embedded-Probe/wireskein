@@ -164,6 +164,14 @@ pub enum Command {
     SaveRefused {
         origin: String,
     },
+    /// where the file given back to keep without a place (`Outcome::File`, no `origin`: a recording's first save) was
+    /// put, when the frontend asked the user: `origin`, the place (a save goes back there from now on), and the name
+    /// it has there; no `origin`: the user let it go, and what it held is unsaved again
+    SavedTo {
+        origin: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// a test run (its directory or its run.json, feature `native`): verified, its sections placed on its captures,
     /// capture `capture` of it opened (the first when None)
     OpenRun {

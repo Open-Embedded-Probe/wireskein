@@ -1156,9 +1156,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("web.drop", "Drop a recording to open it", "ドロップして記録を開く"),
     (
         "web.markers_kept",
-        "In the browser the markers are kept by saving the recording with them (Ctrl+S): served by wireskein gui, \
-         written back to its file; otherwise a download. A range saved as a recording takes its markers too",
-        "ブラウザでは、マーカーは記録と一緒に保存して残します（Ctrl+S）。wireskein gui から開いた場合は元のファイルに書き戻し、それ以外はダウンロードになります。範囲を記録として保存した場合もマーカーが含まれます",
+        "In the browser the markers are kept by saving the recording with them (Ctrl+S): written back to its file \
+         where the browser can (Chrome and Edge; wireskein gui), otherwise a download. A range saved as a recording \
+         takes its markers too",
+        "ブラウザでは、マーカーは記録と一緒に保存して残します（Ctrl+S）。Chrome・Edge と wireskein gui では元のファイルに書き戻し、それ以外はダウンロードになります。範囲を記録として保存した場合もマーカーが含まれます",
     ),
     (
         "web.save_download",
@@ -1167,8 +1168,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "web.save_in_place",
-        "Save writes the recording back to its file, with its markers, notes and channel layout (wireskein gui).",
-        "「保存」で、マーカー・メモ・チャンネルの並びを含めて記録を元のファイルに書き戻します（wireskein gui）。",
+        "Save writes the recording back to its file, with its markers, notes and channel layout.",
+        "「保存」で、マーカー・メモ・チャンネルの並びを含めて記録を元のファイルに書き戻します。",
     ),
     ("web.saved", "Saved to", "保存しました:"),
     (
@@ -1183,9 +1184,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "web.notes_kept",
-        "A note goes into the recording and is kept by saving it (served by wireskein gui: back to its file; \
-         otherwise a download); notes are added, never rewritten",
-        "メモは記録に書き込まれ、記録を保存すると残ります（wireskein gui から開いた場合は元のファイルへ、それ以外はダウンロード）。メモは追記のみで、書き換えません",
+        "A note goes into the recording and is kept by saving it (back to its file in Chrome, Edge and wireskein \
+         gui; otherwise a download); notes are added, never rewritten",
+        "メモは記録に書き込まれ、記録を保存すると残ります（Chrome・Edge と wireskein gui では元のファイルへ、それ以外はダウンロード）。メモは追記のみで、書き換えません",
     ),
     (
         "unsaved.notes",
