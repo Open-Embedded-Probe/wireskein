@@ -459,29 +459,34 @@ fn lanes_out_of_sight_are_counted_above_and_below() {
     assert_eq!(s.lanes_more(view, room).above_text, format!("▲ ほか {} 行", m3.above));
 }
 
-/// A recording with a candidate beside the buses read for sure (two scenes of the demo: D7's answer, 14 characters
-/// in all, is too little to be confirmed): a switch between the two sides, each with its count; the row is the side
-/// of the bus chosen.
+/// A recording with candidates beside the buses read for sure (one scene of the demo: a single SPI transfer and D7's
+/// seven characters are too little to be confirmed): a switch between the two sides, each with its count; the row is
+/// the side of the bus chosen.
 #[test]
 fn a_results_list_keeps_the_candidates_on_a_side_of_their_own() {
-    let mut s = demo_of(0.01);
+    let mut s = demo_of(0.005);
     let list = s.lists[0].id;
     let mut p = s.list_pick(list).expect("buses read");
     let labels: Vec<(&str, bool)> = p.sides.iter().map(|x| (x.label.as_str(), x.sure)).collect();
-    assert_eq!(labels, [("Confirmed 3", true), ("Candidates 1", false)]);
+    let claims = &s.analysis().unwrap().claims;
+    let read: Vec<_> = claims
+        .iter()
+        .map(|c| (&c.protocol, &c.roles, &c.verdict, c.score))
+        .collect();
+    assert_eq!(labels, [("Confirmed 2", true), ("Candidates 2", false)], "{read:?}");
     // (the list opens on the analysis's first bus, whichever side it is of: the buses read for sure pressed)
     if !p.sure {
         s.apply(p.sides[0].cmd.clone()).unwrap();
         p = s.list_pick(list).unwrap();
     }
     assert!(p.sure && p.sides[0].on && !p.sides[1].on);
-    assert_eq!(p.row().len(), 3);
+    assert_eq!(p.row().len(), 2);
     assert!(p.row().iter().all(|i| p.buses[*i].sure));
     // the other side pressed: its first bus is shown, and the row is the candidates
     s.apply(p.sides[1].cmd.clone()).unwrap();
     let q = s.list_pick(list).unwrap();
     assert!(!q.sure && q.sides[1].on && !q.sides[0].on);
-    assert_eq!(q.row().len(), 1);
+    assert_eq!(q.row().len(), 2);
     assert!(q.buses[q.row()[0]].on && !q.buses[q.row()[0]].sure);
     // the candidate's chip says why it is one
     let line = s.result_line();
