@@ -111,6 +111,28 @@ fn body(x: &J, split: bool) -> String {
     line
 }
 
+/// The analog channels of a part read as logic without volts given, a line each on stderr (off: they can be left out;
+/// Python's `cli._say_found`).
+pub fn say_found(part: &J, prefix: &str, off: bool) {
+    for (name, th) in part.get("thresholds_found").items() {
+        let at: Vec<String> = th
+            .list()
+            .iter()
+            .map(|x| wireskein_io::pyfmt::g(x.f().unwrap_or(0.0), 6))
+            .collect();
+        let less = if off {
+            format!(", {name}=off leaves it out")
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "{prefix}{name}: an analog channel, read as logic at {} V (found from its samples; --threshold \
+             {name}=LOW,HIGH sets it{less})",
+            at.join("..")
+        );
+    }
+}
+
 /// How each bus (decode) or claim (analyze) of each part read, a line each on stderr (with its verdict; `part K: `
 /// before it when the capture has several parts or the part was read in pieces; within a window, the items in it
 /// and then how the part read), and what to do when it did not read well (Python's `cli._warn_undersampled`).
@@ -124,24 +146,8 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
         } else {
             String::new()
         };
-        for (name, th) in p.get("thresholds_found").items() {
-            let v: Vec<String> = th
-                .list()
-                .iter()
-                .map(|x| wireskein_io::pyfmt::g(x.f().unwrap_or(0.0), 6))
-                .collect();
-            // (decode reads only what its spec names: nothing to leave out)
-            let off = if key == "claims" {
-                format!(", {name}=off leaves it out")
-            } else {
-                String::new()
-            };
-            eprintln!(
-                "{prefix}{name}: an analog channel, read as logic at {} V (found from its samples; --threshold \
-                 {name}=LOW,HIGH sets it{off})",
-                v.join("..")
-            );
-        }
+        // (decode reads only what its spec names: nothing to leave out)
+        say_found(p, &prefix, key == "claims");
         let window = p.has("window");
         for x in p.get(key).list() {
             warn_one(x, &prefix, window, split, order);

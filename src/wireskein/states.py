@@ -10,7 +10,9 @@ without the samples.
 Each stretch: t0 / t1 (ticks of the part), and either {"level": v} or {"period_s", "high_s", "freq_hz", "duty",
 "periods"}; between stretches, "odd" pulses (rise tick, high_s, period_s). A wave is a run of at least min_periods
 whole periods alike within tol (relative to the period, or 2 samples); a level is a stretch with no edge longer than
-the period of the waves beside it (or than the whole part, for a line that never moves).
+the period of the waves beside it (or than the whole part, for a line that never moves). An analog channel of a
+recording that is a digital signal is a line too, read as logic at a threshold found from its samples
+(`thresholds_found` in the part) or at the volts given (--threshold NAME=V).
 """
 
 from __future__ import annotations
@@ -174,16 +176,21 @@ def of_sections(run_dir: str | Path, pattern: str = "*", pins: list[str] | None 
 
 
 def of_file(path: str | Path, pins: list[str] | None = None, part: int | None = None, tol: float = 0.02,
-            min_periods: int = 3, max_odd: int | None = 3) -> dict:
-    """{"tick_hz", "parts": [{"part", "ticks", "lines": {pin: [stretches]}}]} of a capture's logic lines."""
-    from ._engine import fileio
+            min_periods: int = 3, max_odd: int | None = 3, thresholds: dict | None = None) -> dict:
+    """{"tick_hz", "parts": [{"part", "ticks", "lines": {pin: [stretches]}}]} of a capture's logic lines, and of its
+    analog channels that are digital signals (thresholds: as decode.analyze_file takes them)."""
+    from ._engine import analog, fileio
+    from .decode import _with_analog
     caps = fileio.load_runs(Path(path))                # parts that follow on without a gap, as one
     out = {"file": str(path), "tick_hz": float(caps[0].rate) if caps else None, "parts": []}
     for k, cap in enumerate(caps):
         if part is not None and k != part:
             continue
+        cap = _with_analog(cap, thresholds, pins)
+        at = {n: v for n, v in analog.found(cap.channels).items() if not pins or n in pins}
         out["parts"].append({"part": k, "ticks": int(cap.n_samples),
-                             "lines": of_capture(cap, pins, tol, min_periods, max_odd)})
+                             "lines": of_capture(cap, pins, tol, min_periods, max_odd),
+                             **({"thresholds_found": at} if at else {})})
     return out
 
 

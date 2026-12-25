@@ -42,6 +42,10 @@ loaded first). Per line:
 Over all the lines, `all_still`: the longest stretches where none of them moves. `trembling`: the lines whose
 `short_share` is over 0.3. With `--plan`, `pieces`: the pieces §3 would cut it into.
 
+An analog channel that is a digital signal is a line like the others, read as logic at a threshold found from its
+samples. `analog` lists every analog channel: `name`, `unit`, `min` and `max` (null where the recording has no
+conversion to volts) and, where it was read as logic, the threshold (`read_at`: `[LOW, HIGH]`).
+
 ## 3. Pieces
 
 A part of more changes than `max_edges` is cut as it is read. From the start, the changes up to `max_edges` are a

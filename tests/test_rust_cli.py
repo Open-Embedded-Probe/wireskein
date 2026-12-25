@@ -228,6 +228,17 @@ def _view(path):
             sorted((c.meta.get("extras") or {}).items()))
 
 
+@pytest.mark.parametrize("args", [
+    ["survey"], ["survey", "--json"], ["survey", "--json", "--pins", "SDA,AUDIO"], ["survey", "--pins", "AUDIO"],
+    ["survey", "--pins", "NOPE"], ["survey", "--json", "--plan", "--split", "max_edges=60,min_edges=20"],
+    ["states"], ["states", "--json"], ["states", "--pin", "SDA"], ["states", "--threshold", "off"],
+    ["states", "--json", "--threshold", "SCL=1.5", "--threshold", "SDA=off"], ["states", "--threshold", "NOPE=1"],
+    ["states", "--threshold", "1.5"]], ids=" ".join)
+def test_survey_and_states_of_analog_channels(args):
+    """An I2C bus on two analog lines beside a sound: its lines told of as logic lines are, every channel's range."""
+    same(args[0], (DATA / "analog" / "i2c_voltages.wireskein").relative_to(ROOT), *args[1:])
+
+
 CONVERTS = [("examples/mixed-0", ".wireskein", []), ("examples/mixed-0", ".sr", []), ("examples/mixed-0", ".vcd", []),
             ("protocols/demo_link_p4", ".wireskein", ["--pins", "sck,mosi"]),
             ("protocols/demo_link_p4", ".sr", ["--from", "0.01", "--to", "0.02"]),

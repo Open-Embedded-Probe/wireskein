@@ -321,9 +321,35 @@ fn pick<'a>(src: Box<dyn Source + 'a>, pins: Option<&[String]>) -> Result<Box<dy
     }))
 }
 
+/// The analog channels (of `pins`): each one's range (null: no conversion to volts known), and the threshold it was
+/// read as logic at (`read_at`), where it was (Python's `survey._analog_doc`).
+fn analog_doc(p: &wireskein_io::Part, lines: &[wireskein_io::Line], pins: Option<&[String]>) -> Vec<J> {
+    let at = crate::analog::found(lines);
+    p.analog
+        .iter()
+        .filter(|a| pins.is_none_or(|x| x.is_empty() || x.contains(&a.name)))
+        .map(|a| {
+            let v: Vec<f64> = a
+                .volts()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|x| !x.is_nan())
+                .collect();
+            let of = |f: fn(f64, f64) -> f64| v.iter().copied().reduce(f).map_or(J::Null, J::Float);
+            let mut d = jd! {"name" => a.name.as_str(), "unit" => a.unit.as_str(), "min" => of(f64::min),
+            "max" => of(f64::max)};
+            if let Some(th) = at.get(&a.name) {
+                d.set("read_at", wireskein_io::write::j_of(th));
+            }
+            d
+        })
+        .collect()
+}
+
 /// The overview of a capture file (Python's `survey.survey_file`, without its "wireskein"): a part of it (`part`,
 /// its number; a file of several parts needs it), read a block at a time from the file when it is a WireSkein part
-/// whose lines are `bits` / `events` at one tick a sample; anything else read whole first. "capture" as the analysis
+/// whose lines are `bits` / `events` at one tick a sample; anything else read whole first. The analog channels that are
+/// digital signals are lines too (`lines_asked`), and all of them are told of (`analog`). "capture" as the analysis
 /// document gives it, with the part surveyed (`part`) when one was asked for.
 pub fn survey_file(
     path: &Path,
@@ -384,6 +410,14 @@ pub fn survey_file(
     };
     let cap = whole.as_ref().or(head.as_ref()).unwrap();
     let rate = cap.rate();
+    let asked = crate::Asked {
+        pins,
+        ..Default::default()
+    };
+    let lines = match &whole {
+        Some(c) => crate::lines_asked(&c.parts[at_part], c.tick_hz, &asked).map_err(at)?,
+        None => vec![],
+    };
     let open = || -> Result<Box<dyn Source + '_>, String> {
         let s: Box<dyn Source> = match &whole {
             None => Box::new(
@@ -391,10 +425,13 @@ pub fn survey_file(
                     .map_err(at)?
                     .ok_or_else(|| at("not a part to read a block at a time".into()))?,
             ),
-            Some(c) => Box::new(wireskein_io::stream::MemSource::new(
-                &c.parts[at_part].lines,
-                c.parts[at_part].ticks,
-            )),
+            // (of the pins asked already)
+            Some(c) => {
+                return Ok(Box::new(wireskein_io::stream::MemSource::new(
+                    &lines,
+                    c.parts[at_part].ticks,
+                )));
+            }
         };
         pick(s, pins).map_err(at)
     };
@@ -406,6 +443,16 @@ pub fn survey_file(
         }
         None => survey(src.as_mut(), rate, bins, top, None)?,
     };
+    if let Some(p) = whole
+        .as_ref()
+        .map(|c| &c.parts[at_part])
+        .filter(|p| !p.analog.is_empty())
+    {
+        let of = analog_doc(p, &lines, pins);
+        if !of.is_empty() {
+            doc.set("analog", J::List(of));
+        }
+    }
     let mut capture = jd! {"file" => path.file_name().map(|s| s.to_string_lossy().to_string()),
     "sha256" => crate::sha256_of(path).map_err(at)?, "id" => cap.id.clone(),
     "tick_hz" => vec![cap.tick_hz.0, cap.tick_hz.1], "complete" => cap.complete};

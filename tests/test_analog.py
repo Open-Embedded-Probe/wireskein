@@ -193,3 +193,32 @@ def test_a_recording_of_voltages_alone_is_read(monkeypatch):
         p = decode.analyze_file(f, thresholds={"*": None})["parts"][0]
         assert not p["claims"] and "thresholds_found" not in p
     assert [c.name for c in decode.as_logic(f).channels] == ["SCL", "SDA"]
+
+
+@pytest.mark.parametrize("rust", ["none", None], ids=["python", "default"])
+def test_an_overview_and_the_states_tell_of_voltages(monkeypatch, rust):
+    """survey and states of a recording of voltages alone: they had nothing to say, as if nothing had moved. The
+    bus's two lines as logic lines are, the sound by its range only."""
+    from pathlib import Path
+    from wireskein import states, survey
+    monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+    if rust:
+        monkeypatch.setenv("WIRESKEIN_RUST", rust)
+    f = Path(__file__).parent / "data" / "analog" / "i2c_voltages.wireskein"
+    doc = survey.survey_file(f)
+    lines = {x["name"]: x["edges"] for x in doc["lines"]}
+    assert set(lines) == {"SCL", "SDA"} and lines["SCL"] > 2 * 27              # three bytes of nine clocks at least
+    of = {a["name"]: a for a in doc["analog"]}
+    assert set(of) == {"SCL", "SDA", "AUDIO"} and "read_at" not in of["AUDIO"]
+    assert all(-0.1 < of[k]["min"] < of[k]["read_at"][0] < of[k]["read_at"][1] < of[k]["max"] < 3.6 for k in lines)
+    assert any("AUDIO" in x and " V" in x for x in survey.text(doc))
+    only = survey.survey_file(f, pins=["AUDIO"])
+    assert only["lines"] == [] and [a["name"] for a in only["analog"]] == ["AUDIO"]
+    (p,) = states.of_file(f)["parts"]
+    assert set(p["lines"]) == set(p["thresholds_found"]) == {"SCL", "SDA"} and p["lines"]["SCL"][0]["level"] == 1
+    (p,) = states.of_file(f, thresholds={"*": None, "SDA": 1.5})["parts"]
+    assert set(p["lines"]) == {"SDA"} and "thresholds_found" not in p
+    # a recording with logic lines alone: nothing more than before
+    logic_only = Path(__file__).parent / "data" / "examples" / "mixed-0.wireskein"
+    assert "analog" not in survey.survey_file(logic_only)
+    assert all("thresholds_found" not in p for p in states.of_file(logic_only)["parts"])

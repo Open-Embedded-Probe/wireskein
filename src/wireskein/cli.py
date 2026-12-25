@@ -91,7 +91,13 @@ def states_cmd(args) -> None:
         doc = states.of_sections(args.file, args.section or "*", args.pin, args.tol, args.min_periods,
                                  args.max_odd or None)
     else:
-        doc = states.of_file(args.file, args.pin, args.part, args.tol, args.min_periods, args.max_odd or None)
+        try:
+            doc = states.of_file(args.file, args.pin, args.part, args.tol, args.min_periods, args.max_odd or None,
+                                 _thresholds(args.threshold))
+        except ValueError as e:
+            sys.exit(f"wireskein states: {e}")
+        for p in doc["parts"]:
+            _say_found(p, f"part {p['part']}: " if len(doc["parts"]) > 1 else "", True)
     print(json.dumps(doc, indent=1) if args.json else "\n".join(states.text(doc)))
 
 
@@ -382,6 +388,15 @@ def _body(x: dict, split: bool) -> str:
     return line
 
 
+def _say_found(part: dict, prefix: str, off: bool) -> None:
+    """The analog channels of a part read as logic without volts given, a line each on stderr (off: they can be left
+    out)."""
+    for name, th in part.get("thresholds_found", {}).items():
+        less = f", {name}=off leaves it out" if off else ""
+        print(f"{prefix}{name}: an analog channel, read as logic at {'..'.join(f'{x:g}' for x in th)} V (found from "
+              f"its samples; --threshold {name}=LOW,HIGH sets it{less})", file=sys.stderr)
+
+
 def _warn(doc: dict, key: str) -> None:
     """How each bus (decode, key "buses") or claim (analyze, "claims") of each part read, a line each on stderr (with
     its verdict; `part K: ` before it when the capture has several parts or the part was read in pieces; within a
@@ -391,10 +406,7 @@ def _warn(doc: dict, key: str) -> None:
     for p in doc.get("parts", []):
         split = "split" in p
         prefix = f"part {p.get('part')}: " if many or split else ""
-        for name, th in p.get("thresholds_found", {}).items():
-            off = f", {name}=off leaves it out" if key == "claims" else ""     # (decode reads only what its spec names)
-            print(f"{prefix}{name}: an analog channel, read as logic at {'..'.join(f'{x:g}' for x in th)} V (found from "
-                  f"its samples; --threshold {name}=LOW,HIGH sets it{off})", file=sys.stderr)
+        _say_found(p, prefix, key == "claims")      # (decode reads only what its spec names: nothing to leave out)
         for x in p.get(key, []):
             _warn_one(x, prefix, "window" in p, split)
 
@@ -1433,6 +1445,9 @@ def main() -> None:
     im = sub.add_parser("image", help="a recording's waveform alone as a picture (SVG): the ruler, the lanes, the "
                                       "buses read; in color on white or black, or black and greys for print")
     im.add_argument("file", type=Path)
+    st.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
+                    help="read this analog channel of a capture as logic at V (repeatable; those that are digital "
+                         "signals are read at a threshold found from their samples unless off)")
     im.add_argument("-o", "--output", dest="out", required=True, metavar="OUT.svg", help="- for stdout")
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")

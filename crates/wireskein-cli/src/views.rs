@@ -66,6 +66,26 @@ fn survey_text(doc: &J) -> Vec<String> {
         }
         out.push(s);
     }
+    for a in doc.get("analog").list() {
+        let num = |k: &str, n: usize| g(a.get(k).f().unwrap_or(f64::NAN), n);
+        let unit = py_str(a.get("unit"));
+        let mut s = format!("  {:<12} ", py_str(a.get("name")));
+        s += &if a.get("min").f().is_some() {
+            format!("{} .. {} {unit}", num("min", 4), num("max", 4))
+        } else {
+            "analog, not in volts".to_string()
+        };
+        if a.has("read_at") {
+            let at: Vec<String> = a
+                .get("read_at")
+                .list()
+                .iter()
+                .map(|x| g(x.f().unwrap_or(f64::NAN), 6))
+                .collect();
+            s += &format!(", read as logic at {} {unit}", at.join(".."));
+        }
+        out.push(s);
+    }
     let all = doc.get("all_still");
     if all.truthy() {
         let st = &all.list()[0];
@@ -257,7 +277,15 @@ fn section_matches(path: &str, pattern: &str) -> bool {
 /// `wireskein states`.
 pub fn states(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--section", "--pin", "--part", "--tol", "--min-periods", "--max-odd"],
+        values: &[
+            "--section",
+            "--pin",
+            "--part",
+            "--tol",
+            "--min-periods",
+            "--max-odd",
+            "--threshold",
+        ],
         flags: &["--json"],
         lists: &[],
     };
@@ -288,6 +316,10 @@ pub fn states(args: &[String]) -> ExitCode {
         Some(Err(_)) => return usage_error("states", "argument --part: invalid int value"),
     };
     let pins: Vec<&str> = a.all("--pin");
+    let ths = match thresholds(&a.all("--threshold")) {
+        Ok(t) => t,
+        Err(e) => return fail("states", &e),
+    };
     let path = Path::new(file);
     let doc = if a.get("--section").is_some() || path.join("run.json").exists() {
         let pattern = a.get("--section").unwrap_or("*");
@@ -327,11 +359,36 @@ pub fn states(args: &[String]) -> ExitCode {
             if part.is_some_and(|q| q != k) {
                 continue;
             }
-            let lines = p
-                .lines
+            // (every line, the analog channels that are digital signals too: of_lines takes the pins asked)
+            let asked = wireskein_analysis::Asked {
+                thresholds: &ths,
+                ..Default::default()
+            };
+            let read = match wireskein_analysis::lines_asked(p, cap.tick_hz, &asked) {
+                Ok(l) => l,
+                Err(e) => return fail("states", &e),
+            };
+            let lines = read
                 .iter()
                 .map(|l| (l.name.as_str(), l.initial, l.edges.as_slice(), l.step));
-            parts.push(jd! {"part" => k, "ticks" => p.ticks, "lines" => of_lines(lines, p.ticks, rate, &pins, &o)});
+            let mut d = jd! {"part" => k, "ticks" => p.ticks, "lines" => of_lines(lines, p.ticks, rate, &pins, &o)};
+            let mut found = wireskein_analysis::analog::found(&read);
+            found.retain(|name, _| pins.is_empty() || pins.contains(&name.as_str()));
+            if !found.is_empty() {
+                d.set(
+                    "thresholds_found",
+                    wireskein_io::write::j_of(&serde_json::Value::Object(found)),
+                );
+            }
+            parts.push(d);
+        }
+        for d in &parts {
+            let prefix = if parts.len() > 1 {
+                format!("part {}: ", py_str(d.get("part")))
+            } else {
+                String::new()
+            };
+            crate::analyze::say_found(d, &prefix, true);
         }
         jd! {"file" => wireskein_verify::report::run_name(path),
         "tick_hz" => if cap.parts.is_empty() { J::Null } else { J::Float(rate) },

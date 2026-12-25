@@ -7,7 +7,8 @@ Per line: its changes; their count over the time in `bins` bins (activity); the 
 the lengths of its highs and lows in bins of powers of two; its longest stills (where, how long); the share of its
 intervals of a tick or two (a floating input trembling, a reflection ringing); and, for a line that never stops
 (its longest interval within four times its usual one), its period and duty. Over all the lines: the longest
-stretches where none of them moves. With --plan, the pieces a long capture would be cut into (wireskein.split).
+stretches where none of them moves. An analog channel that is a digital signal is a line too (read as logic at a
+threshold found from its samples); every analog channel is listed with the range its samples have. With --plan, the pieces a long capture would be cut into (wireskein.split).
 Python: survey_file(path, ...), or survey(source, ...) on a wireskein.split source.
 """
 
@@ -136,6 +137,20 @@ def survey(source, bins: int = 1000, top: int = 10, plan=None) -> dict:
     return out
 
 
+def _analog_doc(cap) -> list:
+    """The analog channels: each one's range (None: no conversion to volts known), and the threshold it was read as
+    logic at (`read_at`), where it was."""
+    from ._engine import analog
+    at = analog.found(cap.channels)
+    out = []
+    for a in cap.analog:
+        v = a.volts()
+        v = v[~np.isnan(v)] if v is not None else []
+        out.append({"name": a.name, "unit": a.unit, "min": float(np.min(v)) if len(v) else None,
+                    "max": float(np.max(v)) if len(v) else None, **({"read_at": at[a.name]} if a.name in at else {})})
+    return out
+
+
 def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int = 10, plan=None,
                 part: int | None = None) -> dict:
     """The overview of a capture file: a part of it (`part`, its number; a file of several parts needs it), read a
@@ -146,9 +161,9 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
         return _rust.survey_file(path, pins, bins, top, plan, part)
     from . import split
     from ._fileformat import sniff
-    from .decode import _capture_of, _file_source, _file_sources, _load as load, only
+    from .decode import _capture_of, _file_source, _file_sources, _load as load, _with_analog, only
     path = Path(path)
-    index = 0
+    index, cap = 0, None
     if sniff(path) == "wireskein":
         from ._fileformat import read_header
         heads = read_header(path)["parts"]
@@ -170,9 +185,10 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
         from .decode import _runs
         raw = read_header(path)
         hit = [c for first, span, c in _runs(path, raw) if (span and span[0] <= part <= span[1]) or first == part]
-        src = split.CaptureSource(only(hit[0], pins))
+        cap = only(_with_analog(hit[0], None, pins), pins)
+        src = split.CaptureSource(cap)
     elif src is None:
-        cap = only(load(path), pins)
+        cap = only(_with_analog(load(path), None, pins), pins)
         src = split.CaptureSource(cap)
         tick = cap.meta.get("tick_hz") or cap.rate
         from fractions import Fraction
@@ -186,7 +202,8 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
     capture = _capture_of(path, raw)
     if part is not None:
         capture["part"] = part
-    return {**survey(src, bins, top, plan), "wireskein": __version__, "capture": capture}
+    volts = {"analog": _analog_doc(cap)} if cap is not None and cap.analog else {}
+    return {**survey(src, bins, top, plan), **volts, "wireskein": __version__, "capture": capture}
 
 
 def text(doc: dict) -> list[str]:
@@ -205,6 +222,12 @@ def text(doc: dict) -> list[str]:
             s += f", trembling ({ln['short_share']:.0%} of intervals 1-2 ticks)"
         if ln["longest_still"]:
             s += f", longest still {ln['longest_still'][0]['seconds']:.6g} s"
+        out.append(s)
+    for a in doc.get("analog", []):
+        s = f"  {a['name']:<12} "
+        s += f"{a['min']:.4g} .. {a['max']:.4g} {a['unit']}" if a["min"] is not None else "analog, not in volts"
+        if a.get("read_at"):
+            s += f", read as logic at {'..'.join(f'{x:g}' for x in a['read_at'])} {a['unit']}"
         out.append(s)
     if doc["all_still"]:
         st = doc["all_still"][0]

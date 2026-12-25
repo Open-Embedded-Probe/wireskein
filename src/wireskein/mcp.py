@@ -1367,7 +1367,8 @@ TOOLS: dict[str, dict] = {
         "How each line moves (no app)",
         "A recording of any length read once, no decoding (`wireskein survey --json`): each line's changes, its "
         "activity over `bins` stretches of time (20 by default), its longest stills (`top`, 5), free-running lines "
-        "and trembling ones. A recording of several parts: one `part` at a time.",
+        "and trembling ones; each analog channel's range (`analog`), those that are digital signals as lines too. A "
+        "recording of several parts: one `part` at a time.",
         _obj({"path": {"type": "string"}, "bins": {"type": "integer", "minimum": 1, "default": 20},
               "top": {"type": "integer", "minimum": 0, "default": 5},
               "pins": {"type": "array", "items": {"type": "string"}},
