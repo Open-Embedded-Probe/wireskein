@@ -347,7 +347,7 @@ computer (localhost). The probe's own serial port, TCP and sigrok's devices are 
 device, made in the page, works in every browser.
 `node tools/webusb.mjs` checks that path in a headless Chrome with no hardware (oep-client-python's virtual bench
 behind a stand-in for the browser's USB).
-`node tools/smoke.mjs` checks the built app in a headless Chrome. `node tools/shots.mjs OUT` takes pictures of the screen's states at three widths (`--stretch 50`: every text half as long again) and prints what is wider than its room. On GitHub, the *Web smoke* workflow (`.github/workflows/web-smoke.yml`) builds the app, runs both in the runner's Chrome and keeps the pictures as an artifact: on a push to main that touches the web app or its core, or started by hand. The built files are not in git.
+`node tools/smoke.mjs` checks the built app in a headless Chrome. `node tools/shake.mjs` works it at random (whatever is on the screen pressed, dragged, typed into) and prints the few steps a failure needs. `node tools/shots.mjs OUT` takes pictures of the screen's states at three widths (`--stretch 50`: every text half as long again) and prints what is wider than its room. On GitHub, the *Web smoke* workflow (`.github/workflows/web-smoke.yml`) builds the app, runs these in the runner's Chrome and keeps the pictures as an artifact: on a push to main that touches the web app or its core, or started by hand. The built files are not in git.
 
 ## WireSkein files (.wireskein) and conversion
 

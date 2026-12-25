@@ -3,11 +3,12 @@ name: Web smoke
 # The web app worked in a headless Chrome on GitHub's runner (web/tools/smoke.mjs: the screen of docs/design.md §6,
 # ranges and markers, the tabs, the tools, a phone's width; with a Python that has wireskein, the app served by
 # `wireskein gui` too), so a change to the screen is checked without the maintainer's machine (a headless browser
-# there has taken the desktop down with it). The app is built as Build's web job builds it (web/build.sh); the Python
-# side as Test's job has it (uv, the Rust core built in place). The pictures the smoke test takes on its way and the
-# screen's pictures (web/tools/shots.mjs: each tab, the lists, a phone's width; what is wider than its room is
-# printed beside each name) are kept as the artifact web-smoke-<commit>. Started by hand, and on a push to main
-# that touches the web app or the core it draws (heavy runs on main, not on branches).
+# there has taken the desktop down with it), and worked at random (web/tools/shake.mjs). The app is built as Build's
+# web job builds it (web/build.sh); the Python side as Test's job has it (uv, the Rust core built in place). The
+# pictures the smoke test takes on its way and the screen's pictures (web/tools/shots.mjs: each tab, the lists, a
+# phone's width; what is wider than its room is printed beside each name) are kept as the artifact web-smoke-<commit>.
+# Started by hand, and on a push to main that touches the web app or the core it draws (heavy runs on main, not on
+# branches).
 
 on:
   workflow_dispatch:
@@ -101,6 +102,12 @@ jobs:
           mkdir -p pictures/smoke
           node web/tools/smoke.mjs --chrome "$chrome" --timeout 1500 --shot pictures/smoke \
             --python "$PWD/.venv/bin/python"
+
+      # whatever is on the screen pressed, dragged and typed into in any order (web/tools/shake.mjs): the steps are made
+      # from a seed, a few of them each run; a failure's steps are printed, cut down
+      - name: The screen worked at random
+        if: ${{ !cancelled() }}
+        run: node web/tools/shake.mjs --chrome /usr/bin/google-chrome --seeds 0..20 --timeout 300 --shot pictures/shake
 
       # capturing from an OEP probe over WebUSB, with no probe: oep-client-python's virtual bench behind a stand-in for
       # the browser's USB (web/tools/webusb.mjs); on its own, so it runs when the smoke test failed too
