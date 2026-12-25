@@ -84,6 +84,10 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.add_space(10.0);
                 ui.heading(tr(cx, "start.title"));
                 ui.add_space(6.0);
+                if let Some(why) = &cx.t.not_opened {
+                    ui.add(egui::Label::new(RichText::new(why).color(pal.alert)).wrap());
+                    ui.add_space(6.0);
+                }
             });
             let wide = ui.available_width() >= 640.0;
             let side = |ui: &mut egui::Ui, cx: &mut Ctx| {
@@ -116,7 +120,7 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or(p.clone());
                     if ui.link(name).on_hover_text(p).clicked() {
-                        cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
+                        cx.t.prompt = Some(crate::app::Prompt::Files(vec![p.clone()]));
                     }
                 }
                 // the presets kept

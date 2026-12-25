@@ -57,6 +57,8 @@ pub struct TabUi {
     pub disk_checked: Option<std::time::Instant>,
     pub disk_changed: bool,
     pub prompt: Option<crate::app::Prompt>,
+    /// why what was last asked to open in it did not (a line for each file), on its start screen until another is
+    pub not_opened: Option<String>,
     /// the command palette open over this tab (in its own window, there)
     pub palette: Option<(String, usize)>,
     /// the search field to take the keys

@@ -469,8 +469,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.synth", "Made-up recording", "合成データ"),
     (
         "ui.open_hint",
-        "A recording (.wireskein, .sr, .vcd) or a test run (its folder or run.json); files can be dropped on the window",
-        "記録（.wireskein・.sr・.vcd）またはテスト実行（フォルダか run.json）。ウィンドウにファイルをドロップしても開けます",
+        "A recording (.wireskein, .sr, .vcd, .csv) or a test run (its folder or run.json); files can be dropped on the window",
+        "記録（.wireskein・.sr・.vcd・.csv）またはテスト実行（フォルダか run.json）。ウィンドウにファイルをドロップしても開けます",
     ),
     ("ui.open_run", "Open a test run…", "テスト実行を開く…"),
     ("ui.export", "Export", "エクスポート"),

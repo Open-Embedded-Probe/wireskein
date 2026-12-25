@@ -3065,6 +3065,33 @@ await section('3y', async () => {
     check(got === lang, `tabs: a new tab in the page's language (${Object.keys(cmd)[0]}: ${got || (await page.evaluate(() => window.__wsk.state()?.lang))})`);
   }
   check(await until(() => page.evaluate(() => !!document.querySelector('[data-start]') && !document.querySelector('[data-start-error]'))), 'missing: not said in another tab');
+  // a file dropped that is no recording, and one cut short: named, with why, in the page's language
+  const drop = (files) => page.evaluate((files) => {
+    const dataTransfer = new DataTransfer();
+    for (const [name, bytes] of files) dataTransfer.items.add(new File([bytes], name));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+  }, files);
+  for (const [lang, name, bytes, want] of [
+    ['en', 'notes.txt', 'hello', /^notes\.txt could not be opened: it is not a recording/],
+    ['ja', 'cut.sr', 'PK\x03\x04', /^cut\.sr を開けませんでした。ファイルが壊れているか、途中で切れています/],
+  ]) {
+    await page.evaluate((l) => window.__wsk.cmd({ SetLang: l }), lang);
+    await drop([[name, bytes]]);
+    const why = await until(() => page.evaluate((n) => ((t) => t?.startsWith(n) && t)(document.querySelector('[data-start-error]')?.textContent), name));
+    check(want.test(why || ''), `missing: a file that is no recording says why (${lang}: ${why || (await page.evaluate(() => document.querySelector('[data-start-error]')?.textContent))})`);
+  }
+  // two that do not open: both named, a line each
+  await drop([['notes.txt', 'hello'], ['cut.sr', 'PK\x03\x04']]);
+  const both = await until(() => page.evaluate(() => ((t) => /notes\.txt[^]*\n[^]*cut\.sr/.test(t) && t)(document.querySelector('[data-start-error]')?.textContent)));
+  check(!!both, `missing: two files that do not open are both named (${await page.evaluate(() => document.querySelector('[data-start-error]')?.textContent)})`);
+  // several dropped at once: each in a tab of its own, one between them that does not open still named
+  const had = await page.evaluate(() => window.__wsk.tabs().length);
+  const rows = 'Time [s],A,B\n0,0,1\n0.001,1,1\n0.002,0,0\n';
+  await drop([['one.csv', rows], ['notes.txt', 'hello'], ['two.csv', rows]]);
+  const names = await until(() => page.evaluate((n) => ((x) => x.length > n && x.filter((t) => /one|two/.test(t)).length === 2 && x)([...document.querySelectorAll('[role=tab]')].map((x) => x.textContent)), had));
+  check(!!names, `missing: two files dropped open in two tabs (${names || (await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].map((x) => x.textContent)))})`);
+  const left = await until(() => page.evaluate(() => ((t) => /notes\.txt/.test(t) && t)(document.querySelector('footer .message .err')?.textContent)));
+  check(!!left, `missing: the one between them that did not open is named (${left})`);
   await page.close();
 });
 

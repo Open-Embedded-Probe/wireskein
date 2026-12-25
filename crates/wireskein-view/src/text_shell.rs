@@ -34,6 +34,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "you are not allowed to read it",
         "読み取りが許可されていません",
     ),
+    (
+        "file.no_bytes",
+        "the browser cannot read it (is it a folder?)",
+        "ブラウザが読めませんでした（フォルダではありませんか？）",
+    ),
     ("file.empty", "the file is empty", "ファイルが空です"),
     (
         "file.cut",

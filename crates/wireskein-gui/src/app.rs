@@ -216,8 +216,15 @@ impl Tab {
 /// A file the app asks where to save, or a recording to open.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prompt {
-    Open { path: String },
-    Save { what: SaveWhat, path: String },
+    Open {
+        path: String,
+    },
+    /// files already chosen (in the system's dialog, a recent one pressed): opened as they are, nothing asked
+    Files(Vec<String>),
+    Save {
+        what: SaveWhat,
+        path: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -893,11 +900,13 @@ impl App {
             let lines = app.args.lines;
             app.open_with(Command::OpenSynth { changes: n, lines }, None);
         } else if let Some(p) = app.args.file.clone() {
-            app.open_path(&p.to_string_lossy());
-            // the others given, each in a tab of its own
-            for p in app.args.more_files.clone() {
-                app.open_path(&p.to_string_lossy());
-            }
+            // (the others given too, each in a tab of its own)
+            let more = app.args.more_files.clone();
+            let all: Vec<String> = std::iter::once(p)
+                .chain(more)
+                .map(|p| p.to_string_lossy().into())
+                .collect();
+            app.open_paths(&all);
         }
         app
     }
@@ -914,13 +923,30 @@ impl App {
         for a in asks {
             let keep = self.args.part;
             self.args.part = a.part;
-            for p in &a.paths {
-                self.open_path(p);
-            }
+            self.open_paths(&a.paths);
             self.args.part = keep;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Paths opened one after another, each in a tab of its own (`open_path`). Those that did not open are said
+    /// together at the end: one that opens after them, in the tab they left empty, would hide why.
+    pub fn open_paths(&mut self, paths: &[String]) {
+        let why: Vec<String> = paths
+            .iter()
+            .filter_map(|p| {
+                self.open_path(p);
+                self.t.not_opened.take()
+            })
+            .collect();
+        if why.is_empty() {
+            return;
+        }
+        self.u.message(why.join("  "), true);
+        if self.s.doc.is_none() && self.s.run.is_none() {
+            self.t.not_opened = Some(why.join("\n"));
+        }
     }
 
     /// A path opened: a run (a directory, or its run.json) or a recording.
@@ -947,6 +973,7 @@ impl App {
             self.new_tab();
         }
         self.keep_channels();
+        self.t.not_opened = None;
         let t = Instant::now();
         let ok = Ctx {
             s: &mut self.s,
@@ -955,6 +982,8 @@ impl App {
         }
         .run(cmd);
         if !ok {
+            // (kept on the tab's start screen as well: the status line's goes by itself)
+            self.t.not_opened = self.s.last_error.clone();
             return;
         }
         if self.s.confirm().is_some() {
@@ -1627,11 +1656,13 @@ impl App {
         }
         let front = self.active_key();
         // recordings asked to be opened from a tab's own window
-        for p in std::mem::take(&mut self.open_later) {
-            self.open_path(&p);
-        }
+        let later = std::mem::take(&mut self.open_later);
+        self.open_paths(&later);
         // files another start of the app or the OS handed over
         self.take_inbox(&ctx);
+        if self.s.doc.is_some() || self.s.run.is_some() {
+            self.t.not_opened = None;
+        }
         // the window closing with a recording kept nowhere else (in any tab): each asked first
         if ui.input(|i| i.viewport().close_requested()) && !self.closing_app && self.any_unsaved() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1662,9 +1693,7 @@ impl App {
                 .collect()
         });
         // (each in a tab of its own)
-        for p in &dropped {
-            self.open_path(p);
-        }
+        self.open_paths(&dropped);
 
         self.keys(ui);
         if let Some(b) = &mut self.bench {
@@ -1873,14 +1902,20 @@ impl App {
     /// A prompt's choice done for tab i from its own parts: a file saved from its session; one opened in the tab in
     /// front, or, chosen in a tab's own window, in a tab of its own after the frame (`open_later`).
     pub fn prompt_go_at(&mut self, i: usize, p: Prompt) {
-        match p {
-            Prompt::Open { path } if i != self.active_tab() || self.in_window.is_some() => self.open_later.push(path),
-            Prompt::Open { path } => self.open_path(&path),
+        let files = match p {
+            Prompt::Open { path } => vec![path],
+            Prompt::Files(paths) => paths,
             Prompt::Save { what, path } => {
                 if let Some((mut cx, _)) = self.tab_parts(i) {
                     save_in(&mut cx, what, &path);
                 }
+                return;
             }
+        };
+        if i != self.active_tab() || self.in_window.is_some() {
+            self.open_later.extend(files);
+        } else {
+            self.open_paths(&files);
         }
     }
 
@@ -2144,11 +2179,13 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
     let lang = cx.s.lang;
     let t = |k: &'static str| tr(k, lang);
     let (open, mut path) = match &p {
+        Prompt::Files(_) => return cx.t.prompt.take(),
         Prompt::Open { path } => (true, path.clone()),
         Prompt::Save { path, .. } => (false, path.clone()),
     };
     let mut keep = true;
     let mut go = false;
+    let mut chosen: Option<Vec<PathBuf>> = None;
     let dialogs = cx.u.dialogs;
     let recent = cx.u.recent.clone();
     egui::Window::new(if open { t("ui.open") } else { t("ui.save") })
@@ -2163,10 +2200,11 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
                     go = true;
                 }
                 if dialogs && ui.button(t("ui.browse")).clicked() {
-                    let picked = if open {
-                        rfd::FileDialog::new()
+                    if open {
+                        // (several chosen: each in a tab of its own)
+                        chosen = rfd::FileDialog::new()
                             .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv", "json"])
-                            .pick_file()
+                            .pick_files();
                     } else {
                         let pb = PathBuf::from(&path);
                         let mut d = rfd::FileDialog::new();
@@ -2176,11 +2214,10 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
                         if let Some(dir) = pb.parent() {
                             d = d.set_directory(dir);
                         }
-                        d.save_file()
-                    };
-                    if let Some(f) = picked {
-                        path = f.to_string_lossy().into();
-                        go = true;
+                        if let Some(f) = d.save_file() {
+                            path = f.to_string_lossy().into();
+                            go = true;
+                        }
                     }
                 }
             });
@@ -2202,9 +2239,15 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
                 }
             });
         });
+    if let Some(files) = chosen {
+        cx.t.prompt = None;
+        return Some(Prompt::Files(
+            files.iter().map(|f| f.to_string_lossy().into()).collect(),
+        ));
+    }
     let np = match p {
-        Prompt::Open { .. } => Prompt::Open { path },
         Prompt::Save { what, .. } => Prompt::Save { what, path },
+        Prompt::Open { .. } | Prompt::Files(_) => Prompt::Open { path },
     };
     if go {
         cx.t.prompt = None;

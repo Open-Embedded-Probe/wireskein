@@ -18,19 +18,37 @@ export function download(name: string, data: BlobPart, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export async function openFile(f: File) {
-  const bytes = await f.arrayBuffer();
-  return openBytes(f.name, bytes);
+/** A file of the user's opened in a tab of its own; one the browser cannot read (a folder dropped, a file gone since)
+ * is said so there. Gives why it did not open, or null. */
+export async function openFile(f: File): Promise<string | null> {
+  const bytes = await f.arrayBuffer().catch(() => null);
+  if (bytes) {
+    const o = await openBytes(f.name, bytes);
+    return o.ok ? null : (o.error ?? null);
+  }
+  await tabToOpenIn();
+  const why = t('file.unread').replace('{name}', f.name).replace('{why}', t('file.no_bytes'));
+  sayNotOpened(why);
+  return why;
+}
+
+/** Files opened one after another, each in a tab of its own. Those that did not open are said together at the end:
+ * one that opens after them, in the tab they left empty, would hide why. */
+export async function openFiles(files: Iterable<File>) {
+  const why: string[] = [];
+  for (const f of [...files]) {
+    const w = await openFile(f);
+    if (w) why.push(w);
+  }
+  if (why.length) sayNotOpened(why.join('\n'));
 }
 
 export function pickFile() {
   const i = document.createElement('input');
   i.type = 'file';
   i.accept = '.wireskein,.sr,.vcd,.csv,application/zip';
-  i.onchange = () => {
-    const f = i.files?.[0];
-    if (f) openFile(f);
-  };
+  i.multiple = true;
+  i.onchange = () => void openFiles(i.files ?? []);
   i.click();
 }
 
@@ -253,7 +271,7 @@ export async function openRunCapture(k: number, part = -1) {
   return openRunCaptureBytes(k, run.captures[k], await r.arrayBuffer(), part, originOf(url) ?? '');
 }
 
-/** Files dropped anywhere on the window are opened (the first recording of them). */
+/** Files dropped anywhere on the window are opened, each in a tab of its own. */
 export function acceptDrops(onOver: (on: boolean) => void) {
   window.addEventListener('dragover', (e) => {
     if (e.dataTransfer?.types.includes('Files')) {
@@ -266,10 +284,10 @@ export function acceptDrops(onOver: (on: boolean) => void) {
   });
   window.addEventListener('drop', (e) => {
     onOver(false);
-    const f = e.dataTransfer?.files?.[0];
-    if (!f) return;
+    const files = e.dataTransfer?.files;
+    if (!files?.length) return;
     e.preventDefault();
-    openFile(f);
+    void openFiles(files);
   });
 }
 

@@ -445,6 +445,7 @@ table.mk-table td.mk-act button {
   max-width: 60em;
   margin: 0 0 8px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .start-said {
   max-width: 34em;

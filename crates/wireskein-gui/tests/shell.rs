@@ -661,3 +661,53 @@ fn the_waveform_s_menu_puts_a_cursor_where_it_was_opened() {
         "cursor A at {a}, the click at {want} (the middle {middle})"
     );
 }
+
+/// Several files opened at once: each in a tab of its own, and those that do not open are all named with why, on the
+/// start screen when the tab in front is empty and on the status line; one that opens after them hides nothing. A
+/// recent file pressed on the start screen opens at once.
+#[test]
+fn files_opened_at_once_and_those_that_do_not_are_all_named() {
+    let dir = std::env::temp_dir().join(format!("wsk-many-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        p.to_string_lossy().to_string()
+    };
+    let rows = "Time [s],A,B\n0,0,1\n0.001,1,1\n0.002,0,0\n";
+    let (one, two) = (file("one.csv", rows), file("two.csv", rows));
+    let (notes, empty) = (file("notes.txt", "hello"), file("empty.sr", ""));
+    let mut h = harness(App::headless(args()), 1366.0, 768.0);
+    h.run_steps(3);
+    let shown = |h: &Harness<'static, App>, text: &str| h.query_all_by_label_contains(text).count();
+    let status = |h: &Harness<'static, App>| h.state().u.status.clone().map(|(m, e, _)| (m, e));
+
+    // two that do not open: one empty tab, both named on its start screen
+    h.state_mut().open_paths(&[notes.clone(), empty.clone()]);
+    h.run_steps(3);
+    assert_eq!(h.state().tabs.len(), 1);
+    let why = h.state().t.not_opened.clone().unwrap();
+    assert_eq!(why.lines().count(), 2, "{why}");
+    assert!(why.contains("notes.txt") && why.contains("empty.sr"), "{why}");
+    assert!(shown(&h, "notes.txt could not be opened") >= 1);
+
+    // one that does not, between two that do: two tabs, and it is still named
+    h.state_mut().open_paths(&[one.clone(), notes.clone(), two.clone()]);
+    settle(&mut h);
+    assert_eq!(h.state().tabs.len(), 2);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().lines.len(), 2);
+    assert_eq!(h.state().t.not_opened, None);
+    let (m, error) = status(&h).unwrap();
+    assert!(error && m.contains("notes.txt"), "{m}");
+
+    // the recent one pressed on an empty tab's start screen: open, nothing asked
+    h.state_mut().new_tab();
+    h.run_steps(3);
+    assert!(h.state().s.doc.is_none());
+    h.get_by_label("one.csv").click();
+    settle(&mut h);
+    assert!(h.state().t.prompt.is_none());
+    assert!(h.state().s.doc.is_some(), "{:?}", h.state().s.last_error);
+    assert_eq!(h.state().tabs.len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
