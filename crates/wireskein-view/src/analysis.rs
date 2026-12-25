@@ -161,6 +161,47 @@ pub struct Claim {
     /// the instants it took its bits at (a clocked reading's layer `bits`; None: its document gives none), marked
     /// on its clock's lane (`reads`)
     pub reads: Option<crate::reads::Reads>,
+    /// who does not answer on it (`unanswered`; None: nobody missing)
+    pub unanswered: Option<Unanswered>,
+}
+
+/// Who does not answer on a bus, where its reading tells.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unanswered {
+    /// no frame of a CAN bus was acknowledged: its sender is alone on it, or not heard
+    Nobody,
+    /// the I2C addresses that never answered, in order
+    Addresses(Vec<i64>),
+}
+
+/// More I2C addresses than this without an answer are a scan of the bus, each address tried.
+const MAX_UNANSWERED: usize = 3;
+
+/// Who does not answer: from a protocol's own frames (`frames` of CAN, `transactions` of I2C).
+pub fn unanswered(protocol: &str, layers: &serde_json::Map<String, Value>) -> Option<Unanswered> {
+    match protocol {
+        "can" => {
+            let frames = rows_of(layers.get("frames")?)?;
+            let none = !frames.is_empty() && frames.iter().all(|f| f.get("ack") == Some(&Value::Bool(false)));
+            none.then_some(Unanswered::Nobody)
+        }
+        "i2c" => {
+            let mut answers = std::collections::BTreeMap::new();
+            for t in rows_of(layers.get("transactions")?)? {
+                if let (Some(a), Some(ack)) = (
+                    t.get("addr").and_then(|a| a.as_i64()),
+                    t.get("addr_ack").and_then(|a| a.as_bool()),
+                ) {
+                    *answers.entry(a).or_insert(false) |= ack;
+                }
+            }
+            let silent: Vec<i64> = answers.into_iter().filter(|(_, ok)| !ok).map(|(a, _)| a).collect();
+            (1..=MAX_UNANSWERED)
+                .contains(&silent.len())
+                .then_some(Unanswered::Addresses(silent))
+        }
+        _ => None,
+    }
 }
 
 impl Claim {
@@ -294,6 +335,9 @@ pub fn item_text_at(it: &Value, rate: Option<f64>, protocol: &str) -> (String, S
             format!("0x{b:02x} {}", if ack { "ACK" } else { "NACK" }),
             format!("{b:02x}{}", if ack { "" } else { "!" }),
         );
+    }
+    if let Some(t) = crate::frame_text::frame_text(it, protocol) {
+        return t;
     }
     if let (Some(u), Some(r)) = (
         it.get("unit_samples").and_then(|v| v.as_f64()).filter(|u| *u > 0.0),
@@ -765,8 +809,10 @@ fn claim_of(
     // each layer with its rank (`layer_rank`)
     let mut layers: Vec<(u8, Layer)> = vec![];
     let mut reads = None;
+    let mut silent = None;
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
+            silent = silent.or_else(|| unanswered(protocol, o));
             // where a clocked reading took its bits (in columns by `t`: not a layer of rows)
             reads = reads.or_else(|| o.get("bits").and_then(crate::reads::Reads::of));
             for (k, v) in o {
@@ -825,6 +871,7 @@ fn claim_of(
         clock_hz: clock_hz(c),
         clock_ticks: clock_ticks(c),
         reads,
+        unanswered: silent,
     }
 }
 
@@ -1000,6 +1047,29 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_does_not_answer_on_a_bus() {
+        let of = |protocol: &str, layers: Value| unanswered(protocol, layers.as_object().unwrap());
+        let can = |acks: &[bool]| json!({"frames": acks.iter().map(|a| json!({"s": 1, "id": 5, "ack": a})).collect::<Vec<_>>()});
+        assert_eq!(of("can", can(&[false, false])), Some(Unanswered::Nobody));
+        assert_eq!(of("can", can(&[false, true])), None);
+        let i2c = |t: &[(i64, bool)]| {
+            let rows: Vec<Value> = t
+                .iter()
+                .map(|(a, k)| json!({"s": 1, "addr": a, "addr_ack": k}))
+                .collect();
+            json!({ "transactions": rows })
+        };
+        // (an address that answers later, an EEPROM done writing, is there)
+        let some = of("i2c", i2c(&[(0x48, false), (0x50, false), (0x48, false), (0x50, true)]));
+        assert_eq!(some, Some(Unanswered::Addresses(vec![0x48])));
+        assert_eq!(of("i2c", i2c(&[(0x50, true)])), None);
+        // (a scan of the bus)
+        let scan: Vec<(i64, bool)> = (8..120).map(|a| (a, a == 0x50)).collect();
+        assert_eq!(of("i2c", i2c(&scan)), None);
+        assert_eq!(of("uart", can(&[false])), None);
+    }
 
     #[test]
     fn an_swd_packet_is_written_as_a_debugger_writes_it() {

@@ -497,7 +497,14 @@ fn texts(o: &mut String, all: &[Text], a: &Areas, mono: bool) {
             }
             // (one class attribute: the font's and the colour's)
             let mut c = String::new();
-            colour(&mut c, *color, false, mono);
+            // (in print a marker's name is on black or a dark grey: its own black would not be seen)
+            let on_dark = mono && ground.is_some() && *color >= 0.0;
+            colour(
+                &mut c,
+                if on_dark { paint::theme(pal::BG) } else { *color },
+                false,
+                mono,
+            );
             if *size < 0.0 {
                 if c.contains("class=\"") {
                     c = c.replace("class=\"", "class=\"m ");

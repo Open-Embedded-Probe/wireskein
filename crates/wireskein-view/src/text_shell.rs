@@ -9,6 +9,27 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("results.count", "{n} {what}", "{what} {n}"),
     ("results.and", ", ", "、"),
     (
+        "file.not_there",
+        "{name} is not there ({host} answered {status})",
+        "{name} が見つかりません（{host} の応答: {status}）",
+    ),
+    (
+        "file.refused",
+        "{name} could not be read ({host} answered {status})",
+        "{name} を読めませんでした（{host} の応答: {status}）",
+    ),
+    (
+        "file.no_answer",
+        "{name} could not be read: {host} does not answer, or does not let other pages read its files",
+        "{name} を読めませんでした。{host} につながらないか、ほかのページからの読み込みが許されていません",
+    ),
+    ("results.nobody", "nobody acknowledges", "応答する相手がいません"),
+    (
+        "results.unanswered",
+        "no answer from {addr}",
+        "{addr} の応答がありません",
+    ),
+    (
         "results.lost",
         "Data was lost: this recording is not complete",
         "データ欠落があります。この記録は不完全です",
