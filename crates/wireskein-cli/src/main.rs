@@ -608,7 +608,34 @@ fn verify_cmd(args: &[String]) -> ExitCode {
     }
 }
 
+/// Whether a panic is print!'s for a stdout its reader has closed (`wireskein-rs analyze FILE | head`).
+fn stdout_closed(e: &(dyn std::any::Any + Send)) -> bool {
+    let codes: &[&str] = if cfg!(windows) {
+        &["(os error 232)", "(os error 109)"]
+    } else {
+        &["(os error 32)"]
+    };
+    e.downcast_ref::<String>()
+        .is_some_and(|s| s.starts_with("failed printing to stdout") && codes.iter().any(|c| s.ends_with(c)))
+}
+
 fn main() -> ExitCode {
+    // the reader of stdout gone: no more to say, and no fault of the command's. Ended quietly, with the code a shell
+    // gives a program SIGPIPE ends (141)
+    let told = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        if !stdout_closed(p.payload()) {
+            told(p)
+        }
+    }));
+    match std::panic::catch_unwind(run) {
+        Ok(code) => code,
+        Err(e) if stdout_closed(e.as_ref()) => ExitCode::from(141),
+        Err(_) => ExitCode::from(101),
+    }
+}
+
+fn run() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // --definitions DIR before the subcommand (Python's global option), after the environment's directories
     let mut defs: Vec<String> = std::env::var("WIRESKEIN_DEFINITIONS")

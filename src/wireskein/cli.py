@@ -1234,7 +1234,34 @@ def verify_cmd(args) -> None:
     sys.exit(1 if verify.failed(rep, args.allow_unchecked) else 0)
 
 
+def _stdout_closed() -> bool:
+    """Whether a broken pipe is stdout's, not a device's or a child's (asked of the system: a flush after the one that
+    failed says nothing)."""
+    import select
+    try:
+        p = select.poll()
+        p.register(sys.stdout.fileno(), select.POLLOUT)
+        return any(ev & (select.POLLERR | select.POLLHUP) for _, ev in p.poll(0))
+    except (AttributeError, OSError, ValueError):       # no poll here (Windows), no file behind it (a test's)
+        return False
+
+
 def main() -> None:
+    """The command line. The reader of stdout gone (`wireskein analyze FILE | head`): ended quietly, with the code a
+    shell gives a program SIGPIPE ends (141)."""
+    try:
+        try:
+            _main()
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        if not _stdout_closed():
+            raise
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())      # (what is left to write goes nowhere)
+        sys.exit(141)
+
+
+def _main() -> None:
     ap = argparse.ArgumentParser(prog="wireskein")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("--definitions", action="append", default=[], metavar="DIR", type=Path,
@@ -1418,6 +1445,9 @@ def main() -> None:
     st.add_argument("--max-odd", type=int, default=3,
                     help="odd pulses in a row kept one by one up to this many, more as one stretch of activity "
                          "(0: always one by one; default 3)")
+    st.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
+                    help="read this analog channel of a capture as logic at V (repeatable; those that are digital "
+                         "signals are read at a threshold found from their samples unless off)")
     st.add_argument("--json", action="store_true", help="the stretches as JSON")
     ms = sub.add_parser("measure", help="the items of one's own a recording keeps (view/measures.json) worked out "
                                         "as the apps work them out, with their limits")
@@ -1445,9 +1475,6 @@ def main() -> None:
     im = sub.add_parser("image", help="a recording's waveform alone as a picture (SVG): the ruler, the lanes, the "
                                       "buses read; in color on white or black, or black and greys for print")
     im.add_argument("file", type=Path)
-    st.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
-                    help="read this analog channel of a capture as logic at V (repeatable; those that are digital "
-                         "signals are read at a threshold found from their samples unless off)")
     im.add_argument("-o", "--output", dest="out", required=True, metavar="OUT.svg", help="- for stdout")
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
@@ -1526,6 +1553,8 @@ def main() -> None:
             return files[args.cmd](args)
         except (ValueError, OSError, KeyError, RuntimeError, TimeoutError,
                 zipfile.BadZipFile, *_probe_errors()) as e:
+            if isinstance(e, BrokenPipeError) and _stdout_closed():
+                raise
             what = "" if type(e) in (ValueError, FileNotFoundError, zipfile.BadZipFile) or isinstance(e, zipfile.BadZipFile) \
                 else f"{type(e).__name__}: "
             sys.exit(f"wireskein {args.cmd}: {what}{e}")

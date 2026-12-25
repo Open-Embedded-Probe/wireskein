@@ -25,6 +25,8 @@
 - (JA) ブラウザ版: 新しいタブも、ページと同じ言語で開きます。設定で言語を選ばず、ブラウザの言語で表示しているとき、新しいタブだけ英語になっていました。
 - (EN) A picture for print (`--theme mono`): the markers' names are white on their dark ground (they were black on it).
 - (JA) 印刷用の画像（`--theme mono`）で、目印の名前を暗い地に白で書きます（前は黒で、読めませんでした）。
+- (EN) Fix: a command whose output is closed part way (`wireskein analyze FILE | head`) ends quietly, exit 141. `wireskein-rs` printed a panic, `wireskein` a *BrokenPipeError*.
+- (JA) 修正: 出力を途中で閉じられたコマンド（`wireskein analyze FILE | head` など）は、何も言わずに終わります（終了コード 141）。前は、`wireskein-rs` がパニックの文を、`wireskein` が *BrokenPipeError* を出していました。
 - (EN) Fix: `wireskein-rs --definitions DIR`: a score raised by a table of one's own could be 0.0001 off `wireskein`'s (it went on from the rounded score). The two command lines are compared on every CI run now.
 - (JA) 修正: `wireskein-rs --definitions DIR` で、独自の表が底上げした点数が `wireskein` と 0.0001 ずれることがありました（丸めた値から計算を続けていたため）。2 つのコマンドの比較は、毎回の CI で行うようにしました。
 - (EN) Results list: **the way values are written applies to bytes too, the columns have one name, and the table can be copied.** *Values in* (it was a drop-down saying "As set") shows the way in force and changes columns of bytes as well (`19 80`, `25 128`, ASCII); where nothing would change it cannot be pressed and says why. *Columns shown* (it was "Columns") lists the columns by their headings' names, and columns that had only an internal name (`addr_ack`, `bytes`, ...) have one in words. *Copy* puts the rows as shown on the clipboard, a tab between the cells. CSV and JSON files are as before.

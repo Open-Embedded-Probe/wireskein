@@ -59,6 +59,7 @@
 | 0 | 正常終了（`verify` では、不合格の結果がない）。`-h` / `--help`（標準出力に出す） |
 | 1 | コマンドが失敗した: 標準エラー出力に `PROG CMD: MESSAGE` の形でエラーを出す（ファイルがない、読めない、受け付けない）。`verify` で不合格の結果がある（`ng`、または `--allow-unchecked` なしの `unchecked`）。`measure` でリミットを外れた項目がある（結果は書く）。`capture` でデータが欠落した（ファイルは残し、欠落を標準エラー出力に出す。ストリーミングが途中で失敗した場合（リンクが切れた、プローブが要求を拒んだ）も、それまでに届いた分を記録にし、失敗を最後の欠落（`stopped`）と `meta.stream.failed` に残す）。データ欠落のある記録に `analyze`・`decode`・`survey`・`summary` を実行した（`capture` と同じく標準エラー出力に `INCOMPLETE: N loss, T ticks lost against U taken (P %)` と欠落ごとの行を出す。文書は書く）。`analyze --require` のバスがない。`summary` の合否が不合格。`segments` でマーカーのストリームがない |
 | 2 | 使い方の誤り: 未知のサブコマンドやオプション、引数の不足、選択肢にない値（標準エラー出力に `PROG CMD: error: MESSAGE`） |
+| 141 | 標準出力の受け手が途中で閉じた（`... \| head` など）。何も表示しない |
 
 **標準出力と標準エラー出力**（S）:
 

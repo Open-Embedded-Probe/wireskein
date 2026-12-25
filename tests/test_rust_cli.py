@@ -192,6 +192,22 @@ def test_survey(f, args):
     same("survey", f.relative_to(ROOT), *args)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a pipe closed is told otherwise there")
+@pytest.mark.parametrize("cmd", [[sys.executable, "-m", "wireskein"], [RS]], ids=["python", "rust"])
+def test_a_reader_that_stops_reading(cmd, tmp_path):
+    """`... | head`: the output closed part way (more of it than a pipe holds) ends the command quietly."""
+    from wireskein import capture as wc
+    edges = np.cumsum(np.random.default_rng(1).integers(2, 90, 6000)).tolist()       # no wave: each pulse told
+    f = wc.write(tmp_path / "odd.wireskein", wc.Capture(Fraction(1_000_000), [
+        wc.Part(edges[-1] + 10, [wc.logic("D0", 0, edges, edges[-1] + 10)])]))
+    p = subprocess.Popen([*cmd, "states", str(f), "--json", "--max-odd", "0"], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, cwd=ROOT)
+    assert p.stdout.read(10)
+    p.stdout.close()
+    err = p.stderr.read().decode()
+    assert p.wait(60) == 141 and err == "", err
+
+
 def test_survey_out(tmp_path):
     f = EXAMPLES[0].relative_to(ROOT)
     same("survey", f, "--json", "--out", tmp_path / "s.json")
@@ -212,6 +228,17 @@ def test_states_pins_and_part(tmp_path):
     same("states", _rich(tmp_path), "--json")
 
 
+@pytest.mark.parametrize("args", [
+    ["survey"], ["survey", "--json"], ["survey", "--json", "--pins", "SDA,AUDIO"], ["survey", "--pins", "AUDIO"],
+    ["survey", "--pins", "NOPE"], ["survey", "--json", "--plan", "--split", "max_edges=60,min_edges=20"],
+    ["states"], ["states", "--json"], ["states", "--pin", "SDA"], ["states", "--threshold", "off"],
+    ["states", "--json", "--threshold", "SCL=1.5", "--threshold", "SDA=off"], ["states", "--threshold", "NOPE=1"],
+    ["states", "--threshold", "1.5"]], ids=" ".join)
+def test_survey_and_states_of_analog_channels(args):
+    """An I2C bus on two analog lines beside a sound: its lines told of as logic lines are, every channel's range."""
+    same(args[0], (DATA / "analog" / "i2c_voltages.wireskein").relative_to(ROOT), *args[1:])
+
+
 @pytest.mark.parametrize("args", [[], ["--json"], ["--section", "*", "--json"], ["--section", "nothing*"]])
 @pytest.mark.parametrize("run", sorted(p.parent for p in (DATA / "i2c_bench").glob("*/run.json"))[:3],
                          ids=lambda p: p.name)
@@ -226,17 +253,6 @@ def _view(path):
             [(x.name, int(x.initial), list(map(int, x.edges)), x.step, x.phase, x.acquisition) for x in c.channels],
             [(a.name, a.encoding, np.asarray(a.values, float).tolist(), a.rate_hz, a.t0_ticks) for a in c.analog],
             sorted((c.meta.get("extras") or {}).items()))
-
-
-@pytest.mark.parametrize("args", [
-    ["survey"], ["survey", "--json"], ["survey", "--json", "--pins", "SDA,AUDIO"], ["survey", "--pins", "AUDIO"],
-    ["survey", "--pins", "NOPE"], ["survey", "--json", "--plan", "--split", "max_edges=60,min_edges=20"],
-    ["states"], ["states", "--json"], ["states", "--pin", "SDA"], ["states", "--threshold", "off"],
-    ["states", "--json", "--threshold", "SCL=1.5", "--threshold", "SDA=off"], ["states", "--threshold", "NOPE=1"],
-    ["states", "--threshold", "1.5"]], ids=" ".join)
-def test_survey_and_states_of_analog_channels(args):
-    """An I2C bus on two analog lines beside a sound: its lines told of as logic lines are, every channel's range."""
-    same(args[0], (DATA / "analog" / "i2c_voltages.wireskein").relative_to(ROOT), *args[1:])
 
 
 CONVERTS = [("examples/mixed-0", ".wireskein", []), ("examples/mixed-0", ".sr", []), ("examples/mixed-0", ".vcd", []),

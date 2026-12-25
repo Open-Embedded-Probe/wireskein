@@ -59,6 +59,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | 0 | Done (for `verify`: no result fails); `-h` / `--help` (on stdout) |
 | 1 | The command failed: an error said on stderr as `PROG CMD: MESSAGE` (a file not found, not readable, refused); `verify` with a result that fails (`ng`, or `unchecked` without `--allow-unchecked`); `measure` with a limit that fails (its result written); `capture` that lost data (the file is kept, the losses said on stderr; a stream that failed part way - the link gone, the probe refusing a request - keeps what came before as the record, the failure its last loss, `stopped`, and `meta.stream.failed`); `analyze`, `decode`, `survey` and `summary` on a recording that lost data (`INCOMPLETE: N loss, T ticks lost against U taken (P %)` and each loss on stderr, as `capture` says them; the document written all the same); `analyze --require` with a bus not found; `summary` with a verdict that fails; `segments` with no marker stream |
 | 2 | A usage error: an unknown subcommand or option, a missing argument, a value not among the choices (`PROG CMD: error: MESSAGE` on stderr) |
+| 141 | The reader of stdout closed it before the end (`... \| head`): nothing is said |
 
 **stdout and stderr** (S):
 
