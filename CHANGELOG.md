@@ -25,6 +25,10 @@
 - (JA) ブラウザ版: 新しいタブも、ページと同じ言語で開きます。設定で言語を選ばず、ブラウザの言語で表示しているとき、新しいタブだけ英語になっていました。
 - (EN) A picture for print (`--theme mono`): the markers' names are white on their dark ground (they were black on it).
 - (JA) 印刷用の画像（`--theme mono`）で、目印の名前を暗い地に白で書きます（前は黒で、読めませんでした）。
+- (EN) Fix, both apps: letting go of a digital line made of a voltage (its threshold emptied), or a math line it was made from, could end the desktop app and stop the page of the web app when a bus was read on it; a bus could stand under another line until the next analysis was there.
+- (JA) 修正、両方のアプリ: 電圧から作ったデジタルの線を消したとき（しきい値を空にする、元の計算の線を消す）、その線でバスを読んでいると、デスクトップ版が落ち、web 版の画面が止まることがありました。次の解析が終わるまで、バスが別の線の下に出ることもありました。
+- (EN) Fix, both apps: every period of a digital line made of a voltage, and its delay from another line, stayed those of the threshold before when the threshold was changed; so did the spectrum, the XY view and the overlaid periods of a math line whose expression was changed.
+- (JA) 修正、両方のアプリ: 電圧から作ったデジタルの線のしきい値を変えても、「周期」と「遅延」の表が前のしきい値のままでした。計算の線の式を変えたときのスペクトル・XY・周期の重ね描きも同じでした。
 - (EN) Fix: a command whose output is closed part way (`wireskein analyze FILE | head`) ends quietly, exit 141. `wireskein-rs` printed a panic, `wireskein` a *BrokenPipeError*.
 - (JA) 修正: 出力を途中で閉じられたコマンド（`wireskein analyze FILE | head` など）は、何も言わずに終わります（終了コード 141）。前は、`wireskein-rs` がパニックの文を、`wireskein` が *BrokenPipeError* を出していました。
 - (EN) Fix: `wireskein-rs --definitions DIR`: a score raised by a table of one's own could be 0.0001 off `wireskein`'s (it went on from the rounded score). The two command lines are compared on every CI run now.

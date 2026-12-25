@@ -5,7 +5,7 @@
 // then its verification).
 
 import { createSignal } from 'solid-js';
-import { cmd, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
+import { cmd, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, sayNotOpened, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -66,12 +66,12 @@ export function keepEtag(url: string, r: Response) {
   if (o && tag) etags.set(o, tag);
 }
 
-/** What a URL gives, or null with the reason said: a page that is not there is no recording (its own text would be
- * read as one). */
-export async function fetched(url: string): Promise<Response | null> {
+/** What a URL gives, or null with the reason said (`tell`: where): a page that is not there is no recording (its own
+ * text would be read as one). */
+export async function fetched(url: string, tell: (why: string) => void = sayNotOpened): Promise<Response | null> {
   const say = (key: string, status = '') => {
     const host = new URL(url, location.href).host;
-    setLastError(t(key).replace('{name}', nameOf(url)).replace('{host}', host).replace('{status}', status));
+    tell(t(key).replace('{name}', nameOf(url)).replace('{host}', host).replace('{status}', status));
     return null;
   };
   let r: Response;
@@ -95,7 +95,7 @@ export async function openUrl(url: string, part = 0, inPlace = false) {
 
 /** A recording fetched from a URL opened as the reference beside the one open (`?ref=`, the list's compare). */
 export async function openReferenceUrl(url: string) {
-  const r = await fetched(url);
+  const r = await fetched(url, setLastError);
   if (!r) return;
   return openReference(nameOf(url), await r.arrayBuffer());
 }

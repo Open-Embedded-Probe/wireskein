@@ -249,7 +249,7 @@ pub fn xy_of(x: &Samples, y: &Samples, k0: usize, k1: usize) -> XyView {
 /// What the points were worked out from.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
-    generation: u64,
+    lines: (u64, u64),
     x: String,
     y: String,
     maps: [(u64, u64); 2],
@@ -301,7 +301,7 @@ impl Session {
             return None;
         }
         let key = Key {
-            generation: d.generation,
+            lines: d.lines_id(),
             x: x.name.clone(),
             y: y.name.clone(),
             maps: [x.map64, y.map64].map(|(g, o)| (g.to_bits(), o.to_bits())),

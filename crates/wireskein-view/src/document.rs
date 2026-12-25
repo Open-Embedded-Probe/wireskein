@@ -127,6 +127,8 @@ pub struct Document {
     pub total_edges: u64,
     /// unique to this opening (jobs made for it tell it apart from a later one)
     pub generation: u64,
+    /// how many times its math or derived lines were made again (`lines_id`)
+    pub(crate) remade: u64,
     /// the channel layout kept in the file (`view/layout.json`, wireskein-format §5.5), as the viewer wrote it
     pub view_layout: Option<Value>,
     /// the capture's id (`capture.json`'s `id`): how another file's alignment names it (§5.1.1)
@@ -332,6 +334,7 @@ impl Document {
             analysis: None,
             total_edges: total,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            remade: 0,
         })
     }
 
@@ -535,6 +538,7 @@ impl Document {
             analysis: None,
             total_edges: changes,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            remade: 0,
             view_layout: None,
             view_hints: None,
             view_conditions: None,
@@ -850,6 +854,13 @@ impl Document {
             .collect()
     }
 
+    /// Which lines these are, for what is worked out of them and kept (a table, a spectrum): another recording's, or
+    /// this one's after its math or derived lines were made again (another threshold: the same name, the same place
+    /// among the lines, other changes).
+    pub fn lines_id(&self) -> (u64, u64) {
+        (self.generation, self.remade)
+    }
+
     /// The math lines made again from these definitions (on the samples as they are, `Math::raw`; one that names a
     /// line the part has not, or does not read, left out), their units from the lines' as `unit_of` gives them;
     /// false when they are the ones it has. The derived lines are to be made again after (`set_derived`: one may be
@@ -865,6 +876,7 @@ impl Document {
             }
             return false;
         }
+        self.remade += 1;
         self.analog.truncate(own);
         self.analog.extend(made.into_iter().map(|(_, a)| a));
         self.math = kept;
@@ -912,6 +924,7 @@ impl Document {
         if kept == self.derived {
             return false;
         }
+        self.remade += 1;
         let made = self.made_lines(&kept, &[]);
         let own = self.n_own_lines();
         let read = self.io_lines.len() == self.lines.len();
@@ -959,11 +972,7 @@ impl Document {
         let work: Box<dyn crate::job::Work> = if matches!(self.source, Source::Synth { .. }) {
             let n_items = (self.total_edges / 200).clamp(100, 500_000) as usize;
             // under the second line (its "sda"), as the made-up roles say
-            let anchor = match self.lines.len() {
-                0 => None,
-                1 => Some(0),
-                _ => Some(1),
-            };
+            let anchor = self.lines.get(1).or(self.lines.first()).map(|l| l.name.as_str());
             Box::new(SynthAnalysisWork::new(n_items, self.n_ticks, anchor))
         } else {
             Box::new(AnalysisWork::new(self.part_input(), hints))

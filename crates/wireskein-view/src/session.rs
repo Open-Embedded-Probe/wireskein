@@ -5133,11 +5133,12 @@ impl Session {
         }
         self.tiles.clear();
         self.glitch_lines.clear();
-        self.measures.key = None;
+        // (the measurements, periods and delays: worked out again, `Document::lines_id`)
+        if let Some(id) = self.pattern.job.take() {
+            self.cancel_quietly(id);
+        }
         self.pattern.found = None;
         self.pattern.cur = None;
-        self.periods.shown = None;
-        self.delays.shown = None;
         for l in &mut self.lists {
             l.invalidate();
         }

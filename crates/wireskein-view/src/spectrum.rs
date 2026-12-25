@@ -635,11 +635,11 @@ pub fn fft(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
-/// What a spectrum was worked out from: the recording's generation, the line, its samples' map, the range, the
+/// What a spectrum was worked out from: the recording's lines (`Document::lines_id`), the line, its samples' map, the range, the
 /// window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
-    pub generation: u64,
+    pub lines: (u64, u64),
     pub line: String,
     pub map: (u64, u64),
     pub range: (i64, i64),
@@ -784,7 +784,7 @@ impl Session {
             return None;
         }
         let key = Key {
-            generation: d.generation,
+            lines: d.lines_id(),
             line: a.name.clone(),
             map: (a.map64.0.to_bits(), a.map64.1.to_bits()),
             range: (k0 as i64, k1 as i64),

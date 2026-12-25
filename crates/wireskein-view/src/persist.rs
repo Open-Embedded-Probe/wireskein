@@ -404,7 +404,7 @@ pub fn persist_of(
 /// What the sweeps were counted from.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
-    generation: u64,
+    lines: (u64, u64),
     line: String,
     map: (u64, u64),
     range: (usize, usize),
@@ -468,7 +468,7 @@ impl Session {
             YScale::Lane => self.analog_scale(&a.name).ok(),
         };
         let key = Key {
-            generation: d.generation,
+            lines: d.lines_id(),
             line: a.name.clone(),
             map: (a.map64.0.to_bits(), a.map64.1.to_bits()),
             range: (k0, k1),

@@ -332,7 +332,18 @@ export async function tabToOpenIn() {
 export const [texts, setTexts] = createSignal<Record<string, string>>({});
 export const [dark, setDark] = createSignal(new URLSearchParams(location.search).get('light') !== '1');
 export const [busy, setBusy] = createSignal(false);
+/** What went wrong last, on the status bar: until the next command that goes well. */
 export const [lastError, setLastError] = createSignal<string | null>(null);
+/** Why the recording last asked for did not open, and in which tab: said on that tab's start screen until another is
+ * asked for or there is one (the commands given meanwhile, the page's own as it starts among them, leave it). */
+const [unopened, setUnopened] = createSignal<{ tab: number; why: string } | null>(null);
+export const notOpened = () => (unopened()?.tab === activeKey() ? unopened()!.why : null);
+let unopenedTab: number | null = null;
+export function sayNotOpened(why: string | null) {
+  unopenedTab = why === null ? null : front;
+  setUnopened(why === null ? null : { tab: front, why });
+  if (why !== null) setLastError(why);
+}
 
 /** A string of the core's catalogue in the session's language (its key when it has none). */
 export const t = (key: string) => texts()[key] ?? key;
@@ -426,6 +437,7 @@ export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
 export const openBytes = async (name: string, bytes: ArrayBuffer, part = 0, origin?: string, inPlace = false) => {
   if (!inPlace) await tabToOpenIn();
   const o = await request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
+  sayNotOpened(o.ok ? null : (o.error ?? null));
   // its state at once (the tab's title and the name it was given), not at the next frame
   await frontStateNow();
   return o;
@@ -743,6 +755,7 @@ function takeState(s: State) {
     }
   }
   setSt(s);
+  if (s?.doc && unopenedTab === front) sayNotOpened(null);
   if (langChanged) loadTexts(s);
   if (titleChanged) showTabs();
   checkClosing(s);

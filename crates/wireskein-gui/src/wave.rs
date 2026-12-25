@@ -78,7 +78,7 @@ type OverviewDrawn = (OverviewKey, Arc<Mesh>, Vec<(f32, f32, String)>);
 
 #[derive(Clone, Debug, PartialEq)]
 struct OverviewKey {
-    generation: u64,
+    lines: (u64, u64),
     rect: [u32; 4],
     summary: u32,
     analysis: usize,
@@ -86,8 +86,8 @@ struct OverviewKey {
     markers: (usize, i64),
     selection: Option<(Tick, Tick)>,
     run: usize,
-    /// the reference: its generation, summaries, offset and scale
-    reference: Option<(u64, u32, u64, u64)>,
+    /// the reference: its lines (`Document::lines_id`), summaries, offset and scale
+    reference: Option<((u64, u64), u32, u64, u64)>,
     /// the differences found (their number + 1) and their tolerance
     differences: (usize, u64),
     /// the pattern's hits (their number + 1)
@@ -184,7 +184,7 @@ fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
     let d = s.doc.as_ref()?;
     let bits = |f: f32| f.to_bits();
     Some(OverviewKey {
-        generation: d.generation,
+        lines: d.lines_id(),
         rect: [
             bits(rect.left()),
             bits(rect.top()),
@@ -209,7 +209,7 @@ fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
         run: s.run.as_ref().map(|r| r.sections.len() + 1).unwrap_or(0),
         reference: s.reference.as_ref().map(|r| {
             (
-                r.doc.generation,
+                r.doc.lines_id(),
                 (r.doc.summary_progress() * 4096.0) as u32,
                 r.offset.to_bits(),
                 r.scale.to_bits(),

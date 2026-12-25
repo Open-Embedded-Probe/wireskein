@@ -797,7 +797,8 @@ fn the_reference_markers_and_analysis_drawn_on_the_main_time() {
         .iter()
         .position(|k| matches!(k, LaneKind::RefAnn { claim: 0, layer: 0 }))
         .expect("its annotations");
-    let anchor = s.reference_analysis().unwrap().claims[0].anchor.unwrap();
+    let anchor = s.reference_analysis().unwrap().claims[0].anchor.clone().unwrap();
+    let anchor = s.reference.as_ref().unwrap().doc.line_index(&anchor).unwrap();
     let anchor_lane = kinds.iter().position(|k| **k == LaneKind::RefDigital(anchor)).unwrap();
     let header = kinds.iter().position(|k| **k == LaneKind::RefHeader).unwrap();
     assert!(header < anchor_lane && anchor_lane < first_ref_ann);

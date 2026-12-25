@@ -134,6 +134,16 @@ fn a_math_lines_spectrum() {
     let (cols, range) = v.columns(64, true);
     assert_eq!(cols.len(), 64);
     assert!(range[1] > range[0]);
+    // the line of the same name with another expression: its spectrum, not the one kept
+    s.apply(Command::SetMath {
+        name: Some("H".into()),
+        expr: "lowpass(S, 5000)".into(),
+    })
+    .unwrap();
+    let v = s.spectrum_view().unwrap();
+    let k = (1e3 / v.df).round() as usize;
+    let low = v.amp[k - 3..=k + 3].iter().copied().fold(0.0, f64::max);
+    assert!(low > 0.5, "{low}");
 }
 
 #[test]

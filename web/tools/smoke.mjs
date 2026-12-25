@@ -3034,12 +3034,18 @@ await section('3y', async () => {
   const said = await until(() => page.evaluate(() => document.querySelector('[data-start-error]')?.textContent));
   check(/^not-there\.wireskein is not there \(.* answered 404\)$/.test(said ?? ''), `missing: a link to no recording says so (${said})`);
   check(await page.evaluate(() => !window.__wsk.state()?.doc), 'missing: nothing opened');
+  // (a command that goes well takes the status bar's line away, not this one: the page gives some as it starts)
+  await page.evaluate(() => window.__wsk.cmd({ Screen: { Fold: true } }));
+  await until(() => page.evaluate(() => !document.querySelector('.status .err')));
+  const still = await page.evaluate(() => document.querySelector('[data-start-error]')?.textContent);
+  check(!!said && still === said, `missing: it stays on the start screen after another command (${still})`);
   // the language of a new tab: the browser's where none was chosen, the one chosen since then
   for (const [cmd, lang] of [[{ SetLocale: ['ja-JP', 'en'] }, 'ja'], [{ SetLang: 'en' }, 'en']]) {
     await page.evaluate((c) => window.__wsk.cmd(c).then(() => window.__wsk.newTab()), cmd);
     const got = await until(() => page.evaluate((l) => window.__wsk.state()?.lang === l && l, lang));
     check(got === lang, `tabs: a new tab in the page's language (${Object.keys(cmd)[0]}: ${got || (await page.evaluate(() => window.__wsk.state()?.lang))})`);
   }
+  check(await until(() => page.evaluate(() => !!document.querySelector('[data-start]') && !document.querySelector('[data-start-error]'))), 'missing: not said in another tab');
   await page.close();
 });
 

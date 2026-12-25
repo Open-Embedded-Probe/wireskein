@@ -136,8 +136,10 @@ pub struct Claim {
     pub margin: Option<f64>,
     /// role → line name
     pub roles: Vec<(String, String)>,
-    /// the line its annotations go under (its data line), an index of the document's lines
-    pub anchor: Option<usize>,
+    /// the line its annotations go under (its data line), by its name: a line's place among the document's lines
+    /// moves as the digital lines made of voltages come and go (`Document::set_derived`), and the analysis stays
+    /// until the next one is there
+    pub anchor: Option<String>,
     /// its layers, coarse first
     pub layers: Vec<Layer>,
     /// its result's layers counted as the analysis's final mode gives them (the summary's `items`,
@@ -805,12 +807,12 @@ fn claim_of(
                 .collect()
         })
         .unwrap_or_default();
-    let anchor_name = roles
+    let anchor = roles
         .iter()
         .find(|(r, _)| DATA_ROLES.contains(&r.as_str()))
         .or(roles.last())
-        .map(|(_, n)| n.clone());
-    let anchor = anchor_name.and_then(|n| line_names.iter().position(|x| *x == n));
+        .map(|(_, n)| n.clone())
+        .filter(|n| line_names.contains(n));
     let protocol = c["protocol"].as_str().unwrap_or("?");
     // a document without its rate (a part's analysis run apart): a UART's baud is its rate over its first
     // stretch's bit time, so they give the rate back
@@ -1132,7 +1134,7 @@ mod tests {
         let a = from_document(&doc, 0, &["D0".into(), "D1".into()]);
         assert_eq!(a.claims.len(), 1);
         let c = &a.claims[0];
-        assert_eq!(c.anchor, Some(1));
+        assert_eq!(c.anchor.as_deref(), Some("D1"));
         assert_eq!(c.verdict, Verdict::Likely);
         let names: Vec<&str> = c.layers.iter().map(|l| l.name.as_str()).collect();
         // what was read first (the final reading), the reading's framing after it

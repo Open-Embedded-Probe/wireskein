@@ -631,7 +631,7 @@ impl Layout {
                         more: 0,
                     });
                     for (ci, c) in claims.iter().enumerate() {
-                        if c.anchor == Some(i) && shown(ci) {
+                        if c.anchor.as_ref() == Some(key) && shown(ci) {
                             add_claim(&mut out, ci);
                         }
                     }
@@ -653,13 +653,14 @@ impl Layout {
                 }
             }
         }
-        // the claims with no line of their own on the screen, at the end: no anchor, or one in a folded group. One
-        // whose line is hidden is folded with it (not shown: the line's eye brings both back)
+        // the claims with no line of their own on the screen, at the end: no anchor, one let go (a digital line made
+        // of a voltage: until the next analysis is there), or one in a folded group. One whose line is hidden is
+        // folded with it (not shown: the line's eye brings both back)
         for (ci, c) in claims.iter().enumerate() {
-            let placed = c.anchor.is_some_and(|i| {
-                let key = &doc.lines[i].name;
-                self.style(key).is_some() && self.group_of(key).is_none_or(|g| !g.collapsed)
-            });
+            let placed = c
+                .anchor
+                .as_ref()
+                .is_some_and(|key| self.style(key).is_some() && self.group_of(key).is_none_or(|g| !g.collapsed));
             if !placed && shown(ci) {
                 add_claim(&mut out, ci);
             }

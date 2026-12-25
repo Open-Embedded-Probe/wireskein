@@ -1047,7 +1047,7 @@ impl MeasureTable {
 /// What a measurements table is worked out for: the recording, the range, the lines, the levels, the limits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MeasureKey {
-    generation: u64,
+    lines: (u64, u64),
     range: (Tick, Tick),
     digital: Vec<usize>,
     analog: Vec<usize>,
@@ -1851,7 +1851,7 @@ impl PeriodTable {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PeriodKey {
-    generation: u64,
+    lines: (u64, u64),
     range: (Tick, Tick),
     line: usize,
     bins: usize,
@@ -2004,7 +2004,7 @@ impl Session {
             .collect();
         let analog: Vec<usize> = (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect();
         Some(MeasureKey {
-            generation: d.generation,
+            lines: d.lines_id(),
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
             levels: self.analog_levels(&analog),
@@ -2085,7 +2085,7 @@ impl Session {
         let d = self.doc.as_ref()?;
         let line = d.line_index(p.line.as_deref()?)?;
         Some(PeriodKey {
-            generation: d.generation,
+            lines: d.lines_id(),
             range: scope_range(self, p.scope)?,
             line,
             bins: p.bins,
@@ -2159,7 +2159,7 @@ impl Session {
         let pick = |name: &str| lines.as_ref().is_none_or(|ls| ls.iter().any(|n| n == name));
         let analog: Vec<usize> = (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect();
         let key = MeasureKey {
-            generation: d.generation,
+            lines: d.lines_id(),
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
             levels: self.analog_levels(&analog),

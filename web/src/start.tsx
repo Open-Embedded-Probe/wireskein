@@ -6,7 +6,7 @@
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { chooseProbe, usbReach } from './capture';
-import { cmd, lastError, runId, setNotice, st, t } from './core';
+import { cmd, lastError, notOpened, runId, setNotice, st, t } from './core';
 import { Folded, Hint, Item, Said, Title } from './look';
 import { captureNow } from './ribbon';
 import { keyNames, setUnfoldOptional, showPanel, unfoldOptional } from './screen';
@@ -163,8 +163,9 @@ export function StartScreen() {
   return (
     <div class="empty start" data-start ref={root}>
       <h2>{t('start.title')}</h2>
-      {/* (a link to a recording that could not be read lands here: the status bar's line alone is easily missed) */}
-      <Show when={lastError()}><p class="err start-error" role="alert" data-start-error>{lastError()}</p></Show>
+      {/* (a link to a recording that could not be read lands here: the status bar's line alone is easily missed, and
+          goes with the next command) */}
+      <Show when={notOpened() ?? lastError()}>{(why) => <p class="err start-error" role="alert" data-start-error>{why()}</p>}</Show>
       <div class="start-cols">
         <div class="start-setup" data-start-setup>
           {/* (a wide window: what is captured with on the left, how on the right, all four in sight above "Capture") */}

@@ -318,7 +318,7 @@ pub fn uart_bytes(r: &mut Recorder, line: usize, mut t: Tick, bit: f64, data: &[
 
 /// `n_items` made-up transactions over [0, n_ticks) as the analysis of one I2C-like claim (its rows as the engine's
 /// document gives them), its annotations under line `anchor`.
-pub fn fake_analysis(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> crate::analysis::Analysis {
+pub fn fake_analysis(n_items: usize, n_ticks: Tick, anchor: Option<&str>) -> crate::analysis::Analysis {
     let mut b = FakeAnalysis::new(n_items, n_ticks, anchor);
     while b.step(usize::MAX) {}
     b.finish()
@@ -329,7 +329,7 @@ pub fn fake_analysis(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> cr
 pub struct FakeAnalysis {
     n: usize,
     slot: Tick,
-    anchor: Option<usize>,
+    anchor: Option<String>,
     items: Vec<Item>,
     buf: String,
     off: Vec<u32>,
@@ -337,11 +337,11 @@ pub struct FakeAnalysis {
 }
 
 impl FakeAnalysis {
-    pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> Self {
+    pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<&str>) -> Self {
         FakeAnalysis {
             n: n_items,
             slot: fake_slot(n_items, n_ticks),
-            anchor,
+            anchor: anchor.map(str::to_string),
             items: Vec::with_capacity(n_items),
             buf: String::new(),
             off: Vec::with_capacity(2 * n_items + 1),
@@ -384,7 +384,7 @@ impl FakeAnalysis {
 }
 
 /// The analysis of one made-up claim: its transactions' track and rows.
-fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<usize>) -> crate::analysis::Analysis {
+fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<String>) -> crate::analysis::Analysis {
     use crate::analysis::{Analysis, Claim, Layer, Origin, Rows, Verdict};
     let layer = Layer {
         name: "transactions".into(),

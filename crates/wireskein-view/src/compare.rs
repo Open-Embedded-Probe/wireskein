@@ -300,7 +300,7 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
             more: 0,
         });
         for (ci, c) in claims.iter().enumerate() {
-            if line.is_some() && c.anchor == line {
+            if line.is_some() && c.anchor.as_ref() == Some(key) {
                 anchored[ci] = true;
                 if shown(ci) {
                     add_claim(&mut out, ci);

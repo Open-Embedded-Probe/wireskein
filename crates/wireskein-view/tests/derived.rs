@@ -570,3 +570,105 @@ fn a_line_that_never_changes_is_drawn_high_or_low() {
     // one that changes: its own ends
     assert_eq!(AnalogLine::new("A", "V", 0.0, 1.0, vec![1.0, 3.0]).scale(), (1.0, 3.0));
 }
+
+/// A line made of a voltage let go, or put before another, while the analysis of the lines as they were is still the
+/// one shown: the bus stays under its data line, wherever that line stands now, and at the end once it is gone, until
+/// the next analysis is there. (Its line was kept by its number: past the end of the lines, or another's.)
+#[test]
+fn a_bus_stays_with_its_line_while_the_lines_change() {
+    use wireskein_view::layout::LaneKind;
+    // under which channel the bus's first row stands (its name; None: no such row), before any job runs
+    let under = |s: &Session| -> Option<String> {
+        let d = s.doc.as_ref().unwrap();
+        let c = s.analysis()?.claims.iter().position(|c| c.protocol == "i2c")?;
+        let lanes = s.layout.lanes(d);
+        let at = lanes
+            .iter()
+            .position(|l| matches!(l.kind, LaneKind::Ann { claim, .. } if claim == c))?;
+        lanes[..at].iter().rev().find_map(|l| match l.kind {
+            LaneKind::Digital(i) => Some(d.lines[i].name.clone()),
+            LaneKind::Analog(i) => Some(d.analog[i].name.clone()),
+            _ => None,
+        })
+    };
+    let mut s = open(analog_only());
+    let c = s
+        .analysis()
+        .unwrap()
+        .claims
+        .iter()
+        .find(|c| c.protocol == "i2c")
+        .unwrap();
+    let data = c.anchor.clone().unwrap();
+    let clock = c.roles.iter().map(|(_, l)| l.clone()).find(|l| *l != data).unwrap();
+    assert_eq!(under(&s).as_ref(), Some(&data));
+    let let_go = |s: &mut Session, line: &str| {
+        s.apply(Command::SetDerived {
+            name: None,
+            from: line.trim_end_matches("_d").into(),
+            threshold: String::new(),
+        })
+        .unwrap();
+    };
+    // the clock's line gone: the data line stands elsewhere among the lines
+    let_go(&mut s, &clock);
+    assert_eq!(under(&s).as_ref(), Some(&data));
+    s.scene(wireskein_view::command::ViewId(1), 7.0).unwrap();
+    run_jobs(&mut s);
+    // the data line gone: after the last channel, and gone with the next analysis
+    let mut s = open(analog_only());
+    let_go(&mut s, &data);
+    assert_eq!(under(&s).as_deref(), Some("VCC"));
+    s.scene(wireskein_view::command::ViewId(1), 7.0).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(under(&s), None);
+}
+
+/// Every period of a line made of a voltage, and its delay from another, are of the line as it is now: worked out
+/// again when its threshold is another, and none of them once the line is gone. (They were kept by the line's number
+/// and the range, both the same after a new threshold.)
+#[test]
+fn the_periods_and_delays_follow_a_new_threshold() {
+    use wireskein_view::delay::{DelayCmd, EdgeSel};
+    use wireskein_view::stats::PeriodCmd;
+    let ask = |s: &mut Session| {
+        s.apply(Command::Periods(PeriodCmd::Line(Some("A0_d".into())))).unwrap();
+        s.apply(Command::Delays(DelayCmd::From {
+            line: Some("TX".into()),
+            edge: EdgeSel::Any,
+        }))
+        .unwrap();
+        s.apply(Command::Delays(DelayCmd::To {
+            line: Some("A0_d".into()),
+            edge: EdgeSel::Any,
+        }))
+        .unwrap();
+        run_jobs(s);
+    };
+    let got = |s: &Session| {
+        let p = s.periods.table.as_ref().map(|t| t.rows.len());
+        let d = s.delays.table.as_ref().map(|t| (t.rows.len(), t.unmatched));
+        (p, d)
+    };
+    // (one threshold in the ripple: many more changes than between two)
+    let fresh = |threshold: &str| {
+        let mut s = open(doc().0);
+        derive(&mut s, threshold).unwrap();
+        run_jobs(&mut s);
+        ask(&mut s);
+        got(&s)
+    };
+    let (two, one) = (fresh("1..2.3"), fresh("0.2"));
+    assert!(one.0 > two.0 && two.0 > Some(0) && two.1.is_some(), "{two:?} {one:?}");
+    let mut s = open(doc().0);
+    derive(&mut s, "1..2.3").unwrap();
+    run_jobs(&mut s);
+    ask(&mut s);
+    assert_eq!(got(&s), two);
+    derive(&mut s, "0.2").unwrap();
+    run_jobs(&mut s);
+    assert_eq!(got(&s), one);
+    derive(&mut s, "").unwrap();
+    run_jobs(&mut s);
+    assert_eq!(got(&s), (None, None));
+}

@@ -665,7 +665,7 @@ pub struct SynthAnalysisWork {
 pub const SYNTH_STEP: usize = 512;
 
 impl SynthAnalysisWork {
-    pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> Self {
+    pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<&str>) -> Self {
         SynthAnalysisWork {
             build: Some(crate::synth::FakeAnalysis::new(n_items, n_ticks, anchor)),
             out: None,

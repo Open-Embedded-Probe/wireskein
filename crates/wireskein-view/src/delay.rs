@@ -97,7 +97,7 @@ impl DelayTable {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DelayKey {
-    generation: u64,
+    lines: (u64, u64),
     range: (Tick, Tick),
     from: usize,
     from_edge: EdgeSel,
@@ -489,7 +489,7 @@ impl Session {
         let from = d.line_index(p.from.as_deref()?)?;
         let to = d.line_index(p.to.as_deref()?)?;
         Some(DelayKey {
-            generation: d.generation,
+            lines: d.lines_id(),
             range: scope_range(self, p.scope)?,
             from,
             from_edge: p.from_edge,

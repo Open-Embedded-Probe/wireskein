@@ -719,7 +719,7 @@ fn an_i2c_recording_analyzed_decoded_and_searched() {
     assert!(a.error.is_none(), "{:?}", a.error);
     let c = a.claims.iter().position(|c| c.protocol == "i2c").expect("an i2c claim");
     let claim = &a.claims[c];
-    assert_eq!(claim.anchor, Some(1));
+    assert_eq!(claim.anchor.as_deref(), Some("sda"));
     assert!(
         claim.layers.len() >= 2,
         "{:?}",
@@ -1696,8 +1696,8 @@ fn a_runs_verification_reports_each_section() {
 fn the_made_up_analysis_made_in_steps_as_at_once() {
     use wireskein_view::synth::{FakeAnalysis, fake_analysis, fake_track};
     let (n, ticks) = (10_000, 7_000_000);
-    let whole = fake_analysis(n, ticks, Some(1));
-    let mut b = FakeAnalysis::new(n, ticks, Some(1));
+    let whole = fake_analysis(n, ticks, Some("D1"));
+    let mut b = FakeAnalysis::new(n, ticks, Some("D1"));
     let mut steps = 0;
     while b.step(777) {
         steps += 1;
@@ -1728,7 +1728,7 @@ fn the_made_up_analysis_made_in_steps_as_at_once() {
         let hex: String = text.split(' ').skip(2).filter(|x| x.len() == 2).collect();
         assert_eq!(v["bytes"], hex.as_str());
     }
-    assert_eq!(whole.claims[0].anchor, Some(1));
+    assert_eq!(whole.claims[0].anchor.as_deref(), Some("D1"));
 }
 
 #[cfg(feature = "native")]
