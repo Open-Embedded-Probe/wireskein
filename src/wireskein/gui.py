@@ -118,7 +118,7 @@ def first_capture(run: Path) -> Path:
 
 def run_captures(run: Path) -> list[str]:
     """run.json's captures' files, in order (as the GUI core's run reads them)."""
-    doc = json.loads((run / "run.json").read_text())
+    doc = json.loads((run / "run.json").read_text(encoding="utf-8"))
     return [c["file"] for c in doc.get("captures", []) if isinstance(c, dict) and isinstance(c.get("file"), str)]
 
 

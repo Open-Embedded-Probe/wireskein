@@ -1136,14 +1136,14 @@ def decode_file(path: str | Path, spec: dict, split=None, pins: list[str] | None
             [s] if (s := _file_source(path, pins)) is not None else None)
     if srcs:
         if items is not None:
-            Path(items).write_text("")                # written part after part
+            Path(items).write_text("", encoding="utf-8")                # written part after part
         doc = {"format": FORMAT, "wireskein": __version__, "spec": spec, "capture": _capture_of(path, srcs[0].raw),
                "parts": [_part_split(src, spec, src.head, opts, items) for src in srcs]}
         return doc
     raw, heads, views, _, spans = _open(path)
     doc = {"format": FORMAT, "wireskein": __version__, "spec": spec, "capture": _capture_of(path, raw), "parts": []}
     if items is not None:
-        Path(items).write_text("")                    # written part after part
+        Path(items).write_text("", encoding="utf-8")                    # written part after part
     for head, (cap, at), span in zip(heads, _analog_of_spec([only(cap, pins) for cap in views], spec), spans):
         out = (_part_split(_split.CaptureSource(cap), spec, head, opts, items) if opts or items
                else _part(cap, spec, head))
@@ -1310,7 +1310,7 @@ class _Items:
     def __init__(self, path, spec: dict, part: int = 0):
         from ._engine.riscv_dm import Across
         self.part = part
-        self.f = open(path, "a")                     # the caller empties it first; parts are appended
+        self.f = open(path, "a", encoding="utf-8")                     # the caller empties it first; parts are appended
         self.counts = [{} for _ in spec["buses"]]
         from . import split as _split
         self.unread = [_split.Unread() for _ in spec["buses"]]
@@ -1656,7 +1656,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
         if srcs:
             t0 = time.perf_counter()
             if items is not None:
-                Path(items).write_text("")
+                Path(items).write_text("", encoding="utf-8")
             parts = []
             for k, src in enumerate(srcs):
                 got = _analyze_split(src, hints, opts, depth, src.head, items)
@@ -1687,7 +1687,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
     doc = {"format": FORMAT, "wireskein": __version__, "hints": hints, "capture": _capture_of(path, raw), "parts": []}
     t0 = time.perf_counter()
     if items is not None:
-        Path(items).write_text("")                    # written part after part
+        Path(items).write_text("", encoding="utf-8")                    # written part after part
     for k in ks:
         cap = only(_with_analog(views[k], thresholds, pins), pins)
         at = analog.found(cap.channels)

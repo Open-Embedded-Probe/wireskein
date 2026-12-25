@@ -68,7 +68,7 @@ def parse_hint(text: str | None) -> dict | None:
     if not text:
         return None
     if text.startswith("@"):
-        text = Path(text[1:]).read_text()
+        text = Path(text[1:]).read_text(encoding="utf-8")
     t = text.strip()
     if t[:1] in "{[":
         try:
@@ -295,7 +295,7 @@ def decode_cmd(args) -> None:
     from .decode import decode_file
     src = args.spec[1:] if args.spec.startswith("@") else args.spec
     try:
-        spec = json.loads(Path(src).read_text() if not src.lstrip().startswith("{") else src)
+        spec = json.loads(Path(src).read_text(encoding="utf-8") if not src.lstrip().startswith("{") else src)
         if args.threshold:
             spec = {**spec, "thresholds": {**(spec.get("thresholds") or {}), **_decode_thresholds(args.threshold)}}
         doc = decode_file(args.capture, spec, args.split, _pins(args.pins), args.items)
@@ -305,7 +305,7 @@ def decode_cmd(args) -> None:
     _warn(doc, "buses")
     text = export.dumps(doc)
     if args.out:
-        args.out.write_text(text)
+        args.out.write_text(text, encoding="utf-8")
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     else:
         print(text)
@@ -483,7 +483,7 @@ def survey_cmd(args) -> None:
         sys.exit(f"wireskein survey: {e}")
     text = export.dumps(doc)
     if args.out:
-        args.out.write_text(text)
+        args.out.write_text(text, encoding="utf-8")
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     print(text if args.json else "\n".join(survey.text(doc)))
     if lost:
@@ -1164,7 +1164,7 @@ def segments(args) -> None:
             sys.exit("no marker stream found (give --markers)")
         text = export.dumps(doc)
         if args.out:
-            args.out.write_text(text)
+            args.out.write_text(text, encoding="utf-8")
             print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
         else:
             print(text)
@@ -1178,7 +1178,7 @@ def segments(args) -> None:
         sys.exit("no marker stream found (give --markers)")
     text = export.dumps(markers.describe(res, cap, found, results=args.results, with_events=args.events))
     if args.out:
-        args.out.write_text(text)
+        args.out.write_text(text, encoding="utf-8")
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     else:
         print(text)
@@ -1230,7 +1230,7 @@ def verify_cmd(args) -> None:
         if str(f) == "-":                                   # stdout, after the lines (as wireskein-rs)
             print(text())
         else:
-            f.write_text(text())
+            f.write_text(text(), encoding="utf-8")
     sys.exit(1 if verify.failed(rep, args.allow_unchecked) else 0)
 
 
@@ -1591,7 +1591,7 @@ def _main() -> None:
         print(m, file=sys.stderr)
     text = export.dumps(doc)
     if args.out:
-        args.out.write_text(text)
+        args.out.write_text(text, encoding="utf-8")
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     else:
         print(text)

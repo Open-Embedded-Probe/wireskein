@@ -12,7 +12,7 @@ FORMATS = {"protocol": "wireskein-protocol/1", "device": "wireskein-device/1",
 
 def read(path: Path, kind: str, text: str | None = None) -> dict:
     """A definition file of this kind, its format checked."""
-    d = tomllib.loads(text if text is not None else Path(path).read_text())
+    d = tomllib.loads(text if text is not None else Path(path).read_text(encoding="utf-8"))
     want = FORMATS[kind]
     got = d.get("format")
     if got != want:

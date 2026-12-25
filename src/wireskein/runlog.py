@@ -289,7 +289,7 @@ class Recorder:
         for c in self.doc["captures"]:
             _probe_markers(self.dir / c["file"], self.doc["log"])
         p = self.dir / "run.json"
-        p.write_text(json.dumps(self.doc, indent=1))
+        p.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         return p
 
 

@@ -52,7 +52,7 @@ def registry() -> dict:
     global _REG
     if _REG is None:
         import tomllib
-        doc = tomllib.loads(REGISTRY.read_text())
+        doc = tomllib.loads(REGISTRY.read_text(encoding="utf-8"))
         if doc.get("format") != "wireskein-registry/1":
             raise ValueError(f"{REGISTRY.name}: format {doc.get('format')!r}")
         _REG = doc["protocols"]

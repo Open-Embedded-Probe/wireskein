@@ -342,7 +342,7 @@ class Declared:
 
 
 def load(path: Path) -> Declared:
-    return Declared(tomllib.loads(Path(path).read_text()), str(path))
+    return Declared(tomllib.loads(Path(path).read_text(encoding="utf-8")), str(path))
 
 
 _CACHE: dict = {}

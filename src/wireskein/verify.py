@@ -2521,7 +2521,7 @@ def _mark(run_dir: Path, rep: dict) -> None:
             per.setdefault(f, []).append({"t": got["change_tick"], "part": part, "label": f"change: {r['path']}",
                                           "by": "verify"})
     verdicts = verdicts_of(run_dir, rep)
-    for f in {c["file"] for c in json.loads((run_dir / "run.json").read_text())["captures"]}:
+    for f in {c["file"] for c in json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["captures"]}:
         p = run_dir / f
         keep = [m for m in fileformat.markers(p) if m.get("by") != "verify"]
         fileformat.set_markers(p, keep + per.get(f, []))
@@ -2606,7 +2606,7 @@ def sections(run_dir: str | Path, doc: dict | None = None, step=None) -> list[di
     step: called as step(done, total) before each segment (the root's excepted) and once after the last, as the Rust
     `sections_with` calls it; a false answer stops it (`Cancelled`). The sections are the same with it or not."""
     run_dir = Path(run_dir)
-    doc = doc if doc is not None else json.loads((run_dir / "run.json").read_text())   # doc: a run not written yet
+    doc = doc if doc is not None else json.loads((run_dir / "run.json").read_text(encoding="utf-8"))   # doc: a run not written yet
     if doc.get("format") != FORMAT:
         raise ValueError(f"{run_dir}: format {doc.get('format')!r}, expected {FORMAT!r}")
     tree = segment_tree(doc)
@@ -2633,7 +2633,7 @@ def sections(run_dir: str | Path, doc: dict | None = None, step=None) -> list[di
 
 
 def _verify(run_dir: Path, step=None) -> dict:
-    doc = json.loads((run_dir / "run.json").read_text())
+    doc = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     if doc.get("format") != FORMAT:
         raise ValueError(f"{run_dir}: format {doc.get('format')!r}, expected {FORMAT!r}")
     tree = segment_tree(doc)

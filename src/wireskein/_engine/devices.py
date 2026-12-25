@@ -115,7 +115,7 @@ def _headers(root: Path, rels: list[Path]) -> dict[str, dict]:
     """[device] header of each pack; the bus must match the top folder."""
     import json
     try:
-        cache = json.loads(CACHE.read_text())
+        cache = json.loads(CACHE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cache = {}
     out, dirty = {}, False
@@ -134,7 +134,7 @@ def _headers(root: Path, rels: list[Path]) -> dict[str, dict]:
     if dirty:
         try:
             CACHE.parent.mkdir(parents=True, exist_ok=True)
-            CACHE.write_text(json.dumps(cache))
+            CACHE.write_text(json.dumps(cache), encoding="utf-8")
         except OSError:
             pass    # only a speed-up
     return out
@@ -166,7 +166,7 @@ def address_table() -> dict[int, list[str]]:
     if I2CDB is None or not I2CDB.exists():
         return out
     for p in sorted(I2CDB.glob("*.yaml")):
-        txt = p.read_text()
+        txt = p.read_text(encoding="utf-8")
         name = re.search(r"^name:\s*(.+)$", txt, re.M)
         for a in re.findall(r'addr:\s*"?(0x[0-9A-Fa-f]+)"?', txt):
             out.setdefault(int(a, 16), []).append(name.group(1).strip() if name else p.stem)

@@ -72,7 +72,7 @@ def tools() -> list[tuple[str, str]]:
     f = tools_file()
     if f is not None and f.is_file():
         try:
-            out += [(t["name"], t["path"]) for t in json.loads(f.read_text()).get("tools", [])]
+            out += [(t["name"], t["path"]) for t in json.loads(f.read_text(encoding="utf-8")).get("tools", [])]
         except (ValueError, KeyError, TypeError) as e:
             raise ValueError(f"{f}: {e}") from None
     for e in filter(str.strip, os.environ.get(ENV, "").split(os.pathsep)):
