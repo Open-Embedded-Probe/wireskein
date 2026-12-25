@@ -3585,7 +3585,7 @@ impl Session {
                 #[cfg(feature = "native")]
                 {
                     let p = std::path::Path::new(&path);
-                    let d = Document::open_path(p, part)?;
+                    let d = self.recording_at(p, part)?;
                     let in_run = self
                         .run
                         .as_ref()
@@ -3633,7 +3633,7 @@ impl Session {
                 }
             }
             C::OpenBytes { name, bytes, part } => {
-                let d = Document::from_bytes(&name, Arc::new(bytes), part)?;
+                let d = self.recording(&name, bytes, part)?;
                 self.drop_run();
                 self.open(d);
             }
@@ -3666,7 +3666,7 @@ impl Session {
                 part,
                 origin,
             } => {
-                let mut d = Document::from_bytes(&name, Arc::new(bytes), part)?;
+                let mut d = self.recording(&name, bytes, part)?;
                 d.origin = Some(origin);
                 self.drop_run();
                 self.open(d);
@@ -3819,7 +3819,7 @@ impl Session {
             C::OpenReference { path } => {
                 #[cfg(feature = "native")]
                 {
-                    let d = Document::open_path(std::path::Path::new(&path), 0)?;
+                    let d = self.recording_at(std::path::Path::new(&path), 0)?;
                     self.open_reference(d)?;
                 }
                 #[cfg(not(feature = "native"))]
@@ -3829,7 +3829,7 @@ impl Session {
                 }
             }
             C::OpenReferenceBytes { name, bytes } => {
-                let d = Document::from_bytes(&name, Arc::new(bytes), 0)?;
+                let d = self.recording(&name, bytes, 0)?;
                 self.open_reference(d)?;
             }
             C::CloseReference => {
@@ -5173,6 +5173,22 @@ impl Session {
         self.manual.retain(|b| crate::protocols::check(b, &names).is_none());
         self.hints.retain(|h| h.check(&names).is_none());
         let _ = self.decode_manual();
+    }
+
+    /// A recording's bytes, or why they are none, said to the user.
+    fn recording(&self, name: &str, bytes: Vec<u8>, part: usize) -> Result<Document, String> {
+        let bytes = Arc::new(bytes);
+        Document::from_bytes(name, bytes.clone(), part)
+            .map_err(|e| crate::document::unread(name, wireskein_io::not_read(&bytes), &e, self.lang))
+    }
+    /// The same for a file on disk.
+    #[cfg(feature = "native")]
+    fn recording_at(&self, path: &std::path::Path, part: usize) -> Result<Document, String> {
+        Document::open_path(path, part).map_err(|e| {
+            let name = path.file_name().map_or(path.to_string_lossy(), |n| n.to_string_lossy());
+            let e = e.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&e);
+            crate::document::unread(&name, wireskein_io::not_read_at(path), e, self.lang)
+        })
     }
 
     pub(crate) fn analog_scale(&self, key: &str) -> Result<[f64; 2], String> {

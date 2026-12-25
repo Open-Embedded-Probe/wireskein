@@ -1005,7 +1005,7 @@ def sniff(path: str | Path) -> str | None:
 
 
 def not_known(path: str | Path) -> str:
-    """Why a file is none sniff() knows, in words (as wireskein-io's `not_known`): not there, empty, cut short, or
+    """Why a file is none sniff() knows, in words (as wireskein-io's `not_read_at`): not there, empty, cut short, or
     another kind of file."""
     path = Path(path)
     if path.is_dir():

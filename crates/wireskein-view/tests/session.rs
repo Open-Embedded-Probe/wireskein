@@ -2550,3 +2550,41 @@ fn a_list_is_copied_as_it_is_shown_and_its_chosen_row_is_seen_at_any_zoom() {
     .unwrap();
     assert!(s.scene(V, 7.0).unwrap().chosen.is_none());
 }
+
+/// A file that is no recording is said so in the language of the screen, with its name, and the recording open stays.
+#[test]
+fn a_file_that_does_not_open_says_why() {
+    let mut s = Session::new();
+    s.apply(Command::OpenSynth { changes: 100, lines: 2 }).unwrap();
+    s.apply(Command::SetLang(wireskein_view::text::Lang::Ja)).unwrap();
+    let mut said = |name: &str, bytes: &[u8]| {
+        let e = s
+            .apply(Command::OpenBytes {
+                name: name.into(),
+                bytes: bytes.to_vec(),
+                part: 0,
+            })
+            .unwrap_err();
+        assert!(s.doc.is_some());
+        e
+    };
+    assert_eq!(said("a.sr", b""), "a.sr を開けませんでした。ファイルが空です");
+    assert!(said("a.sr", b"PK\x03\x04 cut").contains("途中で切れています"));
+    assert!(said("photo.png", b"\x89PNG\r\n").contains("ではありません"));
+    // one it knows, with something wrong in it: what, as its reader says it
+    let vcd = b"$timescale 1 us $end $var wire 1 ! A $end $enddefinitions $end\n#5\n1!\n#3\n0!\n";
+    assert_eq!(
+        said("a.vcd", vcd),
+        "a.vcd を開けませんでした。its time goes from 5 to 3"
+    );
+    #[cfg(feature = "native")]
+    {
+        let e = s
+            .apply(Command::OpenPath {
+                path: "/nowhere/gone.sr".into(),
+                part: 0,
+            })
+            .unwrap_err();
+        assert_eq!(e, "gone.sr を開けませんでした。ファイルがありません");
+    }
+}

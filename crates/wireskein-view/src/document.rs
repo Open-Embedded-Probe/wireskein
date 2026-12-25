@@ -226,6 +226,28 @@ fn loss_of(v: &Value) -> Loss {
     }
 }
 
+/// Why recording `name` did not open, for the user: in their words where the file is none WireSkein reads, else what
+/// is wrong in it (`error`, as its reader said it).
+pub fn unread(name: &str, why: Option<wireskein_io::NotRead>, error: &str, lang: crate::text::Lang) -> String {
+    use wireskein_io::NotRead;
+    let key = match why {
+        Some(NotRead::Missing) => "file.missing",
+        Some(NotRead::Forbidden) => "file.forbidden",
+        Some(NotRead::Empty) => "file.empty",
+        Some(NotRead::Cut) => "file.cut",
+        Some(NotRead::Other) => "file.other",
+        Some(NotRead::Directory | NotRead::Disk(_)) | None => "",
+    };
+    let why = match key {
+        "" => error.to_string(),
+        k => crate::text::tr(k, lang).to_string(),
+    };
+    crate::plan::fill(
+        crate::text::tr("file.unread", lang),
+        &[("name", name.to_string()), ("why", why)],
+    )
+}
+
 impl Document {
     /// A part (an index of the capture's parts as read) of a capture already read; its markers and notes given.
     pub fn from_capture(

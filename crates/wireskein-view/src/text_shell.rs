@@ -23,6 +23,28 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{name} could not be read: {host} does not answer, or does not let other pages read its files",
         "{name} を読めませんでした。{host} につながらないか、ほかのページからの読み込みが許されていません",
     ),
+    (
+        "file.unread",
+        "{name} could not be opened: {why}",
+        "{name} を開けませんでした。{why}",
+    ),
+    ("file.missing", "there is no such file", "ファイルがありません"),
+    (
+        "file.forbidden",
+        "you are not allowed to read it",
+        "読み取りが許可されていません",
+    ),
+    ("file.empty", "the file is empty", "ファイルが空です"),
+    (
+        "file.cut",
+        "it is damaged or incomplete (a download or a copy that did not finish?)",
+        "ファイルが壊れているか、途中で切れています（ダウンロードやコピーが終わっていないかもしれません）",
+    ),
+    (
+        "file.other",
+        "it is not a recording WireSkein reads (.wireskein, .sr, .vcd, .csv)",
+        "WireSkein で開ける記録（.wireskein、.sr、.vcd、.csv）ではありません",
+    ),
     ("results.nobody", "nobody acknowledges", "応答する相手がいません"),
     (
         "results.unanswered",

@@ -194,40 +194,71 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Capture, String> {
         Some(Kind::Sr) => sr::read(bytes),
         Some(Kind::Vcd) => vcd::read(&String::from_utf8_lossy(bytes)),
         Some(Kind::Csv) => csv::read(&String::from_utf8_lossy(bytes)),
-        None => Err(not_known(bytes, || wsk::names(bytes).is_ok()).into()),
+        None => Err(not_read(bytes).unwrap_or(NotRead::Other).to_string()),
     }
 }
 
-/// Why a file is none this reads: from its first bytes, and whether it opens as a zip.
-fn not_known(head: &[u8], opens: impl FnOnce() -> bool) -> &'static str {
+/// Why a file is none this reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotRead {
+    /// not there
+    Missing,
+    Forbidden,
+    Directory,
+    Empty,
+    /// a zip whose list of entries (at its end) is not there: a download that did not finish
+    Cut,
+    /// another kind of file
+    Other,
+    /// what the system said
+    Disk(String),
+}
+
+impl std::fmt::Display for NotRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            NotRead::Missing => "no such file",
+            NotRead::Forbidden => "not allowed to read it",
+            NotRead::Directory => "a directory, not a file",
+            NotRead::Empty => "an empty file",
+            NotRead::Cut => {
+                "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
+            }
+            NotRead::Other => "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines",
+            NotRead::Disk(e) => e,
+        })
+    }
+}
+
+/// Why these bytes are no file this reads; None: they are one (`sniff`), whatever may be wrong inside it.
+pub fn not_read(bytes: &[u8]) -> Option<NotRead> {
     match () {
-        _ if head.is_empty() => "an empty file",
-        _ if head.starts_with(b"PK\x03\x04") && !opens() => {
-            "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
-        }
-        _ => "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines",
+        _ if sniff(bytes).is_some() => None,
+        _ if bytes.is_empty() => Some(NotRead::Empty),
+        _ if bytes.starts_with(b"PK\x03\x04") && wsk::names(bytes).is_err() => Some(NotRead::Cut),
+        _ => Some(NotRead::Other),
     }
 }
 
 /// The same for a file on disk, which may not be there at all.
-fn not_known_at(path: &Path) -> String {
+pub fn not_read_at(path: &Path) -> Option<NotRead> {
     use std::io::{ErrorKind, Read};
     if path.is_dir() {
-        return "a directory, not a file".into();
+        return Some(NotRead::Directory);
     }
     let mut head = vec![];
     match std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head)) {
-        Ok(_) => {
-            let zip = || std::fs::File::open(path).is_ok_and(|f| zip::ZipArchive::new(f).is_ok());
-            let why = not_known(&head, zip);
-            match why.starts_with("not a") {
-                true => format!("{why} (another format: convert it to a WireSkein file with wireskein.capture)"),
-                false => why.into(),
+        Ok(_) => match () {
+            _ if sniff_path(path).is_some() => None,
+            _ if head.is_empty() => Some(NotRead::Empty),
+            _ if head == b"PK\x03\x04" && !std::fs::File::open(path).is_ok_and(|f| zip::ZipArchive::new(f).is_ok()) => {
+                Some(NotRead::Cut)
             }
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => "no such file".into(),
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => "not allowed to read it".into(),
-        Err(e) => e.to_string(),
+            _ => Some(NotRead::Other),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(NotRead::Missing),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => Some(NotRead::Forbidden),
+        Err(e) => Some(NotRead::Disk(e.to_string())),
     }
 }
 
@@ -269,7 +300,13 @@ pub fn read(path: &Path) -> Result<Capture, String> {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
             csv::read(&String::from_utf8_lossy(&t)).map_err(at)
         }
-        None => Err(at(not_known_at(path))),
+        None => Err(at(match not_read_at(path).unwrap_or(NotRead::Other) {
+            NotRead::Other => format!(
+                "{} (another format: convert it to a WireSkein file with wireskein.capture)",
+                NotRead::Other
+            ),
+            why => why.to_string(),
+        })),
     }
 }
 
