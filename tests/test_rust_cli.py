@@ -1497,12 +1497,12 @@ def test_items_of_a_part_read_in_pieces_keep_its_columns(env, tmp_path):
 def test_spi_named_by_direction_and_its_hinted_clock(env, tmp_path):
     """SPI's data lines named mosi / miso (the demo's controller moves MOSI first after CS), the old data0 / data1
     taken in a hint; an SPI clock the hint expects too fast for the rate said as undersampled with given_hz (both
-    command lines alike). A scene of 5 ms holds one transfer, MOSI read in none (its one line: data0, direction
-    unknown); 0.1 s holds twenty."""
+    command lines alike). A scene of 5 ms holds one transfer, its lines taken in and named as well (likely: one
+    transfer is as little as tells a bus); 0.1 s holds twenty."""
     env.setenv(_engines.ENGINE_ENV, "rust")
     doc = json.loads(same("analyze", _buses(tmp_path), stdout_json=True)[0])
     (c,) = [c for c in doc["parts"][0]["claims"] if c["protocol"] == "spi"]
-    assert c["roles"] == {"clk": "SCLK", "cs": "CS", "data0": "MISO"} and c["params"]["direction"] == "unknown", c
+    assert c["roles"] == {"clk": "SCLK", "cs": "CS", "miso": "MISO", "mosi": "MOSI"} and c["verdict"] == "likely", c
     from wireskein import sources
     names = ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]
     req = sources.Request([(n, f"D{k}") for k, n in enumerate(names)], 1_000_000, 100_000)
