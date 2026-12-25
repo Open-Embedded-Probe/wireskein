@@ -7,6 +7,8 @@
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { chooseProbe, usbReach } from './capture';
 import { cmd, lastError, notOpened, runId, setNotice, st, t } from './core';
+import { openRecent } from './files';
+import { forgetRecent, recentFiles } from './recent';
 import { Folded, Hint, Item, Said, Title } from './look';
 import { captureNow } from './ribbon';
 import { keyNames, setUnfoldOptional, showPanel, unfoldOptional } from './screen';
@@ -120,7 +122,7 @@ const STEP = ['①', '②', '③', '④'];
  * in place (nothing drops over it): ① the device (a press chooses it), ② the lines used, ③ the rate and the length,
  * ④ the trigger, then the one "Capture". The steps after the device are quiet until one is chosen, each saying why;
  * "Capture" is greyed until a capture can start, with why under it. Beside them: Open a file, Try the demo (one
- * press: the demo device chosen and captured), the presets (the web keeps no recent files). Every step is the
+ * press: the demo device chosen and captured), the recent files (where the browser gives their places), the presets. Every step is the
  * core's `quick` model, the same the band's fields are made of. */
 export function StartScreen() {
   const v = () => st()?.start;
@@ -271,6 +273,20 @@ export function StartScreen() {
             {t('start.demo')}
           </button>
           <p class="dim small">{t('start.demo_hint')}</p>
+          {/* (where the browser gives a file's place: elsewhere there is nothing to keep) */}
+          <Show when={recentFiles().length}>
+            <h4>{t('start.recent')}</h4>
+            <For each={recentFiles()}>
+              {(f) => (
+                <p>
+                  <a href="#" data-start-recent={f.name} onClick={(e) => { e.preventDefault(); void openRecent(f.id); }}>{f.name}</a>
+                </p>
+              )}
+            </For>
+            <p class="small">
+              <a href="#" class="dim" data-start-forget onClick={(e) => { e.preventDefault(); void forgetRecent(); }}>{t('start.forget_recent')}</a>
+            </p>
+          </Show>
           <h4>{t('start.presets')}</h4>
           <Show when={(v()?.presets ?? []).length} fallback={<p class="dim">{t('start.no_presets')}</p>}>
             <For each={v()?.presets ?? []}>

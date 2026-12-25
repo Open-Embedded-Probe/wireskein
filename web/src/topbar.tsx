@@ -7,7 +7,8 @@
 import { For, Show, createSignal } from 'solid-js';
 import { cmd, runId, st, t } from './core';
 import { deleteSaved, keepArrangement, arrange, layoutNames } from './dock';
-import { reloadFront } from './files';
+import { openRecent, reloadFront } from './files';
+import { recentFiles } from './recent';
 import { Icon } from './look';
 import { Pop, closePop, popIsOpen, togglePop } from './pop';
 import { captureNow } from './ribbon';
@@ -32,9 +33,12 @@ const MENUS: [string, () => Entry[]][] = [
     'menu.file',
     () => [
       ...cs('app.open', 'app.open_run'),
+      ...(recentFiles().length
+        ? [{ name: t('ui.recent'), sub: () => recentFiles().map((f): Entry => ({ name: f.name, run: () => void openRecent(f.id) })) }]
+        : []),
       { sep: true },
       { ...c('app.save', !!st()?.unsaved), data: { 'data-save': '' } } as Entry,
-      // (a recording fetched from a server can be read again; one picked or dropped cannot)
+      // (one whose place is known can be read again)
       { ...c('file.reload', !!st()?.doc?.origin), run: () => void reloadFront() } as Entry,
       c('file.close', has() || !!st()?.run),
       ...((st()?.doc?.parts ?? []).length > 1 ? cs('file.prev_part', 'file.next_part') : []),

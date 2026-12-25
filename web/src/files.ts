@@ -7,6 +7,7 @@
 import { createSignal } from 'solid-js';
 import { cmd, frontStateNow, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, sayNotOpened, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
 import { askPlace, droppedOf, keepHandle, pickHandles, placeOf, stampOf } from './places';
+import { lately, recentPlace } from './recent';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -29,10 +30,12 @@ export async function openFile(from: File | FileSystemFileHandle): Promise<strin
     const key = from instanceof File ? undefined : keepHandle(from);
     if (key) stamps.set(key, stampOf(f));
     const o = await openBytes(f.name, bytes, 0, key);
+    if (o.ok && !(from instanceof File)) void lately(from);
     return o.ok ? null : (o.error ?? null);
-  } catch {
+  } catch (e) {
     await tabToOpenIn();
-    const why = t('file.unread').replace('{name}', from.name).replace('{why}', t('file.no_bytes'));
+    const gone = !(from instanceof File) && (e as DOMException)?.name === 'NotFoundError';
+    const why = t('file.unread').replace('{name}', from.name).replace('{why}', t(gone ? 'file.missing' : 'file.no_bytes'));
     sayNotOpened(why);
     return why;
   }
@@ -47,6 +50,12 @@ export async function openFiles(files: Iterable<File | FileSystemFileHandle>) {
     if (w) why.push(w);
   }
   if (why.length) sayNotOpened(why.join('\n'));
+}
+
+/** One of the recent files opened, once the user lets the page read it. */
+export async function openRecent(id: number) {
+  const h = await recentPlace(id);
+  if (h) await openFiles([h]);
 }
 
 export async function pickFile() {
@@ -158,6 +167,7 @@ async function saveFirst(f: { name: string; bytes: ArrayBuffer }): Promise<boole
   }
   if (w.stamp) stamps.set(key, w.stamp);
   await cmd({ SavedTo: { origin: key, name: h.name } });
+  void lately(h);
   setNotice(`${t('web.saved')} ${h.name}`);
   return true;
 }

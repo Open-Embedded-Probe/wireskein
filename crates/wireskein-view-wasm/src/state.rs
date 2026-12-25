@@ -568,7 +568,7 @@ pub fn state(s: &Session) -> Value {
         // where the pointer is (else cursor A), as the ruler writes it
         "at": s.hover.map(|h| h.0).or(s.cursors[0].map(|t| t as f64))
             .filter(|_| s.doc.is_some()).map(|t| s.axis().label(t)),
-        // the start screen (no recording open: the web keeps no recent files) and the capture side's
+        // the start screen (no recording open; the web's recent files are the page's own, `web/src/recent.ts`) and the capture side's
         // settings (`start::setup_view`)
         "start": wireskein_view::start::start_view(s, &[]),
         "setup": wireskein_view::start::setup_view(s),

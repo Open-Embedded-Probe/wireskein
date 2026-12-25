@@ -3179,6 +3179,16 @@ await section('3z', async () => {
   check(await until(async () => (await size()) !== was && !(await unsaved())), 'places: the next save goes back there');
   check(await S(() => window.__files.asked === 2), 'places: without asking');
   check((await S(() => window.__files.read('lines.csv'))).startsWith('Time [s]'), 'places: the CSV as it was');
+  // the recent files, each once, the last first; one pressed opens; the list let go
+  await run('Close');
+  const recent = () => S(() => [...document.querySelectorAll('[data-start-recent]')].map((x) => x.textContent).join(','));
+  check(await until(async () => (await recent()) === 'mine.wireskein,lines.csv,kept.wireskein'), `places: the recent files (${await recent()})`);
+  await S(() => document.querySelector('[data-start-recent="kept.wireskein"]').click());
+  check(await until(async () => (await title()) === 'kept.wireskein'), `places: a recent file pressed opens (${await title()})`);
+  await run('Close');
+  check(await until(async () => (await recent()) === 'kept.wireskein,mine.wireskein,lines.csv'), `places: and is the first of them (${await recent()})`);
+  await S(() => document.querySelector('[data-start-forget]').click());
+  check(await until(async () => (await recent()) === ''), 'places: the list let go');
   await page.close();
 });
 

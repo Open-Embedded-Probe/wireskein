@@ -20,6 +20,7 @@ import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchFile } from './files';
 import { placeOf } from './places';
+import { loadRecent } from './recent';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
 import { restoreDrafts } from './drafts';
@@ -468,6 +469,7 @@ async function start() {
   // the recording's file on the server looked at, read again by itself when that was left on
   if (autoReloadKept()) await setAutoReload(true);
   watchFile();
+  void loadRecent();
   const gpu = await gpuDevice();
   const renderer = () => (params.get('gpu') === 'webgl2' || !gpu ? 'WebGL2' : 'WebGPU');
   if (params.get('bench') === '1') startBench(renderer);
