@@ -1246,6 +1246,12 @@ ROLE_INSIDE = 0.5       # a line's changes inside the reading's frames past chan
 ROLE_PHASE = 0.75       # ... and of those, this share a quarter period or more from every sampling edge (chance: 1/2)
 ROLE_Z = 3.0            # ... and that many past chance (a half) by this many standard deviations
 ROLE_MIN = 8            # ... this many of them at least
+ROLE_FEW = 3            # ... or this many, every one at one place of the clock's period: this rarely by chance, ...
+ROLE_CHANCE = 0.003
+ROLE_NEAR = 0.01        # ... a line of no part in the bus moving in its frames only this often at least
+ROLE_FREE = 16          # a line as captured running on outside the frames, this many runs of it or more, ...
+ROLE_STEADY = 0.9       # ... this share of them of each level's middle length: a free clock, none of the bus's data
+ROLE_DUTY = 0.25        # ... its shorter level this share of its period at least (a pulse coupled in is no clock's)
 ROLE_FRAMED = 0.95      # a select's windows at one level holding this share of the frames, each inside one
 ROLE_SNUG = 0.5         # ... and this share of those windows snug at their start
 
@@ -1285,11 +1291,38 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
     span = np.maximum(np.minimum(hi, cap.n_samples) - np.maximum(lo, 0), 0)
     chance = min(1.0, float(span.sum()) / max(1, int(cap.n_samples)))
 
-    def is_data(e) -> bool:
+    def framed(e):
+        """A line's changes in the frames, and whether they are there past chance and one a bit at most."""
         j = np.searchsorted(lo, e, side="right") - 1
         ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
-        if len(ins) < ROLE_MIN or len(ins) - chance * len(e) < ROLE_INSIDE * (1 - chance) * len(e) \
-                or len(ins) > bits:
+        # (a change within a period of a frame's ends is neither in it nor out: the first bit set before its sampling
+        # edge, the line let go after the last)
+        i, z = np.searchsorted(lo, e, side="right"), np.searchsorted(hi, e)
+        n_f = len(lo) - 1
+        ends = (i == z) & (((i <= n_f) & (lo[np.minimum(i, n_f)] - e <= period))
+                           | ((i > 0) & (e - hi[np.maximum(i - 1, 0)] <= period)))
+        n_all = len(e) - int(np.count_nonzero(ends))
+        return ins, len(ins) - chance * n_all >= ROLE_INSIDE * (1 - chance) * n_all and len(ins) <= bits
+
+    def free(raw) -> bool:
+        """Whether a line as captured runs on outside the frames as a clock of its own."""
+        at = np.searchsorted(lo, raw, side="right")
+        out = at == np.searchsorted(hi, raw)                # (the changes in no frame, and the gap each is in)
+        k = np.flatnonzero(out[:-1] & out[1:] & (at[:-1] == at[1:]))
+        if len(k) < ROLE_FREE:
+            return False
+        w = np.diff(raw)[k]
+        sides = [w[k % 2 == x] for x in (0, 1)]
+        if min(len(x) for x in sides) == 0:
+            return False
+        mid = [float(np.median(x)) for x in sides]
+        steady = sum(int(np.count_nonzero(np.abs(x - m) <= max(1.0, m / 4))) for x, m in zip(sides, mid))
+        return min(mid) >= ROLE_DUTY * sum(mid) and steady >= ROLE_STEADY * len(k)
+
+    def is_data(e, raw) -> bool:
+        """`e`: the line's changes in a data line's view, `raw`: as captured."""
+        ins, fits = framed(e)
+        if len(ins) < ROLE_FEW or not fits:
             return False
         k = np.clip(np.searchsorted(t, ins), 1, len(t) - 1)
         d = np.minimum(np.abs(ins - t[k]), np.abs(ins - t[k - 1]))
@@ -1299,7 +1332,24 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         away = int(np.count_nonzero((d >= period / 4) & (n[at] == 1)))
         # (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line left in
         # its view fall there by chance)
-        return away >= ROLE_PHASE * len(ins) and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins))
+        if len(ins) >= ROLE_MIN and away >= ROLE_PHASE * len(ins) \
+                and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins)):
+            # (a free clock at the bus's pace, sampled a few times a period: its halves taken out of the view but where
+            # the bus's crosstalk stretched one, in the frames - spixtalk/multi-187, rust plan notes §95)
+            return not free(raw)
+        # (a line moving all along, faster than a data line, has few changes only in its view: a free clock's halves
+        # are taken out but where crosstalk stretched one, in the frames - spimulti-174 and -736 + xtalk:0.3, rust plan
+        # notes §95)
+        if away < len(ins) or not framed(raw)[1]:
+            return False
+        # (few changes - a transfer or two of a byte or two -, every one away from the sampling edges: how likely a
+        # line of no part in the bus has them all in the frames, at one place between two sampling edges. The arc they
+        # gather in, from the edge before or to the edge after, as a share of the period: n points in an arc of width
+        # w by chance, n w^(n-1); each in the frames by chance, their share of the time - all of them ROLE_NEAR at
+        # least, a line beside a bus moving as it is used: an enable, an interrupt)
+        n = len(ins)
+        w = min(1.0, min(int(x.max() - x.min()) + 1 for x in (ins - t[k - 1], t[k] - ins)) / period)
+        return 2.0 * n * w ** (n - 1) * max(chance ** n, ROLE_NEAR) <= ROLE_CHANCE
 
     data, sel = {}, {}
     held_by: dict = {}        # (line, level): the frames its windows hold at the scale holding most (_role_select_set)
@@ -1313,7 +1363,7 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
             continue
         raw = np.asarray(x.edges, np.int64)
         e = K.shortest_first(raw, k_data)
-        if is_data(e):
+        if is_data(e, raw):
             data[x.name] = e
             continue
         if has_select:
@@ -1372,7 +1422,8 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         # (spimulti-1053 + xtalk:0.3:01, 107 + xtalk:0.3))
         if sel:
             unfit = tuple(x.name for x in cap.channels if x.name in own and len(x.edges) >= ROLE_MIN
-                          and not is_data(K.shortest_first(np.asarray(x.edges, np.int64), k_data)))
+                          and not is_data(K.shortest_first(np.asarray(x.edges, np.int64), k_data),
+                                          np.asarray(x.edges, np.int64)))
     return data, sel, unfit
 
 
@@ -1809,7 +1860,7 @@ ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
 # the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
-              "rvswd", "swio"}
+              "rvswd", "swio", "can"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850"}

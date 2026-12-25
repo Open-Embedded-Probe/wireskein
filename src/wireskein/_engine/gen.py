@@ -392,7 +392,8 @@ def can_crc15(bits) -> int:
 def can(w: Wave, t: float, frames: list[dict], bitrate: float, ifs_bits: float = 3.0) -> float:
     """Classic CAN data frames {"id", "ext", "data", "ack"} on one line (TX and RX
     wired together as on the bus, recessive = 1). Stuffing after 5 equal bits
-    from SOF to the end of the CRC."""
+    from SOF to the end of the CRC. "flag": the sender, unacknowledged and error active, sends an error flag from the
+    ACK delimiter on (6 dominant bits, the error delimiter's 8 recessive) in place of the end of frame."""
     bt = 1.0 / bitrate
 
     def msb(v, n):
@@ -414,7 +415,7 @@ def can(w: Wave, t: float, frames: list[dict], bitrate: float, ifs_bits: float =
             if run == 5:
                 stuffed.append(1 - b)
                 last, run = 1 - b, 1
-        tail = [1, 0 if f.get("ack", True) else 1, 1] + [1] * 7
+        tail = [1, 1] + [0] * 6 + [1] * 8 if f.get("flag") else [1, 0 if f.get("ack", True) else 1, 1] + [1] * 7
         for b in stuffed + tail:
             w.set(t, b)
             t += bt

@@ -533,3 +533,28 @@ def test_a_target_read_without_its_select_is_not_confirmed_over_its_own_reading(
     cap, truth = _case("gen:spimulti::473:0.0", "gen:spimulti", "xtalk:0.3")
     claims = [c for c in _claims(env, cap) if c["protocol"] == "spi"]
     assert not any(c["verdict"] == "confirmed" and "cs" not in c["roles"] for c in claims), claims
+
+
+@pytest.mark.parametrize("env", ENGINES)
+@pytest.mark.parametrize("seed", [174, 736])
+def test_a_free_clock_under_crosstalk_is_no_data_line_of_few_changes(env, seed):
+    """spimulti-174 and -736 + xtalk:0.3: targets of one SPI clock beside a free 1 MHz clock, faster than theirs. In a
+    data line's view (its short runs taken out) the free clock is still but for the few places crosstalk disturbed,
+    every one inside the transfers and at one place of the SPI clock's period: it was a data line of each target,
+    confirmed (rust plan notes §95)."""
+    cap, truth = _case(f"gen:spimulti::{seed}:0.0", "gen:spimulti", "xtalk:0.3")
+    bus = {v for b in truth["buses"] for v in b["roles"].values()}
+    held = [r for p, r in _held(_claims(env, cap)) if p == "spi"]
+    assert held and all(set(r.values()) <= bus for r in held), held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_free_clock_at_the_buss_pace_is_no_data_line(env):
+    """spixtalk/multi-187: targets of one SPI clock (994 kHz) beside a free 1 MHz clock at 4 MS/s. In a data line's view
+    (its short runs taken out) the free clock changes 43 times in the transfers, where the bus's crosstalk stretched
+    it, and hardly outside them: every target's data line, confirmed. As captured it runs on outside the transfers at
+    a steady pace, as no data line does (rust plan notes §95)."""
+    cap, truth = _case("gen:spixtalk:multi:187:0.0", "gen:spixtalk/multi", "")
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"])
+    got = sorted(tuple(sorted(r.values())) for p, r in _held(_claims(env, cap)) if p == "spi")
+    assert got == want, got

@@ -703,6 +703,11 @@ def parse_sequence(seq: dict, bits: np.ndarray, pos: int, end: int, fail_fast: b
             raise ValueError(f"unknown check kind {chk['kind']!r} (parity, crc)")
         passed += good
     rec["ok"] = passed == checked
+    # (every check held but the one bit an error flag cuts the frame at: read, its evidence as whole a frame's)
+    cut = seq.get("cut")
+    if cut and passed == checked - 1 and any(f["name"] == cut["field"] and env.get(f["name"]) != int(f["expect"])
+                                             for f in seq["fields"] if "expect" in f):
+        rec["error"] = cut["error"]
     return rec, rd.pos - pos, passed, checked, info
 
 
@@ -1232,12 +1237,13 @@ class DeclarativePlugin:
                     if got is not None:
                         rec, k, _, _, bits_i = got
                         rec["start"] = int(t[a])
+                        held = rec["ok"] or "error" in rec
                         recs.append(rec)
-                        rec_bits.append(bits_i if rec["ok"] else 0)
-                        n_ok += rec["ok"]
-                        info += bits_i if rec["ok"] else 0
-                        used += k if rec["ok"] else 0
-                        if rec["ok"]:
+                        rec_bits.append(bits_i if held else 0)
+                        n_ok += held
+                        info += bits_i if held else 0
+                        used += k if held else 0
+                        if held:
                             spans.append((a, k))
                     break
                 if got is None:
@@ -1252,7 +1258,7 @@ class DeclarativePlugin:
                 info += bits_i
                 used += k
                 p += k
-        if n_ok < 2:
+        if n_ok < sp.get("score", {}).get("least", 2):
             return []
         cover = min(1.0, used / active) if active else 0.0
         # evidence quantity in bits; a scan tries many positions, so each hit
@@ -1284,7 +1290,8 @@ class DeclarativePlugin:
             m.update(clk=clk, pair=pair)
         if "degenerate" in sp.get("score", {}).get("terms", []):
             # a periodic line read as frames repeats one frame; real traffic varies
-            keys = [tuple(v for k, v in r.items() if k not in ("start", "end", "ok")) for r in recs if r["ok"]]
+            held = [r for r in recs if r["ok"] or "error" in r]
+            keys = [tuple(v for k, v in r.items() if k not in ("start", "end", "ok", "error")) for r in held]
             top = max(keys.count(k) for k in set(keys)) / len(keys)
             m["top_share"] = top
             if sp.get("score", {}).get("repeats") == "once" and not scan:
@@ -1292,8 +1299,8 @@ class DeclarativePlugin:
                 # tells nothing new, so each distinct frame's bits count once
                 first, info_u = set(), 0.0
                 for r, b in zip(recs, rec_bits):
-                    key = tuple(v for k, v in r.items() if k not in ("start", "end", "ok"))
-                    if r["ok"] and key not in first:
+                    key = tuple(v for k, v in r.items() if k not in ("start", "end", "ok", "error"))
+                    if (r["ok"] or "error" in r) and key not in first:
                         first.add(key)
                         info_u += b
                 ev_u = 1 - 0.5 ** (info_u / float(sp.get("score", {}).get("evidence_bits", 8)))

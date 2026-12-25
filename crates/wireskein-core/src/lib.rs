@@ -371,6 +371,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(dht::candidates(view));
     own.extend(rvswd::candidates(view));
     own.extend(swio::candidates(view));
+    own.extend(can::candidates_given(view, &h.can_bitrates()));
     own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own
         .iter()
@@ -382,7 +383,6 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     cands.extend(rgbled::candidates(view));
     cands.extend(ps2::candidates(view));
     cands.extend(swd::candidates(view));
-    cands.extend(can::candidates_given(view, &h.can_bitrates()));
     // (an unknown framing has no check of its own: not on a clock put on a grid, which any clock fits - the known
     // framings' checks tell there whether the grid was the clock's)
     let plain: Vec<clocked::Group> = groups.into_iter().filter(|g| g.how != spi::GRIDDED).collect();

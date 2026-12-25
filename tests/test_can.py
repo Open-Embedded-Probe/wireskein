@@ -252,3 +252,56 @@ def test_analyze_one_message_sent_again():
     (c,) = [c for c in ex["claims"] if c["verdict"] in ("confirmed", "likely")]
     assert c["protocol"] == "can"
     assert [(f["id"], f["data"]) for f in c["result"]["frames"]] == [(0x222, "0011223344")] * 3
+
+
+# ---- the same recordings, and short ones, with nothing told: read as CAN, no UART (both engines) ----
+
+HAS_CORE = __import__("importlib.util").util.find_spec("wireskein._core") is not None
+
+
+def _claims(cap, rust: bool):
+    import os
+    from wireskein import _engines, _rust, decode
+    keep = {k: os.environ.pop(k, None) for k in (_rust.RUST_ENV, _engines.ENGINE_ENV)}
+    os.environ.update({_engines.ENGINE_ENV: "rust"} if rust else {_rust.RUST_ENV: "none"})
+    try:
+        return decode.export(decode.analyze(cap), cap, mode="final", depth="frames")["claims"]
+    finally:
+        for k, v in keep.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
+RUST = [False, pytest.param(True, marks=pytest.mark.skipif(not HAS_CORE, reason="the Rust core is not built"))]
+
+
+@pytest.mark.parametrize("rust", RUST)
+@pytest.mark.parametrize("name", ["can_C_125k", "can_C_250k", "can_C_1M"])
+def test_one_frame_alone_is_can(name, rust):
+    cap, bitrate, sent = _truth(name)
+    (c,) = _claims(cap, rust)
+    assert (c["protocol"], c["verdict"]) == ("can", "likely")
+    assert c["params"]["bitrate"] == pytest.approx(bitrate, rel=0.01)
+    assert [(f["id"], f["data"], f["ok"]) for f in c["result"]["frames"]] == [(sent[0]["id"], sent[0]["data"], True)]
+
+
+@pytest.mark.parametrize("rust", RUST)
+def test_a_node_alone_is_can(rust):
+    # its first 16 frames cut by its own error flag at the ACK delimiter, the CRC of each held; then 41 whole
+    cap, _, sent = _truth("can_B_no_ack")
+    (c,) = _claims(cap, rust)
+    assert (c["protocol"], c["verdict"]) == ("can", "likely")
+    got = c["result"]["frames"]
+    assert len(got) == 57 and {(f["id"], f["data"], f["ack"]) for f in got} == {(sent[0]["id"], "0102", False)}
+    assert [f["ok"] for f in got] == [False] * 16 + [True] * 41
+    assert [f.get("error") for f in got] == ["ack_delimiter"] * 16 + [None] * 41
+
+
+@pytest.mark.parametrize("rust", RUST)
+def test_one_message_again_and_again_is_can(rust):
+    b = Bus(250e3)
+    for _ in range(10):
+        b.frame(0x181, b"\x01\x02\x03", ifs=400)
+    (c,) = _claims(b.line(), rust)
+    assert (c["protocol"], c["verdict"]) == ("can", "likely") and len(c["result"]["frames"]) == 10

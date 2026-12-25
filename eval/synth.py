@@ -415,6 +415,125 @@ class Builder:
         self.fastest = max(self.fastest, baud)
         self.t_end = max(self.t_end, t)
 
+    def add_spi_short(self, idx: int, kind: str) -> None:
+        """An SPI bus asked very little, as a capture of one register read shows it: 1 to 5 exchanges of a part's
+        (SHORT_KINDS: a flash's identity, a register read or written, a status, an ADC, a DAC, a shift register's
+        latch), the answer's line held by a pull-up or a pull-down where the part does not drive it. A data line
+        that never changes is no line of the truth's (nothing shows it is the bus's), one that changes only a time or
+        two in its frames `optional`: it may be left out. Beside it lines that change seldom (`few_decoy`): what tells
+        a data line of six changes from a push button's."""
+        r = self.rng
+        freq = float(r.choice([100e3, 500e3, 1e6, 4e6, 8e6])) * (1 + r.uniform(-0.02, 0.02))
+        mode = int(r.choice([0, 0, 3, 3, 1, 2]))
+        rest = int(r.integers(0, 2))                             # the answer's line where nothing drives it
+        idle = bytes([0xFF * rest])
+        rnd = lambda n: bytes(r.integers(0, 256, n, dtype=np.uint8))  # noqa: E731
+        reg, sub = int(r.integers(0, 0x40)), int(r.integers(0, 0x10))
+        ident = [b"\xef\x40\x18", b"\xc2\x20\x16", b"\xc8\x40\x15", b"\x20\xba\x19", b"\x1f\x86\x01"][int(r.integers(5))]
+        value = rnd(1)
+
+        def one() -> tuple[bytes, bytes]:
+            nonlocal value
+            if kind == "id":
+                return b"\x9f\0\0\0", idle + ident
+            if kind == "read":                                    # a register: the same one again, its value now and then new
+                value = value if r.random() < 0.6 else rnd(1)
+                return bytes([0x80 | reg, 0]), idle + value
+            if kind == "write":
+                return bytes([reg]) + rnd(1), idle * 2
+            if kind == "status":
+                return b"\x05\0", idle + bytes([int(r.integers(0, 4))])
+            if kind == "adc":                                     # MCP3008: the start bit, the channel, 10 bits back
+                v = int(r.integers(0, 1024))
+                return bytes([1, 0x80 | (sub & 7) << 4, 0]), idle + bytes([v >> 8 | 0xF8 * rest, v & 0xFF])
+            if kind == "dac":                                     # MCP4921: 12 bits
+                v = int(r.integers(0, 4096))
+                return bytes([0x30 | v >> 8, v & 0xFF]), idle * 2
+            return rnd(1), idle                                   # a shift register's byte, its latch as the select
+
+        n = int(r.choice([1, 1, 2, 2, 3, 5]))
+        frames = [one() for _ in range(n)]
+        clk, mosi = self.wave(f"short{idx}_clk", mode >> 1), self.wave(f"short{idx}_mosi", int(r.integers(0, 2)))
+        miso, cs = self.wave(f"short{idx}_miso", rest), self.wave(f"short{idx}_cs", 1)
+        dc = None
+        if r.random() < 0.3:                                      # a display's D/C, a reset: set between transfers
+            dc = self.wave(f"short{idx}_dc", 0)
+            self.decoys.append({"kind": "between", "channel": f"short{idx}_dc"})
+        t = t0 = r.uniform(3, 30) / freq
+        gap = r.uniform(3, 60) / freq
+        for f in frames:
+            if dc is not None:
+                dc.set(t - 1 / freq, int(r.integers(0, 2)))
+            t = gen.spi(clk, mosi, miso, cs, t, [f], freq, mode, "msb", gap=0)
+            miso.set(t + 0.02 / freq, rest)                       # let go by the part
+            t += gap
+        bus = {"protocol": "spi", "roles": {"clk": f"short{idx}_clk", "mosi": f"short{idx}_mosi",
+                                            "miso": f"short{idx}_miso", "cs": f"short{idx}_cs"},
+               "params": {"clock_hz": freq, "mode": mode, "bit_order": "msb"},
+               "expect": {"mosi": [f[0].hex() for f in frames], "miso": [f[1].hex() for f in frames]},
+               "shape": f"{kind} x{n}"}
+        # (what the frames' own bits show of each line: its changes from one bit to the next)
+        bits = lambda x: np.unpackbits(np.frombuffer(x, np.uint8))  # noqa: E731
+        optional = []
+        for role, k in (("mosi", 0), ("miso", 1)):
+            moves = sum(int(np.count_nonzero(np.diff(bits(f[k]).astype(int)))) for f in frames)
+            if not self.waves[bus["roles"][role]].times:
+                del bus["roles"][role], bus["expect"][role]
+            elif moves < SHORT_SHOWN:
+                optional.append(role)
+        if optional:
+            bus["optional"] = optional
+        self.buses.append(bus)
+        self.fastest = max(self.fastest, freq)
+        self.t_end = max(self.t_end, t)
+        for k in range(int(r.integers(0, 3))):
+            self.few_decoy(k, t0, t)
+
+    def add_can_short(self, idx: int, kind: str) -> None:
+        """A CAN bus as its first try on a bench shows it (CAN_SHORT_KINDS): `one` frame alone; one message sent
+        `again` and again, a node's heartbeat; a node `alone` on the bus, nobody acknowledging: it sends its frame
+        over and over, each cut by its own error flag at the ACK delimiter and sent again after 3 bits, 16 times;
+        error passive then, its flags recessive, 27 bits between a frame's CRC and the next (as an ESP32's TWAI
+        does: tests/data/can_truth/can_B_no_ack); a `pair` of messages in turn. The truth's frames are the whole
+        ones; `cut`: those an error flag cut, their CRC whole."""
+        r = self.rng
+        rate = float(r.choice([125e3, 250e3, 500e3, 1e6])) * (1 + r.uniform(-0.003, 0.003))
+        w = self.wave(f"canshort{idx}", 1)
+
+        def message(ack=True) -> dict:
+            ext = bool(r.random() < 0.3)
+            return {"id": int(r.integers(0, 2 ** 29 if ext else 2 ** 11)), "ext": ext, "ack": ack,
+                    "data": [int(x) for x in r.integers(0, 256, int(r.integers(0, 9)))]}
+        t, bt = r.uniform(15, 60) / rate, 1 / rate
+        whole, cut = [], []
+        if kind == "alone":
+            m = message(ack=False)
+            for k in range(int(r.choice([3, 8, 16, 20, 40]))):
+                flag = k < 16
+                t = gen.can(w, t, [{**m, "flag": flag}], rate, 3 if flag and k < 15 else 11 if flag else 16)
+                (cut if flag else whole).append(m)
+        else:
+            n = 1 if kind == "one" else int(r.integers(2, 13))
+            sent = [message(ack=bool(r.random() < 0.8)) for _ in range(2 if kind == "pair" else 1)]
+            gap = float(r.choice([3, 40, 400, 3000]))
+            for k in range(n):
+                m = sent[k % len(sent)]
+                t = gen.can(w, t, [m], rate, gap * float(r.uniform(1, 1.02)) if gap > 3 else 3)
+                whole.append(m)
+        exp = lambda fs: [[f["id"], f["ext"], bytes(f["data"]).hex()] for f in fs]  # noqa: E731
+        self.buses.append({"protocol": "can", "roles": {"data": f"canshort{idx}"}, "params": {"bitrate": rate},
+                           "expect": {"frames": exp(whole), "cut": exp(cut)}, "shape": f"{kind} x{len(whole) + len(cut)}"})
+        self.fastest = max(self.fastest, rate)
+        self.t_end = max(self.t_end, t + 12 * bt)
+
+    def few_decoy(self, idx: int, t0: float, t1: float) -> None:
+        """A line that changes a few times (2 to 14) anywhere in the traffic: a button, an enable, an interrupt."""
+        r = self.rng
+        w = self.wave(f"few{idx}", int(r.integers(0, 2)))
+        for t in np.sort(r.uniform(t0, t1, int(r.integers(2, 15)))):
+            w.set(float(t), 1 - w.level)
+        self.decoys.append({"kind": "few", "channel": f"few{idx}"})
+
     def add_spinor(self, idx: int) -> None:
         """An MCU talking to a JEDEC SPI NOR flash: RDID, RDSR, WREN, READ, PP, SE, SFDP."""
         r = self.rng
@@ -1046,6 +1165,9 @@ PROTOCOLS = ("cec", "swim", "dali", "dcc", "sent", "j1850", "wiegand", "ps2", "u
              "cjtag", "mdio", "i2s", "dht", "can_fd")
 
 SPI_VARIANTS = ("cs", "nocs", "cs_high", "cs_tied", "cs_tied2", "sessions", "session1", "multi", "uncaptured", "empty")
+SHORT_KINDS = ("id", "read", "write", "status", "adc", "dac", "latch")     # spishort: what is asked
+CAN_SHORT_KINDS = ("one", "again", "alone", "pair")                        # canshort: what the bus carries
+SHORT_SHOWN = 3          # a data line with fewer changes than this within the frames may be left out of the reading
 CSX_VARIANTS = ("cs", "cs_high", "sessions", "multi", "uncaptured", "empty")    # spicsx: the shapes with a select
 
 
@@ -1096,19 +1218,27 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
              "swd": ["swd"], "can": ["can"], "swdcan": ["swd", "can", "spi", "uart"],
              "pulse": ["onewire", "rgb", "uart"], "ir": ["nec"],
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
-             "spixtalk": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
+             "spixtalk": [], "spishort": [], "canshort": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
              # one protocol of "protocols" a case, every seed (its shapes eighteen times as often)
              "audio": ["i2s"], "canfd": ["can_fd"], "jtag": ["jtag"], "spicsx": [],
              "divclk": ["spi", "i2c", "uart", "swd", "jtag", "i2s"]}[profile]
     n_bus = (int(rng.integers(1, 4)) if profile in ("mixed", "swdcan", "spimultimix", "pulse")
              else int(rng.integers(2, 4)) if profile == "protomix"
-             else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx")
+             else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx", "spishort", "canshort")
              else int(seed % 3 == 2) if profile == "divclk"
              else 1)
     for i in range(n_bus):
         getattr(b, "add_" + str(rng.choice(kinds)))(i)
     if profile == "spivar":                     # the shapes in turn, so that any run of seeds covers them all
         b.add_spi_variant(1, SPI_VARIANTS[seed % len(SPI_VARIANTS)])
+    if profile == "canshort":                   # the kinds in turn; every third seed beside another bus
+        b.add_can_short(1, CAN_SHORT_KINDS[seed % len(CAN_SHORT_KINDS)])
+        if seed % 3 == 2:
+            getattr(b, "add_" + str(rng.choice(["uart", "i2c"])))(2)
+    if profile == "spishort":                   # the exchanges in turn; every third seed beside another bus
+        b.add_spi_short(1, SHORT_KINDS[seed % len(SHORT_KINDS)])
+        if seed % 3 == 2:
+            getattr(b, "add_" + str(rng.choice(["uart", "i2c"])))(2)
     coupled = None
     if profile == "spixtalk":
         # an SPI bus beside a free-running clock routed next to its clock: the clock takes the SPI clock's edges as
@@ -1132,6 +1262,8 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     for i in range(int(rng.integers(0, 4))):
         b.add_decoy(i)
     t_end = b.t_end + rng.uniform(0.2e-3, 2e-3)
+    if profile in ("spishort", "canshort") and seed % 2 == 0:  # (every other seed cut close, as a triggered capture is)
+        t_end = b.t_end + rng.uniform(1, 20) / b.fastest
     for f in b._deferred:
         f(t_end)
     # a decoy's question (a free-running clock, a PWM, noise: no bus) is answered by DECOY_MAX changes; a fast clock

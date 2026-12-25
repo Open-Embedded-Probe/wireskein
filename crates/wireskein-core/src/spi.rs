@@ -254,6 +254,12 @@ pub const ROLE_INSIDE: f64 = 0.5; // a line's changes in the frames past chance 
 pub const ROLE_PHASE: f64 = 0.75; // ... of those, this share a quarter period or more from every sampling edge
 pub const ROLE_Z: f64 = 3.0; // ... and that many past chance (a half) by this many standard deviations
 pub const ROLE_MIN: usize = 8; // ... this many of them at least
+pub const ROLE_FEW: usize = 3; // ... or this many, every one at one place of the clock's period: this rarely by chance, ...
+pub const ROLE_CHANCE: f64 = 0.003;
+pub const ROLE_NEAR: f64 = 0.01; // ... a line of no part in the bus moving in its frames only this often at least
+pub const ROLE_FREE: usize = 16; // a line as captured running on outside the frames, this many runs of it or more, ...
+pub const ROLE_STEADY: f64 = 0.9; // ... this share of them of each level's middle length: a free clock, no data line
+pub const ROLE_DUTY: f64 = 0.25; // ... its shorter level this share of its period at least (a coupled pulse is no clock's)
 pub const ROLE_FRAMED: f64 = 0.95; // a select's windows at one level holding this share of the frames, each in one
 pub const ROLE_SNUG: f64 = 0.5; // ... and this share of those windows snug at their start
 
@@ -307,7 +313,8 @@ fn roles<'a>(
         .map(|(&a, &z)| (z.min(n) - a.max(0)).max(0))
         .sum();
     let chance = (span as f64 / n.max(1) as f64).min(1.0);
-    let is_data = |e: &[i64]| {
+    // (a line's changes in the frames, and whether they are there past chance and one a bit at most)
+    let framed = |e: &[i64]| {
         let ins: Vec<i64> = e
             .iter()
             .copied()
@@ -317,10 +324,51 @@ fn roles<'a>(
             })
             .collect();
         let k = ins.len() as f64;
-        if ins.len() < ROLE_MIN
-            || k - chance * (e.len() as f64) < ROLE_INSIDE * (1.0 - chance) * e.len() as f64
-            || ins.len() > bits
-        {
+        // (a change within a period of a frame's ends is neither in it nor out: the first bit set before its sampling
+        // edge, the line let go after the last)
+        let ends = e
+            .iter()
+            .filter(|&&v| {
+                let (i, j) = (lo.partition_point(|&a| a <= v), hi.partition_point(|&z| z < v));
+                i == j
+                    && ((i < lo.len() && (lo[i] - v) as f64 <= period) || (i > 0 && (v - hi[i - 1]) as f64 <= period))
+            })
+            .count();
+        let all = (e.len() - ends) as f64;
+        let fits = k - chance * all >= ROLE_INSIDE * (1.0 - chance) * all && ins.len() <= bits;
+        (ins, fits)
+    };
+    // (whether a line as captured runs on outside the frames as a clock of its own)
+    let free = |raw: &[i64]| -> bool {
+        // (the gap between two frames a change is in, None: in a frame)
+        let at = |v: i64| {
+            let i = lo.partition_point(|&a| a <= v);
+            (i == hi.partition_point(|&z| z < v)).then_some(i)
+        };
+        let mut sides = [vec![], vec![]];
+        for (i, w) in raw.windows(2).enumerate() {
+            let a = at(w[0]);
+            if a.is_some() && a == at(w[1]) {
+                sides[i % 2].push((w[1] - w[0]) as f64);
+            }
+        }
+        let n = sides[0].len() + sides[1].len();
+        if n < ROLE_FREE || sides.iter().any(|x| x.is_empty()) {
+            return false;
+        }
+        let mid = [median(&sides[0]), median(&sides[1])];
+        let steady: usize = sides
+            .iter()
+            .zip(mid)
+            .map(|(x, m)| x.iter().filter(|&&w| (w - m).abs() <= (m / 4.0).max(1.0)).count())
+            .sum();
+        mid[0].min(mid[1]) >= ROLE_DUTY * (mid[0] + mid[1]) && steady as f64 >= ROLE_STEADY * n as f64
+    };
+    // (`e`: the line's changes in a data line's view, `raw`: as captured)
+    let is_data = |e: &[i64], raw: &[i64]| {
+        let (ins, fits) = framed(e);
+        let k = ins.len() as f64;
+        if ins.len() < ROLE_FEW || !fits {
             return false;
         }
         // (and alone between their two sampling edges: a data line changes once a bit at most - a line of another
@@ -337,7 +385,32 @@ fn roles<'a>(
             .count() as f64;
         // (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line left
         // in its view fall there by chance)
-        away >= ROLE_PHASE * k && away - 0.5 * k >= ROLE_Z * 0.5 * k.sqrt()
+        if ins.len() >= ROLE_MIN && away >= ROLE_PHASE * k && away - 0.5 * k >= ROLE_Z * 0.5 * k.sqrt() {
+            // (a free clock at the bus's pace, sampled a few times a period: its halves taken out of the view but
+            // where the bus's crosstalk stretched one, in the frames - spixtalk/multi-187, rust plan notes §95)
+            return !free(raw);
+        }
+        // (a line moving all along, faster than a data line, has few changes only in its view: a free clock's halves
+        // are taken out but where crosstalk stretched one, in the frames - spimulti-174 and -736 + xtalk:0.3, rust
+        // plan notes §95)
+        if away < k || !framed(raw).1 {
+            return false;
+        }
+        // (few changes, every one away from the sampling edges: how likely a line of no part in the bus has them all
+        // in the frames, at one place between two sampling edges. The arc they gather in, from the edge before or to
+        // the edge after, of the period: k points in an arc of width w by chance, k w^(k-1); each in the frames by
+        // chance, their share of the time - all of them ROLE_NEAR at least, a line beside a bus moving as it is used:
+        // an enable, an interrupt)
+        let arc = |d: &dyn Fn(usize, i64) -> i64| -> f64 {
+            let x: Vec<i64> = ins
+                .iter()
+                .zip(&bit)
+                .map(|(&v, &j)| d(j.clamp(1, t.len() - 1), v))
+                .collect();
+            (x.iter().max().unwrap() - x.iter().min().unwrap() + 1) as f64 / period
+        };
+        let w = arc(&|j, v| v - t[j - 1]).min(arc(&|j, v| t[j] - v)).min(1.0);
+        2.0 * k * w.powf(k - 1.0) * chance.powf(k).max(ROLE_NEAR) <= ROLE_CHANCE
     };
     let (mut data, mut sel) = (vec![], vec![]);
     // (line, level): the frames its windows hold at the scale holding most (`role_select_set`)
@@ -357,7 +430,7 @@ fn roles<'a>(
             continue;
         }
         let e = shortest(x.edges, k_data);
-        if is_data(&e) {
+        if is_data(&e, x.edges) {
             data.push((x.name, e, 1.0, None));
             continue;
         }
@@ -447,7 +520,7 @@ fn roles<'a>(
                 .filter(|x| own.contains(&x.name) && x.edges.len() >= ROLE_MIN)
                 .filter_map(|x| {
                     let e = shortest(x.edges, k_data);
-                    (!is_data(&e)).then_some((x.name, e.len() < ROLE_MIN))
+                    (!is_data(&e, x.edges)).then_some((x.name, e.len() < ROLE_MIN))
                 })
                 .collect();
         }
@@ -711,8 +784,13 @@ fn role_select_set<'a>(held_by: &[(&'a str, u8, Holds, Vec<i64>)]) -> Vec<RoleVi
 }
 
 /// A line as a reading takes it: in its role's view where `roles` found it, else as the reading's view has it.
-fn role_line<'b>(lines: &[Channel<'b>], found: &'b [RoleView<'b>], name: &str) -> Option<Channel<'b>> {
-    let line = lines.iter().find(|l| l.name == name)?;
+fn role_line<'b>(
+    lines: &[Channel<'b>],
+    few: &[Channel<'b>],
+    found: &'b [RoleView<'b>],
+    name: &str,
+) -> Option<Channel<'b>> {
+    let line = lines.iter().chain(few).find(|l| l.name == name)?;
     Some(match found.iter().find(|x| x.0 == name) {
         Some((_, e, _, _)) => Channel::new(line.name, line.initial, e),
         None => *line,
@@ -1380,9 +1458,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 })
                 .map(|(i, d)| (if v == 0 { s.keeps[i] } else { keeping(d.edges, &cc) }, d))
                 .collect();
-            if keep.is_empty() {
-                continue;
-            }
+            let none = keep.is_empty();
             keep.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
             let selects: Vec<Option<&Channel>> = std::iter::once(None)
                 .chain(
@@ -1398,7 +1474,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 .collect();
             for cs in selects {
                 // (the select's active level the hints give it, or its bus)
-                let g = Given {
+                let mut g = Given {
                     cs_active: cs
                         .and_then(|c| given.get(c.name).and_then(|x| x.cs_active))
                         .or(g.cs_active),
@@ -1408,6 +1484,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 // period: its data's changes gather at no phase a bounce does not blur, but its select holds them)
                 let mut keep = keep.clone();
                 if let Some(c) = cs
+                    && !none
                     && ck.half <= SELECTED_FAST
                     && let Some((w, _)) = windows(ck, Some(c), view.n_samples, g.cs_active)
                 {
@@ -1437,6 +1514,35 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                             let k = if v == 0 { s.keeps[i] } else { keeping(d.edges, &cc) };
                             keep.push((k, d));
                         }
+                    }
+                    keep.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+                }
+                // (and where none keeps to the clock for want of changes - a transfer or two of a byte or two - the
+                // lines the select's windows say are its data's, by the place of their few changes: `roles`)
+                if let Some(c) = cs
+                    && keep.iter().all(|(_, d)| d.name == c.name)
+                    && let Some((w, _)) = windows(ck, Some(c), view.n_samples, g.cs_active)
+                {
+                    let mut on = [false; 2];
+                    for (i, take) in [&ck.falls, &ck.rises].into_iter().enumerate() {
+                        let frames: Vec<(usize, usize)> = w
+                            .iter()
+                            .map(|&(a, b)| (take.partition_point(|&x| x < a), take.partition_point(|&x| x < b)))
+                            .filter(|&(a, b)| b >= a + SELECT_MIN_BITS)
+                            .collect();
+                        for (name, ..) in roles(view, take, &frames, &[clk.name, c.name], true, &[]).0 {
+                            if let Some(d) = lines.iter().chain(&once).find(|l| l.name == name) {
+                                on[i] = true;
+                                if !keep.iter().any(|(_, k)| k.name == name) {
+                                    keep.push((keeping(d.edges, &cc), d));
+                                }
+                            }
+                        }
+                    }
+                    // (found by their place against one edge of the clock: sampled on that one - at a few samples a
+                    // period under crosstalk the changes' middle distances tell the other, spivar-265 + xtalk:0.3)
+                    if on[0] != on[1] {
+                        g.rise = g.rise.or(Some(on[1]));
                     }
                     keep.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
                 }
@@ -1564,8 +1670,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                     continue;
                                 }
                                 done.push((dn.clone(), sn));
-                                let dchs: Vec<Channel> = dn.iter().filter_map(|&d| role_line(&lines, &rd, d)).collect();
-                                let sch: Option<Channel> = sn.and_then(|s| role_line(&lines, &rs, s));
+                                let dchs: Vec<Channel> =
+                                    dn.iter().filter_map(|&d| role_line(&lines, &once, &rd, d)).collect();
+                                let sch: Option<Channel> = sn.and_then(|s| role_line(&lines, &once, &rs, s));
                                 if dchs.len() != dn.len() || sch.is_none() != sn.is_none() {
                                     continue;
                                 }
@@ -1588,7 +1695,8 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                     .iter()
                                     .filter(|d| added.contains(&d.name))
                                     .filter_map(|d| {
-                                        act.iter()
+                                        view.channels
+                                            .iter()
                                             .find(|a| a.name == d.name)
                                             .map(|a| same_time(a, d, view.n_samples))
                                     })
@@ -2922,6 +3030,72 @@ mod tests {
         for (k, tr) in lay["transfers"].as_array().unwrap().iter().enumerate() {
             assert_eq!(tr["s"], json!(rises[16 * k]), "{tr}");
             assert_eq!(tr["e"], json!(rises[16 * k + 15]), "{tr}");
+        }
+    }
+
+    /// Lines of a bus asked `frames` (what is sent, what comes back) in mode 0 at 16 samples a bit, the answer pulled
+    /// up: the clock, MOSI, MISO, the select.
+    fn asked(frames: &[(&[u8], &[u8])]) -> ([Vec<i64>; 4], i64) {
+        let (mut e, mut lv, mut t) = ([vec![], vec![], vec![], vec![]], [0u8, 0, 1, 1], 400i64);
+        let mut put = |i: usize, t: i64, v: u8| {
+            if lv[i] != v {
+                lv[i] = v;
+                e[i].push(t);
+            }
+        };
+        for (sent, back) in frames {
+            put(3, t, 0);
+            for (a, b) in sent.iter().zip(*back) {
+                for k in (0..8).rev() {
+                    put(1, t + 1, a >> k & 1);
+                    put(2, t + 2, b >> k & 1);
+                    put(0, t + 8, 1);
+                    put(0, t + 16, 0);
+                    t += 16;
+                }
+            }
+            put(3, t + 8, 1);
+            put(2, t + 9, 1);
+            t += 600;
+        }
+        (e, t + 4000)
+    }
+
+    #[test]
+    fn a_transfer_alone_holds_its_data_lines_and_no_other() {
+        // (an identity read once, a register read once: no line changes often enough to be told to keep to the clock,
+        // and the select has one window)
+        for f in [
+            (&[0x9fu8, 0, 0, 0][..], &[0xffu8, 0xef, 0x40, 0x18][..]),
+            (&[0x8a, 0][..], &[0xff, 0x5b][..]),
+        ] {
+            let ([clk, mosi, miso, cs], n) = asked(&[f]);
+            assert!(mosi.len() < ROLE_MIN && miso.len() < 10);
+            // (an interrupt beside it, in and out of the transfer, at no one place of the clock's period)
+            let int = [430, 551, 613, 860, 1631];
+            let v = View::new(
+                16e6,
+                n,
+                vec![
+                    Channel::new("SCK", 0, &clk),
+                    Channel::new("MOSI", 0, &mosi),
+                    Channel::new("MISO", 1, &miso),
+                    Channel::new("CS", 1, &cs),
+                    Channel::new("INT", 0, &int),
+                ],
+            )
+            .unwrap();
+            let all = candidates(&v);
+            let c = all
+                .iter()
+                .max_by(|a, b| {
+                    let worth = |c: &&Candidate| c.roles.len() as f64 * (c.score - crate::CLAIM_COST);
+                    worth(a).partial_cmp(&worth(b)).unwrap()
+                })
+                .expect("a reading");
+            let mut lines: Vec<&str> = c.roles.values().map(|x| x.as_str()).collect();
+            lines.sort();
+            assert_eq!(lines, ["CS", "MISO", "MOSI", "SCK"], "{:?}", c.roles);
         }
     }
 

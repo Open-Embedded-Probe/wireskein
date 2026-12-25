@@ -14,6 +14,7 @@ pub const SP: f64 = 0.75;
 pub const MAX_NOMINAL: f64 = 1.05e6;
 pub const FORBIDDEN_RUNS: f64 = 0.05;
 pub const EVIDENCE_BITS: f64 = 8.0;
+pub const MIN_EDGES: usize = 12; // the fewest changes a frame has (of no data; every base identifier tried)
 pub const GIVE_UP: usize = 16; // errors with no frame read, classic: a line of no CAN at this bit time
 pub const FD_GIVE_UP: usize = 2; // ... and at each nominal rate tried for CAN FD
 pub const SHORT_PCT: f64 = 0.05; // the shortest runs' quantile: a data phase's bit, a base for the nominal one
@@ -80,8 +81,15 @@ impl<'a> Line<'a> {
 
 enum Stop {
     Error(f64),
+    /// The capture ends first.
     Cut,
+    /// A frame whole to its CRC, which holds, cut after it by a node's error flag: a sender's own at the ACK
+    /// delimiter, nobody having acknowledged; a receiver's in the end of frame.
+    Flagged(f64, Box<Map<String, Value>>),
 }
+
+/// The field a frame's fixed bits broke in, and where.
+type Broken = Option<(&'static str, f64)>;
 
 pub const FD_LENGTHS: [usize; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
 pub const CRC17_POLY: u32 = 0x1685B;
@@ -204,20 +212,36 @@ impl Reader<'_> {
         Ok(b)
     }
 
-    /// From ACK to the end of frame (a dominant last bit an overload's start).
-    fn ack_and_eof(&mut self, f: &mut Map<String, Value>) -> Result<(), Stop> {
+    /// From ACK to the end of frame (a dominant last bit an overload's start); where an error flag cuts them, in
+    /// which field.
+    fn ack_and_eof(&mut self, f: &mut Map<String, Value>) -> Result<Broken, Stop> {
         let (ack, _) = self.raw()?;
-        self.fixed()?; // ACK delimiter
-        for _ in 0..6 {
-            self.fixed()?;
+        f.insert("ack".into(), json!(ack == 0));
+        for k in 0..7 {
+            let (b, t) = self.raw()?;
+            if b != 1 {
+                f.insert("e".into(), json!(t as i64));
+                return Ok(Some((if k == 0 { "ack_delimiter" } else { "eof" }, t)));
+            }
         }
         let (last, t) = self.raw()?;
         f.insert("e".into(), json!(t as i64));
-        f.insert("ack".into(), json!(ack == 0));
         if last == 0 {
             f.insert("overload".into(), json!(t as i64));
         }
-        Ok(())
+        Ok(None)
+    }
+}
+
+/// A frame read to its CRC: whole, or cut by an error flag after it.
+fn ended(mut f: Map<String, Value>, broken: Broken, edge: f64) -> Result<(Map<String, Value>, f64), Stop> {
+    match broken {
+        None => Ok((f, edge)),
+        Some((field, t)) => {
+            f.insert("ok".into(), json!(false));
+            f.insert("error".into(), json!(field));
+            Err(Stop::Flagged(t, Box::new(f)))
+        }
     }
 }
 
@@ -280,8 +304,8 @@ fn read_frame(
             }
             if fdf == 1 {
                 seen.fd = true;
-                read_fd(&mut r, sof, u, ratio, boundary, seen, &mut f)?;
-                return Ok((f, r.edge));
+                let broken = read_fd(&mut r, sof, u, ratio, boundary, seen, &mut f)?;
+                return ended(f, broken, r.edge);
             }
             if ide == 1 {
                 r.bits(1)?; // r0
@@ -307,12 +331,12 @@ fn read_frame(
         return Err(Stop::Error(t));
     }
     r.fixed()?; // CRC delimiter
-    r.ack_and_eof(&mut f)?;
+    let broken = r.ack_and_eof(&mut f)?;
     f.insert("rtr".into(), json!(remote == 1));
     f.insert("dlc".into(), json!(dlc));
     f.insert("data".into(), json!(hex(&data)));
     f.insert("ok".into(), json!(true));
-    Ok((f, r.edge))
+    ended(f, broken, r.edge)
 }
 
 /// The rest of a CAN FD frame after FDF: res, BRS, ESI, DLC, data (dynamically stuffed), the stuff count and the CRC
@@ -326,7 +350,7 @@ fn read_fd(
     boundary: bool,
     seen: &mut Seen,
     f: &mut Map<String, Value>,
-) -> Result<(), Stop> {
+) -> Result<Broken, Stop> {
     r.bits(1)?; // res
     let brs = r.bits(1)?;
     seen.brs = brs == 1;
@@ -389,7 +413,7 @@ fn read_fd(
     if brs == 1 {
         r.switch(u, SP);
     }
-    r.ack_and_eof(f)?;
+    let broken = r.ack_and_eof(f)?;
     f.insert("rtr".into(), json!(false));
     f.insert("dlc".into(), json!(dlc));
     f.insert("data".into(), json!(hex(&data)));
@@ -397,7 +421,7 @@ fn read_fd(
     f.insert("fd".into(), json!(true));
     f.insert("brs".into(), json!(brs == 1));
     f.insert("esi".into(), json!(esi == 1));
-    Ok(())
+    Ok(broken)
 }
 
 /// A frame read classic, or with CAN FD's frames at each data rate in turn (with and without a dynamic stuff bit at
@@ -426,6 +450,12 @@ fn read_any(line: &Line, sof: i64, u: f64, n: i64, fd: bool) -> Result<(Map<Stri
                     return Ok((fr, end));
                 }
                 Err(e) if !seen.fd => return Err(e), // classic, or before FDF: the same at every data rate
+                Err(Stop::Flagged(t, mut fr)) => {
+                    if fr.get("brs") == Some(&json!(true)) {
+                        fr.insert("data_ratio".into(), json!(ratio));
+                    }
+                    return Err(Stop::Flagged(t, fr));
+                }
                 Err(Stop::Error(t)) => {
                     first.get_or_insert(seen);
                     if worst.is_none_or(|w| t > w) {
@@ -447,7 +477,9 @@ fn read_any(line: &Line, sof: i64, u: f64, n: i64, fd: bool) -> Result<(Map<Stri
 
 /// The frames and the errors a node at bit time u (ticks) reads (Python's `canbus.read`); `fd`: CAN FD's frames read
 /// too, each at the first data rate its stuff count and CRC hold at (`data_ratio`); `give_up`: errors with no frame
-/// read yet after which the line is no CAN at this bit time.
+/// read yet after which the line is no CAN at this bit time. A frame an error flag cut after its CRC is one of the
+/// frames, not of the errors: `ok` false, `error` the field cut (a node alone on the bus, its frame sent over and
+/// over with nobody to acknowledge it: the first 16 are all cut so).
 pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) -> (Vec<Map<String, Value>>, usize) {
     let line = Line::new(ch, idle);
     let (mut frames, mut errors) = (vec![], 0usize);
@@ -461,6 +493,12 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
         }
         match read_any(&line, f, u, n, fd) {
             Err(Stop::Cut) => break,
+            Err(Stop::Flagged(t, fr)) => {
+                need = 11.0;
+                after = 0.0;
+                pos = t.max(f as f64 + 1.0);
+                frames.push(*fr);
+            }
             Err(Stop::Error(t)) => {
                 errors += 1;
                 need = 11.0;
@@ -484,6 +522,22 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
         }
     }
     (frames, errors)
+}
+
+/// The share of a line's runs no CAN bus of bit time u has: stuffing keeps a frame's to 5 bits, and the bus idles 11
+/// or more between frames. Not counted are an error flag (6 dominant bits, up to 12 where nodes' overlap, before its
+/// delimiter's 8 recessive) and the run it cuts: a checksum's last bits, its delimiter and an ACK nobody sent, or an
+/// end of frame.
+fn forbidden(length: &[i64], levels: &[u8], idle: u8, u: f64) -> f64 {
+    if length.len() < 3 {
+        return 0.0;
+    }
+    let of = |i: usize| length[i] as f64 / u;
+    let flag = |i: usize| levels[i] != idle && of(i) > 5.5 && length.get(i + 1).is_some_and(|_| of(i + 1) > 7.5);
+    let n = (1..length.len() - 1)
+        .filter(|&i| of(i) > 5.5 && of(i) < 10.5 && !flag(i) && !flag(i + 1))
+        .count();
+    n as f64 / (length.len() - 2) as f64
 }
 
 /// The bit time from the intervals between recessive-to-dominant edges near whole bits of u0, least squares.
@@ -561,7 +615,15 @@ pub const REFIT_TOLS: [f64; 2] = [0.3, 0.15];
 /// frame is read at. A line read as classic CAN at its own unit is no FD's. The evidence: each distinct frame's CRC
 /// and an FD frame's stuff count.
 /// `given`: u0 is the nominal bit time the hints give (`bitrate`): read at it alone, as it is.
-fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64], given: bool) -> Option<Candidate> {
+fn fd_reading(
+    view: &View,
+    ch: &Channel,
+    u0: f64,
+    idle: u8,
+    (length, levels): (&[i64], &[u8]),
+    inner: &[f64],
+    given: bool,
+) -> Option<Candidate> {
     let mut bases = vec![u0];
     if !inner.is_empty() && !given {
         let mut sorted = inner.to_vec();
@@ -598,8 +660,7 @@ fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64], given
                 continue;
             }
             tried.push(u);
-            let forbidden = inner.iter().filter(|&&x| x > 5.5 * u && x < 10.5 * u).count() as f64;
-            if !inner.is_empty() && forbidden / inner.len() as f64 > FORBIDDEN_RUNS {
+            if forbidden(length, levels, idle, u) > FORBIDDEN_RUNS {
                 continue;
             }
             let (frames, errors) = read(ch, view.n_samples, u, idle, true, FD_GIVE_UP);
@@ -677,7 +738,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
 pub fn candidates_given(view: &View, bitrates: &std::collections::BTreeMap<String, f64>) -> Vec<Candidate> {
     let mut out = vec![];
     for ch0 in &view.channels {
-        if ch0.edges.len() < 40 {
+        if ch0.edges.len() < MIN_EDGES {
             continue;
         }
         // the line as it is, its short pulses out, its bounces merged (spikes and bounces are bits too short to be a
@@ -714,7 +775,7 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
     let mut out = vec![];
     {
         let f = features(ch, view.n_samples);
-        let (_, length, _) = crate::kernels::runs(ch, view.n_samples);
+        let (_, length, levels) = crate::kernels::runs(ch, view.n_samples);
         let inner: Vec<f64> = if length.len() > 2 {
             length[1..length.len() - 1].iter().map(|&x| x as f64).collect()
         } else {
@@ -757,37 +818,22 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
                 continue;
             }
             tried.push(u);
-            // stuffing keeps a frame's runs to 5 bits, the bus idle 11 or more: runs between in more than a few
-            let forbidden = inner.iter().filter(|&&x| x > 5.5 * u && x < 10.5 * u).count() as f64;
-            if !inner.is_empty() && forbidden / inner.len() as f64 > FORBIDDEN_RUNS {
+            if forbidden(&length, &levels, idle, u) > FORBIDDEN_RUNS {
                 continue;
             }
             let (frames, errors) = read(ch, view.n_samples, u, idle, false, GIVE_UP);
             if frames.is_empty() {
                 continue;
             }
-            // the evidence: each distinct frame's CRC once (a frame sent again tells nothing new)
+            // the evidence: each distinct frame's CRC once (a frame sent again tells nothing new; nor is it a periodic
+            // line's, which no CRC holds: a node's one message sent again and again is a bus as good as any)
             let mut seen = std::collections::BTreeSet::new();
             for fr in &frames {
                 seen.insert((fr["id"].to_string(), fr["data"].to_string()));
             }
             let info = 15.0 * seen.len() as f64;
-            let datas: Vec<String> = frames.iter().map(|fr| fr["data"].to_string()).collect();
-            let degenerate = {
-                let mut c = std::collections::HashMap::new();
-                for v in &datas {
-                    *c.entry(v.clone()).or_insert(0usize) += 1;
-                }
-                let top = c.values().max().copied().unwrap_or(0) as f64 / datas.len().max(1) as f64;
-                if datas.len() < 4 || top <= 0.5 {
-                    1.0
-                } else {
-                    (1.0 - (top - 0.5) / 0.5).max(0.05)
-                }
-            };
-            let score = frames.len() as f64 / (frames.len() + errors) as f64
-                * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS))
-                * (0.5 + 0.5 * degenerate);
+            let score =
+                frames.len() as f64 / (frames.len() + errors) as f64 * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
             if best.as_ref().is_some_and(|b| b.score >= score) {
                 continue;
             }
@@ -798,6 +844,10 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
             evidence.insert("frames".into(), json!(frames.len()));
             evidence.insert("errors".into(), json!(errors));
             evidence.insert("distinct".into(), json!(seen.len()));
+            let flagged = frames.iter().filter(|fr| fr["ok"] == json!(false)).count();
+            if flagged > 0 {
+                evidence.insert("flagged".into(), json!(flagged));
+            }
             best = Some(Candidate {
                 protocol: "can".into(),
                 roles: [("data".to_string(), ch.name.to_string())].into(),
@@ -813,7 +863,15 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
             .or_else(|| f.units.first().map(|x| x.samples))
             .filter(|&x| x >= 1.0)
         {
-            out.extend(fd_reading(view, ch, u0, f.idle, &inner, given.is_some()));
+            out.extend(fd_reading(
+                view,
+                ch,
+                u0,
+                f.idle,
+                (&length, &levels),
+                &inner,
+                given.is_some(),
+            ));
         }
     }
     out
@@ -851,6 +909,77 @@ mod tests {
         s.extend([1; 7]);
         s.extend([1; 3]);
         s
+    }
+
+    /// A line of the runs a bus shows: frames (their bits as sent, each followed by so many recessive ones), 40 ticks a
+    /// bit after 2000 idle ones.
+    fn line_of(parts: &[(Vec<u8>, usize)]) -> (Vec<i64>, i64) {
+        let (mut e, mut lv, mut t) = (vec![], 1u8, 2000i64);
+        for (bits, idle) in parts {
+            for &b in bits.iter().chain(std::iter::repeat_n(&1u8, *idle)) {
+                if b != lv {
+                    e.push(t);
+                    lv = b;
+                }
+                t += 40;
+            }
+        }
+        (e, t + 2000)
+    }
+
+    /// The surest reading of such a line, no UART among them (its CRC holds).
+    fn sure(e: &[i64], n: i64) -> Candidate {
+        let v = View::new(20e6, n, vec![Channel::new("CAN", 1, e)]).unwrap();
+        let all = crate::candidates(&v);
+        let kinds: Vec<&str> = all.iter().map(|c| c.protocol.as_str()).collect();
+        assert!(!kinds.is_empty() && kinds.iter().all(|&p| p == "can"), "{kinds:?}");
+        all.into_iter()
+            .max_by(|a, b| a.score.partial_cmp(&b.score).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_frame_alone_and_one_sent_again_and_again() {
+        for n in [1usize, 2, 9] {
+            let parts = vec![(frame_bits(0x123, &[0x11, 0x22, 0x33], true), 200); n];
+            let (e, end) = line_of(&parts);
+            assert!(n > 1 || e.len() < 40);
+            let c = sure(&e, end);
+            assert!(c.score > 0.7, "{n}: {}", c.score);
+            assert_eq!(c.evidence["frames"], json!(n));
+        }
+    }
+
+    #[test]
+    fn a_node_alone_on_the_bus() {
+        // nobody acknowledges: the node's own error flag from the ACK delimiter on, 16 times; error passive then, its
+        // flags recessive (as an ESP32's TWAI: tests/data/can_truth/can_B_no_ack)
+        let whole = frame_bits(0x123, &[1, 2], false);
+        let ack = whole.len() - 11; // (then 10 recessive bits: its delimiter, the end of frame, two between frames)
+        let flagged = [&whole[..=ack], &[0u8; 6][..]].concat();
+        for (cut, passive) in [(5, 0), (16, 0), (16, 12)] {
+            let mut parts = vec![(flagged.clone(), 11); cut];
+            parts.extend(vec![(whole.clone(), 17); passive]);
+            let (e, end) = line_of(&parts);
+            let c = sure(&e, end);
+            assert!(c.score > 0.7, "{cut} {passive}: {} {:?}", c.score, c.evidence);
+            assert_eq!(c.evidence["errors"], json!(0));
+            assert_eq!(c.evidence["flagged"], json!(cut));
+            let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
+            let f = &lay["frames"][0];
+            assert_eq!(f["id"], json!(0x123));
+            assert_eq!(f["data"], json!("0102"));
+            assert_eq!((&f["ok"], &f["ack"]), (&json!(false), &json!(false)));
+            assert_eq!(f["error"], json!("ack_delimiter"));
+            let ok = lay["frames"].as_array().unwrap().iter();
+            assert_eq!(ok.filter(|f| f["ok"] == json!(true)).count(), passive);
+        }
+        // a checksum ending in recessive bits: 6 of them with its delimiter and the ACK nobody sent, before the flag
+        let whole = frame_bits(857, &[], false);
+        let flagged = [&whole[..whole.len() - 10], &[0u8; 6][..]].concat();
+        assert!(flagged.ends_with(&[0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0]));
+        let (e, end) = line_of(&vec![(flagged, 11); 8]);
+        assert_eq!(sure(&e, end).evidence["flagged"], json!(8));
     }
 
     #[test]

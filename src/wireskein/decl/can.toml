@@ -12,6 +12,9 @@ data = "data"
 
 [[sequence]]
 order = "msb"
+# (dominant there, every other check holding: the sender's own error flag, its frame unacknowledged - the frame is
+# read, `ok` false and `error` this name)
+cut = { field = "ack_delim", error = "ack_delimiter" }
 stuffing = { after = 5, from = "sof", to = "crc" }
 fields = [
   { name = "sof",   width = 1, expect = 0, hide = true },
@@ -40,3 +43,5 @@ checks = [
 terms = ["degenerate"]
 # a frame sent again (the CRC holds it) counts once, not as a periodic line's (a capture of one message repeated)
 repeats = "once"
+# one frame is a reading (its CRC and fixed bits hold it)
+least = 1

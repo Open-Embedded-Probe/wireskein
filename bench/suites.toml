@@ -349,6 +349,30 @@ about = "the same, other seeds"
 sources = ["gen:spicsx[1000:1060]", "gen:spicsx/lowrate[1000:1060]"]
 transforms = [""]
 
+[suite.spi-short]
+role = "tune"
+about = "an SPI bus asked very little, as a capture of one register read shows it (eval/synth.py's spishort: 1 to 5 exchanges of a flash's identity, a register read or written, a status, an ADC, a DAC, a shift register's latch), beside lines that change seldom (a button, a display's D/C between the transfers) and, every third seed, a UART or an I2C; every other capture cut close to the traffic: data lines of a few changes, left out of a confirmed reading or keeping the bus from being read at all"
+sources = ["gen:spishort[0:420]"]
+transforms = [""]
+
+[suite.spi-short-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:spishort[1000:1210]"]
+transforms = [""]
+
+[suite.can-short]
+role = "tune"
+about = "a CAN bus as its first try on a bench shows it (eval/synth.py's canshort: one frame alone, one message sent again and again, a node alone on the bus whose frames its own error flags cut at the ACK delimiter 16 times and that then sends on error passive, two messages in turn), every third seed beside a UART or an I2C, every other capture cut close to the traffic: read as a UART, or not at all"
+sources = ["gen:canshort[0:240]"]
+transforms = [""]
+
+[suite.can-short-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:canshort[1000:1120]"]
+transforms = [""]
+
 [suite.spi-checked]
 role = "tune"
 about = "SPI whose upper reading checks what it read (eval/synth.py's sdspi: an SD card in SPI mode, CRC on, every command its CRC7 and every data block its CRC16, fixed content; spinor: a JEDEC flash, a device pack's commands, half the cases another SPI), clean and with data bits flipped at the clock's edges (dflip: the frames whole, the values wrong): what an upper reading's checks tell of a reading (L7, rust plan notes §61)"

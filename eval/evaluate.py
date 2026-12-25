@@ -225,21 +225,24 @@ def match(bus: dict, claim: dict) -> dict:
     elif bus["protocol"] == "can":
         r["roles"] = nr.get("data") == tr["data"]
         r["params"] = abs(pm["bitrate"] / bus["params"]["bitrate"] - 1) <= 0.03
-        want = [(i, bool(e), d) for i, e, d in bus["expect"]["frames"]]
-        got = [(f["id"], bool(f["ide"]), f["data"]) for f in lay["frames"] if f["ok"]]   # data: hex, the DLC's bytes
+        # (`cut`: the frames the sender's own error flag cut at the ACK delimiter, unacknowledged, their CRC whole)
+        want = [(i, bool(e), d, False) for i, e, d in bus["expect"].get("cut", [])]        # (the first ones sent)
+        want += [(i, bool(e), d, True) for i, e, d in bus["expect"]["frames"]]
+        got = [(f["id"], bool(f["ide"]), f["data"], bool(f["ok"])) for f in lay["frames"]]   # data: hex, the DLC's bytes
         r["decode"] = _ratio(want, got)
     elif bus["protocol"] == "spi":
-        lines_true = {tr["mosi"], *([tr["miso"]] if "miso" in tr else [])}
+        lines_true = {tr[x] for x in ("mosi", "miso") if x in tr}
         lines_got = {v for k, v in nr.items() if k.startswith("data") or k in ("mosi", "miso")}
         # a CS the evidence cannot show (one selection around everything: cs_optional) may be left out
         loose = bool(bus.get("cs_optional")) and "cs" not in nr
-        r["roles"] = nr["clk"] == tr["clk"] and (nr.get("cs") == tr.get("cs") or loose) and lines_got == lines_true
+        # (and a data line of a change or two in the frames, too few to show it is the bus's: `optional`)
+        may_miss = {tr[x] for x in bus.get("optional", ()) if x in tr}
+        r["roles"] = nr["clk"] == tr["clk"] and (nr.get("cs") == tr.get("cs") or loose) \
+            and lines_true - may_miss <= lines_got <= lines_true and bool(lines_got)
         r["params"] = claim["evidence"].get("mode") == bus["params"]["mode"]
         r["bit_order_ok"] = pm["bit_order"] == bus["params"]["bit_order"]
         got = decoded(claim)
-        want = {tr["mosi"]: bus["expect"]["mosi"]}
-        if "miso" in tr:
-            want[tr["miso"]] = bus["expect"]["miso"]
+        want = {tr[x]: bus["expect"][x] for x in ("mosi", "miso") if x in tr and (tr[x] in lines_got or tr[x] not in may_miss)}
         scores = []
         for ch, frames in want.items():
             g = got.get(ch)
