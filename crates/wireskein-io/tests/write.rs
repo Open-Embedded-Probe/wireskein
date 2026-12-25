@@ -133,6 +133,67 @@ fn every_form_reads_back() {
     std::fs::remove_dir_all(d).ok();
 }
 
+/// Any name a line can have, through every form: those that a form cannot hold are written another way there for
+/// other tools, and are read back as they were.
+#[test]
+fn any_name_reads_back() {
+    let mut cap = capture();
+    let p = &mut cap.parts[0];
+    (p.lines, p.events, p.analog) = (vec![], vec![], vec![]);
+    let names = [
+        "Channel 0",
+        "Channel_0",
+        "",
+        " a ",
+        "a",
+        "x\ny",
+        "a=b",
+        "[device 2]",
+        "$end",
+        "a$end b",
+        "名前",
+        "\"q\", r",
+        "a,b",
+        "D+",
+        "D-",
+        "bus[3]",
+        "bus[7:0]",
+        "bus[3:3]",
+        "C:\\x",
+        "NAME (2)",
+        "a\u{2028}b",
+        "\t",
+        "1",
+        "tick",
+    ];
+    for (k, n) in names.iter().enumerate() {
+        p.lines
+            .push(line(n, (k % 2) as u8, vec![100 + k as i64, 5000], 1, None));
+    }
+    let d = std::env::temp_dir().join(format!("wireskein-io-names-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    for name in ["c.wireskein", "c.sr", "c.vcd", "c.csv"] {
+        let f = d.join(name);
+        write::write(&f, &cap, &[]).unwrap();
+        let got = read(&f).unwrap();
+        let of = |c: &Capture| -> Vec<_> {
+            let l = c.parts[0].lines.iter();
+            l.map(|l| (l.name.clone(), l.initial, l.edges.clone())).collect()
+        };
+        assert_eq!(of(&got), of(&cap), "{name}");
+    }
+    // what another tool sees in the VCD: names of one word, each its own
+    let vcd = std::fs::read_to_string(d.join("c.vcd")).unwrap();
+    let words: Vec<Vec<&str>> = (vcd.lines().filter(|l| l.starts_with("$var")))
+        .map(|l| l.split(' ').collect())
+        .collect();
+    assert!(words.iter().all(|w| w.len() == 6), "{words:?}");
+    let own: std::collections::HashSet<_> = words.iter().map(|w| w[4]).collect();
+    assert_eq!(own.len(), names.len());
+    assert_eq!((words[0][4], words[1][4]), ("Channel_0", "Channel_0_2"));
+    std::fs::remove_dir_all(d).ok();
+}
+
 /// A recording of voltages alone is as long read back as it was, however slow its samples are beside its ticks.
 #[test]
 fn voltages_alone_read_back() {

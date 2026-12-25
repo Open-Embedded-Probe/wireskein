@@ -74,6 +74,13 @@ def _ticks_to_units(e: np.ndarray, per: Fraction) -> np.ndarray:
     return q + up
 
 
+def _plain(name: str) -> str:
+    """A name as a VCD can hold it: no space in it, and no `$end`."""
+    if "$end" in name:
+        name = name.replace("$", "_")
+    return "".join("_" if fileformat.spaced(c) else c for c in name) or "_"
+
+
 def write_vcd(path: Path, cap: Capture, **meta) -> Path:
     if _rust.on("write"):                       # WIRESKEIN_RUST=write (wireskein._rust)
         return _rust.write(path, cap, meta, "vcd")
@@ -96,6 +103,10 @@ def write_vcd(path: Path, cap: Capture, **meta) -> Path:
                                  "unit": a.unit if volts else "raw", "acquisition": a.acquisition}
                         for _, a, _, volts in analog},
              "meta": meta}
+    names = [c.name for _, c in logic] + [a.name for _, a, *_ in analog]
+    written = fileformat.plain(names, _plain)
+    if not all(re.fullmatch(r"[A-Za-z0-9_]+(\[[0-9]+\])?", n) for n in names):     # (else: read back as they are)
+        extra["names"] = names
     # every change as (time in timescale units, order, text)
     times, texts = [], []
     for vid, c in logic:
@@ -112,14 +123,16 @@ def write_vcd(path: Path, cap: Capture, **meta) -> Path:
     allt = np.concatenate(times) if times else np.zeros(0, np.int64)
     allx = np.concatenate(texts) if texts else np.zeros(0, object)
     order = np.argsort(allt, kind="stable")
-    with open(path, "w") as f:
+    # (no `$end` inside it: a name or a note may have one)
+    own = json.dumps(extra, default=str, ensure_ascii=False).replace("$", "\\u0024")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("$version wireskein $end\n")
-        f.write(f"$comment {MARK}{json.dumps(extra, default=str)} $end\n")
+        f.write(f"$comment {MARK}{own} $end\n")
         f.write(f"$timescale {scale_name} $end\n$scope module capture $end\n")
-        for vid, c in logic:
-            f.write(f"$var wire 1 {vid} {c.name} $end\n")
-        for vid, a, _, _ in analog:
-            f.write(f"$var real 64 {vid} {a.name} $end\n")
+        for (vid, _), n in zip(logic, written):
+            f.write(f"$var wire 1 {vid} {n} $end\n")
+        for (vid, *_), n in zip(analog, written[len(logic):]):
+            f.write(f"$var real 64 {vid} {n} $end\n")
         f.write("$upscope $end\n$enddefinitions $end\n#0\n$dumpvars\n")
         for vid, c in logic:
             f.write(f"{c.initial}{vid}\n")
@@ -143,10 +156,11 @@ _TS = re.compile(r"\s*(\d+)\s*(s|ms|us|ns|ps|fs)\s*")
 _RANGE = re.compile(r"(.*?)\[(-?\d+):(-?\d+)\]")
 
 
-def _variables(head: str) -> dict:
+def _variables(head: str, extra: dict) -> dict:
     """The variables in order (the same id under another name: the first kept): id -> (kind, width, name, a vector's
     range as written, [first:last], else width - 1 down to 0). Those of one name in several scopes are told apart by
-    their scopes, from where these part (clk and dut.clk)."""
+    their scopes, from where these part (clk and dut.clk); the names WireSkein kept (extra) where a VCD holds none
+    of such."""
     out, scopes, scope = {}, {}, []
     for tok in re.finditer(r"\$(scope|upscope|var|comment)\b(.*?)\$end", head, re.S):
         kind, rest = tok.group(1), tok.group(2).split()
@@ -182,7 +196,7 @@ def _variables(head: str) -> dict:
                 shared += 1
             for v in same:
                 out[v] = (*out[v][:2], ".".join([*scopes[v][shared:], name]), out[v][3])
-    names = fileformat.distinct([v[2] for v in out.values()])
+    names = fileformat.own_names([v[2] for v in out.values()], extra)
     return {vid: (*v[:2], n, v[3]) for (vid, v), n in zip(out.items(), names)}
 
 
@@ -194,7 +208,7 @@ def read_vcd(path: Path) -> Capture:
 
 
 def _read_vcd(path: Path) -> Capture:
-    text = Path(path).read_text(errors="replace")
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
     head, sep, body = text.partition("$enddefinitions")
     if not sep:
         raise ValueError(f"{path}: no $enddefinitions: not a VCD")
@@ -217,7 +231,7 @@ def _read_vcd(path: Path) -> Capture:
         if not 1 <= int(m.group(1)) <= 1_000_000:        # (the standard's are 1, 10 and 100)
             raise ValueError(f"{path}: timescale {ts.group(1).strip()!r}")
         unit = int(m.group(1)) * dict(UNITS)[m.group(2)]
-    vars_ = _variables(head)                             # id -> (kind, width, name, (first, last))
+    vars_ = _variables(head, extra)                             # id -> (kind, width, name, (first, last))
     changes = {vid: [] for vid in vars_}                 # id -> [(time, value text)]
     t = 0
     xz = 0

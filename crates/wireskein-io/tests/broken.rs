@@ -40,6 +40,35 @@ fn sound(cap: &Capture) {
     }
 }
 
+/// What was written as `ext` read back: the same lines, by name, with the same changes.
+fn same(cap: &Capture, back: &Capture, ext: &str) {
+    let of = |c: &Capture| -> Vec<(String, u8, Vec<i64>)> {
+        let lines = c.parts[0].lines.iter();
+        // (a change at tick 0 is what the line starts at: samples cannot say more)
+        let from = |l: &wireskein_io::Line| match l.edges.first() {
+            Some(0) => (1 - l.initial, l.edges[1..].to_vec()),
+            _ => (l.initial, l.edges.clone()),
+        };
+        let mut v: Vec<_> = lines.map(|l| (l.name.clone(), from(l).0, from(l).1)).collect();
+        v.sort();
+        v
+    };
+    let (want, got) = (of(cap), of(back));
+    let names = |v: &[(String, u8, Vec<i64>)]| v.iter().map(|l| l.0.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&got), names(&want), "written as {ext}: the names");
+    for (g, w) in got.iter().zip(&want) {
+        assert!(
+            g == w,
+            "written as {ext}, {}: {} {:?}..., was {} {:?}...",
+            w.0,
+            g.1,
+            &g.2[..g.2.len().min(5)],
+            w.1,
+            &w.2[..w.2.len().min(5)]
+        );
+    }
+}
+
 #[test]
 fn a_file_with_something_wrong_is_refused_or_read_sound() {
     let dir = std::env::temp_dir().join(format!("wireskein-broken-{}", std::process::id()));
@@ -74,7 +103,10 @@ fn a_file_with_something_wrong_is_refused_or_read_sound() {
             };
             if wrote.is_ok() {
                 match wireskein_io::read(&p) {
-                    Ok(c) => sound(&c),
+                    Ok(c) => {
+                        sound(&c);
+                        same(&cap, &c, ext);
+                    }
                     // (a tick or none of it: one row has no time to tell a rate from)
                     Err(e) => assert!(
                         ext == "csv" && cap.parts[0].ticks <= 1,

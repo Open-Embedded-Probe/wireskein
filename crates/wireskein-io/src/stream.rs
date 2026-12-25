@@ -278,19 +278,15 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
     }) {
         return Ok(None);
     }
-    if let Ok(mut f) = z.by_name(crate::sr::EXTRA) {
-        let mut s = String::new();
-        f.read_to_string(&mut s).map_err(|e| e.to_string())?;
-        let extra: Value = serde_json::from_str(&s).map_err(|e| format!("{}: {e}", crate::sr::EXTRA))?;
-        let own_step = extra["channels"].as_object().is_some_and(|cs| {
-            cs.values().any(|c| {
-                let other = |k: &str, usual: i64| c.get(k).is_some_and(|v| v.as_i64() != Some(usual));
-                other("step", 1) || other("phase", 0)
-            })
-        });
-        if extra["analog"].as_object().is_some_and(|a| !a.is_empty()) || own_step {
-            return Ok(None);
-        }
+    let extra = crate::sr::extra_of(&mut z)?;
+    let own_step = extra["channels"].as_object().is_some_and(|cs| {
+        cs.values().any(|c| {
+            let other = |k: &str, usual: i64| c.get(k).is_some_and(|v| v.as_i64() != Some(usual));
+            other("step", 1) || other("phase", 0)
+        })
+    });
+    if extra["analog"].as_object().is_some_and(|a| !a.is_empty()) || own_step {
+        return Ok(None);
     }
     let rate = crate::sr::rate_of(dev.get("samplerate").ok_or("the .sr gives no samplerate")?)?;
     let unitsize = crate::sr::unitsize_of(dev)?;
@@ -299,6 +295,7 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("probe")?.parse::<usize>().ok()?, v.clone())))
         .collect();
+    crate::own_names(names.values_mut(), &extra);
     crate::distinct(names.values_mut());
     let total = crate::sr::total_of(dev, unitsize)?;
     let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)

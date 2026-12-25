@@ -636,6 +636,7 @@ The conditions:
 
 - **sigrok `.sr`**: one rate for all channels. On export, slow channels are padded to the tick rate. Each channel's `step` and `phase`, the exact `tick_hz`, `id` and `meta` go into `wireskein/sr-extra.json` inside the `.sr` (`"format": "wireskein-sr-extra/1"`). Attachments, notes and unknown entries (§2.2) also go into the `.sr` under the same names (the names of unknown entries are listed in `extras` of `wireskein/sr-extra.json`). sigrok ignores all of them. WireSkein reads them back and restores the original capture.
   - Export supports up to 32 logic channels.
+  - A channel name that the `.sr` cannot hold (a line break, a space at either end, a backslash) is written there without it, and all the names go as they are into `names` of `wireskein/sr-extra.json` (an array: the logic channels, then the analog ones, in the `.sr`'s order).
   - The `.sr` is written at one rate because sigrok cannot correctly read an `.sr` with multiple devices (`[device N]`) at different rates (sigrok-cli 0.7.2). sigrok ignores unknown entries, so the true rates can travel in the bundled `wireskein/sr-extra.json`.
   - **Analog**: `.sr` analog is float32 voltage at the same rate as logic.
     - On read, it becomes `analog-f32` (`rate_hz` is the `.sr` rate, `t0_ticks` is 0).
@@ -645,6 +646,7 @@ The conditions:
   - `$timescale` is the largest unit (1, 10, 100 × s to fs) of which the tick period is an exact integer multiple. Examples: 20 MHz (50 ns) gives 10 ns; 160/3 MHz (18.75 ns) gives 10 ps.
   - Analog is written as `real` variables (voltage; the raw value if there is no conversion).
   - The exact tick, each channel's `step` and `phase`, `acquisition`, `id`, `meta`, and the analog rates and starts go as JSON into `$comment wireskein {...} $end` (`"format": "wireskein-vcd-extra/1"`). Other tools ignore it; WireSkein reads it back and restores them.
+  - A name in a VCD is one word: `Channel 0` is written `Channel_0` (a second channel that would be named the same, `Channel_0_2`). When a name is anything but letters, digits and `_` (with one bit's number in `[ ]` or without), all the names go as they are into `names` of the comment (an array, in the order of the variables), and WireSkein reads them back.
   - Attachments and notes cannot go into VCD. `convert` reports this.
   - When reading VCD from other tools:
     - The tick is the greatest common divisor of the change times.

@@ -50,12 +50,19 @@ def metadata(z: zipfile.ZipFile) -> dict[str, dict[str, str]]:
     return out
 
 
-def _names(dev) -> tuple[dict[int, str], dict[int, str]]:
-    """The names a session gives its probes and its analog channels, by number (from 1), each its own."""
+def _extra(z: zipfile.ZipFile) -> dict:
+    """What WireSkein wrote into the session beside sigrok's own (EXTRA; none, or another version's: empty)."""
+    extra = json.loads(z.read(EXTRA)) if EXTRA in z.namelist() else {}
+    return extra if extra.get("format") == "wireskein-sr-extra/1" else {}
+
+
+def _names(dev, extra=None) -> tuple[dict[int, str], dict[int, str]]:
+    """The names a session gives its probes and its analog channels, by number (from 1), each its own; those kept in
+    its extra where the metadata could not hold them."""
     probes, analog = ({int(k[len(kind):]): v for k, v in dev.items() if re.fullmatch(kind + r"0*[1-9]\d*", k)}
                       for kind in ("probe", "analog"))
     keys = [(d, k) for d in (probes, analog) for k in sorted(d)]
-    for (d, k), n in zip(keys, fileformat.distinct([d[k] for d, k in keys])):
+    for (d, k), n in zip(keys, fileformat.own_names([d[k] for d, k in keys], extra or {})):
         d[k] = n
     return probes, analog
 
@@ -78,7 +85,8 @@ def _read_sr(path: Path) -> Capture:
         rate = _parse_rate(dev["samplerate"])
         unitsize = int(dev.get("unitsize", "1"))
         prefix = dev.get("capturefile", "logic-1")
-        names, anames = _names(dev)
+        extra = _extra(z)
+        names, anames = _names(dev, extra)
         total = int(dev.get("total probes", unitsize * 8))
         chunks = sorted(
             (n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
@@ -88,9 +96,6 @@ def _read_sr(path: Path) -> Capture:
         for idx in anames:
             parts = sorted((n for n in z.namelist() if n.startswith(f"analog-1-{idx}-")), key=lambda n: int(n.rsplit("-", 1)[1]))
             avals[idx] = np.frombuffer(b"".join(z.read(n) for n in parts), "<f4")
-        extra = json.loads(z.read(EXTRA)) if EXTRA in z.namelist() else {}
-        if extra.get("format") != "wireskein-sr-extra/1":
-            extra = {}
         rawfiles = {a["file"]: z.read(a["file"]) for a in extra.get("analog", {}).values() if a.get("file") in z.namelist()}
         listed = set(extra.get("extras", []))
         carried = {n: z.read(n) for n in z.namelist() if n.startswith(("attach/", "notes/")) or n in listed}
@@ -159,6 +164,12 @@ CHUNK = 4 << 20             # ticks per logic-1-N / analog-1-K-N file
 TICKS_MAX = 1 << 38         # the longest part written: over twenty minutes at 200 MHz
 
 
+def _plain(name: str) -> str:
+    """A name as a .sr's metadata can hold it: a line of text, nothing before or after it, no backslash (an escape
+    there)."""
+    return "".join("/" if c == "\\" else " " if fileformat.spaced(c) else c for c in name).strip(" ") or "_"
+
+
 def write_sr(path: Path, cap: Capture, **meta) -> Path:
     """Channels in the order given, one bit each; slow channels repeated to the
     tick rate (wireskein/sr-extra.json keeps their real step). Analog channels are
@@ -190,8 +201,10 @@ def write_sr(path: Path, cap: Capture, **meta) -> Path:
         held.append((n_ch + j + 1, a, int(per), int(t0), v.astype("<f4")))
     lines = ["[global]", "sigrok version=0.5.2", "", "[device 1]", "capturefile=logic-1",
              f"total probes={n_ch}", f"samplerate={round(tick)} Hz", f"total analog={len(held)}"]
-    lines += [f"probe{k + 1}={c.name}" for k, c in enumerate(cap.channels)]
-    lines += [f"analog{idx}={a.name}" for idx, a, *_ in held] + [f"unitsize={unitsize}", ""]
+    names = [c.name for c in cap.channels] + [a.name for _, a, *_ in held]
+    written = fileformat.plain(names, _plain)
+    lines += [f"probe{k + 1}={n}" for k, n in enumerate(written[:n_ch])]
+    lines += [f"analog{idx}={n}" for (idx, *_), n in zip(held, written[n_ch:])] + [f"unitsize={unitsize}", ""]
     meta.pop("capture_id", None)
     extra = {"format": "wireskein-sr-extra/1", "id": cap.meta.get("capture_id"), "tick_hz": [tick.numerator, tick.denominator],
              "channels": {c.name: {"step": c.step, "phase": c.phase, **({"acquisition": c.acquisition} if c.acquisition else {})}
@@ -209,6 +222,8 @@ def write_sr(path: Path, cap: Capture, **meta) -> Path:
         else:
             info["unit"] = a.unit
         extra["analog"][a.name] = info
+    if written != names:
+        extra["names"] = names
     n = cap.n_samples
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.writestr("version", "2")
@@ -305,10 +320,9 @@ def read_sr_changes(path: Path, start: int = 0, end: int | None = None) -> Captu
         dev = cfg["device 1"]
         if any(re.fullmatch(r"analog\d+", k) for k in dev):
             return None
-        if EXTRA in z.namelist():
-            extra = json.loads(z.read(EXTRA))
-            if extra.get("analog") or any(int(c.get("step", 1)) != 1 for c in extra.get("channels", {}).values()):
-                return None
+        extra = _extra(z)
+        if extra.get("analog") or any(int(c.get("step", 1)) != 1 for c in extra.get("channels", {}).values()):
+            return None
         if "samplerate" not in dev:
             # (sigrok writes none where the device had none set: times in samples only, which analysis cannot read)
             raise ValueError(f"{Path(path).name}: the .sr gives no samplerate (its metadata has none); "
@@ -316,7 +330,7 @@ def read_sr_changes(path: Path, start: int = 0, end: int | None = None) -> Captu
         rate = _parse_rate(dev["samplerate"])
         unitsize = int(dev.get("unitsize", "1"))
         prefix = dev.get("capturefile", "logic-1")
-        names, _ = _names(dev)
+        names, _ = _names(dev, extra)
         total = int(dev.get("total probes", unitsize * 8))
         chunks = sorted((n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
                         key=lambda n: int(n.rsplit("-", 1)[1]) if n != prefix else 0)

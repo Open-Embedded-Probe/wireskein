@@ -82,6 +82,20 @@ pub(crate) fn total_of(dev: &BTreeMap<String, String>, unitsize: usize) -> Resul
     })
 }
 
+/// What WireSkein wrote into a session beside sigrok's own (`EXTRA`; none, or another version's: null).
+pub(crate) fn extra_of<R: Read + std::io::Seek>(z: &mut zip::ZipArchive<R>) -> Result<Value, String> {
+    let Ok(mut f) = z.by_name(EXTRA) else {
+        return Ok(Value::Null);
+    };
+    let mut s = String::new();
+    f.read_to_string(&mut s).map_err(|e| e.to_string())?;
+    let extra: Value = serde_json::from_str(&s).map_err(|e| format!("{EXTRA}: {e}"))?;
+    Ok(match extra["format"] == json!("wireskein-sr-extra/1") {
+        true => extra,
+        false => Value::Null,
+    })
+}
+
 /// A sigrok session read from a reader (a file on disk: its chunks decompressed as they are read).
 pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
     let mut z = zip::ZipArchive::new(r).map_err(|e| e.to_string())?;
@@ -106,7 +120,6 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("analog")?.parse::<usize>().ok()?, v.clone())))
         .collect();
-    crate::distinct(names.values_mut().chain(analog.values_mut()));
     let total = total_of(dev, unitsize)?;
     let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)
         .into_iter()
@@ -121,19 +134,9 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         })
         .collect();
     chunks.sort();
-    let extra: Value = match z.by_name(EXTRA) {
-        Ok(mut f) => {
-            let mut s = String::new();
-            f.read_to_string(&mut s).map_err(|e| e.to_string())?;
-            serde_json::from_str(&s).map_err(|e| format!("{EXTRA}: {e}"))?
-        }
-        Err(_) => Value::Null,
-    };
-    let extra = if extra["format"] == json!("wireskein-sr-extra/1") {
-        extra
-    } else {
-        Value::Null
-    };
+    let extra = extra_of(&mut z)?;
+    crate::own_names(names.values_mut().chain(analog.values_mut()), &extra);
+    crate::distinct(names.values_mut().chain(analog.values_mut()));
     let bits: Vec<usize> = if names.is_empty() {
         (0..total.min(unitsize * 8)).collect()
     } else {

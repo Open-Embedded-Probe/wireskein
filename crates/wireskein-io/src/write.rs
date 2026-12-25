@@ -1099,6 +1099,44 @@ fn refuse_hidden(p: &Part, what: &str) -> Result<(), String> {
     }
 }
 
+/// A name as a .sr's metadata can hold it: a line of text, nothing before or after it, no backslash (an escape there).
+fn sr_name(n: &str) -> String {
+    let one = |c: char| match c {
+        '\\' => '/',
+        c if c.is_whitespace() || c.is_control() => ' ',
+        c => c,
+    };
+    let n: String = n.chars().map(one).collect();
+    match n.trim() {
+        "" => "_".into(),
+        n => n.into(),
+    }
+}
+
+/// A name as a VCD can hold it: no space in it, and no `$end`.
+fn vcd_name(n: &str) -> String {
+    let end = n.contains("$end");
+    let one = |c: char| match c {
+        '$' if end => '_',
+        c if c.is_whitespace() || c.is_control() => '_',
+        c => c,
+    };
+    match n {
+        "" => "_".into(),
+        n => n.chars().map(one).collect(),
+    }
+}
+
+/// Whether a VCD's reader takes a name as it is: an identifier, a bit's number after it or none.
+fn vcd_plain(n: &str) -> bool {
+    let (id, bit) = match n.strip_suffix(']').and_then(|n| n.split_once('[')) {
+        Some((id, bit)) => (id, bit),
+        None => (n, "0"),
+    };
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    word(id) && bit.bytes().all(|c| c.is_ascii_digit()) && !bit.is_empty()
+}
+
 /// A sigrok session written (Python's `srio.write_sr`): the logic lines one bit each in the order given (a slow line
 /// repeated to the tick rate, `wireskein/sr-extra.json` keeping its real step); an analog channel as volts when its
 /// samples land on ticks (repeated to the tick rate, NaN outside them), a raw one's values and settings in the extra
@@ -1154,6 +1192,10 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
             v.iter().map(|&x| x as f32).collect(),
         ));
     }
+    let names: Vec<&str> = (lines.iter().map(|l| l.name.as_str()))
+        .chain(held.iter().map(|(_, a, ..)| a.name.as_str()))
+        .collect();
+    let written = crate::plain(&names, sr_name);
     let mut md = vec![
         "[global]".to_string(),
         "sigrok version=0.5.2".into(),
@@ -1164,13 +1206,9 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
         format!("samplerate={} Hz", round_frac(tick.0 as i128, tick.1 as i128)),
         format!("total analog={}", held.len()),
     ];
-    md.extend(
-        lines
-            .iter()
-            .enumerate()
-            .map(|(k, l)| format!("probe{}={}", k + 1, l.name)),
-    );
-    md.extend(held.iter().map(|(idx, a, ..)| format!("analog{idx}={}", a.name)));
+    let (probes, volts) = written.split_at(n_ch);
+    md.extend(probes.iter().enumerate().map(|(k, n)| format!("probe{}={n}", k + 1)));
+    md.extend(held.iter().zip(volts).map(|((idx, ..), n)| format!("analog{idx}={n}")));
     md.push(format!("unitsize={unitsize}"));
     md.push(String::new());
     let mut chans = J::dict();
@@ -1183,9 +1221,9 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
             chans.set(&l.name, c);
         }
     }
-    let mut names: Vec<&str> = extras.iter().map(|(n, _)| n.as_str()).collect();
-    names.sort();
-    for n in &names {
+    let mut entries: Vec<&str> = extras.iter().map(|(n, _)| n.as_str()).collect();
+    entries.sort();
+    for n in &entries {
         if ["version", "metadata", crate::sr::EXTRA].contains(n)
             || ["logic-1", "analog-1-", "wireskein/"].iter().any(|x| n.starts_with(x))
         {
@@ -1208,9 +1246,12 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
         }
         analog.set(&a.name, info);
     }
-    let extra = jd! {"format" => "wireskein-sr-extra/1", "id" => cap.id.clone(), "tick_hz" => vec![tick.0, tick.1],
+    let mut extra = jd! {"format" => "wireskein-sr-extra/1", "id" => cap.id.clone(), "tick_hz" => vec![tick.0, tick.1],
     "channels" => chans, "analog" => analog, "meta" => extra_meta(cap),
-    "extras" => J::List(names.iter().map(|&n| J::from(n)).collect())};
+    "extras" => J::List(entries.iter().map(|&n| J::from(n)).collect())};
+    if written.iter().zip(&names).any(|(w, n)| w != n) {
+        extra.set("names", J::List(names.iter().map(|&n| J::from(n)).collect()));
+    }
     let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut z = ZipWriter::new(std::io::BufWriter::new(f));
     let put = |z: &mut ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), String> {
@@ -1362,8 +1403,15 @@ pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
             "unit" => if *volts { a.unit.as_str() } else { "raw" }, "acquisition" => obj(&a.acquisition)},
         );
     }
-    let extra = jd! {"format" => "wireskein-vcd-extra/1", "id" => cap.id.clone(), "tick_hz" => vec![tick.0, tick.1],
+    let mut extra = jd! {"format" => "wireskein-vcd-extra/1", "id" => cap.id.clone(), "tick_hz" => vec![tick.0, tick.1],
     "ticks" => p.ticks, "channels" => chans, "analog" => an, "meta" => extra_meta(cap)};
+    let names: Vec<&str> = (logic.iter().map(|(_, l)| l.name.as_str()))
+        .chain(analog.iter().map(|(_, a, ..)| a.name.as_str()))
+        .collect();
+    let written = crate::plain(&names, vcd_name);
+    if !names.iter().all(|n| vcd_plain(n)) {
+        extra.set("names", J::List(names.iter().map(|&n| J::from(n)).collect()));
+    }
     // every change as (time in timescale units, text), the lines' first, then the analog channels'
     let mut ch: Vec<(i128, String)> = vec![];
     for (vid, l) in &logic {
@@ -1388,13 +1436,16 @@ pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
     let mut w = std::io::BufWriter::new(f);
     let mut out = String::new();
     out.push_str("$version wireskein $end\n");
-    out.push_str(&format!("$comment wireskein {} $end\n", extra.dumps_py()));
+    // (no `$end` inside it: a name or a note may have one)
+    let own = extra.dumps_py().replace('$', "\\u0024");
+    out.push_str(&format!("$comment wireskein {own} $end\n"));
     out.push_str(&format!("$timescale {scale} $end\n$scope module capture $end\n"));
-    for (vid, l) in &logic {
-        out.push_str(&format!("$var wire 1 {vid} {} $end\n", l.name));
+    let (wires, reals) = written.split_at(logic.len());
+    for ((vid, _), n) in logic.iter().zip(wires) {
+        out.push_str(&format!("$var wire 1 {vid} {n} $end\n"));
     }
-    for (vid, a, ..) in &analog {
-        out.push_str(&format!("$var real 64 {vid} {} $end\n", a.name));
+    for ((vid, ..), n) in analog.iter().zip(reals) {
+        out.push_str(&format!("$var real 64 {vid} {n} $end\n"));
     }
     out.push_str("$upscope $end\n$enddefinitions $end\n#0\n$dumpvars\n");
     for (vid, l) in &logic {

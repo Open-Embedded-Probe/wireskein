@@ -364,6 +364,37 @@ pub fn packed_edges(data: &[u8], n: usize, step: i64, phase: i64) -> (u8, Vec<i6
     (first, out)
 }
 
+/// Names as a form writes them that cannot hold any text: `safe` of each, each its own (a later one of a name
+/// `NAME_2`). The form's own part keeps the names as they are (`names`, in the same order: `own_names`).
+pub(crate) fn plain(names: &[&str], safe: fn(&str) -> String) -> Vec<String> {
+    let mut taken = std::collections::HashSet::new();
+    let each = names.iter().map(|n| {
+        let n = safe(n);
+        let mut own = n.clone();
+        let mut k = 2;
+        while !taken.insert(own.clone()) {
+            own = format!("{n}_{k}");
+            k += 1;
+        }
+        own
+    });
+    each.collect()
+}
+
+/// The names that WireSkein's own part of a form keeps (`extra["names"]`) in place of those the form has, in order;
+/// as they are when it keeps none, or not as many.
+pub(crate) fn own_names<'a>(names: impl Iterator<Item = &'a mut String>, extra: &Value) {
+    let names: Vec<&mut String> = names.collect();
+    let own: Vec<&str> = extra["names"]
+        .as_array()
+        .map_or(vec![], |v| v.iter().filter_map(|n| n.as_str()).collect());
+    if own.len() == names.len() {
+        for (n, own) in names.into_iter().zip(own) {
+            *n = own.to_string();
+        }
+    }
+}
+
 /// Names made each its own: a later one of a name is `NAME (2)`, then `NAME (3)`. (A line is told by its name
 /// everywhere; another tool's file may name two the same.)
 pub fn distinct<'a>(names: impl Iterator<Item = &'a mut String>) {

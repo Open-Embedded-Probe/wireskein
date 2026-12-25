@@ -73,7 +73,7 @@ impl Var<'_> {
 }
 
 /// The variables in order (the same id under another name: the first kept). Those of one name in several scopes are
-/// told apart by their scopes, from where these part (`clk` and `dut.clk`).
+/// told apart by their scopes, from where these part (`clk` and `dut.clk`), where these do.
 fn variables(head: &str) -> Result<Vec<Var<'_>>, String> {
     let mut vars: Vec<Var> = vec![];
     let mut ids = std::collections::HashSet::new();
@@ -136,7 +136,6 @@ fn variables(head: &str) -> Result<Vec<Var<'_>>, String> {
             v.name = [&v.scope[shared..], &[v.name.as_str()]].concat().join(".");
         }
     }
-    crate::distinct(vars.iter_mut().map(|v| &mut v.name));
     Ok(vars)
 }
 
@@ -166,7 +165,10 @@ pub fn read(text: &str) -> Result<Capture, String> {
             .map(|(n, u)| n * u)
             .ok_or_else(|| format!("timescale {ts:?}"))?;
     }
-    let vars = variables(head)?;
+    let mut vars = variables(head)?;
+    crate::own_names(vars.iter_mut().map(|v| &mut v.name), &extra);
+    crate::distinct(vars.iter_mut().map(|v| &mut v.name));
+    let vars = vars;
     let index: std::collections::HashMap<&str, usize> = vars.iter().enumerate().map(|(i, v)| (v.id, i)).collect();
     let mut changes: Vec<Vec<(i128, String)>> = vec![vec![]; vars.len()];
     let mut t: i128 = 0;

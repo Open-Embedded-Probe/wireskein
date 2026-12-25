@@ -46,6 +46,7 @@ import os
 import re
 import secrets
 import sys
+import unicodedata
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -1053,6 +1054,32 @@ def readable(path):
         if str(path) in str(e):
             raise
         raise ValueError(f"{path}: {e}") from e
+
+
+def plain(names: list[str], safe) -> list[str]:
+    """Names as a form writes them that cannot hold any text: safe(name) of each, each its own (a later one of a name
+    NAME_2). The form's own part keeps the names as they are ("names", in the same order: own_names)."""
+    taken, out = set(), []
+    for n in map(safe, names):
+        own, k = n, 2
+        while own in taken:
+            own, k = f"{n}_{k}", k + 1
+        taken.add(own)
+        out.append(own)
+    return out
+
+
+def own_names(names: list[str], extra: dict) -> list[str]:
+    """The names WireSkein's own part of a form keeps in place of those the form has, in order; those it has when that
+    keeps none, or not as many. Each its own (distinct)."""
+    own = extra.get("names")
+    own = [n for n in own if isinstance(n, str)] if isinstance(own, list) else []
+    return distinct(own if len(own) == len(names) else names)
+
+
+def spaced(c: str) -> bool:
+    """Whether a character is a space of any kind or a control one (as wireskein-io's writers take it)."""
+    return c.isspace() or unicodedata.category(c) == "Cc"
 
 
 def distinct(names: list[str]) -> list[str]:

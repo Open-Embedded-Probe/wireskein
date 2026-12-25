@@ -5,6 +5,7 @@ import io
 import json
 import zipfile
 
+import numpy as np
 import pytest
 
 from wireskein import _fileformat as fileformat, capture, decode
@@ -134,3 +135,18 @@ def test_a_file_that_is_none_says_which(tmp_path):
                 read(p)
     with pytest.raises(ValueError, match="a directory, not a file"):
         capture.read(tmp_path)
+
+
+def test_any_name_reads_back(tmp_path):
+    """Names that a form cannot hold (a space in a VCD, a new line in a .sr) are read back as they were."""
+    from wireskein._engine.model import Capture, Channel
+    names = ["Channel 0", "Channel_0", "", " a ", "a", "x\ny", "a=b", "$end", "a$end b", "名前", '"q", r', "D+", "bus[3]",
+             "bus[7:0]", "bus[3:3]", "C:\\x", "a\u2028b", "\t"]
+    cap = Capture(1e6, 20_000, [Channel(n, k % 2, np.array([100 + k, 5000]), 1, 0) for k, n in enumerate(names)],
+                  meta={"tick_hz": 1_000_000})
+    for ext in ("wireskein", "sr", "vcd", "csv"):
+        p = tmp_path / f"c.{ext}"
+        decode._save(p, cap)
+        got = decode._load(p)
+        assert [(c.name, int(c.initial), list(c.edges)) for c in got.channels] == \
+            [(c.name, c.initial, list(c.edges)) for c in cap.channels], ext
