@@ -46,7 +46,7 @@ RS = _binary()
 pytestmark = pytest.mark.skipif(RS is None, reason="wireskein-rs not built (cargo build -p wireskein-cli)")
 engine = pytest.mark.skipif(not HAS_CORE, reason="the Rust core (wireskein._core) not built")
 CMDS = ("analyze", "decode", "segments", "survey", "states", "convert", "info", "annotate", "align", "note", "attach",
-        "measure", "summary", "verify", "capture")
+        "measure", "summary", "verify", "capture", "image")
 
 
 @pytest.fixture

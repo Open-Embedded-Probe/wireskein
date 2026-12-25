@@ -79,6 +79,15 @@ jobs:
           WIRESKEIN_RUST: none
         run: uv run --python ${{ matrix.python }} pytest tests
 
+      # both command lines, the same output to the byte: skipped in the runs above, where no wireskein-rs is built
+      - name: Compare the Rust command line with Python's
+        if: matrix.python == '3.13'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          cargo build -p wireskein-cli --bin wireskein-rs --locked
+          uv run --python ${{ matrix.python }} pytest tests/test_rust_cli.py
+
       - name: Build package
         if: matrix.python == '3.13'
         run: uv build

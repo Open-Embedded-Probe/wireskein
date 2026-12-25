@@ -1481,7 +1481,8 @@ fn claim_bus(c: &crate::Claim, overs: &[String], pair: bool) -> Option<Value> {
     if c.bus.is_some() || !(overs.contains(&c.protocol) || (pair && c.protocol == "uart")) {
         return None;
     }
-    reading_bus(&c.protocol, &c.roles, &c.params, c.score, &c.layers)
+    // (from the score as the upper stage left it, before rounding: Python's goes on from there too)
+    reading_bus(&c.protocol, &c.roles, &c.params, c.total, &c.layers)
 }
 
 /// A reading as a request's bus takes it: its protocol, roles, params, score and its lowest layers (`LOW`).
@@ -1556,7 +1557,6 @@ pub fn on_claims(claims: &mut [crate::Claim], relations: &mut Vec<Value>, tables
         if !extra.is_empty() {
             c.layers = crate::upper::with_layer_texts(&c.layers, extra);
         }
-        // (Python's stage starts from the score as the core wrote it, rounded: so do these)
         if c.protocol == "uart"
             && let Some(b) = crate::upper::bytes_support(c, rate)
         {
@@ -1564,6 +1564,7 @@ pub fn on_claims(claims: &mut [crate::Claim], relations: &mut Vec<Value>, tables
             c.evidence.insert("_support".into(), json!(b));
         }
         if let Some(s) = a["scores"].get(k).and_then(|v| v.as_f64()) {
+            // (the score and the margin as written are the same distance apart as before rounding)
             let d = s - c.score;
             if d > 0.0 {
                 c.total = s;
