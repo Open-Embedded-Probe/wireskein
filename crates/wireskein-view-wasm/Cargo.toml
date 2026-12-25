@@ -28,3 +28,5 @@ wasm-bindgen = "=0.2.130"
 [dev-dependencies]
 # (its writer makes the recordings of tests/shake.rs)
 wireskein-io = { path = "../wireskein-io", default-features = false }
+# (the damaged files of tests/broken.rs: wireskein-io's tests/wrong)
+zip = { version = "9", default-features = false, features = ["deflate"] }
