@@ -2,12 +2,12 @@
 wireskein-io's `csv::capture_csv`: a row where any logic line changes or an analog line has a sample, `time_s,tick,`
 then a column a logic line (0 / 1) and a column an analog line (`name (unit)`, in volts when it converts, else its raw
 values with the unit "raw"; its value as `repr(float)`, the latest sample at or before the row, empty before its
-first). The first row is at tick 0 with each line's level and value there. With `every` (`--every S`): a row every
+first). The first row is at tick 0 with each line's level and value there, the last at the recording's last tick. With `every` (`--every S`): a row every
 S seconds (rounded to whole ticks) instead, each line's level and value at the row's tick.
 
 read_csv reads such a CSV back as wireskein-io's `csv::read` does: a capture of one part, its ticks from the first
 row's, its tick rate from the time and tick columns, a column of only 0 and 1 a logic line, any other an analog line
-(`name (unit)`, its samples evenly spaced on the rows). Other tools' CSV of lines too, as wireskein-io reads them
+(`name (unit)`, its samples evenly spaced on the rows, or on those where it changes). Other tools' CSV of lines too, as wireskein-io reads them
 (its `csv` module doc): Logic 2's raw export (`Time [s],...` digital with `X` for no data, `Trigger [s],Time [s],...`
 analog in volts; the tick the largest whole number of nanoseconds the rows' times are multiples of) and DSView's (`;`
 lines with `; Sample rate: ...`, then `Time(s), ...`; the tick a sample at that rate)."""
@@ -22,7 +22,9 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import _fileformat as fileformat
 from . import mathexpr
+from .fileio import sound
 from .model import AnalogTrace, Capture, Channel
 
 ROWS_MAX = 2_000_000
@@ -294,6 +296,8 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
                 values[k - nd] = x
             i += 1
         row(t)
+    if (ev[-1][0] if ev else 0) < b - 1:                 # the end: how long the lines stay as they were left
+        row(b - 1)
     return "\n".join(out) + "\n"
 
 
@@ -351,9 +355,10 @@ def _ceil_div(n: int, d: int) -> int:
     return -(-n // d)
 
 
-def _analog_grid(name: str, ticks: list[int], cells: list, dig: list[bool]):
-    """((count, span): a sample every span / count ticks, the first sample's tick times count, the values)."""
-    r = [i for i in range(1, len(ticks)) if cells[i] is not None]
+def _analog_grid(name: str, ticks: list[int], cells: list, dig: list[bool], end: bool):
+    """((count, span): a sample every span / count ticks, the first sample's tick times count, the values). end: the
+    last row is the end alone (nothing changes there)."""
+    r = [i for i in range(1, len(ticks) - end) if cells[i] is not None]
     t = [i for i in r if not dig[i]]
     if len(t) < 2:
         t = r
@@ -364,50 +369,87 @@ def _analog_grid(name: str, ticks: list[int], cells: list, dig: list[bool]):
         return cells[k - 1] if k else None
 
     if not t:
-        if cells[0] is None:
-            raise ValueError(f"{name}: an analog column with no value")
-        return (1, 1), 0, [cells[0]]
+        return (1, 1), 0, [] if cells[0] is None else [cells[0]]     # (none: a line with no sample in the recording)
     if len(t) == 1:
         x, v1 = ticks[t[0]], cells[t[0]]
         return ((1, x), 0, [cells[0], v1]) if cells[0] is not None else ((1, 1), x, [v1])
     tt = [ticks[i] for i in t]
     diffs = sorted(b - a for a, b in zip(tt, tt[1:]))
     m = diffs[(len(diffs) - 1) // 2]
-    t0, span = tt[0], tt[-1] - tt[0]
+    t0, last = tt[0], tt[-1]
+    span = last - t0
     count = max((2 * span + m) // (2 * m), 1)
-    for x in tt:
-        k = (2 * (x - t0) * count + span) // (2 * span)
-        if _ceil_div(t0 * count + k * span, count) != x:
+    most = 64 * len(ticks) + ROWS_MAX
+    if count > most or not _on_grid(tt, count):
+        own = _own_grid(ticks, cells)                    # rows of other analog columns' samples between its own
+        if own is None:
             raise ValueError(f"{name}: an analog column whose samples are not evenly spaced on the rows")
-    have = set(ticks)
+        t0, span, count, last = own
+    at = {x: i for i, x in enumerate(ticks)}
+
+    def row(c: int):
+        return at.get(_ceil_div(c, count))
+
     first = t0 * count
-    while True:                                          # back to the first on the grid after the first row
-        c = first - span
-        x = _ceil_div(c, count)
-        if x > 0 and x in have:
-            first = c
-        else:
-            break
+    while (row(first - span) or 0) > 0 and cells[row(first - span)] is not None:
+        first -= span                                    # back to the first on the grid after the first row
     values = []
-    if cells[0] is not None:                             # the value at the first row: a sample a step before
-        first -= span
-        values.append(cells[0])
-    last = tt[-1] * count
+    if cells[0] is not None:
+        # the value at the first row: a sample at it or before (one step, when that is too many of them)
+        n = _ceil_div(first, span)
+        n = n if 0 <= n <= most else 1
+        first -= n * span
+        values = [cells[0]] * n
     k = len(values)
-    while first + k * span <= last:
+    # on past the last found while a row is there (one of a logic change too)
+    while first + k * span <= last * count or row(first + k * span) is not None:
         v = held(_ceil_div(first + k * span, count))
         values.append(0.0 if v is None else v)
         k += 1
     return (count, span), first, values
 
 
+def _on_grid(tt: list[int], count: int) -> bool:
+    """Whether ticks (in order, two or more) are all samples of a grid of `count` steps from the first to the last:
+    sample k at ceil(first + k * span / count)."""
+    t0, span = tt[0], tt[-1] - tt[0]
+    return all(_ceil_div(t0 * count + (2 * (x - t0) * count + span) // (2 * span) * span, count) == x for x in tt)
+
+
+def _own_grid(ticks: list[int], cells: list):
+    """The samples of a column among rows that are other columns' too (analog lines each at a time or a rate of their
+    own): the longest even steps that every change of its value is on, a row at each. (first tick, span, count, last
+    tick), or None: no such steps."""
+    t = [i for i in range(1, len(ticks)) if cells[i] != cells[i - 1]]     # (its first value after none is one too)
+    if not t:
+        t = [0, len(ticks) - 1]                          # held all along: the first row and the last
+    elif len(t) == 1:                                    # one change: the first row and its own, or its own alone
+        if cells[0] is None:
+            return ticks[t[0]], 1, 1, ticks[t[0]]
+        t = [0, t[0]]
+    tt = [ticks[i] for i in t]
+    # the step from the shortest on: each longer one a whole number of it, which then tells it closer
+    span = count = 0
+    for d in sorted(b - a for a, b in zip(tt, tt[1:])):
+        n = 1 if count == 0 else (2 * d * count + span) // (2 * span)
+        span, count = span + d, count + n
+    if span <= 0 or count >= len(ticks) or not _on_grid(tt, count):
+        return None
+    have = set(ticks)
+    if not all(_ceil_div(tt[0] * count + k * span, count) in have for k in range(count + 1)):
+        return None
+    return tt[0], span, count, tt[-1]
+
+
 def read_csv(path: str | Path) -> Capture:
     """A CSV of lines (as capture_csv writes it) read back: a capture of one part (module doc)."""
     path = Path(path)
-    try:
-        return _read(path.read_bytes().decode("utf-8", "replace"))
-    except ValueError as e:
-        raise ValueError(f"{path}: {e}") from None
+    with fileformat.readable(path):
+        try:
+            cap = _read(path.read_bytes().decode("utf-8", "replace"))
+        except ValueError as e:
+            raise ValueError(f"{path}: {e}") from None
+        return sound(cap, path)
 
 
 def _read(text: str) -> Capture:
@@ -539,17 +581,19 @@ def _build(names: list[str], cols: list[list[str]], ticks: list[int], tick_hz: F
     n = len(ticks)
     is_dig = [all(x in ("0", "1") for x in c) for c in cols]
     dig = [False] + [any(g and c[i] != c[i - 1] for c, g in zip(cols, is_dig)) for i in range(1, n)]
+    end = n > 1 and all(c[-1] == c[-2] for c in cols)
     channels, analog = [], []
-    for name, col, g in zip(names, cols, is_dig):
+    names, units = list(names), [unit0] * len(names)     # each column's name and unit
+    for k, name in enumerate(names):
+        if not is_dig[k] and name.endswith(")") and " (" in name:
+            nm, u = name[:-1].rsplit(" (", 1)
+            if "(" not in u and ")" not in u:
+                names[k], units[k] = nm, u
+    for name, unit, col, g in zip(fileformat.distinct(names), units, cols, is_dig):
         if g:
             e = [ticks[i] for i in range(1, n) if col[i] != col[i - 1]]
             channels.append(Channel(name, int(col[0] == "1"), np.array(e, dtype=np.int64)))
             continue
-        unit = unit0
-        if name.endswith(")") and " (" in name:
-            nm, u = name[:-1].rsplit(" (", 1)
-            if "(" not in u and ")" not in u:
-                name, unit = nm, u
         cells, seen = [], False
         for i, c in enumerate(col):
             c = c.strip()
@@ -563,7 +607,7 @@ def _build(names: list[str], cols: list[list[str]], ticks: list[int], tick_hz: F
                 cells.append(float(c))
             except ValueError:
                 raise ValueError(f"line {i + 2}: {name}: {c!r} is no number") from None
-        (count, span), first, values = _analog_grid(name, ticks, cells, dig)
+        (count, span), first, values = _analog_grid(name, ticks, cells, dig, end)
         analog.append(AnalogTrace(name, np.array(values, dtype=np.float64), tick_hz * count / span,
                                   Fraction(first, count), "analog-f32", width=32, unit=unit))
     return Capture(float(tick_hz), ticks[-1] + 1, channels, meta={"tick_hz": tick_hz}, analog=analog)

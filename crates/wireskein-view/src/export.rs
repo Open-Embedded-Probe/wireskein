@@ -20,10 +20,11 @@ pub const CSV_ROWS_MAX: usize = wireskein_io::csv::ROWS_MAX;
 /// The lines' levels and values over ticks [a, b) as CSV (`wireskein_io::csv::lines_csv`, as `convert OUT.csv`
 /// writes a file's), a row where any digital line changes or an analog line has a sample (as Logic 2's and DSView's
 /// exports): `time_s,tick,<line>,...,<analog line (unit)>,...`, the first row at `a` with the levels and values there,
-/// then each tick of a change or a sample (the time under the time base, the tick of the part; an analog sample at the
-/// first tick at or after it, its value held until the next). `names`: the digital lines (by index) and the names to
-/// head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows. With `every`: a row every so many
-/// ticks instead (`wireskein_io::csv::lines_csv_every`: each line's level and value at the row's tick). The values
+/// then each tick of a change or a sample, and the range's last tick (the time under the time base, the tick of the
+/// part; an analog sample at the first tick at or after it, its value held until the next). `names`: the digital lines
+/// (by index) and the names to head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows. With
+/// `every`: a row every so many ticks instead (`wireskein_io::csv::lines_csv_every`: each line's level and value at
+/// the row's tick). The values
 /// are the command line's (`convert OUT.csv`) to the bit: the recording's in f64 as shown, the math lines made
 /// again from them in f64 by `math` (the layout's, on the values as shown, each then shown as its own row says),
 /// and the lines made by a threshold (`derived`, the layout's, in the unit shown) made again from those f64 values
@@ -222,7 +223,7 @@ pub fn changes_csv(
     }
     match every {
         Some(step) => lines_csv_every(&digital, &cols, a, b, step, |t| axis.secs(t as f64)),
-        None => lines_csv(&digital, &cols, a, |t| axis.secs(t as f64)),
+        None => lines_csv(&digital, &cols, a, b, |t| axis.secs(t as f64)),
     }
 }
 

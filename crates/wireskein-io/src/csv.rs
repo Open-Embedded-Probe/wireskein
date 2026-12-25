@@ -2,13 +2,13 @@
 //! where any line changes or an analog line has a sample, as Logic 2's and DSView's exports - `time_s,tick,` then a
 //! column a digital line (0 / 1) and a column an analog line (its value as Python's `repr(float)` writes it, the latest
 //! sample at or before the row; empty before its first). The first row is at the range's start with each line's
-//! level and value there. Python's `wireskein._engine.csvio` writes the same text.
+//! level and value there, the last at its last tick. Python's `wireskein._engine.csvio` writes the same text.
 //!
 //! Rows at a fixed interval instead (`--every`, `lines_csv_every`): each line's level and value at each row's tick.
 //!
 //! Read back (`read`): such a CSV as a capture of one part - its ticks from the first row's, its tick rate from the
 //! time and tick columns, a column of only `0` and `1` a logic line, any other an analog line (`name (unit)`, its
-//! samples evenly spaced on the rows). Python's `_engine.csvio.read_csv` reads the same.
+//! samples evenly spaced on the rows, or on those where it changes: `own_grid`). Python's `_engine.csvio.read_csv` reads the same.
 //!
 //! Other tools' CSV of lines too (their public documents; `Foreign`), read the same way once their rows have ticks:
 //! - Logic 2's raw export: `Time [s],NAME,...` (digital: a row where a channel changes and one at the last sample,
@@ -22,6 +22,7 @@
 //! A column of values not only 0 and 1 is an analog line, in volts for Logic 2's (`name (unit)` gives its unit).
 
 use crate::pyfmt::repr_f64;
+use crate::sound::TICKS_MAX;
 use crate::{Analog, Capture, Kind, Line, Part};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -63,14 +64,17 @@ pub fn analog_head(name: &str, unit: &str) -> String {
     }
 }
 
-/// The CSV of these columns from tick `a` on (`secs`: a tick's time in seconds, written with 12 decimals).
+/// The CSV of these columns from tick `a` until before `b`: a row at `a`, at each change and sample, and at the last
+/// tick, so that the text says how long the lines stay as they were left (`secs`: a tick's time in seconds, written
+/// with 12 decimals).
 pub fn lines_csv(
     digital: &[DigitalCol],
     analog: &[AnalogCol],
     a: i64,
+    b: i64,
     secs: impl Fn(i64) -> f64,
 ) -> Result<String, String> {
-    lines_csv_at(digital, analog, a, None, secs)
+    lines_csv_at(digital, analog, a, b, None, secs)
 }
 
 /// The CSV of these columns at a row every `step` ticks from `a` until before `b` (each line's level and value at
@@ -83,7 +87,7 @@ pub fn lines_csv_every(
     step: i64,
     secs: impl Fn(i64) -> f64,
 ) -> Result<String, String> {
-    lines_csv_at(digital, analog, a, Some((b, step)), secs)
+    lines_csv_at(digital, analog, a, b, Some(step), secs)
 }
 
 /// The ticks of an interval of `seconds` at `tick_hz` (rounded to whole ticks; refused under one).
@@ -99,13 +103,14 @@ fn lines_csv_at(
     digital: &[DigitalCol],
     analog: &[AnalogCol],
     a: i64,
-    every: Option<(i64, i64)>,
+    b: i64,
+    every: Option<i64>,
     secs: impl Fn(i64) -> f64,
 ) -> Result<String, String> {
     if digital.is_empty() && analog.is_empty() {
         return Err("no line to write".into());
     }
-    if let Some((b, step)) = every {
+    if let Some(step) = every {
         let step = step.max(1);
         let rows = ((b - a).max(1) + step - 1) / step;
         if rows > ROWS_MAX as i64 {
@@ -159,7 +164,7 @@ fn lines_csv_at(
         }
         out.push('\n');
     };
-    if let Some((b, step)) = every {
+    if let Some(step) = every {
         // a row at each interval: the changes and samples up to its tick put first
         let mut i = 0;
         let mut t = a;
@@ -195,6 +200,9 @@ fn lines_csv_at(
             i += 1;
         }
         row(&mut out, t, &levels, &values);
+    }
+    if ev.last().map_or(a, |e| e.0) < b - 1 {
+        row(&mut out, b - 1, &levels, &values);
     }
     Ok(out)
 }
@@ -642,7 +650,7 @@ pub fn capture_csv_view(
     let secs = |t: i64| (t as i128 * den as i128) as f64 / num as f64;
     match every {
         Some(s) => lines_csv_every(&digital, &analog, 0, b, every_ticks(s, cap.tick_hz)?, secs),
-        None => lines_csv(&digital, &analog, 0, secs),
+        None => lines_csv(&digital, &analog, 0, b, secs),
     }
 }
 
@@ -798,10 +806,25 @@ fn gcd(a: i128, b: i128) -> i128 {
     if b == 0 { a.abs() } else { gcd(b, a % b) }
 }
 
-/// (n, d) reduced, d > 0.
+/// (n, d) reduced, d > 0; a term past an i64 is 0 (no rate, no start: `sound` refuses it).
 fn reduced(n: i128, d: i128) -> (i64, i64) {
     let g = gcd(n, d).max(1) * if d < 0 { -1 } else { 1 };
-    ((n / g) as i64, (d / g) as i64)
+    let term = |x: i128| i64::try_from(x).unwrap_or(0);
+    match (term(n / g), term(d / g)) {
+        (0, _) if n != 0 => (0, 0),
+        r => r,
+    }
+}
+
+/// The rows' ticks from the first row's, or why they are none.
+fn from_first(ticks: &[i64]) -> Result<Vec<i64>, String> {
+    let (a, b) = (ticks[0], ticks[ticks.len() - 1]);
+    match b.checked_sub(a) {
+        Some(d) if d < TICKS_MAX => Ok(ticks.iter().map(|t| t - a).collect()),
+        _ => Err(format!(
+            "its rows go from {a} to {b}: past any time a recording can have"
+        )),
+    }
 }
 
 /// The tick rate of rows `dt` ticks and `ds` seconds apart: a whole number of hertz when the times fit one to the
@@ -823,15 +846,18 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 
 /// An analog column's samples on the rows: ((count, span): a sample every span / count ticks, the first sample's
 /// tick times count, the values). `ticks` the rows' (from 0), `cells` the column's, `dig` whether a logic column
-/// changes at the row.
+/// changes at the row, `end` whether the last row is the end alone (`lines_csv`: nothing changes there).
 #[allow(clippy::type_complexity)]
 fn analog_grid(
     name: &str,
     ticks: &[i64],
     cells: &[Option<f64>],
     dig: &[bool],
+    end: bool,
 ) -> Result<((i128, i128), i128, Vec<f64>), String> {
-    let r: Vec<usize> = (1..ticks.len()).filter(|&i| cells[i].is_some()).collect();
+    let r: Vec<usize> = (1..ticks.len() - end as usize)
+        .filter(|&i| cells[i].is_some())
+        .collect();
     let mut t: Vec<usize> = r.iter().copied().filter(|&i| !dig[i]).collect();
     if t.len() < 2 {
         t = r;
@@ -844,7 +870,8 @@ fn analog_grid(
     match t.len() {
         0 => match cells[0] {
             Some(v) => Ok(((1, 1), 0, vec![v])),
-            None => Err(format!("{name}: an analog column with no value")),
+            // (a line with no sample in the recording)
+            None => Ok(((1, 1), 0, vec![])),
         },
         1 => {
             let x = ticks[t[0]] as i128;
@@ -861,37 +888,36 @@ fn analog_grid(
             let m = diffs[(diffs.len() - 1) / 2];
             let (t0, span) = (tt[0], tt[tt.len() - 1] - tt[0]);
             let count = ((2 * span + m) / (2 * m)).max(1);
-            // sample k at ceil(t0 + k * span / count)
-            for &x in &tt {
-                let k = (2 * (x - t0) * count + span) / (2 * span);
-                if ceil_div(t0 * count + k * span, count) != x {
-                    return Err(format!(
-                        "{name}: an analog column whose samples are not evenly spaced on the rows"
-                    ));
-                }
-            }
+            // (a few samples and then one far off: every one between them would have to be made up)
+            let most = 64 * ticks.len() as i128 + ROWS_MAX as i128;
+            let even = count <= most && on_grid(&tt, count);
+            let (t0, span, count, last) = match even {
+                true => (t0, span, count, tt[tt.len() - 1]),
+                // rows of other analog columns' samples between its own
+                false => own_grid(ticks, cells).ok_or_else(|| {
+                    format!("{name}: an analog column whose samples are not evenly spaced on the rows")
+                })?,
+            };
             // back to the first on the grid after the first row (a row of a logic change may be one)
+            let row = |c: i128| ticks.binary_search(&(ceil_div(c, count) as i64)).ok();
             let mut first = t0 * count;
-            loop {
-                let c = first - span;
-                let x = ceil_div(c, count);
-                if x > 0 && ticks.binary_search(&(x as i64)).is_ok() {
-                    first = c;
-                } else {
-                    break;
-                }
+            while row(first - span).is_some_and(|i| i > 0 && cells[i].is_some()) {
+                first -= span;
             }
             let mut values = vec![];
             if let Some(v) = cells[0] {
-                // the value at the first row: a sample a step before
-                first -= span;
-                values.push(v);
+                // the value at the first row: a sample at it or before (one step, when that is too many of them)
+                let n = Some(ceil_div(first, span))
+                    .filter(|n| (0..=most).contains(n))
+                    .unwrap_or(1);
+                first -= n * span;
+                values.resize(n as usize, v);
             }
-            let last = tt[tt.len() - 1] * count;
             let mut k = values.len() as i128;
             loop {
                 let c = first + k * span;
-                if c > last {
+                // (on past the last found while a row is there: one of a logic change too)
+                if c > last * count && row(c).is_none() {
                     break;
                 }
                 values.push(held(ceil_div(c, count)).unwrap_or(0.0));
@@ -900,6 +926,51 @@ fn analog_grid(
             Ok(((count, span), first, values))
         }
     }
+}
+
+/// Whether ticks (in order, two or more) are all samples of a grid of `count` steps from the first to the last:
+/// sample k at ceil(first + k * span / count).
+fn on_grid(tt: &[i128], count: i128) -> bool {
+    let (t0, span) = (tt[0], tt[tt.len() - 1] - tt[0]);
+    tt.iter().all(|&x| {
+        let k = (2 * (x - t0) * count + span) / (2 * span);
+        ceil_div(t0 * count + k * span, count) == x
+    })
+}
+
+/// The samples of a column among rows that are other columns' too (analog lines each at a time or a rate of their
+/// own): the longest even steps that every change of its value is on, a row at each. (first tick, span, count, last
+/// tick); None: no such steps.
+fn own_grid(ticks: &[i64], cells: &[Option<f64>]) -> Option<(i128, i128, i128, i128)> {
+    // (its first value after none is a change too)
+    let mut t: Vec<usize> = (1..ticks.len()).filter(|&i| cells[i] != cells[i - 1]).collect();
+    match t.as_slice() {
+        // held all along: the first row and the last; one change: the first row and its own, or its own alone
+        [] => t = vec![0, ticks.len() - 1],
+        &[i] if cells[0].is_some() => t = vec![0, i],
+        &[i] => return Some((ticks[i] as i128, 1, 1, ticks[i] as i128)),
+        _ => {}
+    }
+    let tt: Vec<i128> = t.iter().map(|&i| ticks[i] as i128).collect();
+    let mut diffs: Vec<i128> = tt.windows(2).map(|w| w[1] - w[0]).collect();
+    diffs.sort();
+    // the step from the shortest on: each longer one a whole number of it, which then tells it closer
+    let (mut sum, mut count) = (0i128, 0i128);
+    for d in diffs {
+        let n = match count {
+            0 => 1,
+            _ => (2 * d * count + sum) / (2 * sum),
+        };
+        (sum, count) = (sum + d, count + n);
+    }
+    let (t0, last) = (tt[0], tt[tt.len() - 1]);
+    let rows = |k: i128| {
+        ticks
+            .binary_search(&(ceil_div(t0 * count + k * sum, count) as i64))
+            .is_ok()
+    };
+    (sum > 0 && count < ticks.len() as i128 && on_grid(&tt, count) && (0..=count).all(rows))
+        .then_some((t0, sum, count, last))
 }
 
 /// A CSV as `lines_csv` writes it, or another tool's (`Foreign`), read back as a capture of one part (module doc).
@@ -982,12 +1053,12 @@ pub fn read(text: &str) -> Result<Capture, String> {
                     f
                 ));
             }
-            (hz, ticks)
+            (hz, from_first(&ticks)?)
         }
         None => {
             // to the nanosecond: the largest tick every row's time from the first's is a whole number of
             let ns: Vec<i64> = times.iter().map(|t| (t * 1e9 + 0.5).floor() as i64).collect();
-            let d: Vec<i64> = ns.iter().map(|n| n - ns[0]).collect();
+            let d = from_first(&ns)?;
             if let Some(i) = (1..d.len()).find(|&i| d[i] <= d[i - 1]) {
                 return Err(format!(
                     "line {}: its time is the row before's to the nanosecond",
@@ -1043,13 +1114,12 @@ fn read_ours(head: &[String], rows: &[Vec<String>]) -> Result<Capture, String> {
         times.push(s);
         ticks.push(t);
     }
-    let (dt, ds) = (ticks[ticks.len() - 1] - ticks[0], times[times.len() - 1] - times[0]);
+    let ticks = from_first(&ticks)?;
+    let (dt, ds) = (ticks[ticks.len() - 1], times[times.len() - 1] - times[0]);
     if ds.is_nan() || ds <= 0.0 {
         return Err("its times do not go forward: no tick rate".into());
     }
     let tick_hz = tick_rate(dt, ds);
-    let base = ticks[0];
-    let ticks: Vec<i64> = ticks.iter().map(|t| t - base).collect();
     let names: Vec<String> = head[2..].to_vec();
     let cols: Vec<Vec<String>> = (2..head.len())
         .map(|j| rows.iter().map(|r| r[j].clone()).collect())
@@ -1073,10 +1143,21 @@ fn build(
     for (i, d) in dig.iter_mut().enumerate().skip(1) {
         *d = cols.iter().zip(&is_dig).any(|(c, &g)| g && c[i] != c[i - 1]);
     }
+    let end = n_rows > 1 && cols.iter().all(|c| c[n_rows - 1] == c[n_rows - 2]);
     let mut lines = vec![];
     let mut traces = vec![];
     let mut skipped = vec![];
-    for (name, (col, &g)) in names.iter().zip(cols.iter().zip(&is_dig)) {
+    // each column's name and unit
+    let mut heads: Vec<(String, String)> = (names.iter().zip(&is_dig))
+        .map(
+            |(name, &g)| match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
+                Some((n, u)) if !g && !u.contains(['(', ')']) => (n.to_string(), u.to_string()),
+                _ => (name.clone(), unit.to_string()),
+            },
+        )
+        .collect();
+    crate::distinct(heads.iter_mut().map(|h| &mut h.0));
+    for ((name, unit), (col, &g)) in heads.into_iter().zip(cols.iter().zip(&is_dig)) {
         if g {
             let initial = (col[0] == "1") as u8;
             let edges = (1..n_rows)
@@ -1084,7 +1165,7 @@ fn build(
                 .map(|i| ticks[i])
                 .collect();
             lines.push(Line {
-                name: name.clone(),
+                name,
                 initial,
                 edges,
                 step: 1,
@@ -1094,10 +1175,6 @@ fn build(
             });
             continue;
         }
-        let (name, unit) = match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
-            Some((n, u)) if !u.contains(['(', ')']) => (n.to_string(), u.to_string()),
-            _ => (name.clone(), unit.to_string()),
-        };
         let mut cells = Vec::with_capacity(n_rows);
         let mut seen = false;
         for (i, c) in col.iter().enumerate() {
@@ -1115,7 +1192,7 @@ fn build(
                 .map_err(|_| format!("line {}: {name}: {c:?} is no number", i + 2))?;
             cells.push(Some(v));
         }
-        let ((count, span), first, values) = analog_grid(&name, &ticks, &cells, &dig)?;
+        let ((count, span), first, values) = analog_grid(&name, &ticks, &cells, &dig, end)?;
         // samples a second = tick_hz * count / span; the first at first / count ticks
         let rate_hz = reduced(tick_hz.0 as i128 * count, tick_hz.1 as i128 * span);
         skipped.push(json!({"name": name, "encoding": "csv", "analog": true}));
@@ -1134,7 +1211,7 @@ fn build(
         });
     }
     let meta: Map<String, Value> = Map::new();
-    Ok(Capture {
+    crate::sound::sound(Capture {
         kind: Kind::Csv,
         tick_hz,
         id: None,
@@ -1195,10 +1272,11 @@ mod tests {
             before: Some(0.25),
             samples: (1..8).map(|k| (k * 2, k as f64 * 0.5)).collect(),
         }];
-        let text = lines_csv(&d, &x, 0, |t| t as f64 * 1e-6).unwrap();
+        let text = lines_csv(&d, &x, 0, 18, |t| t as f64 * 1e-6).unwrap();
         let cap = read(&text).unwrap();
         assert_eq!(cap.tick_hz, (1_000_000, 1));
         let p = &cap.parts[0];
+        assert_eq!(p.ticks, 18);
         assert_eq!((p.lines[0].name.as_str(), p.lines[0].initial), ("A,1", 1));
         assert_eq!(p.lines[0].edges, [3, 5, 6]);
         let a = &p.analog[0];
@@ -1211,6 +1289,58 @@ mod tests {
         assert!(read("time_s,tick,A\n0,0,1\n").is_err());
         assert!(read("a,b\n0,0\n").is_err());
         assert!(looks_like(b"time_s,tick,A\n") && !looks_like(b"time_s,ticks"));
+    }
+
+    #[test]
+    fn analog_lines_each_at_its_own_times_read_back() {
+        // a converter's two channels in turn, a third at another rate, a supply that never moves, one step
+        let every = |t0: i64, dt: f64, n: usize, v: &dyn Fn(usize) -> f64| -> Vec<(i64, f64)> {
+            (0..n)
+                .map(|k| ((t0 as f64 + k as f64 * dt).ceil() as i64, v(k)))
+                .collect()
+        };
+        let wave = |k: usize| ((k * k) % 17) as f64 / 8.0;
+        let columns = [
+            every(3, 10.0, 60, &wave),
+            every(7, 10.0, 59, &|k| (k / 3) as f64),
+            every(0, 52.08, 11, &|k| wave(k + 3)),
+            every(5, 100.0, 6, &|_| 3.3),
+            every(5, 100.0, 6, &|k| (k > 2) as u8 as f64 * 1.2),
+        ];
+        let x: Vec<AnalogCol> = (columns.into_iter().enumerate())
+            .map(|(k, s)| AnalogCol {
+                head: analog_head(&format!("A{k}"), "V"),
+                before: s.first().filter(|s| s.0 == 0).map(|s| s.1),
+                samples: s.into_iter().filter(|s| s.0 > 0).collect(),
+            })
+            .collect();
+        let d = [DigitalCol {
+            name: "D",
+            level: 0,
+            edges: &[4, 23, 27, 590],
+        }];
+        let text = lines_csv(&d, &x, 0, 640, |t| t as f64 * 1e-6).unwrap();
+        let cap = read(&text).unwrap();
+        assert_eq!(cap.parts[0].ticks, 640);
+        let a = &cap.parts[0].analog;
+        assert_eq!(
+            (a[0].rate_hz, a[0].t0_ticks, a[0].values.len()),
+            ((100_000, 1), (3, 1), 60)
+        );
+        assert_eq!(a[0].values, (0..60).map(wave).collect::<Vec<_>>());
+        // (three samples of a value: what can be told is a sample each time it changes)
+        assert_eq!(a[1].rate_hz.0 as f64 / a[1].rate_hz.1 as f64, 1e6 / 30.0);
+        assert!(a[3].values.iter().all(|&v| v == 3.3));
+        // each line's value at every row is the one written
+        for r in text.lines().skip(1) {
+            let r: Vec<&str> = r.split(',').collect();
+            let t: i64 = r[1].parse().unwrap();
+            for (x, cell) in a.iter().zip(&r[3..]) {
+                let k = (0..x.values.len()).take_while(|&k| sample_tick(x, cap.tick_hz, k) <= t);
+                let held = k.last().map(|k| x.values[k]);
+                assert_eq!(held, cell.parse().ok(), "{} at {t}", x.name);
+            }
+        }
     }
 
     #[test]
@@ -1280,11 +1410,11 @@ mod tests {
             before: None,
             samples: vec![(2, 0.5), (5, 1e-7)],
         }];
-        let got = lines_csv(&d, &x, 0, |t| t as f64 * 1e-3).unwrap();
+        let got = lines_csv(&d, &x, 0, 9, |t| t as f64 * 1e-3).unwrap();
         assert_eq!(
             got,
             "time_s,tick,\"A,1\",V (V)\n0.000000000000,0,1,\n0.002000000000,2,1,0.5\n\
-             0.003000000000,3,0,0.5\n0.005000000000,5,1,1e-07\n"
+             0.003000000000,3,0,0.5\n0.005000000000,5,1,1e-07\n0.008000000000,8,1,1e-07\n"
         );
     }
 
