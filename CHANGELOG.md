@@ -31,6 +31,8 @@
 - (JA) 修正、両方のアプリ: 電圧から作ったデジタルの線のしきい値を変えても、「周期」と「遅延」の表が前のしきい値のままでした。計算の線の式を変えたときのスペクトル・XY・周期の重ね描きも同じでした。
 - (EN) Fix, both apps: a range narrowed to, or a setting of the analysis changed, while the recording was still being analyzed: the older analysis could end last and be shown over the newer one, the whole recording's in place of the range's. The older one is stopped now.
 - (JA) 修正、両方のアプリ: 記録の解析が終わる前に、範囲を絞ったり解析の設定を変えたりすると、前の解析が後から終わって、新しい結果の代わりに出ることがありました（範囲だけのはずが、記録全体の結果になる）。前の解析は、その時点で止めるようにしました。
+- (EN) Fix, the browser version: a recording cut in place (*Keep only the selection*, everything before or after deleted) was analyzed as it was before the cut, and the buses shown on the cut were the whole recording's, at the whole recording's times. The cut is analyzed now. (The desktop app was right.)
+- (JA) 修正、ブラウザ版: 記録をその場で切り取ると（「選択範囲だけを残す」、前後の削除）、切り取る前の記録を解析していて、全体の記録で読んだバスが、全体の時刻のまま、切り取った記録の上に出ていました。切り取った記録を解析するようにしました（デスクトップ版は正しく動いていました）。
 - (EN) Fix, both apps: writing a results list to a file when nothing was read ended the desktop app and stopped the page of the web app; it says that nothing was read.
 - (JA) 修正、両方のアプリ: 何も読めていないときに「読んだ結果」をファイルに書き出すと、デスクトップ版が落ち、web 版の画面が止まっていました。読んだものがないと言うようにしました。
 - (EN) Analysis: a recording of many lines that never rest (a 16-bit counter, an address bus) is analyzed in about half the time, with the same results.

@@ -600,6 +600,15 @@ impl Document {
         }
     }
 
+    /// A recording held in memory as a WireSkein file's bytes, its lines alone: for an engine apart from the session
+    /// to open (None: another kind of source, or it cannot be written).
+    pub fn memory_bytes(&self) -> Option<Vec<u8>> {
+        let Source::Memory(cap) = &self.source else { return None };
+        let mut out = std::io::Cursor::new(vec![]);
+        wireskein_io::write::write_wireskein_to(&mut out, cap, &[]).ok()?;
+        Some(out.into_inner())
+    }
+
     /// The entries the recording carries besides its capture, as its source holds them (a WireSkein file's or bytes':
     /// markers, notes, annotation rows, attachments, view entries, as `convert` carries them; a recording held in
     /// memory: what it was given, `carried`); none for another.

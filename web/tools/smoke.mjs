@@ -2977,7 +2977,10 @@ await section('3z', async () => {
   const S = (f, ...a) => page.evaluate(f, ...a);
   const n = await S(() => window.__wsk.state().doc.n_ticks);
   const [a, b] = [Math.round(n * 0.3), Math.round(n * 0.6)];
-  // F. a cut in place, then undone: the recording as it was (nothing unsaved yet: no question)
+  // F. a cut in place, then undone: the recording as it was (nothing unsaved yet: no question); what is read of the
+  // cut is the cut's, not the whole recording's (its engine is given the cut)
+  const bitsRead = () => S(() => (window.__wsk.state()?.busy ? null : (window.__wsk.state()?.claims?.claims ?? []).reduce((sum, c) => sum + (c.reads?.n ?? 0), 0)));
+  const whole = await until(bitsRead);
   await S((a, b) => window.__wsk.cmd({ SelectRange: { t0: a, t1: b } }), a, b);
   await S(() => window.__wsk.cmd('CropToRange'));
   check(await until(() => S((len) => window.__wsk.state()?.doc?.n_ticks === len, b - a)), 'ranges: cut in place to the selection');
@@ -2989,6 +2992,8 @@ await section('3z', async () => {
   await S(() => window.__wsk.showPanel('markers'));
   check(await until(() => S(() => document.querySelectorAll('[data-markers-table] tr[data-marker-row]').length === 2)), 'ranges: the markers in the table');
   check(await S(() => document.querySelector('[data-markers-help]')?.getAttribute('aria-expanded') === 'false'), 'ranges: how markers are used is behind a button (no lines of words over the table)');
+  const cut = await until(async () => { const k = await bitsRead(); return k !== null && k !== whole && { k }; });
+  check(whole > 0 && cut && cut.k < whole, `ranges: the cut is read by itself (${whole} bits read of the whole, ${JSON.stringify(cut)} of the cut)`);
   const first = await S(() => window.__wsk.state().markers.find((m) => m.name === 'first'));
   check(first && first.t === a && first.end === b && !first.span && first.length, `ranges: a point's stretch reaches to the next marker (${JSON.stringify(first)})`);
   // A / C. the row's "Narrow": the view, the overview and the lists of that stretch only; the recording as it is

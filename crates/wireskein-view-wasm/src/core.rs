@@ -247,23 +247,40 @@ impl Core {
     }
 
     /// What the engine's worker is to hold since the last call: the bytes of the recording open when they are new
-    /// to it (opened now, or once a question about the one before was answered; its markers written in), none
-    /// when the recording open has none.
+    /// to it (opened now, or once a question about the one before was answered; its markers written in); those of
+    /// one held in memory (a cut) written for it; none when the recording open can have none (a made-up one).
     pub fn engine_change(&mut self) -> EngineChange {
-        let now = match self.s.doc.as_ref().map(|d| &d.source) {
-            Some(Source::Bytes { name, bytes }) => Some((name.clone(), bytes.clone())),
+        let source = self.s.doc.as_ref().map(|d| &d.source);
+        let at = match source {
+            Some(Source::Bytes { bytes, .. }) => Some(Arc::as_ptr(bytes) as usize),
+            Some(Source::Memory(cap)) => Some(Arc::as_ptr(cap) as usize),
             _ => None,
         };
         let g = self.generation().unwrap_or(0);
-        let key = now.as_ref().map(|(_, b)| (g, Arc::as_ptr(b) as usize));
+        let key = at.map(|at| (g, at));
         if key == self.engine_bytes {
             return EngineChange::Same;
         }
-        self.engine_bytes = key;
+        let now = match source {
+            Some(Source::Bytes { name, bytes }) => Some((name.clone(), bytes.clone())),
+            Some(Source::Memory(_)) => (self.s.doc.as_ref())
+                .and_then(|d| d.memory_bytes())
+                .map(|b| ("cut.wireskein".to_string(), Arc::new(b))),
+            _ => None,
+        };
+        self.engine_bytes = key.filter(|_| now.is_some());
         match now {
             Some((n, b)) => EngineChange::Bytes(n, b),
             None => EngineChange::None,
         }
+    }
+
+    /// Whether the engine's worker can have the recording open (`engine_change`): its jobs go there.
+    fn engine_can(&self) -> bool {
+        matches!(
+            self.s.doc.as_ref().map(|d| &d.source),
+            Some(Source::Bytes { .. } | Source::Memory(_))
+        )
     }
 
     /// A command given as JSON (serde's form of `Command`: `"Fit"`, `{"ZoomAt": {"x": 10, "factor": 2}}`).
@@ -422,8 +439,13 @@ impl Core {
     /// generation: its analysis runs on the reference's bytes, `reference_bytes`, in an engine of its own).
     pub fn take_remote(&mut self) -> Option<Value> {
         self.s.doc.as_ref()?;
-        let apart = self.summaries_apart;
-        let (job, request) = self.s.take_remote_job_if(|j| apart || j.kind != JobKind::Summary)?;
+        let (apart, there) = (self.summaries_apart, self.engine_can());
+        let main = self.generation();
+        // (one of a recording the engine cannot have is done here, a step at a time as the rest)
+        let (job, request) = self.s.take_remote_job_if(|j| match j.kind {
+            JobKind::Summary => apart,
+            _ => there || Some(j.generation) != main,
+        })?;
         let rf = self.s.reference.as_ref().filter(|r| r.doc.generation == job.generation);
         let (part, ref_gen) = match rf {
             Some(r) => (r.doc.part, Some(r.doc.generation)),
