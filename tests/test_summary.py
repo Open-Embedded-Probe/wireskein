@@ -51,6 +51,41 @@ def test_summary_of_an_example():
     assert lines[-1].startswith("quality: ")
 
 
+def i2c_file(path, transactions):
+    """An I2C bus written by the maker of test waveforms: (address, its address acknowledged)."""
+    import numpy as np
+
+    from wireskein import _fileformat as fileformat
+    from wireskein._engine import fileio, gen
+    scl, sda = gen.Wave(1), gen.Wave(1)
+    gen.i2c(scl, sda, 50e-6, [{"addr": a, "rw": "write", "bytes": [0x10, 0x20 + k], "nack_at": None if ack else 0}
+                              for k, (a, ack) in enumerate(transactions)], 100e3)
+    cap = gen.quantize({"SCL": scl, "SDA": sda}, 5e6, 400e-6 * len(transactions) + 200e-6, np.random.default_rng(0))
+    return fileformat.write(path, 5_000_000, parts=[fileformat.Part(
+        [fileio.to_channel(c, cap.n_samples) for c in cap.channels], {}, 0)])
+
+
+@pytest.mark.parametrize("sent,silent", [
+    ([(0x44, True), (0x48, False), (0x44, True), (0x48, False)], [0x48]),
+    ([(0x44, True), (0x48, False), (0x48, True), (0x44, True)], []),        # one time busy, answered later
+    ([(0x44, True), *[(a, False) for a in (0x20, 0x21, 0x22, 0x23)]], []),   # a scan: each address tried
+])
+def test_an_address_that_never_answers_is_said(tmp_path, sent, silent):
+    f = i2c_file(tmp_path / "bus.wireskein", sent)
+    (b,) = json.loads(run("summary", f, "--json")[0])["buses"]
+    assert b["protocol"] == "i2c" and b["items"] == {"transactions": len(sent)}, b
+    assert b.get("no_answer") == ({"addr": silent} if silent else None), b
+    text = run("summary", f)[0]
+    assert ("no answer from 0x48" in text) == bool(silent), text
+
+
+def test_a_can_node_with_nobody_to_acknowledge_it_is_said():
+    f = DATA / "can_truth" / "can_B_no_ack.wireskein"
+    (b,) = json.loads(run("summary", f, "--json")[0])["buses"]
+    assert b["protocol"] == "can" and b["no_answer"] == {"frames": 57}, b
+    assert "nobody acknowledges" in run("summary", f)[0]
+
+
 def test_a_loss_is_said_and_fails(tmp_path):
     n = 4000
     parts = [wc.Part(n, [wc.logic("D0", 0, [100 * (k + 1), 100 * (k + 1) + 50], n)]) for k in range(2)]

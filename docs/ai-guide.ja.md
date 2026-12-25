@@ -75,7 +75,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
 - `recording`: 長さ、サンプリングレート、区画の数、チャンネル、`complete` / `lost`（データ欠落。§4.3）。
-- `buses[]`: 検出したバスを解析の主張の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。判定と点数、設定（`params`: UART のボーレート、SPI のモードなど）、最後の層の項目数（`items`: 読みが行き着く層。UART なら `lines`。アプリでも同じ）、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームとしても読めなかった範囲の数）、`restored`（失われたクロックを補って読んだフレームの数）。
+- `buses[]`: 検出したバスを解析の主張の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。判定と点数、設定（`params`: UART のボーレート、SPI のモードなど）、最後の層の項目数（`items`: 読みが行き着く層。UART なら `lines`。アプリでも同じ）、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームとしても読めなかった範囲の数）、`restored`（失われたクロックを補って読んだフレームの数）。応答がなかったときだけ `no_answer` も付きます。`{"addr": [72]}` は 1 度も応答のなかった I2C のアドレス（3 個まで。それより多いときはバスの走査とみなして出しません）、`{"frames": 21}` はどれにも ACK がなかった CAN のフレームの数です（送り手しかいないか、届いていない）。応答がないだけでは `errors` に数えません（波形どおりに読めているため）。
 - `quality`: `undersampled`（`bus`、`clock`、`rate_hz`、`least_rate_hz`、`best_rate_hz`）、`noisy`（`bus`、`line`、グリッチやリンギングの割合 `share`）、`stopped`（`bus`、`line`、`tick`: バスが動いているのに止まったチャンネル、または発振しているチャンネル）。
 - `verdict`: テスト実行のディレクトリでは件数（`ok`、`ng`、`unchecked`、`measured`、`notices`）と、不合格の結果の一覧 `failed`（`path`、`check`、`capture`、`reason`）。記録では null です。
 
@@ -251,6 +251,7 @@ jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' 
 - Verdicts: confirmed = as read; likely = say "probably"; ambiguous = give the candidates. score is not correctness.
 - unread = not data, never fill in. undersampled / under_rate = rate too low: give least_rate_hz/best_rate_hz.
   restored = read with a lost clock restored (count apart). noisy / stopped = wiring.
+  no_answer = nobody acknowledged (I2C addr, CAN frames): a part missing, unpowered, or its address or speed wrong.
 - Desktop app: gui_state with fields, gui_wait_event (no polling), gui_screenshot last, small, one range.
 - Never: whole documents into context, decoding samples yourself, many screenshots, guessing what was not read.
 ```

@@ -9,7 +9,7 @@
 //! - `recording`: its length, rate, parts and channels, `complete` and `lost` (the losses, where and how long);
 //! - `buses[]`: each claim (`claim`: its index), its protocol, roles, verdict, score, settings, its result's items a
 //!   layer (as final mode gives it: the app, the CLI and MCP alike), `errors` (items whose checks did not hold),
-//!   `unread` (stretches no item read), `restored`;
+//!   `unread` (stretches no item read), `restored`, `no_answer` (who did not answer, where somebody did not);
 //! - `quality`: from each claim's `reading` and `undersampled` (docs/analysis-format.md §3.1): `undersampled`
 //!   (the rate a clock needs), `noisy` (a line's share of glitches or ringing over 1 %), `stopped` (a line silent
 //!   while the bus went on, or oscillating);
@@ -21,7 +21,7 @@
 //! a run open with one of its captures in view has both: the run's verdict and the capture's recording and buses.
 
 use crate::Session;
-use crate::analysis::{Analysis, Claim};
+use crate::analysis::{Analysis, Claim, Unanswered};
 use crate::document::Document;
 use crate::run::{RunStatus, RunView};
 use crate::text::{Lang, tr};
@@ -114,6 +114,46 @@ pub struct Bus {
     pub unread: usize,
     /// items read with a lost clock restored
     pub restored: usize,
+    /// what nobody answered (absent: nobody missing)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_answer: Option<NoAnswer>,
+}
+
+/// What nobody answered on a bus (`analysis::Unanswered`), as the document has it: `{"addr": [72]}`, `{"frames": 21}`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NoAnswer {
+    /// the I2C addresses that never answered
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addr: Vec<i64>,
+    /// a CAN's frames, none of them acknowledged
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub frames: usize,
+}
+
+impl From<&Unanswered> for NoAnswer {
+    fn from(u: &Unanswered) -> NoAnswer {
+        match u {
+            Unanswered::Addresses(a) => NoAnswer {
+                addr: a.clone(),
+                frames: 0,
+            },
+            Unanswered::Frames(n) => NoAnswer {
+                addr: vec![],
+                frames: *n,
+            },
+        }
+    }
+}
+
+impl NoAnswer {
+    /// As the bus's chip says it (`Unanswered::text`).
+    pub fn text(&self, lang: Lang) -> String {
+        if self.addr.is_empty() {
+            Unanswered::Frames(self.frames).text(lang)
+        } else {
+            Unanswered::Addresses(self.addr.clone()).text(lang)
+        }
+    }
 }
 
 /// How well the buses read.
@@ -368,6 +408,7 @@ pub fn bus_of(i: usize, c: &Claim) -> Bus {
         errors: k.errors,
         unread: k.unread,
         restored: k.restored,
+        no_answer: c.unanswered.as_ref().map(NoAnswer::from),
     }
 }
 
@@ -748,11 +789,12 @@ impl Summary {
                     if b.restored > 0 {
                         parts.push(fill(t("summary.restored"), &[("n", b.restored.to_string())]));
                     }
+                    parts.extend(b.no_answer.as_ref().map(|n| n.text(lang)));
                     let level = if b.errors > 0 {
                         Level::Fail
                     } else {
                         match b.verdict.as_str() {
-                            "confirmed" | "declared" if b.unread == 0 => Level::Ok,
+                            "confirmed" | "declared" if b.unread == 0 && b.no_answer.is_none() => Level::Ok,
                             "confirmed" | "declared" | "likely" => Level::Note,
                             _ => Level::Warn,
                         }
@@ -958,7 +1000,8 @@ fn count(v: &Value) -> usize {
 /// A claim of an analysis document (or a bus of a decode's) as a bus of the summary: its result's layers counted,
 /// `errors` the most of its items whose checks did not hold (`analysis::status_of`), its frames read that were not
 /// ok, and those framed that did not fit (`reading`); `unread` its stretches not read (`uninterpreted`, else
-/// `reading.unread`); `restored` its frames read with a lost clock restored.
+/// `reading.unread`); `restored` its frames read with a lost clock restored; `no_answer` what nobody answered, from
+/// its result's own frames.
 pub fn bus_of_document(i: usize, c: &Value) -> Bus {
     let roles_key = if c["pins"].is_object() { "pins" } else { "roles" };
     let r = &c["reading"];
@@ -1007,6 +1050,10 @@ pub fn bus_of_document(i: usize, c: &Value) -> Bus {
             .or_else(|| c["uninterpreted_summary"]["count"].as_u64().map(|n| n as usize))
             .unwrap_or_else(|| count(&r["unread"])),
         restored: restored.max(count(&r["restored"])),
+        no_answer: c["result"]
+            .as_object()
+            .and_then(|o| crate::analysis::unanswered(c["protocol"].as_str().unwrap_or(""), o))
+            .map(|u| NoAnswer::from(&u)),
     }
 }
 
@@ -1140,6 +1187,9 @@ impl Summary {
                 }
                 if b.restored > 0 {
                     tail += &format!(", {} restored", b.restored);
+                }
+                if let Some(n) = &b.no_answer {
+                    tail += &format!(", {}", n.text(Lang::En));
                 }
                 out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, b.verdict));
             }

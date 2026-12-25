@@ -1415,6 +1415,20 @@ def test_summary_of_the_demo(env, tmp_path):
 
 
 @engine
+def test_summary_says_who_does_not_answer(env, tmp_path):
+    """An I2C address that never acknowledged, a CAN node alone on its bus: alike from both command lines."""
+    from test_summary import i2c_file
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = i2c_file(tmp_path / "bus.wireskein", [(0x44, True), (0x48, False), (0x44, True), (0x48, False)])
+    for f, want, words in ((f, {"addr": [0x48]}, "no answer from 0x48"),
+                           (ROOT / "tests/data/can_truth/can_B_no_ack.wireskein", {"frames": 57},
+                            "nobody acknowledges")):
+        assert words in same("summary", f)[0]
+        (b,) = json.loads(same("summary", f, "--json", stdout_json=True)[0])["buses"]
+        assert b["no_answer"] == want, b
+
+
+@engine
 def test_lost_data_is_said_and_fails(env, tmp_path):
     """A recording that lost data: summary, analyze, decode and survey say INCOMPLETE on stderr as capture does,
     and exit 1, the answer given all the same; both command lines alike."""

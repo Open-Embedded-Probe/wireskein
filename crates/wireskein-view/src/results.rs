@@ -5,7 +5,7 @@
 //! and MCP give is `summary`'s.
 
 use crate::Session;
-use crate::analysis::{Claim, Unanswered, Verdict as Sure};
+use crate::analysis::{Claim, Verdict as Sure};
 use crate::lane_info::{layer_name, protocol_name, speed_of};
 use crate::plan::fill;
 use crate::summary::{Level, Row, Section, Summary};
@@ -338,13 +338,7 @@ pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow 
             warn.push(fill(tr(key, lang), &[("n", n.to_string())]));
         }
     }
-    warn.extend(c.unanswered.as_ref().map(|u| match u {
-        Unanswered::Nobody => tr("results.nobody", lang).to_string(),
-        Unanswered::Addresses(a) => {
-            let a: Vec<String> = a.iter().map(|a| format!("0x{a:02x}")).collect();
-            fill(tr("results.unanswered", lang), &[("addr", a.join(" "))])
-        }
-    }));
+    warn.extend(c.unanswered.as_ref().map(|u| u.text(lang)));
     // (a UART's rate near a usual one, off it by more than a receiver set to that one takes)
     let off = crate::lane_info::off_text(c, tick_hz, lang);
     warn.extend(off.clone());

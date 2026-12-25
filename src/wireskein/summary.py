@@ -100,6 +100,44 @@ def _roles(c: dict, key: str) -> list[tuple[str, str]]:
     return [(k, v if isinstance(v, str) else str(v)) for k, v in (c.get(key) or {}).items()]
 
 
+MAX_UNANSWERED = 3      # more I2C addresses than this without an answer are a scan of the bus, each address tried
+
+
+def _rows(v) -> list[dict]:
+    """A layer's items: as they are, or from its columns (the view's analysis::rows_of)."""
+    if isinstance(v, list):
+        return [x for x in v if isinstance(x, dict)]
+    if isinstance(v, dict) and isinstance(v.get("s"), list):
+        n = len(v["s"])
+        cols = {k: x for k, x in v.items() if isinstance(x, list) and len(x) == n}
+        return [{k: x[i] for k, x in cols.items()} for i in range(n)]
+    return []
+
+
+def no_answer(protocol: str, result) -> dict | None:
+    """What nobody answered on a bus, from its result's own frames (the view's analysis::unanswered): the I2C
+    addresses that never did ({"addr": [72]}; not those of a scan), a CAN's frames when none was acknowledged
+    ({"frames": 21}: its sender alone on the bus, or not heard); None: nobody missing."""
+    if not isinstance(result, dict):
+        return None
+    if protocol == "can":
+        fr = _rows(result.get("frames"))
+        return {"frames": len(fr)} if fr and all(f.get("ack") is False for f in fr) else None
+    if protocol == "i2c":
+        answers: dict[int, bool] = {}
+        for t in _rows(result.get("transactions")):
+            a, ack = t.get("addr"), t.get("addr_ack")
+            if isinstance(a, int) and isinstance(ack, bool):
+                answers[a] = answers.get(a, False) or ack
+        silent = sorted(a for a, ok in answers.items() if not ok)
+        return {"addr": silent} if 1 <= len(silent) <= MAX_UNANSWERED else None
+    return None
+
+
+def _no_answer_text(n: dict) -> str:
+    return f"no answer from {' '.join(f'0x{a:02x}' for a in n['addr'])}" if n.get("addr") else "nobody acknowledges"
+
+
 def bus_of_document(i: int, c: dict) -> dict:
     """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document)."""
     roles_key = "pins" if isinstance(c.get("pins"), dict) else "roles"
@@ -127,11 +165,15 @@ def bus_of_document(i: int, c: dict) -> dict:
         unread = us["count"]
     else:
         unread = _count(r.get("unread"))
-    return {"claim": i, "protocol": c.get("protocol", "?"), "roles": dict(sorted(_roles(c, roles_key))),
-            "verdict": verdict, "score": _round(float(score) * 1e4) / 1e4,
-            "params": _sorted(c.get("params")),
-            "items": dict(sorted(items.items())), "errors": max(bad, not_ok, not_fit), "unread": unread,
-            "restored": max(restored, _count(r.get("restored")))}
+    b = {"claim": i, "protocol": c.get("protocol", "?"), "roles": dict(sorted(_roles(c, roles_key))),
+         "verdict": verdict, "score": _round(float(score) * 1e4) / 1e4,
+         "params": _sorted(c.get("params")),
+         "items": dict(sorted(items.items())), "errors": max(bad, not_ok, not_fit), "unread": unread,
+         "restored": max(restored, _count(r.get("restored")))}
+    silent = no_answer(b["protocol"], c.get("result"))
+    if silent:
+        b["no_answer"] = silent
+    return b
 
 
 def _quality_add(q: dict, i: int, roles: list, r: dict, u) -> None:
@@ -331,6 +373,8 @@ def text(s: dict) -> list[str]:
                 tail += f", {b['unread']} unread"
             if b["restored"]:
                 tail += f", {b['restored']} restored"
+            if b.get("no_answer"):
+                tail += f", {_no_answer_text(b['no_answer'])}"
             out.append(f"{b['protocol']:{pw}}  {b['verdict']:{vw}}  {what}  {tail}")
     q = s.get("quality")
     if q is not None:

@@ -168,8 +168,8 @@ pub struct Claim {
 /// Who does not answer on a bus, where its reading tells.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unanswered {
-    /// no frame of a CAN bus was acknowledged: its sender is alone on it, or not heard
-    Nobody,
+    /// none of a CAN bus's frames (so many) was acknowledged: its sender is alone on it, or not heard
+    Frames(usize),
     /// the I2C addresses that never answered, in order
     Addresses(Vec<i64>),
 }
@@ -183,7 +183,7 @@ pub fn unanswered(protocol: &str, layers: &serde_json::Map<String, Value>) -> Op
         "can" => {
             let frames = rows_of(layers.get("frames")?)?;
             let none = !frames.is_empty() && frames.iter().all(|f| f.get("ack") == Some(&Value::Bool(false)));
-            none.then_some(Unanswered::Nobody)
+            none.then_some(Unanswered::Frames(frames.len()))
         }
         "i2c" => {
             let mut answers = std::collections::BTreeMap::new();
@@ -201,6 +201,19 @@ pub fn unanswered(protocol: &str, layers: &serde_json::Map<String, Value>) -> Op
                 .then_some(Unanswered::Addresses(silent))
         }
         _ => None,
+    }
+}
+
+impl Unanswered {
+    /// As a bus's chip and its line of the summary say it: "no answer from 0x48", "nobody acknowledges".
+    pub fn text(&self, lang: crate::text::Lang) -> String {
+        match self {
+            Unanswered::Frames(_) => crate::text::tr("results.nobody", lang).to_string(),
+            Unanswered::Addresses(a) => {
+                let a: Vec<String> = a.iter().map(|a| format!("0x{a:02x}")).collect();
+                crate::text::tr("results.unanswered", lang).replace("{addr}", &a.join(" "))
+            }
+        }
     }
 }
 
@@ -1059,7 +1072,7 @@ mod tests {
     fn who_does_not_answer_on_a_bus() {
         let of = |protocol: &str, layers: Value| unanswered(protocol, layers.as_object().unwrap());
         let can = |acks: &[bool]| json!({"frames": acks.iter().map(|a| json!({"s": 1, "id": 5, "ack": a})).collect::<Vec<_>>()});
-        assert_eq!(of("can", can(&[false, false])), Some(Unanswered::Nobody));
+        assert_eq!(of("can", can(&[false, false])), Some(Unanswered::Frames(2)));
         assert_eq!(of("can", can(&[false, true])), None);
         let i2c = |t: &[(i64, bool)]| {
             let rows: Vec<Value> = t

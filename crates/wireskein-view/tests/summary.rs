@@ -297,3 +297,52 @@ fn nothing_open_and_while_it_analyses() {
     assert!(sum.rows(Lang::Ja).iter().any(|r| r.text == "解析中…"));
     assert_eq!(sum.to_json()["analysing"], true);
 }
+
+#[test]
+fn who_does_not_answer_is_in_the_document_and_on_the_bus_s_row() {
+    use serde_json::json;
+    let i2c = |answers: &[(i64, bool)]| {
+        let rows: Vec<_> = answers
+            .iter()
+            .enumerate()
+            .map(|(k, (a, ok))| json!({"s": 100 * k, "e": 100 * k + 50, "addr": a, "addr_ack": ok}))
+            .collect();
+        json!({"protocol": "i2c", "roles": {"scl": "D0", "sda": "D1"}, "verdict": "confirmed", "score": 1.0,
+               "result": {"transactions": rows}})
+    };
+    let can = json!({"protocol": "can", "roles": {"data": "D2"}, "verdict": "likely", "score": 0.7,
+                     "result": {"frames": [{"s": 0, "e": 9, "id": 1, "ack": false}, {"s": 20, "e": 29, "id": 1, "ack": false}]}});
+    let of = |c: &serde_json::Value| wireskein_view::summary::bus_of_document(0, c);
+    let silent = of(&i2c(&[(0x44, true), (0x48, false), (0x48, false)]));
+    assert_eq!(
+        serde_json::to_value(&silent).unwrap()["no_answer"],
+        json!({"addr": [0x48]})
+    );
+    let alone = of(&can);
+    assert_eq!(serde_json::to_value(&alone).unwrap()["no_answer"], json!({"frames": 2}));
+    // answered later; a scan of the bus: nobody missing, and the document has no such key
+    for c in [
+        i2c(&[(0x48, false), (0x48, true)]),
+        i2c(&[(1, false), (2, false), (3, false), (4, false), (0x44, true)]),
+    ] {
+        assert!(serde_json::to_value(of(&c)).unwrap().get("no_answer").is_none(), "{c}");
+    }
+    // on its row, not as all is well
+    let sum = |b: &wireskein_view::summary::Bus| -> Summary {
+        let rec = json!({"file": "a.wireskein", "seconds": 0.1, "rate_hz": 1_000_000, "parts": 1, "channels": ["D0"],
+                         "complete": true, "lost": []});
+        let doc = json!({"format": "wireskein-summary/1", "recording": rec, "buses": [b], "verdict": null});
+        serde_json::from_value(doc).unwrap()
+    };
+    for (b, en, ja) in [
+        (&silent, "no answer from 0x48", "0x48 の応答がありません"),
+        (&alone, "nobody acknowledges", "応答する相手がいません"),
+    ] {
+        for (lang, words) in [(Lang::En, en), (Lang::Ja, ja)] {
+            let rows = sum(b).rows(lang);
+            let r = rows.iter().find(|r| r.section == Section::Buses).unwrap();
+            assert!(r.text.contains(words) && r.level == Level::Note, "{r:?}");
+        }
+        assert!(sum(b).text().iter().any(|l| l.ends_with(en)), "{:?}", sum(b).text());
+    }
+}
