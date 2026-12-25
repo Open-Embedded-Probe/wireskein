@@ -19,7 +19,7 @@ import { ResultLine } from './resultline';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
 import { AddProbe, ChannelGrid, ChoiceGrid, blocked } from './start';
 import { sideScroll } from './touch';
-import { KINDS, TITLE, change, coreScreen, fixed, keyNames, lineBeside, setLineBeside, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
+import { KINDS, TITLE, bandCmd, change, coreScreen, fixed, keyNames, lineBeside, setLineBeside, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
 type Act = { cmds: unknown[] } | { id: string } | { panel: string } | { ui: string };
 interface Choice {
@@ -137,7 +137,7 @@ export function Ribbon() {
   // down: never laid over the waveform); the one shown pressed again folds it; another is switched to
   const press = (tab: RTab) => {
     if (tab !== sc().tab) change((s) => (s.drop = null));
-    void screenCmd({ Press: tab });
+    void bandCmd({ Press: tab });
     setPopOpen(null);
   };
   let root!: HTMLDivElement;
@@ -220,7 +220,7 @@ export function Ribbon() {
           data-ribbon-fold
           aria-label={t(sc().folded ? 'rb.unfold' : 'rb.fold')}
           aria-expanded={sc().folded ? 'false' : 'true'}
-          onClick={() => void screenCmd({ Fold: !sc().folded })}
+          onClick={() => void bandCmd({ Fold: !sc().folded })}
         >
           <span class="word">{t(sc().folded ? 'rb.unfold' : 'rb.fold')}</span> {sc().folded ? '▼' : '▲'}
         </button>

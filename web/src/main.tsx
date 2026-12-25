@@ -14,7 +14,7 @@ import { render } from '@solidjs/web';
 import { activeKey, anyUnsaved, beepsPlayed, captureInTab, closeTab, cmd, copyText, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { arrange, openedFixed } from './dock';
-import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, phone, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
+import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, phone, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startBand, startTheme, theme } from './screen';
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
@@ -449,6 +449,7 @@ async function start() {
   // (a code the core does not list is English; of the browser's, the first one it lists)
   const chosen = asked ?? keptLang();
   await cmd(chosen ? { SetLang: chosen } : { SetLocale: [...(navigator.languages ?? [navigator.language])] });
+  await startBand();
   // an arrangement asked for: one of the app's is the fixed one (for this page), one kept as it was kept
   const layout = params.get('layout');
   if (layout) {

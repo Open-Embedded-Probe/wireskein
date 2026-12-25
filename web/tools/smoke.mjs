@@ -1519,6 +1519,14 @@ await section('2e', async () => {
   }
   await press('[data-ribbon-fold]');
   check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('.band')))), 'ribbon: open again');
+  // left open, it is open the next time the page is opened, and in a tab made from now on
+  {
+    const next = await browser.newPage();
+    await next.goto(`${base}?gpu=webgl2&lang=en`, { waitUntil: 'load' });
+    check(await next.waitForFunction('window.__wsk?.state()?.screen?.folded === false', { timeout: 30000, polling: 200 }).then(() => true, () => false), 'ribbon: left open, open the next time too');
+    await next.close();
+    check(await S(() => JSON.parse(localStorage.getItem('wireskein.screen') ?? '{}').band === true), 'ribbon: kept in this browser');
+  }
   // a zoom by a button keeps the view's left edge (docs/design.md §6): the tick at the left is the same after "+"
   // on the line over the waveform, and after "Zoom in" on the "View" tab, whatever the pointer was over last
   {
@@ -2984,6 +2992,8 @@ await section('3z', async () => {
   await S((a, b) => window.__wsk.cmd({ SelectRange: { t0: a, t1: b } }), a, b);
   await S(() => window.__wsk.cmd('CropToRange'));
   check(await until(() => S((len) => window.__wsk.state()?.doc?.n_ticks === len, b - a)), 'ranges: cut in place to the selection');
+  const cut = await until(async () => { const k = await bitsRead(); return k !== null && k !== whole && { k }; });
+  check(whole > 0 && cut && cut.k < whole, `ranges: the cut is read by itself (${whole} bits read of the whole, ${JSON.stringify(cut)} of the cut)`);
   check(!!(await S(() => window.__wsk.state()?.edits?.undo)), 'ranges: the cut can be undone');
   await S(() => window.__wsk.cmd('Undo'));
   check(await until(() => S((n) => window.__wsk.state()?.doc?.n_ticks === n, n)), 'ranges: undone, the whole recording back');
@@ -2992,8 +3002,6 @@ await section('3z', async () => {
   await S(() => window.__wsk.showPanel('markers'));
   check(await until(() => S(() => document.querySelectorAll('[data-markers-table] tr[data-marker-row]').length === 2)), 'ranges: the markers in the table');
   check(await S(() => document.querySelector('[data-markers-help]')?.getAttribute('aria-expanded') === 'false'), 'ranges: how markers are used is behind a button (no lines of words over the table)');
-  const cut = await until(async () => { const k = await bitsRead(); return k !== null && k !== whole && { k }; });
-  check(whole > 0 && cut && cut.k < whole, `ranges: the cut is read by itself (${whole} bits read of the whole, ${JSON.stringify(cut)} of the cut)`);
   const first = await S(() => window.__wsk.state().markers.find((m) => m.name === 'first'));
   check(first && first.t === a && first.end === b && !first.span && first.length, `ranges: a point's stretch reaches to the next marker (${JSON.stringify(first)})`);
   // A / C. the row's "Narrow": the view, the overview and the lists of that stretch only; the recording as it is

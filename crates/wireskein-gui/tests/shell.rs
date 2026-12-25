@@ -141,6 +141,13 @@ fn at_first_the_waveform_has_the_height() {
     // (a version before kept its own default by another name: not taken for a choice)
     let old: wireskein_gui::config::ShellKept = serde_json::from_str(r#"{"folded": false}"#).unwrap();
     assert!(old.band_folded);
+    // a new tab has it as the one before
+    let mut app = app;
+    for folded in [true, false] {
+        app.s.screen.folded = folded;
+        app.new_tab();
+        assert_eq!(app.s.screen.folded, folded);
+    }
     let at = |w: f32| {
         let mut h = captured(Lang::En, w, 768.0);
         h.state_mut().s.screen.folded = true;

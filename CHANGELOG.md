@@ -39,6 +39,8 @@
 - (JA) 修正、両方のアプリ: チャンネルの変更（名前、色、並び）を「元に戻す」と、その後で選んだ値の表し方（16 進など）や、隠したバスと行まで一緒に戻っていました。その変更だけを戻します。
 - (EN) Fix, both apps: writing a results list to a file when nothing was read ended the desktop app and stopped the page of the web app; it says that nothing was read.
 - (JA) 修正、両方のアプリ: 何も読めていないときに「読んだ結果」をファイルに書き出すと、デスクトップ版が落ち、web 版の画面が止まっていました。読んだものがないと言うようにしました。
+- (EN) The browser version: the ribbon left open is open the next time, and in a new tab (as in the desktop app). *Reset* of the arrangement folds it, as it is at first; it unfolded it.
+- (JA) ブラウザ版: リボンを開いたままにすれば、次に開いたときも、新しいタブでも開いています（デスクトップ版と同じ）。配置を最初に戻すと、最初と同じように畳みます（前は開いていました）。
 - (EN) Analysis: a recording of many lines that never rest (a 16-bit counter, an address bus) is analyzed in about half the time, with the same results.
 - (JA) 解析: 変化し続ける線が多い記録（16 ビットのカウンタ、アドレスバスなど）の解析時間が、およそ半分になりました。結果は同じです。
 - (EN) Fix, desktop app: characters like 📋 are drawn (the copy button of a channel's color chooser, a file's name, what a device says); they were empty boxes.

@@ -365,6 +365,8 @@ impl App {
     /// A new empty tab after the one in front, brought to the front; its panels laid out as the one before.
     pub fn new_tab(&mut self) {
         let mut s = self.fresh_session();
+        // (the ribbon's band open or folded as in the one before)
+        s.screen.folded = self.s.screen.folded;
         let mut dock = self.dock.clone();
         crate::app::adopt(&mut dock, &mut s);
         let key = self.next_tab;

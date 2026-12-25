@@ -9,7 +9,7 @@
 // belongs, in the fixed arrangement or in the dock of the user's own (dock.tsx, `setDock`).
 
 import { createSignal } from 'solid-js';
-import { activeKey, cmd, setDark, st, stateNow, tabKeyAt } from './core';
+import { activeKey, cmd, setDark, shareWithNewTabs, st, stateNow, tabKeyAt } from './core';
 
 /** The ribbon's tabs (the core's `ribbon::RibbonTab`). */
 export const RTABS = ['capture', 'analysis', 'tools', 'view'] as const;
@@ -107,6 +107,8 @@ interface Kept {
   /** the language chosen in the settings, by its code ("ja"; "Ja" as it was kept before is read too) */
   lang?: string;
   dev?: boolean;
+  /** the ribbon's band left open (folded at first) */
+  band?: boolean;
   /** the dock as it was left (dockview's JSON) */
   dock?: unknown;
 }
@@ -173,6 +175,25 @@ export const dev = devNow;
 export function setDev(on: boolean) {
   setDevNow(on);
   keep({ dev: on });
+}
+
+/** The ribbon's band open or folded, kept: the next time the page is opened, and in the tabs made from now on. */
+function keepBand(open: boolean) {
+  keep({ band: open });
+  shareWithNewTabs('Screen', { Screen: { Fold: !open } } as never);
+}
+/** The band as it was left, put in place (at the start). */
+export async function startBand() {
+  if (kept.band !== true) return;
+  keepBand(true);
+  await screenCmd({ Fold: false });
+}
+/** The band folded or unfolded by its button or by a tab's name pressed: kept so. (What the app unfolds by itself,
+ * to show something in the band, is not kept.) */
+export async function bandCmd(c: { Press: RTab } | { Fold: boolean }) {
+  await screenCmd(c);
+  const now = (await stateNow())?.screen as CoreScreen | undefined;
+  if (now) keepBand(!now.folded);
 }
 
 // ------------------------------------------------------------------------------------------------ the window's size
@@ -335,7 +356,7 @@ export function fixedAgain(v: { fixed?: { screen?: Partial<CoreScreen>; under_op
   });
   const c = f.screen ?? {};
   if (RTABS.includes(c.tab as RTab)) void screenCmd({ Tab: c.tab as RTab });
-  void screenCmd({ Fold: c.folded === true });
+  void bandCmd({ Fold: c.folded !== false });
   void screenCmd({ BottomOpen: (c.bottom_open ?? f.under_open) !== false });
 }
 
@@ -358,7 +379,7 @@ export async function resetScreen() {
     Object.assign(s, newShell(), { settings });
   });
   for (const k of [...openTools()]) await screenCmd({ CloseTool: k });
-  await screenCmd({ Fold: false });
+  await bandCmd({ Fold: true });
   await screenCmd({ Bottom: 'results' });
   await preset('standard');
 }
