@@ -2948,13 +2948,20 @@ impl Session {
         h
     }
 
+    /// The protocol tables in use: the definitions directories', then those written in the
+    /// app. The analysis runs them, and a test run's checks of a protocol of one's own read by them.
+    pub fn protocol_tables(&self) -> Vec<crate::hints::DefinitionFile> {
+        let mut t = crate::hints::protocol_tables(&self.definitions);
+        t.extend(crate::drafts::tables(&self.drafts));
+        t
+    }
+
     /// The hints the analysis job is given: `analysis_hints`, the protocol tables run after the engine
     /// (`drafts::HINTS_KEY`) and the marker dialects after them (`drafts::DIALECTS_KEY`): the definitions
     /// directories' (`hints::protocol_tables`, `marker_dialects`), then those written in the app.
     pub fn job_hints(&self) -> serde_json::Value {
         let mut h = self.analysis_hints();
-        let mut t = crate::hints::protocol_tables(&self.definitions);
-        t.extend(crate::drafts::tables(&self.drafts));
+        let t = self.protocol_tables();
         let mut d = crate::hints::marker_dialects(&self.definitions);
         d.extend(crate::drafts::dialects(&self.drafts));
         for (key, v) in [(crate::drafts::HINTS_KEY, t), (crate::drafts::DIALECTS_KEY, d)] {
@@ -3777,7 +3784,7 @@ impl Session {
                     self.drop_run();
                     self.run = Some(run);
                     self.open(d);
-                    self.queue(crate::job::VerifyWork::job(p));
+                    self.queue(crate::job::VerifyWork::job_with(p, self.protocol_tables()));
                 }
                 #[cfg(not(feature = "native"))]
                 {
@@ -3802,6 +3809,11 @@ impl Session {
             C::OpenRunGiven { dir, captures } => {
                 self.drop_run();
                 self.run = Some(crate::run::RunView::given(&dir, captures));
+            }
+            C::OpenRunText { dir, run_json } => {
+                let run = crate::run::RunView::parse(&dir, &run_json)?;
+                self.drop_run();
+                self.run = Some(run);
             }
             C::RunVerified {
                 dir,

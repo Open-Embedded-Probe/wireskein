@@ -133,8 +133,8 @@ async function open(url, name, full = null, ready = true) {
   page.on('request', (r) => {
     if (r.url().endsWith('.wasm')) wasmFetches.set(name, (wasmFetches.get(name) ?? 0) + 1);
   });
-  // (no dialog of the system's here: files come from an <input> and go to the downloads, but in 3z, which has its own)
-  if (name !== 'places') await page.evaluateOnNewDocument(() => ['showOpenFilePicker', 'showSaveFilePicker'].forEach((k) => (window[k] = undefined)));
+  // (no dialog of the system's here: files come from an <input> and go to the downloads, but in 3w and 3x, which have their own)
+  if (name !== 'places' && name !== 'folders') await page.evaluateOnNewDocument(() => ['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker'].forEach((k) => (window[k] = undefined)));
   const t0 = Date.now();
   await page.goto(full ?? base + url, { waitUntil: 'load' });
   if (ready) {
@@ -3097,10 +3097,10 @@ await section('3y', async () => {
   await page.close();
 });
 
-// 3z. files with their places (Chrome's file access, on files of the page's own store in place of the system's
+// 3x. files with their places (Chrome's file access, on files of the page's own store in place of the system's
 // dialogs): one chosen is saved back to itself; changed by another tool, it is told, read again, and not written over
 // unasked; a first save asks where, let go it is unsaved still, and the next goes back there
-await section('3z', async () => {
+await section('3x', async () => {
   const page = await open('?gpu=webgl2&lang=en', 'places', null, false);
   const S = (f, ...a) => page.evaluate(f, ...a);
   await S(async () => {
@@ -3189,6 +3189,58 @@ await section('3z', async () => {
   check(await until(async () => (await recent()) === 'kept.wireskein,mine.wireskein,lines.csv'), `places: and is the first of them (${await recent()})`);
   await S(() => document.querySelector('[data-start-forget]').click());
   check(await until(async () => (await recent()) === ''), 'places: the list let go');
+  await page.close();
+});
+
+// 3w. folders (Chrome's directory access, on the page's own store): a test run's opened, verified in the page with no
+// server; two in two tabs, each its own; one without a run opens the recordings in it, one with none is said
+await section('3w', async () => {
+  const page = await open('?gpu=webgl2&lang=en', 'folders', null, false);
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  await S(async () => {
+    const root = await navigator.storage.getDirectory();
+    const folder = async (name, files) => {
+      const d = await root.getDirectoryHandle(name, { create: true });
+      for (const [n, from] of Object.entries(files)) {
+        const w = await (await d.getFileHandle(n, { create: true })).createWritable();
+        await w.write(from.startsWith('files/') ? await (await fetch(from)).arrayBuffer() : from);
+        await w.close();
+      }
+      return d;
+    };
+    const run = (n) => ({ 'run.json': `files/i2c_bench/${n}/run.json`, 'c0001.wireskein': `files/i2c_bench/${n}/c0001.wireskein` });
+    const rows = 'Time [s],A,B\n0,0,1\n0.001,1,1\n0.002,0,0\n';
+    window.__folders = {
+      one: await folder('one', run('x035_100k')),
+      two: await folder('two', run('h417_a')),
+      set: await folder('set', { 'b.csv': rows, 'a.csv': rows, 'notes.txt': 'hello' }),
+      none: await folder('none', { 'notes.txt': 'hello' }),
+    };
+    window.showDirectoryPicker = async () => window.__folders[window.__pick];
+  });
+  const pick = (n) => S((n) => { window.__pick = n; return window.__wsk.cmd({ Ui: 'OpenRun' }); }, n);
+  const run = () => S(() => window.__wsk.state()?.run);
+  const verified = (dir) => until(async () => { const r = await run(); return r?.dir === dir && (r.verified || r.error) && r; }, 60000);
+  await pick('one');
+  const one = await verified('one');
+  check(one?.verified && !one.error && /^8 ok, 0 ng/.test(one.summary), `folders: a run's folder verified in the page (${one?.summary ?? one?.error})`);
+  check(one?.here === 'c0001.wireskein' && one.sections.some((s) => s.file === 'c0001.wireskein'), 'folders: its recording open, its sections on it');
+  const p = await S(() => window.__wsk.runProgressLast());
+  check(p?.judged[1] > 0 && p.judged[0] === p.judged[1] && p.progress === 1, `folders: its progress told (${JSON.stringify(p)})`);
+  const first = await S(() => window.__wsk.activeTab());
+  const ticks = await S(() => window.__wsk.state().doc.n_ticks);
+  await pick('two');
+  check((await verified('two'))?.verified, 'folders: another in a tab of its own');
+  await S((k) => window.__wsk.switchTab(k), first);
+  await until(async () => (await run())?.dir === 'one');
+  await S(() => window.__wsk.openRunCapture(0));
+  check(await until(() => S((n) => window.__wsk.state()?.doc?.n_ticks === n, ticks)), "folders: the first tab opens its own run's recordings");
+  const titles = () => S(() => [...document.querySelectorAll('[role=tab]')].map((x) => x.textContent).join(' | '));
+  await pick('set');
+  check(await until(async () => ((x) => x.includes('a.csv') && x.includes('b.csv'))(await titles())), `folders: the recordings of a folder that is no run (${await titles()})`);
+  await pick('none');
+  const said = await until(() => S(() => ((t) => /none could not be opened/.test(t) && t)(window.__wsk.state() && (document.querySelector('[data-start-error]')?.textContent ?? document.querySelector('footer .message .err')?.textContent ?? ''))));
+  check(!!said, `folders: a folder with nothing to open is said (${said})`);
   await page.close();
 });
 

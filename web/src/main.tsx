@@ -18,7 +18,8 @@ import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTer
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchFile } from './files';
+import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openUrl, originOf, pickFile, pickReference, reloadFront, setAutoReload, watchFile } from './files';
+import { openRun, openRunCapture, pickRun, runProgressLast } from './runs';
 import { placeOf } from './places';
 import { loadRecent } from './recent';
 import { exportPng } from './wave';
@@ -74,7 +75,8 @@ function outcome(o: Outcome) {
     case 'ExportByMarkers':
       return exportByMarkers();
     case 'OpenRun':
-      return showPanel('run');
+      // (served by `wireskein gui`: its runs too)
+      return served()?.runs ? showPanel('run') : void pickRun();
     case 'Capture':
       return showPanel('capture');
     case 'CaptureInTab':
@@ -549,6 +551,7 @@ onFrame((r) => {
   beeps: beepsPlayed,
   showPanel,
   runProgressLast: () => runProgressLast,
+  openRunCapture,
 };
 
 if (fixed()) openedFixed();

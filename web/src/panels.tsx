@@ -5,7 +5,8 @@
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { cmd, draftInfo, draftTemplates, keysChanged, type DraftInfo, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import { showMenu, type MenuItem } from './menu';
-import { openRunCapture, pickReference, runProgress } from './files';
+import { pickReference } from './files';
+import { openRunCapture, pickRun, runProgress } from './runs';
 import { SetupPanel, fmtRate } from './start';
 import { Acts, Hint, Item, Said, Title, levelDot, type Level } from './look';
 import { openTerminal, openTools, setUnfoldOptional, showPanel, type Kind } from './screen';
@@ -1594,7 +1595,7 @@ function Verdicts() {
   );
 }
 
-/** The test run (served by `wireskein gui`, or none): its summary, its captures, the NG steps, its results (a click
+/** The test run (its folder opened here, or served by `wireskein gui`): its summary, its captures, the NG steps, its results (a click
  * shows the section); its sections are the bands on the time axis. */
 export function RunPanel() {
   const r = () => st()?.run;
@@ -1604,7 +1605,9 @@ export function RunPanel() {
       fallback={
         <Show when={st()?.verdicts} fallback={<>
           <p class="dim">{t('ui.no_run')}</p>
-          <Show when={served()?.runs} fallback={<p class="dim small">{t('web.run_native')}</p>}>
+          <p><button data-run-open onClick={() => void pickRun()}>{t('ui.open_run')}</button></p>
+          <p class="dim small">{t('web.run_native')}</p>
+          <Show when={served()?.runs}>
             <p class="small"><a href="/browse" target="_blank">{t('web.run_browse')}</a></p>
           </Show>
         </>}>
@@ -1618,7 +1621,7 @@ export function RunPanel() {
       </Show>
       <Show when={!r().error && !r().verified}>
         <p class="dim">{t('ui.run_verifying')}</p>
-        {/* verified a section at a time by the server (`/api/run/report?job=`): as the desktop app's bar */}
+        {/* verified a section at a time (`runs.ts`): as the desktop app's bar */}
         <Show when={runProgress()?.dir === r().dir ? runProgress() : null}>
           {(p) => (
             <div class="row run-progress">

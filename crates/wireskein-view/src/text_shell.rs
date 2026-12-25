@@ -36,8 +36,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "file.no_bytes",
-        "the browser cannot read it (is it a folder?)",
-        "ブラウザが読めませんでした（フォルダではありませんか？）",
+        "the browser cannot read it",
+        "ブラウザが読めませんでした",
+    ),
+    (
+        "folder.none",
+        "the folder holds neither a test run (run.json) nor a recording",
+        "フォルダに、テスト実行（run.json）も記録もありません",
+    ),
+    (
+        "folder.many",
+        "the folder holds {n} recordings: choose the ones to open",
+        "フォルダに記録が {n} 個あります。開くものを選んでください",
     ),
     ("file.empty", "the file is empty", "ファイルが空です"),
     (

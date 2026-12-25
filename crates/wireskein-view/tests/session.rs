@@ -2761,3 +2761,69 @@ fn another_format_s_file_is_saved_as_a_wireskein_file() {
     assert_eq!(wireskein_io::markers::markers(&p).unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A run's check of a protocol of one's own reads by the tables in use in the app, as they are when it is opened.
+#[cfg(feature = "native")]
+#[test]
+fn a_runs_own_protocol_is_checked_by_the_tables_in_use() {
+    // frames 0xA5, length, command, payload on a UART line (10 kBd, a tick of 1 us)
+    let mut bits: Vec<u8> = vec![1; 1003];
+    for k in 1..=12u8 {
+        for b in [0xA5, 3, k, 0x10 + k, 0x55 ^ k, 0x3C] {
+            let frame = 0x200 | (b as u16) << 1;
+            bits.extend((0..10).flat_map(|i| [(frame >> i & 1) as u8; 100]));
+        }
+        bits.extend([1; 1507]);
+    }
+    let edges = (1..bits.len()).filter(|&i| bits[i] != bits[i - 1]);
+    let rows: String = edges.map(|i| format!("{:.6},{}\n", i as f64 * 1e-6, bits[i])).collect();
+    let end = format!("{:.6},1\n", bits.len() as f64 * 1e-6);
+    let dir = std::env::temp_dir().join(format!("wireskein-view-ownrun-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("c1.csv"), format!("Time [s],TX\n0,1\n{rows}{end}")).unwrap();
+    let mark = |ns: i64, text: &str| serde_json::json!({"host_ns": ns, "src": "marker", "text": text});
+    let messages: Vec<serde_json::Value> = (1..=12).map(|k| serde_json::json!({"cmd": k})).collect();
+    let run = serde_json::json!({
+        "format": "wireskein-run/1", "meta": {},
+        "log": [mark(1000, "# link"), mark(5000, "#")],
+        "captures": [{"file": "c1.csv", "host_ns": 2000, "channels": ["TX"], "path": "link"}],
+        "expect": {"link": {"checks": [{"kind": "protocol", "name": "my.link", "bus": "uart", "roles": {"data": "TX"},
+                   "messages": messages, "checks_failed_max": 0, "baud": 10000}]}},
+    });
+    std::fs::write(dir.join("run.json"), run.to_string()).unwrap();
+    let table = r#"format = "wireskein-protocol/1"
+name = "my.link"
+over = ["uart"]
+
+[frame]
+fields = [
+    { name = "sof", equals = 0xA5 },
+    { name = "len", max = 32 },
+    { name = "cmd" },
+    { name = "payload", size = "len", as = "hex" },
+]
+show = ["cmd", "payload"]
+text = "cmd {cmd:#x} {payload|-}"
+"#;
+    let mut s = Session::new();
+    let mut verified = |drafts: Vec<wireskein_view::hints::DefinitionFile>| {
+        s.apply(Command::SetDrafts(drafts)).unwrap();
+        s.apply(Command::OpenRun {
+            path: dir.to_string_lossy().into(),
+            capture: None,
+        })
+        .unwrap();
+        run_jobs(&mut s);
+        let r = s.run.as_ref().unwrap();
+        assert!(r.verified, "{r:?}");
+        r.results[0].clone()
+    };
+    let r = verified(vec![]);
+    assert!(r.reason.contains("no protocol named"), "{r:?}");
+    let r = verified(vec![wireskein_view::hints::DefinitionFile {
+        path: "protocols/link.toml".into(),
+        text: table.into(),
+    }]);
+    assert_eq!(r.status, wireskein_view::run::RunStatus::Ok, "{r:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

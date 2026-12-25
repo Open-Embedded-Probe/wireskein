@@ -20,6 +20,8 @@ wireskein-capture = { path = "../wireskein-capture" }
 wireskein-oep = { path = "../wireskein-oep" }
 # (the ids of the captures taken here: the page's randomness lent to it)
 wireskein-io = { path = "../wireskein-io", default-features = false }
+# (a run's folder verified in the page)
+wireskein-verify = { path = "../wireskein-verify" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

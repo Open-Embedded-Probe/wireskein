@@ -1,13 +1,13 @@
 // Files in and out without paths: a recording chosen (the file picker), dropped on the window or fetched by URL
 // (`?file=`) goes to the core as bytes (`Document::from_bytes`); an export comes back as a download (a list as CSV
-// or JSON, the selected range as a .wireskein, a view as PNG). Served by `wireskein gui`, a recording fetched from
-// it is saved back to its file (`PUT /api/file`) and a run is given by the server (`?run=`: run.json's captures,
-// then its verification).
+// or JSON, the selected range as a .wireskein, a view as PNG). A recording whose place is known (`places.ts`) is saved
+// back to its file. A test run: runs.ts.
 
 import { createSignal } from 'solid-js';
-import { cmd, frontStateNow, markerFile, newTab, openBytes, openReference, openRunCaptureBytes, rangeBytes, sayNotOpened, served, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
-import { askPlace, droppedOf, keepHandle, pickHandles, placeOf, stampOf } from './places';
+import { cmd, frontStateNow, markerFile, newTab, openBytes, openReference, rangeBytes, sayNotOpened, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn } from './core';
+import { askPlace, asFile, droppedOf, type Folder, folderAt, type Found, isFolder, keepHandle, pickHandles, placeOf, stampOf } from './places';
 import { lately, recentPlace } from './recent';
+import { openFolder } from './runs';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -23,13 +23,11 @@ export function download(name: string, data: BlobPart, mime: string) {
 /** A file of the user's opened in a tab of its own, with its place when the browser gave it (a save goes back there);
  * one the browser cannot read (a folder dropped, a file gone since) is said so there. Gives why it did not open, or
  * null. */
-export async function openFile(from: File | FileSystemFileHandle): Promise<string | null> {
+export async function openFile(from: Found): Promise<string | null> {
   try {
-    const f = from instanceof File ? from : await from.getFile();
+    const f = await asFile(from);
     const bytes = await f.arrayBuffer();
-    const key = from instanceof File ? undefined : keepHandle(from);
-    if (key) stamps.set(key, stampOf(f));
-    const o = await openBytes(f.name, bytes, 0, key);
+    const o = await openBytes(f.name, bytes, 0, openedAt(from, f));
     if (o.ok && !(from instanceof File)) void lately(from);
     return o.ok ? null : (o.error ?? null);
   } catch (e) {
@@ -41,21 +39,30 @@ export async function openFile(from: File | FileSystemFileHandle): Promise<strin
   }
 }
 
-/** Files opened one after another, each in a tab of its own. Those that did not open are said together at the end:
- * one that opens after them, in the tab they left empty, would hide why. */
-export async function openFiles(files: Iterable<File | FileSystemFileHandle>) {
+/** The key of the place a file was opened from (kept with the recording: a save goes back there), its stamp as read
+ * noted; undefined when the browser gave no place. */
+export function openedAt(from: Found, f: File): string | undefined {
+  if (from instanceof File) return undefined;
+  const key = keepHandle(from);
+  stamps.set(key, stampOf(f));
+  return key;
+}
+
+/** Files opened one after another, each in a tab of its own (a folder: `openFolder`). Those that did not open are
+ * said together at the end: one that opens after them, in the tab they left empty, would hide why. */
+export async function openFiles(files: Iterable<Found | Folder>) {
   const why: string[] = [];
   for (const f of [...files]) {
-    const w = await openFile(f);
+    const w = await (isFolder(f) ? openFolder(f) : openFile(f));
     if (w) why.push(w);
   }
   if (why.length) sayNotOpened(why.join('\n'));
 }
 
-/** One of the recent files opened, once the user lets the page read it. */
+/** One of the recent files (or a run's folder) opened, once the user lets the page read it. */
 export async function openRecent(id: number) {
   const h = await recentPlace(id);
-  if (h) await openFiles([h]);
+  if (h) await openFiles([h.kind === 'directory' ? folderAt(h as FileSystemDirectoryHandle) : (h as FileSystemFileHandle)]);
 }
 
 export async function pickFile() {
@@ -207,110 +214,6 @@ export async function keepFile(f: {
     return;
   }
   download(f.name, f.bytes, f.mime);
-}
-
-// ------------------------------------------------------------------------------------------------ a test run
-
-/** The run open (served by `wireskein gui`): its captures' URLs. */
-let run: { dir: string; captures: string[]; urls: (string | null)[] } | null = null;
-
-/** How far the server's verification of a run is (`/api/run/report?job=`): its directory as the core names it, 0 to
- * 1 (0.75 once its expected sections are judged, as the desktop app's), the expected sections judged and in all. */
-export interface RunProgress {
-  dir: string;
-  progress: number;
-  judged: [number, number];
-}
-export const [runProgress, setRunProgress] = createSignal<RunProgress | null>(null);
-/** The last progress a verification gave (kept once it is done: drivers read it, tools/smoke.mjs). */
-export let runProgressLast: RunProgress | null = null;
-/** The verification being polled (a run opened since stops the one before). */
-let reportJob: string | null = null;
-
-/** The run's report: made in the background and polled for its progress where the server can (API 4), else asked
- * for at once (it answers when it is done). */
-async function runReport(dir: string, q: string): Promise<any> {
-  if ((served()?.api ?? 0) < 4) {
-    const x = await fetch('/api/run/report' + q);
-    return x.ok ? x.json() : { error: `${x.status}` };
-  }
-  const before = reportJob;
-  if (before) fetch('/api/run/report?job=' + before + '&cancel=1').catch(() => {});
-  const s = await fetch('/api/run/report' + q + '&progress=1');
-  if (!s.ok) return { error: `${s.status}` };
-  const job = (await s.json()).job as string;
-  reportJob = job;
-  setRunProgress({ dir, progress: 0, judged: [0, 0] });
-  for (;;) {
-    const x = await fetch('/api/run/report?job=' + job);
-    if (!x.ok) return { error: `${x.status}` };
-    const st = await x.json();
-    if (reportJob === job) {
-      runProgressLast = { dir, progress: st.progress, judged: st.judged };
-      setRunProgress(runProgressLast);
-    }
-    if (st.finished) {
-      // another run opened since: its report is not this one's to give
-      const mine = reportJob === job;
-      if (mine) {
-        reportJob = null;
-        setRunProgress(null);
-      }
-      return mine ? st : null;
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-}
-
-/** A run served by `wireskein gui` (`?run=DIR`): run.json's captures at once and the first opened; the verification
- * the server makes (the long part) given to the core when it comes, as the desktop app verifies in the background. */
-export async function openRun(dir: string) {
-  if (!served()?.runs) {
-    setLastError(t('web.run_native'));
-    return;
-  }
-  const q = '?dir=' + encodeURIComponent(dir);
-  // a run opens in a tab of its own too (the one in front when it holds nothing)
-  await tabToOpenIn();
-  const r = await fetch('/api/run' + q);
-  const j = r.ok || r.status === 422 ? await r.json().catch(() => null) : null;
-  if (!j || j.error) {
-    setLastError(`${dir}: ${j?.error ?? r.status}`);
-    return;
-  }
-  const o = await cmd({ OpenRunGiven: { dir: j.dir, captures: j.captures } });
-  if (!o.ok) return;
-  run = { dir: j.dir, captures: j.captures, urls: j.urls };
-  if (j.first !== null) await openRunCapture(j.first);
-  runReport(j.dir, q)
-    .catch((e) => ({ error: String(e) }))
-    .then((rep) =>
-      rep &&
-      cmd({
-        RunVerified: {
-          dir: j.dir,
-          report: { results: rep.results ?? [], summary: rep.summary ?? {} },
-          sections: rep.sections ?? [],
-          error: rep.error ?? null,
-        },
-      }),
-    );
-}
-
-/** Capture `k` of the run open (its part numbered `part` in the file; the first when not given). */
-export async function openRunCapture(k: number, part = -1) {
-  const url = run?.urls[k];
-  if (!run || !url) {
-    setLastError(t('web.run_native'));
-    return;
-  }
-  const r = await fetch(url);
-  if (!r.ok) {
-    setLastError(`${run.captures[k]}: ${r.status}`);
-    return;
-  }
-  keepEtag(url, r);
-  return openRunCaptureBytes(k, run.captures[k], await r.arrayBuffer(), part, originOf(url) ?? '');
 }
 
 /** Files dropped anywhere on the window are opened, each in a tab of its own. */

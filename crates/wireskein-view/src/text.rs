@@ -464,13 +464,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.open", "Open", "開く"),
     ("ui.save", "Save", "保存"),
     ("ui.browse", "Browse…", "参照…"),
+    ("ui.browse_folder", "Folder…", "フォルダ…"),
     ("ui.cancel", "Cancel", "キャンセル"),
     ("ui.recent", "Recent", "最近使ったファイル"),
     ("ui.synth", "Made-up recording", "合成データ"),
     (
         "ui.open_hint",
-        "A recording (.wireskein, .sr, .vcd, .csv) or a test run (its folder or run.json); files can be dropped on the window",
-        "記録（.wireskein・.sr・.vcd・.csv）またはテスト実行（フォルダか run.json）。ウィンドウにファイルをドロップしても開けます",
+        "A recording (.wireskein, .sr, .vcd, .csv), a test run (its folder or run.json) or a folder of recordings; they can be dropped on the window too",
+        "記録（.wireskein・.sr・.vcd・.csv）、テスト実行（フォルダか run.json）、記録の入ったフォルダ。ウィンドウにドロップしても開けます",
     ),
     ("ui.open_run", "Open a test run…", "テスト実行を開く…"),
     ("ui.export", "Export", "エクスポート"),
@@ -1225,9 +1226,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "web.run_native",
-        "A test run opens when the app is served by wireskein gui (wireskein gui RUN_DIR; it reads the run's \
-         folder), or in the desktop app",
-        "テスト実行は、wireskein gui から開いた場合（wireskein gui RUN_DIR。テスト実行のフォルダを読むため）か、デスクトップ版で開けます",
+        "A test run is a folder: run.json and its recordings. Choose it, or drop it on the window. It is read and \
+         verified in this browser; nothing is sent",
+        "テスト実行は、run.json と記録が入ったフォルダです。選ぶか、ウィンドウにドロップしてください。読み込みも検証もこのブラウザの中で行い、どこにも送信しません",
     ),
     (
         "web.run_browse",

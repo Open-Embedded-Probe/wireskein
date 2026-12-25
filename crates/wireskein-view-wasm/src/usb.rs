@@ -55,7 +55,7 @@ pub fn clock() {
 }
 
 /// A JavaScript error in its own words.
-fn said(e: JsValue) -> String {
+pub(crate) fn said(e: JsValue) -> String {
     match e.dyn_ref::<js_error::Error>() {
         Some(e) => e.message(),
         None => e.as_string().unwrap_or_else(|| format!("{e:?}")),

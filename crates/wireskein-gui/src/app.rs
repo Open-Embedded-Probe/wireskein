@@ -930,16 +930,21 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
-    /// Paths opened one after another, each in a tab of its own (`open_path`). Those that did not open are said
-    /// together at the end: one that opens after them, in the tab they left empty, would hide why.
+    /// Paths opened one after another, each in a tab of its own (`open_path`; a folder that is no test run: the
+    /// recordings in it). Those that did not open are said together at the end: one that opens after them, in the
+    /// tab they left empty, would hide why.
     pub fn open_paths(&mut self, paths: &[String]) {
-        let why: Vec<String> = paths
-            .iter()
-            .filter_map(|p| {
-                self.open_path(p);
-                self.t.not_opened.take()
-            })
-            .collect();
+        let mut why: Vec<String> = vec![];
+        for p in paths {
+            let files = recordings_in(p, self.s.lang).unwrap_or_else(|e| {
+                why.push(e);
+                vec![]
+            });
+            for f in files {
+                self.open_path(&f);
+                why.extend(self.t.not_opened.take());
+            }
+        }
         if why.is_empty() {
             return;
         }
@@ -2194,6 +2199,39 @@ pub(crate) fn keys(ui: &egui::Ui, cx: &mut Ctx) -> bool {
     bound
 }
 
+/// The recordings a folder may hold to be opened all at once, each in a tab (the web's runs.ts).
+const MANY: usize = 16;
+
+/// What a path given opens: itself, or, a folder that is no test run (no run.json), the recordings directly in it by
+/// name; why there is nothing to open in it.
+fn recordings_in(p: &str, lang: Lang) -> Result<Vec<String>, String> {
+    let dir = std::path::Path::new(p);
+    if !dir.is_dir() || dir.join("run.json").exists() {
+        return Ok(vec![p.into()]);
+    }
+    let is_recording = |f: &PathBuf| {
+        let ext = f.extension().map(|x| x.to_string_lossy().to_lowercase());
+        f.is_file() && ext.is_some_and(|x| ["wireskein", "sr", "vcd", "csv"].contains(&x.as_str()))
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(is_recording)
+        .collect();
+    let key = match files.len() {
+        0 => "folder.none",
+        n if n > MANY => "folder.many",
+        _ => {
+            files.sort();
+            return Ok(files.iter().map(|f| f.to_string_lossy().into()).collect());
+        }
+    };
+    let why = tr(key, lang).replace("{n}", &files.len().to_string());
+    let name = dir.file_name().map_or(p.into(), |n| n.to_string_lossy());
+    Err(tr("file.unread", lang).replace("{name}", &name).replace("{why}", &why))
+}
+
 /// A tab's prompt to open or save a file drawn, from any tab's parts; what was chosen given back to be done
 /// (`App::prompt_go`).
 pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> {
@@ -2221,6 +2259,10 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
                 let r = ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     go = true;
+                }
+                // (a test run's folder, or one of recordings)
+                if dialogs && open && ui.button(t("ui.browse_folder")).clicked() {
+                    chosen = rfd::FileDialog::new().pick_folder().map(|f| vec![f]);
                 }
                 if dialogs && ui.button(t("ui.browse")).clicked() {
                     if open {

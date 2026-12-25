@@ -11,7 +11,7 @@ import { render } from '@solidjs/web';
 import { cmd, dark, lastError, notice, onFrame, perf, requestDraw, st, t } from './core';
 import { DockArea } from './dock';
 import { DetailPanel } from './detail';
-import { runProgress } from './files';
+import { runProgress } from './runs';
 import { PANELS, type Single } from './kinds';
 import { ListPanel } from './list';
 import { JobsPanel } from './panels';

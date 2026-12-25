@@ -2,8 +2,8 @@
 //! (Channel: a level before tick 0 and the ticks it changes at, of a step), its lines kept as changes at a coarser
 //! step (EventTrace), its analog channels, its meta; a window cut from a longer part keeps that part.
 
+use crate::files::Files;
 use crate::j::J;
-use std::path::Path;
 use std::rc::Rc;
 pub use wireskein_io::Events;
 
@@ -185,8 +185,8 @@ fn to_j(v: &serde_json::Value) -> J {
 }
 
 /// A recorded capture's parts (runs of parts that follow on joined), each labelled as `verify.load_capture` does.
-pub fn load(run_dir: &Path, file: &str, host_ns: &J) -> Result<Vec<Rc<Cap>>, String> {
-    let c = wireskein_io::read(&run_dir.join(file))?;
+pub fn load(run: &dyn Files, file: &str, host_ns: &J) -> Result<Vec<Rc<Cap>>, String> {
+    let c = run.capture(file)?;
     let n_parts = c.parts.len();
     let mut out = vec![];
     for p in c.parts {

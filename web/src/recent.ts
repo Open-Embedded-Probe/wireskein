@@ -11,7 +11,7 @@ const MAX = 8;
 interface Kept {
   id?: number;
   name: string;
-  handle: FileSystemFileHandle & { queryPermission?(o: object): Promise<PermissionState>; requestPermission?(o: object): Promise<PermissionState> };
+  handle: FileSystemHandle & { queryPermission?(o: object): Promise<PermissionState>; requestPermission?(o: object): Promise<PermissionState> };
 }
 
 /** The recent files, the last first. */
@@ -41,11 +41,11 @@ const show = async () => setRecentFiles((await all()).map((k) => ({ id: k.id!, n
 /** The list read as the page starts. */
 export const loadRecent = show;
 
-/** A file just opened or saved: the first of the list (once in it), the oldest let go. One after another: files opened
+/** A file just opened or saved, or a run's folder opened: the first of the list (once in it), the oldest let go. One after another: files opened
  * together come in the order they opened. */
-export const lately = (handle: FileSystemFileHandle) => (turn = turn.then(() => put(handle)).catch(() => {}));
+export const lately = (handle: FileSystemHandle) => (turn = turn.then(() => put(handle)).catch(() => {}));
 let turn = Promise.resolve();
-async function put(handle: FileSystemFileHandle) {
+async function put(handle: FileSystemHandle) {
   const kept = await all();
   const same = await Promise.all(kept.map((k) => k.handle.isSameEntry(handle).catch(() => false)));
   const gone = kept.filter((_, i) => same[i]);
@@ -58,7 +58,7 @@ async function put(handle: FileSystemFileHandle) {
 }
 
 /** The place of a recent file, once the user lets the page read it (null: they did not). */
-export async function recentPlace(id: number): Promise<FileSystemFileHandle | null> {
+export async function recentPlace(id: number): Promise<FileSystemHandle | null> {
   const h = (await withStore('readonly', (s) => done(s.get(id) as IDBRequest<Kept | undefined>)))?.handle;
   if (!h) return null;
   const may = (await h.queryPermission?.({ mode: 'read' })) ?? 'granted';

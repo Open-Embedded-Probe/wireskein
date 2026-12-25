@@ -50,6 +50,8 @@ export type ToCore = { id?: number } & (
   | { t: 'keys' }
   | { t: 'texts' }
   | { t: 'protocols' }
+  // the protocol tables in use, for a run's verification in a worker of its own (runs.ts)
+  | { t: 'protocol_tables' }
   | { t: 'draft_templates' }
   | { t: 'draft_text'; path: string; text: string; cursor: number }
   | { t: 'range'; capId: string }

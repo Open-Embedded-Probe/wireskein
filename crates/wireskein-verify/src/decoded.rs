@@ -24,12 +24,12 @@ pub fn run(kind: &str, cap: &Cap, x: &J) -> Out {
 /// The protocol tables of the definitions directories (`{"path", "text"}`: each one's `protocols/*.toml`), given
 /// by the caller that read them (`wireskein-rs --definitions DIR`, WIRESKEIN_DEFINITIONS); None: not given, and
 /// verify does not read the directories WIRESKEIN_DEFINITIONS names (it leaves their protocols unchecked).
-static TABLES: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+static TABLES: std::sync::RwLock<Option<std::sync::Arc<Vec<serde_json::Value>>>> = std::sync::RwLock::new(None);
 
 /// The protocol tables a protocol of one's own is checked with (the definitions directories' as their reader read
-/// them: once a process; a later call is ignored).
+/// them), from now on: an app gives those in use before each verification.
 pub fn set_protocol_tables(tables: Vec<serde_json::Value>) {
-    TABLES.set(tables).ok();
+    *TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(tables));
 }
 
 /// A protocol of one's own (`verify.check_protocol`): declared in a definitions directory (its tables given by
@@ -51,7 +51,8 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
         }
         return wire_protocol(cap, x, n);
     }
-    let tables: &[serde_json::Value] = match TABLES.get() {
+    let given = TABLES.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let tables: &[serde_json::Value] = match &given {
         Some(t) => t,
         None if std::env::var("WIRESKEIN_DEFINITIONS").is_ok_and(|v| !v.is_empty()) => {
             return out(

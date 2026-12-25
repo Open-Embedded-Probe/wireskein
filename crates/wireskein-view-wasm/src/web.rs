@@ -268,6 +268,10 @@ impl WebCore {
     pub fn draft_text(&self, path: &str, text: &str, cursor: usize) -> String {
         self.core.draft_text(path, text, cursor).to_string()
     }
+    /// The protocol tables in use, for the verification of a run in a worker of its own (`verify_run`).
+    pub fn protocol_tables(&self) -> String {
+        serde_json::json!(self.core.s.protocol_tables()).to_string()
+    }
     pub fn protocols(&self) -> String {
         self.core.protocols().to_string()
     }
@@ -456,4 +460,46 @@ impl Default for WebEngine {
     fn default() -> Self {
         WebEngine::new()
     }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// A run's files as the page has them, and who is told how far its verification is (`verify.worker.ts`).
+    #[wasm_bindgen(
+        typescript_type = "{ read(file: string): Uint8Array; step(phase: string, done: number, total: number): boolean }"
+    )]
+    pub type RunFiles;
+    #[wasm_bindgen(method, structural, catch)]
+    fn read(this: &RunFiles, file: &str) -> Result<Vec<u8>, JsValue>;
+    #[wasm_bindgen(method, structural)]
+    fn step(this: &RunFiles, phase: &str, done: u32, total: u32) -> bool;
+}
+
+struct PageRun<'a> {
+    name: &'a str,
+    files: &'a RunFiles,
+}
+
+impl wireskein_verify::files::Files for PageRun<'_> {
+    fn name(&self) -> String {
+        self.name.into()
+    }
+    fn run_json(&self) -> Result<String, String> {
+        let b = self.files.read("run.json").map_err(crate::usb::said)?;
+        String::from_utf8(b).map_err(|e| format!("{}/run.json: {e}", self.name))
+    }
+    fn capture(&self, file: &str) -> Result<wireskein_io::Capture, String> {
+        let b = self.files.read(file).map_err(crate::usb::said)?;
+        wireskein_io::read_bytes(&b).map_err(|e| format!("{file}: {e}"))
+    }
+}
+
+/// A test run verified in the page (`verify::run_report`: the report as JSON). `tables`: `WebCore::protocol_tables`.
+#[wasm_bindgen]
+pub fn verify_run(name: &str, files: &RunFiles, tables: &str) -> String {
+    let tables = serde_json::from_str(tables).unwrap_or_default();
+    crate::verify::run_report(&PageRun { name, files }, tables, |phase, done, total| {
+        files.step(phase, done as u32, total as u32)
+    })
+    .dumps()
 }

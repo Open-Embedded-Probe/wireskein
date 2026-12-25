@@ -700,6 +700,23 @@ fn files_opened_at_once_and_those_that_do_not_are_all_named() {
     let (m, error) = status(&h).unwrap();
     assert!(error && m.contains("notes.txt"), "{m}");
 
+    // a folder: the recordings in it, each in a tab; one with none is named
+    let folder = dir.join("set");
+    std::fs::create_dir_all(folder.join("empty")).unwrap();
+    for name in ["b.csv", "a.CSV"] {
+        std::fs::write(folder.join(name), rows).unwrap();
+    }
+    std::fs::write(folder.join("read me.txt"), "hello").unwrap();
+    let at = |p: &std::path::Path| p.to_string_lossy().to_string();
+    h.state_mut().open_paths(&[at(&folder)]);
+    settle(&mut h);
+    assert_eq!(h.state().tabs.len(), 4);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "b.csv");
+    h.state_mut().open_paths(&[at(&folder.join("empty"))]);
+    let (m, error) = status(&h).unwrap();
+    assert!(error && m.contains("empty could not be opened"), "{m}");
+    assert_eq!(h.state().tabs.len(), 4);
+
     // the recent one pressed on an empty tab's start screen: open, nothing asked
     h.state_mut().new_tab();
     h.run_steps(3);
@@ -708,7 +725,7 @@ fn files_opened_at_once_and_those_that_do_not_are_all_named() {
     settle(&mut h);
     assert!(h.state().t.prompt.is_none());
     assert!(h.state().s.doc.is_some(), "{:?}", h.state().s.last_error);
-    assert_eq!(h.state().tabs.len(), 3);
+    assert_eq!(h.state().tabs.len(), 5);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

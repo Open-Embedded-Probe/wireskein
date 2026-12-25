@@ -187,7 +187,13 @@ pub enum Command {
         dir: String,
         captures: Vec<String>,
     },
-    /// the verification of the run given (`OpenRunGiven`, the same `dir`): verify's JSON report and the run's
+    /// a test run whose files the frontend has (the web: a folder dropped or chosen): its run.json's text; its
+    /// captures then come as they are asked for (`OpenRunCaptureBytes`) and its verification as `OpenRunGiven`'s
+    OpenRunText {
+        dir: String,
+        run_json: String,
+    },
+    /// the verification of the run given (`OpenRunGiven`, `OpenRunText`, the same `dir`): verify's JSON report and the run's
     /// sections (`run::RunView::given_report`), or why it could not be made (`error`)
     RunVerified {
         dir: String,

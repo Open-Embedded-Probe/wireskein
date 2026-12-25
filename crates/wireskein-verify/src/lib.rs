@@ -11,6 +11,7 @@ pub mod cap;
 pub mod checks;
 pub mod coded;
 pub mod decoded;
+pub mod files;
 pub mod mark;
 pub mod report;
 pub mod timing;

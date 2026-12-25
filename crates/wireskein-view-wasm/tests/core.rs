@@ -1763,3 +1763,74 @@ fn a_first_save_goes_where_the_user_says_and_a_cut_is_given_too() {
     let d = wireskein_view::document::Document::from_bytes("cut", cut, 0).unwrap();
     assert_eq!((d.n_ticks, d.markers.len()), (1000, 2));
 }
+
+/// A run's folder dropped on the page: its run.json gives the captures, it is verified there from the files alone
+/// (what `wireskein verify` says of the directory), and the report is the run's.
+#[test]
+fn a_runs_folder_is_opened_and_verified_from_its_files() {
+    struct Held(&'static str);
+    impl wireskein_verify::files::Files for Held {
+        fn name(&self) -> String {
+            self.0.into()
+        }
+        fn run_json(&self) -> Result<String, String> {
+            Ok(String::from_utf8(data(&format!("i2c_bench/{}/run.json", self.0))).unwrap())
+        }
+        fn capture(&self, file: &str) -> Result<wireskein_io::Capture, String> {
+            wireskein_io::read_bytes(&data(&format!("i2c_bench/{}/{file}", self.0)))
+        }
+    }
+    let run = Held("x035_100k");
+    let mut c = Core::new();
+    let text = wireskein_verify::files::Files::run_json(&run).unwrap();
+    let open = json!({"OpenRunText": {"dir": "x035_100k", "run_json": text}});
+    assert_eq!(c.apply_json(&open.to_string()), json!({"ok": true}));
+    let captures = state(&c)["run"]["captures"].clone();
+    assert_eq!(captures, json!(["c0001.wireskein"]));
+    let bytes = data("i2c_bench/x035_100k/c0001.wireskein");
+    assert_eq!(c.open_run_capture_bytes(0, bytes, None, ""), json!({"ok": true}));
+
+    let mut calls = vec![];
+    let report = wireskein_view_wasm::verify::run_report(&run, vec![], |phase, done, total| {
+        calls.push((phase.to_string(), done, total));
+        true
+    });
+    // (told how far it is: judged, then placed, each to its end)
+    let judged: Vec<_> = calls.iter().filter(|c| c.0 == "judge").collect();
+    assert!(
+        judged.len() > 1 && judged.last().is_some_and(|c| c.1 == c.2),
+        "{calls:?}"
+    );
+    assert!(calls.last().is_some_and(|c| c.0 == "place" && c.1 == c.2), "{calls:?}");
+    let report: Value = serde_json::from_str(&report.dumps()).unwrap();
+    let given = json!({"RunVerified": {"dir": "x035_100k", "sections": report["sections"],
+                       "report": {"results": report["results"], "summary": report["summary"]}}});
+    assert_eq!(c.apply_json(&given.to_string()), json!({"ok": true}));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/i2c_bench/x035_100k");
+    let whole = wireskein_verify::verify(&dir).unwrap();
+    let s = state(&c);
+    assert_eq!(s["run"]["verified"], json!(true));
+    assert_eq!(s["run"]["summary"], json!(wireskein_verify::summary_line(&whole)));
+    assert_eq!(
+        s["run"]["results"].as_array().unwrap().len(),
+        whole.get("results").list().len()
+    );
+    assert!(
+        s["run"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["file"] == "c0001.wireskein")
+    );
+
+    // stopped, or no run at all: said, not a report
+    let r = wireskein_view_wasm::verify::run_report(&run, vec![], |_, _, _| false);
+    assert_eq!(r.dumps(), r#"{"error":"cancelled"}"#);
+    let bad = json!({"OpenRunText": {"dir": "notes", "run_json": "hello"}});
+    assert!(
+        c.apply_json(&bad.to_string())["error"]
+            .as_str()
+            .unwrap()
+            .contains("notes/run.json")
+    );
+}

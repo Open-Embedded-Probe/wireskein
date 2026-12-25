@@ -269,22 +269,19 @@ impl RunView {
         let dir = run_dir(dir);
         let path = dir.join("run.json");
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let doc = wireskein_io::j::J::parse(&text)?;
+        RunView::parse(&dir.to_string_lossy(), &text)
+    }
+
+    /// A run from its run.json's text (`dir`: how it is named), not verified yet: its captures.
+    pub fn parse(dir: &str, run_json: &str) -> Result<RunView, String> {
+        let doc = wireskein_io::j::J::parse(run_json).map_err(|e| format!("{dir}/run.json: {e}"))?;
         let captures = doc
             .get("captures")
             .list()
             .iter()
             .filter_map(|c| c.get("file").s().map(String::from))
             .collect();
-        Ok(RunView {
-            dir: dir.to_string_lossy().into(),
-            captures,
-            results: vec![],
-            sections: vec![],
-            summary: String::new(),
-            verified: false,
-            error: None,
-        })
+        Ok(RunView::given(dir, captures))
     }
 
     /// A run directory (its run.json) verified and its sections placed, at once (`read`, then what the verify job

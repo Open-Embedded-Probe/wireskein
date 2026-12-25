@@ -4,6 +4,7 @@
 
 use crate::cap::{self, Cap};
 use crate::checks::{self, V};
+use crate::files::{Dir, Files};
 use crate::j::J;
 use crate::jd;
 use crate::pyfmt::g;
@@ -109,7 +110,7 @@ struct Loaded {
 }
 
 struct Ctx<'a> {
-    run_dir: &'a Path,
+    run: &'a dyn Files,
     cache: BTreeMap<(String, String), Rc<Vec<Rc<Cap>>>>,
 }
 
@@ -120,7 +121,7 @@ impl Ctx<'_> {
         if let Some(v) = self.cache.get(&key) {
             return Ok(v.clone());
         }
-        let v = Rc::new(cap::load(self.run_dir, &file, c.get("host_ns"))?);
+        let v = Rc::new(cap::load(self.run, &file, c.get("host_ns"))?);
         self.cache.insert(key, v.clone());
         Ok(v)
     }
@@ -245,20 +246,30 @@ pub fn sections(run_dir: &Path) -> Result<Vec<Section>, String> {
 
 /// `sections` a segment at a time: `step(done, total)` as `verify_with` calls it, over the run's segments (the
 /// root's excepted). The sections are the same as `sections`'.
-pub fn sections_with(run_dir: &Path, mut step: impl FnMut(usize, usize) -> bool) -> Result<Vec<Section>, String> {
-    let text = std::fs::read_to_string(run_dir.join("run.json")).map_err(|e| format!("{}: {e}", run_dir.display()))?;
-    let doc = J::parse(&text).map_err(|e| format!("{}/run.json: {e}", run_dir.display()))?;
-    if doc.get("format").s() != Some(RUN_FORMAT) {
-        return Err(format!(
+pub fn sections_with(run_dir: &Path, step: impl FnMut(usize, usize) -> bool) -> Result<Vec<Section>, String> {
+    sections_of(&Dir(run_dir), step)
+}
+
+/// A run's run.json, of the format this reads.
+fn read_run(run: &dyn Files) -> Result<J, String> {
+    let doc = J::parse(&run.run_json()?).map_err(|e| format!("{}/run.json: {e}", run.name()))?;
+    match doc.get("format") {
+        f if f.s() == Some(RUN_FORMAT) => Ok(doc),
+        f => Err(format!(
             "{}: format {}, expected {}",
-            run_dir.display(),
-            doc.get("format").repr(),
+            run.name(),
+            f.repr(),
             J::from(RUN_FORMAT).repr()
-        ));
+        )),
     }
+}
+
+/// `sections_with` of a run wherever its files are.
+pub fn sections_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) -> Result<Vec<Section>, String> {
+    let doc = read_run(run)?;
     let t = tree::segment_tree(&doc);
     let mut ctx = Ctx {
-        run_dir,
+        run,
         cache: BTreeMap::new(),
     };
     let mut out = vec![];
@@ -337,17 +348,13 @@ pub const CANCELLED: &str = "cancelled";
 /// called before the first (0, total) and after each section of `expect` (its captures loaded and its checks
 /// judged), `total` the number of sections expected (0 for a run without; then it is called once, with (0, 0)).
 /// When `step` gives false, it stops there and gives `Err(CANCELLED)`. The report is the same as `verify`'s.
-pub fn verify_with(run_dir: &Path, mut step: impl FnMut(usize, usize) -> bool) -> Result<J, String> {
-    let text = std::fs::read_to_string(run_dir.join("run.json")).map_err(|e| format!("{}: {e}", run_dir.display()))?;
-    let doc = J::parse(&text).map_err(|e| format!("{}/run.json: {e}", run_dir.display()))?;
-    if doc.get("format").s() != Some(RUN_FORMAT) {
-        return Err(format!(
-            "{}: format {}, expected {}",
-            run_dir.display(),
-            doc.get("format").repr(),
-            J::from(RUN_FORMAT).repr()
-        ));
-    }
+pub fn verify_with(run_dir: &Path, step: impl FnMut(usize, usize) -> bool) -> Result<J, String> {
+    verify_of(&Dir(run_dir), step)
+}
+
+/// `verify_with` of a run wherever its files are.
+pub fn verify_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) -> Result<J, String> {
+    let doc = read_run(run)?;
     let t = tree::segment_tree(&doc);
     let mut segs: Vec<(String, usize)> = vec![];
     for i in t.walk() {
@@ -362,7 +369,7 @@ pub fn verify_with(run_dir: &Path, mut step: impl FnMut(usize, usize) -> bool) -
     }
     let seg_of = |p: &str| segs.iter().find(|(q, _)| q == p).map(|(_, i)| *i);
     let mut ctx = Ctx {
-        run_dir,
+        run,
         cache: BTreeMap::new(),
     };
     let mut results: Vec<Res> = vec![];
@@ -639,7 +646,7 @@ pub fn verify_with(run_dir: &Path, mut step: impl FnMut(usize, usize) -> bool) -
             d
         })
         .collect();
-    Ok(jd! {"format" => REPORT_FORMAT, "run" => py_path(run_dir),
+    Ok(jd! {"format" => REPORT_FORMAT, "run" => run.name(),
     "meta" => if doc.has("meta") { doc.get("meta").clone() } else { J::dict() },
     "results" => results.iter().map(Res::to_j).collect::<Vec<_>>(), "summary" => summary,
     "tree_issues" => t.segs[0].issues.clone(), "log" => log})

@@ -557,6 +557,9 @@ function handle(m: ToCore) {
     case 'protocols':
       reply(JSON.parse(core.protocols()));
       break;
+    case 'protocol_tables':
+      reply(core.protocol_tables());
+      break;
     case 'draft_templates':
       reply(JSON.parse(core.draft_templates()));
       break;

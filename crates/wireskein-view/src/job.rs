@@ -741,6 +741,8 @@ impl Work for CompareWork {
 #[cfg(feature = "native")]
 pub struct VerifyWork {
     dir: std::path::PathBuf,
+    /// what the checks of a protocol of one's own read by (`Session::protocol_tables`)
+    tables: Vec<crate::hints::DefinitionFile>,
     results: Option<(Vec<crate::run::RunResult>, String)>,
     out: Option<Result<crate::run::RunView, String>>,
 }
@@ -756,13 +758,19 @@ impl VerifyWork {
     pub fn new(dir: &std::path::Path) -> Self {
         VerifyWork {
             dir: crate::run::run_dir(dir).to_path_buf(),
+            tables: vec![],
             results: None,
             out: None,
         }
     }
     /// The job of it (its label the run's directory).
     pub fn job(dir: &std::path::Path) -> Job {
-        let w = VerifyWork::new(dir);
+        VerifyWork::job_with(dir, vec![])
+    }
+    /// The same with the protocol tables in use (`Session::protocol_tables`).
+    pub fn job_with(dir: &std::path::Path, tables: Vec<crate::hints::DefinitionFile>) -> Job {
+        let mut w = VerifyWork::new(dir);
+        w.tables = tables;
         let label = w.dir.to_string_lossy().to_string();
         Job::new(JobKind::Verify, &label, 0, Box::new(w))
     }
@@ -773,6 +781,10 @@ impl Work for VerifyWork {
     fn step(&mut self, ctl: &JobControl) -> bool {
         if self.out.is_some() {
             return false;
+        }
+        if self.results.is_none() {
+            let tables = self.tables.iter().map(|t| serde_json::json!(t)).collect();
+            wireskein_verify::decoded::set_protocol_tables(tables);
         }
         match self.results.take() {
             None => match crate::run::verify_results_with(&self.dir, |done, total| {

@@ -4456,6 +4456,7 @@ dependencies = [
  "wireskein-capture",
  "wireskein-io",
  "wireskein-oep",
+ "wireskein-verify",
  "wireskein-view",
  "zip",
 ]

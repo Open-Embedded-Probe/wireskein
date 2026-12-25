@@ -7,6 +7,7 @@
 //! - [`paint`]: a wave panel's frame as GPU instances and texts
 //! - [`input`]: a wave panel's pointer as commands
 //! - [`state`]: the state the panels show
+//! - [`verify`]: a test run verified in the page (in a worker of its own)
 //! - `usb` (wasm32 only): an OEP probe by the page's WebUSB, its tasks run apart (`WebTask`)
 //! - `web` (wasm32 only): the wasm-bindgen classes `WebCore` and `WebEngine`
 
@@ -20,5 +21,6 @@ pub mod state;
 pub mod tools;
 #[cfg(target_arch = "wasm32")]
 pub mod usb;
+pub mod verify;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
