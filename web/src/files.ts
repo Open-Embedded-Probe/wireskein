@@ -51,6 +51,7 @@ export function openedAt(from: Found, f: File): string | undefined {
 /** Files opened one after another, each in a tab of its own (a folder: `openFolder`). Those that did not open are
  * said together at the end: one that opens after them, in the tab they left empty, would hide why. */
 export async function openFiles(files: Iterable<Found | Folder>) {
+  sayNotOpened(null);
   const why: string[] = [];
   for (const f of [...files]) {
     const w = await (isFolder(f) ? openFolder(f) : openFile(f));

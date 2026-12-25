@@ -3055,9 +3055,9 @@ await section('3y', async () => {
   const said = await until(() => page.evaluate(() => document.querySelector('[data-start-error]')?.textContent));
   check(/^not-there\.wireskein is not there \(.* answered 404\)$/.test(said ?? ''), `missing: a link to no recording says so (${said})`);
   check(await page.evaluate(() => !window.__wsk.state()?.doc), 'missing: nothing opened');
-  // (a command that goes well takes the status bar's line away, not this one: the page gives some as it starts)
+  // (a command that goes well takes the status bar's line away in time, not this one: the page gives some as it starts)
   await page.evaluate(() => window.__wsk.cmd({ Screen: { Fold: true } }));
-  await until(() => page.evaluate(() => !document.querySelector('.status .err')));
+  await until(() => page.evaluate(() => !document.querySelector('footer .message .err')));
   const still = await page.evaluate(() => document.querySelector('[data-start-error]')?.textContent);
   check(!!said && still === said, `missing: it stays on the start screen after another command (${still})`);
   // the language of a new tab: the browser's where none was chosen, the one chosen since then
@@ -3094,6 +3094,10 @@ await section('3y', async () => {
   check(!!names, `missing: two files dropped open in two tabs (${names || (await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].map((x) => x.textContent)))})`);
   const left = await until(() => page.evaluate(() => ((t) => /notes\.txt/.test(t) && t)(document.querySelector('footer .message .err')?.textContent)));
   check(!!left, `missing: the one between them that did not open is named (${left})`);
+  // (the screen's own commands for the files opened leave it there to be read)
+  await page.evaluate(() => window.__wsk.cmd({ Screen: { Fold: false } }));
+  await pause(500);
+  check(await page.evaluate(() => /notes\.txt/.test(document.querySelector('footer .message .err')?.textContent ?? '')), 'missing: and it stays long enough to be read');
   await page.close();
 });
 

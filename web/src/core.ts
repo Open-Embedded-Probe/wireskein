@@ -350,9 +350,14 @@ export const [lastError, setLastError] = createSignal<string | null>(null);
 const [unopened, setUnopened] = createSignal<{ tab: number; why: string } | null>(null);
 export const notOpened = () => (unopened()?.tab === activeKey() ? unopened()!.why : null);
 let unopenedTab: number | null = null;
+/** Until when it stays on the status bar whatever goes well meanwhile: opened beside others that did, the screen's own
+ * commands for those (their views, their settings) took it away before it could be read. */
+let heldUntil = 0;
+const HELD_MS = 8000;
 export function sayNotOpened(why: string | null) {
   unopenedTab = why === null ? null : front;
   setUnopened(why === null ? null : { tab: front, why });
+  heldUntil = why === null ? 0 : performance.now() + HELD_MS;
   if (why !== null) setLastError(why);
 }
 
@@ -396,7 +401,11 @@ function took(o: Outcome) {
     setKeysChanged((n) => n + 1);
   }
   if (!o.ok && o.error) setLastError(o.error);
-  else if (o.ok) setLastError(null);
+  else if (o.ok) {
+    const [why, left] = [lastError(), heldUntil - performance.now()];
+    if (left <= 0) setLastError(null);
+    else if (why) setTimeout(() => lastError() === why && setLastError(null), left);
+  }
   onOutcome(o);
   requestDraw();
   return o;
@@ -766,7 +775,10 @@ function takeState(s: State) {
     }
   }
   setSt(s);
-  if (s?.doc && unopenedTab === front) sayNotOpened(null);
+  if (s?.doc && unopenedTab === front) {
+    unopenedTab = null;
+    setUnopened(null);
+  }
   if (langChanged) loadTexts(s);
   if (titleChanged) showTabs();
   checkClosing(s);
