@@ -2,7 +2,7 @@
 //! what is chosen, the settings, the capture's settings on the band, and the arrangement made free and fixed again
 //! (what a version before kept, too). The screen's pictures: tests/screen.rs.
 
-use eframe::egui::{self, Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use wireskein_gui::App;
@@ -721,7 +721,7 @@ fn files_opened_at_once_and_those_that_do_not_are_all_named() {
     h.state_mut().new_tab();
     h.run_steps(3);
     assert!(h.state().s.doc.is_none());
-    h.get_by_label("one.csv").click();
+    h.get_by_role_and_label(Role::Link, "one.csv").click();
     settle(&mut h);
     assert!(h.state().t.prompt.is_none());
     assert!(h.state().s.doc.is_some(), "{:?}", h.state().s.last_error);

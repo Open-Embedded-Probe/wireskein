@@ -14,24 +14,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # (the output kept too: what failed is said beside the run, tools/ci_failed.py)
       - name: fmt / clippy / test
+        shell: bash
         run: |
           rustup component add rustfmt clippy
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --exclude wireskein-py --locked
+          {
+            cargo fmt --all --check &&
+            cargo clippy --workspace --all-targets --locked -- -D warnings &&
+            cargo test --workspace --exclude wireskein-py --locked --no-fail-fast
+          } 2>&1 | tee "${{ runner.temp }}/said.log"
 
       # wireskein-gui (eframe / egui 0.38) needs 1.95, its own rust-version; the rest keeps the workspace's
       - name: Build with the oldest Rust (rust-version 1.88)
+        shell: bash
         run: |
           rustup toolchain install 1.88 --profile minimal
-          cargo +1.88 check --workspace --exclude wireskein-gui --locked
+          cargo +1.88 check --workspace --exclude wireskein-gui --locked 2>&1 | tee "${{ runner.temp }}/said.log"
 
       # the web app's core (web/build.sh builds it with the wasm-bindgen CLI): its wasm and lints for wasm32
       - name: The GUI core for the web (wasm32)
+        shell: bash
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo clippy -p wireskein-view-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo clippy -p wireskein-view-wasm --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | tee "${{ runner.temp }}/said.log"
+
+      - name: What failed, beside the run
+        if: failure()
+        run: python3 tools/ci_failed.py "${{ runner.temp }}/said.log"
 
   rust-os:
     # the parts of the Rust core that differ by OS (the OEP client's host clock, serial ports, DNS-SD, kept sessions;
@@ -47,8 +57,14 @@ jobs:
         shell: bash
         run: |
           rustup component add clippy
-          cargo clippy -p wireskein-oep -p wireskein-capture -p wireskein-io -p wireskein-sources -p wireskein-cli --all-targets --locked -- -D warnings
-          cargo test -p wireskein-oep -p wireskein-capture -p wireskein-io --locked
+          {
+            cargo clippy -p wireskein-oep -p wireskein-capture -p wireskein-io -p wireskein-sources -p wireskein-cli --all-targets --locked -- -D warnings &&
+            cargo test -p wireskein-oep -p wireskein-capture -p wireskein-io --locked --no-fail-fast
+          } 2>&1 | tee said.log
+
+      - name: What failed, beside the run
+        if: failure()
+        run: python tools/ci_failed.py said.log
 
   test:
     runs-on: ubuntu-latest
@@ -70,24 +86,31 @@ jobs:
 
       # (uv run builds the Rust core in place first: the package's default for every part)
       - name: Run tests
-        run: uv run --python ${{ matrix.python }} pytest tests
+        shell: bash
+        run: uv run --python ${{ matrix.python }} pytest tests 2>&1 | tee "${{ runner.temp }}/said.log"
 
       # the Python parts kept as the way out (WIRESKEIN_RUST=none: nothing imports the Rust core)
       - name: Run tests with Python's parts
         if: matrix.python == '3.13'
         env:
           WIRESKEIN_RUST: none
-        run: uv run --python ${{ matrix.python }} pytest tests
+        shell: bash
+        run: uv run --python ${{ matrix.python }} pytest tests 2>&1 | tee "${{ runner.temp }}/said.log"
 
       # both command lines, the same output to the byte: skipped in the runs above, where no wireskein-rs is built
       - name: Compare the Rust command line with Python's
         if: matrix.python == '3.13'
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
+        shell: bash
         run: |
           cargo build -p wireskein-cli --bin wireskein-rs --locked
-          uv run --python ${{ matrix.python }} pytest tests/test_rust_cli.py
+          uv run --python ${{ matrix.python }} pytest tests/test_rust_cli.py 2>&1 | tee "${{ runner.temp }}/said.log"
 
       - name: Build package
         if: matrix.python == '3.13'
         run: uv build
+
+      - name: What failed, beside the run
+        if: failure()
+        run: python3 tools/ci_failed.py "${{ runner.temp }}/said.log"

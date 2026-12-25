@@ -37,7 +37,14 @@ jobs:
         uses: actions/checkout@v7
 
       - name: clippy / test
+        shell: bash
         run: |
           rustup component add clippy
-          cargo clippy -p wireskein-oep -p wireskein-capture -p wireskein-io -p wireskein-sources -p wireskein-cli --all-targets --locked -- -D warnings
-          cargo test -p wireskein-oep -p wireskein-capture -p wireskein-io --locked
+          {
+            cargo clippy -p wireskein-oep -p wireskein-capture -p wireskein-io -p wireskein-sources -p wireskein-cli --all-targets --locked -- -D warnings &&
+            cargo test -p wireskein-oep -p wireskein-capture -p wireskein-io --locked --no-fail-fast
+          } 2>&1 | tee said.log
+
+      - name: What failed, beside the run
+        if: failure()
+        run: python3 tools/ci_failed.py said.log
