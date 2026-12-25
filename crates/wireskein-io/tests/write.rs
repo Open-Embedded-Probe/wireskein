@@ -133,6 +133,40 @@ fn every_form_reads_back() {
     std::fs::remove_dir_all(d).ok();
 }
 
+/// A recording of voltages alone is as long read back as it was, however slow its samples are beside its ticks.
+#[test]
+fn voltages_alone_read_back() {
+    let mut cap = capture();
+    let p = &mut cap.parts[0];
+    (p.lines, p.events) = (vec![], vec![]);
+    p.analog[0].values = (0..200).map(|k| (k * 37 % 4096) as f64).collect();
+    p.analog.push(Analog {
+        name: "W".into(),
+        encoding: "analog-f32".into(),
+        zero: None,
+        scale_nv: None,
+        values: (0..200).map(|k| k as f64 / 4.0).collect(),
+        ..p.analog[0].clone()
+    });
+    let d = std::env::temp_dir().join(format!("wireskein-io-volts-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    for name in ["c.wireskein", "c.sr", "c.vcd"] {
+        let p = d.join(name);
+        write::write(&p, &cap, &[]).unwrap();
+        let got = read(&p).unwrap();
+        assert_eq!(got.parts[0].ticks, 20_000, "{name}");
+        let of = |c: &Capture| -> Vec<_> {
+            let mut v: Vec<_> = c.parts[0].analog.iter().collect();
+            v.sort_by(|a, b| a.name.cmp(&b.name));
+            v.iter()
+                .map(|a| (a.name.clone(), a.rate_hz, a.t0_ticks, a.values.len()))
+                .collect()
+        };
+        assert_eq!(of(&got), of(&cap), "{name}");
+    }
+    std::fs::remove_dir_all(d).ok();
+}
+
 /// A session's lines read a block at a time (stream::sr_source) as its reader reads them whole; pins in their order.
 #[test]
 fn a_session_read_a_block_at_a_time() {

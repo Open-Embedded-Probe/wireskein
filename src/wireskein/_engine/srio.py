@@ -8,7 +8,6 @@ read_sr uses it to give those channels their own step again.
 
 from __future__ import annotations
 
-import configparser
 import json
 import re
 import zipfile
@@ -17,7 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import _rust
+from .. import _fileformat as fileformat, _rust
+from .fileio import sound
 from .model import AnalogTrace, Capture, Channel, edges_from_dense
 
 _UNITS = {"hz": 1, "khz": 1e3, "mhz": 1e6, "ghz": 1e9}
@@ -27,20 +27,47 @@ def _parse_rate(text: str) -> float:
     m = re.fullmatch(r"\s*([\d.]+)\s*([kKmMgG]?[hH]z)\s*", text)
     if not m:
         raise ValueError(f"unknown samplerate {text!r}")
-    return float(m.group(1)) * _UNITS[m.group(2).lower()]
+    rate = float(m.group(1)) * _UNITS[m.group(2).lower()]
+    if not 0 < rate <= 1e15:
+        raise ValueError(f"unknown samplerate {text!r}")
+    return rate
 
 
-def metadata(z: zipfile.ZipFile) -> configparser.ConfigParser:
-    """The session's metadata. Each line stands alone: sigrok 0.2 wrote a probe's trigger on an indented line
-    (" trigger1 = 0") that an ini reader would join to the probe's name."""
-    cfg = configparser.ConfigParser()
-    cfg.read_string("\n".join(line.strip() for line in z.read("metadata").decode().splitlines()))
-    return cfg
+def metadata(z: zipfile.ZipFile) -> dict[str, dict[str, str]]:
+    """The session's metadata, by section (as wireskein-io's `metadata`). Each line stands alone: sigrok 0.2 wrote a
+    probe's trigger on an indented line (" trigger1 = 0") that an ini reader would join to the probe's name."""
+    out, sect = {}, ""
+    for line in z.read("metadata").decode("utf-8", "replace").splitlines():
+        t = line.strip()
+        if t.startswith("[") and t.endswith("]"):
+            sect = t[1:-1]
+            out.setdefault(sect, {})
+        elif "=" in t:
+            k, v = t.split("=", 1)
+            out.setdefault(sect, {})[k.strip().lower()] = v.strip()
+    if "device 1" not in out:
+        raise ValueError("no [device 1] in the metadata")
+    return out
+
+
+def _names(dev) -> tuple[dict[int, str], dict[int, str]]:
+    """The names a session gives its probes and its analog channels, by number (from 1), each its own."""
+    probes, analog = ({int(k[len(kind):]): v for k, v in dev.items() if re.fullmatch(kind + r"0*[1-9]\d*", k)}
+                      for kind in ("probe", "analog"))
+    keys = [(d, k) for d in (probes, analog) for k in sorted(d)]
+    for (d, k), n in zip(keys, fileformat.distinct([d[k] for d, k in keys])):
+        d[k] = n
+    return probes, analog
 
 
 def read_sr(path: Path) -> Capture:
     if _rust.on("io"):                          # WIRESKEIN_RUST=io (wireskein._rust)
         return _rust.read_sr(path)
+    with fileformat.readable(path):
+        return sound(_read_sr(path), path)
+
+
+def _read_sr(path: Path) -> Capture:
     with zipfile.ZipFile(path) as z:
         cfg = metadata(z)
         dev = cfg["device 1"]
@@ -51,8 +78,7 @@ def read_sr(path: Path) -> Capture:
         rate = _parse_rate(dev["samplerate"])
         unitsize = int(dev.get("unitsize", "1"))
         prefix = dev.get("capturefile", "logic-1")
-        names = {int(k[5:]): v for k, v in dev.items() if re.fullmatch(r"probe\d+", k)}
-        anames = {int(k[6:]): v for k, v in dev.items() if re.fullmatch(r"analog\d+", k)}
+        names, anames = _names(dev)
         total = int(dev.get("total probes", unitsize * 8))
         chunks = sorted(
             (n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
@@ -106,7 +132,7 @@ def read_sr(path: Path) -> Capture:
         else:
             lv = ((data[phase::step] >> bit) & 1).astype(np.uint8)      # the samples the channel really has
             initial, edges = edges_from_dense(lv, step, phase)
-            if phase:
+            if phase and len(data):
                 initial = int((data[0] >> bit) & 1)
         channels.append(Channel(name, initial, edges, step, phase, st.get("acquisition", {})))
     analog = []
@@ -130,6 +156,7 @@ def read_sr(path: Path) -> Capture:
 
 EXTRA = "wireskein/sr-extra.json"          # wireskein-format §6
 CHUNK = 4 << 20             # ticks per logic-1-N / analog-1-K-N file
+TICKS_MAX = 1 << 38         # the longest part written: over twenty minutes at 200 MHz
 
 
 def write_sr(path: Path, cap: Capture, **meta) -> Path:
@@ -146,6 +173,11 @@ def write_sr(path: Path, cap: Capture, **meta) -> Path:
         raise ValueError(f"{n_ch} channels: a .sr holds up to 32 here")
     dtype = {1: np.uint8, 2: np.uint16, 4: np.uint32}[unitsize]
     tick = Fraction(cap.meta.get("tick_hz", cap.rate)).limit_denominator(10**9)
+    if cap.n_samples > TICKS_MAX:
+        raise ValueError(f"not writing {path}: {cap.n_samples} ticks: too long for a .sr, which holds a sample of every "
+                         f"tick (keep it as a WireSkein file)")
+    if round(tick) < 1:
+        raise ValueError(f"not writing {path}: a .sr's rate is whole hertz: {float(tick):g} Hz has no form in it")
     held = []                                               # (index, trace, ticks per sample, t0, volts)
     for j, a in enumerate(cap.analog):
         per, t0 = tick / a.rate_hz, a.t0_ticks
@@ -284,7 +316,7 @@ def read_sr_changes(path: Path, start: int = 0, end: int | None = None) -> Captu
         rate = _parse_rate(dev["samplerate"])
         unitsize = int(dev.get("unitsize", "1"))
         prefix = dev.get("capturefile", "logic-1")
-        names = {int(k[5:]): v for k, v in dev.items() if re.fullmatch(r"probe\d+", k)}
+        names, _ = _names(dev)
         total = int(dev.get("total probes", unitsize * 8))
         chunks = sorted((n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
                         key=lambda n: int(n.rsplit("-", 1)[1]) if n != prefix else 0)
@@ -345,7 +377,7 @@ def convert_sr(path: Path, out: Path, start: int = 0, end: int | None = None, ex
                              "analysis needs the sample rate")
         rate = _parse_rate(dev["samplerate"])
         unitsize = int(dev.get("unitsize", "1"))
-        names = {int(k[5:]): v for k, v in dev.items() if re.fullmatch(r"probe\d+", k)}
+        names, _ = _names(dev)
         total = int(dev.get("total probes", unitsize * 8))
         chunks = sorted((n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
                         key=lambda n: int(n.rsplit("-", 1)[1]) if n != prefix else 0)

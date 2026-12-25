@@ -20,6 +20,7 @@ pub mod j;
 pub mod markers;
 pub mod mathexpr;
 pub mod pyfmt;
+pub mod sound;
 pub mod sr;
 pub mod stream;
 pub mod vcd;
@@ -193,7 +194,40 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Capture, String> {
         Some(Kind::Sr) => sr::read(bytes),
         Some(Kind::Vcd) => vcd::read(&String::from_utf8_lossy(bytes)),
         Some(Kind::Csv) => csv::read(&String::from_utf8_lossy(bytes)),
-        None => Err("not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines".into()),
+        None => Err(not_known(bytes, || wsk::names(bytes).is_ok()).into()),
+    }
+}
+
+/// Why a file is none this reads: from its first bytes, and whether it opens as a zip.
+fn not_known(head: &[u8], opens: impl FnOnce() -> bool) -> &'static str {
+    match () {
+        _ if head.is_empty() => "an empty file",
+        _ if head.starts_with(b"PK\x03\x04") && !opens() => {
+            "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
+        }
+        _ => "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines",
+    }
+}
+
+/// The same for a file on disk, which may not be there at all.
+fn not_known_at(path: &Path) -> String {
+    use std::io::{ErrorKind, Read};
+    if path.is_dir() {
+        return "a directory, not a file".into();
+    }
+    let mut head = vec![];
+    match std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head)) {
+        Ok(_) => {
+            let zip = || std::fs::File::open(path).is_ok_and(|f| zip::ZipArchive::new(f).is_ok());
+            let why = not_known(&head, zip);
+            match why.starts_with("not a") {
+                true => format!("{why} (another format: convert it to a WireSkein file with wireskein.capture)"),
+                false => why.into(),
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => "no such file".into(),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => "not allowed to read it".into(),
+        Err(e) => e.to_string(),
     }
 }
 
@@ -235,11 +269,7 @@ pub fn read(path: &Path) -> Result<Capture, String> {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
             csv::read(&String::from_utf8_lossy(&t)).map_err(at)
         }
-        None => Err(at(
-            "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines (another format: convert it to a \
-             WireSkein file with wireskein.capture)"
-                .into(),
-        )),
+        None => Err(at(not_known_at(path))),
     }
 }
 
@@ -279,7 +309,8 @@ pub fn packed_edges(data: &[u8], n: usize, step: i64, phase: i64) -> (u8, Vec<i6
     let byte = |b: usize| data.get(b).copied().unwrap_or(0);
     let first = byte(0) & 1;
     let (mut level, mut out) = (first, vec![]);
-    for b in 0..n.div_ceil(8) {
+    // (past the data the line is 0: its last change is at the first byte there)
+    for b in 0..n.div_ceil(8).min(data.len() + 1) {
         let v = byte(b);
         let k0 = b * 8;
         if k0 + 8 <= n && v == if level == 1 { 0xFF } else { 0 } {
@@ -296,14 +327,34 @@ pub fn packed_edges(data: &[u8], n: usize, step: i64, phase: i64) -> (u8, Vec<i6
     (first, out)
 }
 
+/// Names made each its own: a later one of a name is `NAME (2)`, then `NAME (3)`. (A line is told by its name
+/// everywhere; another tool's file may name two the same.)
+pub fn distinct<'a>(names: impl Iterator<Item = &'a mut String>) {
+    let mut taken = std::collections::HashSet::new();
+    let mut names: Vec<&mut String> = names.collect();
+    let all: std::collections::HashSet<String> = names.iter().map(|n| n.to_string()).collect();
+    for n in &mut names {
+        if !taken.insert(n.to_string()) {
+            let free = (2..)
+                .map(|k| format!("{n} ({k})"))
+                .find(|x| !all.contains(x) && !taken.contains(x))
+                .unwrap();
+            taken.insert(free.clone());
+            **n = free;
+        }
+    }
+}
+
 /// A fraction reduced.
 pub fn fraction(n: i64, d: i64) -> (i64, i64) {
-    fn gcd(a: i64, b: i64) -> i64 {
+    fn gcd(a: i128, b: i128) -> i128 {
         if b == 0 { a.abs() } else { gcd(b, a % b) }
     }
-    let g = gcd(n, d).max(1);
-    let s = if d < 0 { -1 } else { 1 };
-    (s * n / g, s * d / g)
+    let (n, d) = (n as i128, d as i128);
+    let g = gcd(n, d).max(1) * if d < 0 { -1 } else { 1 };
+    // (i64::MIN over -1 alone does not fit)
+    let whole = |x: i128| i64::try_from(x).unwrap_or(i64::MAX);
+    (whole(n / g), whole(d / g))
 }
 
 /// A float as a fraction of denominator at most 10^9 (Python's `Fraction(x).limit_denominator(10**9)`, on the
@@ -390,5 +441,22 @@ mod tests {
         );
         assert_eq!(sniff(b"$timescale 1 ns $end"), Some(Kind::Vcd));
         assert_eq!(sniff(b"hello"), None);
+        // what is wrong with one that is none: not there, empty, cut short, or another kind of file
+        let dir = std::env::temp_dir().join(format!("wireskein-known-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let said = |name: &str, bytes: Option<&[u8]>| {
+            let p = dir.join(name);
+            if let Some(b) = bytes {
+                std::fs::write(&p, b).unwrap();
+                assert!(read_bytes(b).is_err_and(|e| read(&p).is_err_and(|f| f.contains(&e))));
+            }
+            read(&p).unwrap_err()
+        };
+        assert!(said("gone.sr", None).ends_with("gone.sr: no such file"));
+        assert!(said("", None).ends_with(": a directory, not a file"));
+        assert!(said("empty.csv", Some(b"")).ends_with(": an empty file"));
+        assert!(said("cut.sr", Some(b"PK\x03\x04\x14\0")).contains(": a WireSkein file or a .sr cut short"));
+        assert!(said("hello.txt", Some(b"hello")).contains(": not a WireSkein file, a sigrok session"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,6 +1,7 @@
 //! A WireSkein file (docs/wireskein-format.md): `wireskein.json`, `capture.json` (checked as §3.4 asks), each part's
 //! channels decoded to logic lines, the parts of a timeline that follow on without a gap joined.
 
+use crate::sound::{TICKS_MAX, samples, sound, span};
 use crate::{Analog, Capture, Events, Kind, Line, Part, fraction, packed_edges};
 use serde_json::{Map, Value, json};
 use std::io::{Cursor, Read, Seek};
@@ -27,7 +28,8 @@ pub fn entry(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
 
 fn read_entry<R: Read + Seek>(z: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
     let mut f = z.by_name(name).map_err(|e| format!("{name}: {e}"))?;
-    let mut out = Vec::with_capacity(f.size() as usize);
+    // (the size is what the zip says of it: room for no more than a file of a usual size is made on its word)
+    let mut out = Vec::with_capacity(f.size().min(1 << 28) as usize);
     f.read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
     Ok(out)
 }
@@ -38,8 +40,14 @@ fn int(v: &Value, k: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("a channel without its {k}"))
 }
 
+/// A count in a channel's header.
+fn count(v: &Value, k: &str) -> Result<usize, String> {
+    let n = int(v, k)?;
+    usize::try_from(n).map_err(|_| format!("a channel of {n} {k}"))
+}
+
 /// The header's checks (§3, §3.4): complete a boolean agreeing with lost, a known layout, parts, each timeline
-/// part's tick0.
+/// part's tick0, each channel's name.
 fn check_head(head: &Value) -> Result<(), String> {
     let Some(complete) = head.get("complete").and_then(|v| v.as_bool()) else {
         return Err("capture.json has no complete (true / false): not a file to read as complete".into());
@@ -58,7 +66,30 @@ fn check_head(head: &Value) -> Result<(), String> {
     if layout == "timeline" && parts.iter().any(|p| p.get("tick0").is_none()) {
         return Err("a timeline part without its tick0".into());
     }
+    for p in parts {
+        let chans = p.get("channels").and_then(|v| v.as_array());
+        let chans = chans.ok_or("a part without channels")?;
+        if let Some(c) = chans.iter().find(|c| !c["name"].is_string()) {
+            return Err(format!("a channel's name is {}, not text", c["name"]));
+        }
+        for c in chans {
+            for k in ["n", "step", "phase", "start_level"] {
+                if c.get(k).is_some_and(|v| v.as_i64().is_none_or(|v| v < 0)) {
+                    return Err(format!("{}: its {k} is {}", c["name"].as_str().unwrap_or(""), c[k]));
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+/// The header's tick rate.
+fn tick_of(head: &Value) -> Result<(i64, i64), String> {
+    let term = |k: usize| head["tick_hz"].get(k).and_then(|x| x.as_i64()).filter(|&x| x > 0);
+    match (term(0), term(1), head["tick_hz"].get(2)) {
+        (Some(n), Some(d), None) => Ok(fraction(n, d)),
+        _ => Err(format!("tick_hz is {}", head["tick_hz"])),
+    }
 }
 
 /// A channel decoded: a line (of its step), or skipped (with why); with the changes it was kept as at a coarser step.
@@ -73,7 +104,7 @@ fn values(data: &[u8], n: usize, width: usize) -> Vec<u8> {
         .map(|k| {
             (0..width).fold(0u8, |a, j| {
                 let b = k * width + j;
-                a | (((data.get(b / 8).copied().unwrap_or(0) >> (b % 8)) & 1) << j)
+                a | (((data[b / 8] >> (b % 8)) & 1) << j)
             })
         })
         .collect()
@@ -91,13 +122,16 @@ fn events(data: &[u8], count: usize) -> Result<Changes, String> {
         loop {
             let b = *data.get(i).ok_or("an event cut short")?;
             i += 1;
+            if shift > 56 {
+                return Err("an event past any time a part can have".into());
+            }
             gap |= ((b & 0x7F) as i64) << shift;
             shift += 7;
             if b < 0x80 {
                 break;
             }
         }
-        k += gap + 1;
+        k = (k.checked_add(gap).filter(|&k| k < TICKS_MAX)).ok_or("an event past any time a part can have")? + 1;
         let b = *data.get(i).ok_or("an event cut short")?;
         i += 1;
         ks.push(k);
@@ -137,6 +171,16 @@ fn coarse(ev: Events, ticks: i64, enc: &str) -> Decoded {
     )
 }
 
+/// A channel's data of `n` values of `width` bits as long as they are: one cut short read as if it went on at 0, or
+/// one with more than its header says, would show what was not taken.
+pub(crate) fn length(name: &str, len: u64, n: usize, width: usize) -> Result<(), String> {
+    let want = (n as u128 * width as u128).div_ceil(8);
+    match len as u128 == want {
+        true => Ok(()),
+        false => Err(format!("{name}: {len} bytes for {n} samples, want {want}")),
+    }
+}
+
 fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
     let name = c["name"].as_str().unwrap_or("").to_string();
     let enc = c["encoding"].as_str().unwrap_or("");
@@ -157,19 +201,24 @@ fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
     };
     Ok(match enc {
         "bits" => {
-            let (n, step, phase) = (int(c, "n")? as usize, int(c, "step")?, int(c, "phase")?);
+            let (n, step, phase) = (count(c, "n")?, int(c, "step")?, int(c, "phase")?);
+            samples(n as i64, step, phase)?;
+            length(&name, data.len() as u64, n, 1)?;
             let (init, e) = packed_edges(data, n, step, phase);
             line(init, e, step, phase, None)
         }
         "any_high" | "any_low" => {
-            let (n, step, phase) = (int(c, "n")? as usize, int(c, "step")?, int(c, "phase")?);
+            let (n, step, phase) = (count(c, "n")?, int(c, "step")?, int(c, "phase")?);
+            samples(n as i64, step, phase)?;
+            length(&name, data.len() as u64, n, 1)?;
             let (init, e) = packed_edges(data, n, step, phase);
             line(init, e, step, phase, Some(enc))
         }
         "events" => {
             let (step, phase) = (int(c, "step")?, int(c, "phase")?);
-            let start = int(c, "start_level")? as u8;
-            let (ks, levels, counts) = events(data, int(c, "events")? as usize)?;
+            let start = level(c, int(c, "start_level")?)?;
+            let (ks, levels, counts) = events(data, count(c, "events")?)?;
+            samples(ks.last().map_or(0, |k| k + 1), step, phase)?;
             if step == 1 {
                 // lossless: each event one change at its tick (one at the first tick: the line starts after it)
                 let (mut init, mut ks) = (start, ks.as_slice());
@@ -202,8 +251,10 @@ fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
             }
         }
         "change_latch" => {
-            let (n, step, phase) = (int(c, "n")? as usize, int(c, "step")?, int(c, "phase")?);
-            let start = c.get("start_level").and_then(|v| v.as_i64()).unwrap_or(0) as u8;
+            let (n, step, phase) = (count(c, "n")?, int(c, "step")?, int(c, "phase")?);
+            samples(n as i64, step, phase)?;
+            let start = level(c, c.get("start_level").and_then(|v| v.as_i64()).unwrap_or(0))?;
+            length(&name, data.len() as u64, n, 2)?;
             let v = values(data, n, 2);
             let (mut ks, mut levels, mut counts) = (vec![], vec![], vec![]);
             let mut before = start;
@@ -242,6 +293,14 @@ fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
     })
 }
 
+/// A line's level before its first change.
+fn level(c: &Value, v: i64) -> Result<u8, String> {
+    match v {
+        0 | 1 => Ok(v as u8),
+        _ => Err(format!("{}: starts at level {v}", c["name"].as_str().unwrap_or(""))),
+    }
+}
+
 /// A channel's acquisition in the header (none: empty).
 fn acquisition_of(c: &Value) -> Map<String, Value> {
     c.get("acquisition")
@@ -264,15 +323,15 @@ fn terms(v: &Value, what: &str) -> Result<(i64, i64), String> {
 fn read_analog(c: &Value, data: &[u8]) -> Result<Analog, String> {
     let name = c["name"].as_str().unwrap_or("").to_string();
     let enc = c["encoding"].as_str().unwrap_or("").to_string();
-    let n = int(c, "n")? as usize;
+    let n = count(c, "n")?;
     let width = c.get("width").and_then(|v| v.as_i64()).unwrap_or(16);
     let size = if enc == "analog-f32" { 4 } else { (width / 8) as usize };
     if size == 0 || ![1, 2, 4].contains(&size) {
         return Err(format!("{name}: an analog width of {width} bits"));
     }
+    length(&name, data.len() as u64, n, size * 8)?;
     let values = data
         .chunks_exact(size)
-        .take(n)
         .map(|b| match (enc.as_str(), size) {
             ("analog-f32", _) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
             (_, 1) => b[0] as f64,
@@ -284,7 +343,7 @@ fn read_analog(c: &Value, data: &[u8]) -> Result<Analog, String> {
         name: name.clone(),
         encoding: enc,
         rate_hz: terms(&c["rate_hz"], &format!("{name} rate_hz"))?,
-        t0_ticks: terms(&c["t0_ticks"], &format!("{name} t0_ticks")).unwrap_or((0, 1)),
+        t0_ticks: terms(&c["t0_ticks"], &format!("{name} t0_ticks"))?,
         width,
         value_bits: c.get("value_bits").and_then(|v| v.as_i64()),
         zero: c.get("zero").and_then(|v| v.as_f64()),
@@ -321,11 +380,7 @@ fn read_with<R: Read + Seek>(r: R, join: bool, only: Option<usize>) -> Result<Ca
     let head: Value = serde_json::from_slice(&read_entry(&mut z, CAPTURE).map_err(|_| "holds no capture")?)
         .map_err(|e| e.to_string())?;
     check_head(&head)?;
-    let th = head["tick_hz"].as_array().ok_or("no tick_hz")?;
-    let tick_hz = fraction(
-        th.first().and_then(|v| v.as_i64()).ok_or("tick_hz")?,
-        th.get(1).and_then(|v| v.as_i64()).ok_or("tick_hz")?,
-    );
+    let tick_hz = tick_of(&head)?;
     let cmeta = head
         .get("meta")
         .and_then(|v| v.as_object())
@@ -343,6 +398,7 @@ fn read_with<R: Read + Seek>(r: R, join: bool, only: Option<usize>) -> Result<Ca
             continue;
         }
         let ticks = p["ticks"].as_i64().ok_or("a part without its ticks")?;
+        span(ticks, p.get("tick0").and_then(|v| v.as_i64()))?;
         let mut meta = cmeta.clone();
         if let Some(m) = p.get("meta").and_then(|v| v.as_object()) {
             meta.extend(m.clone());
@@ -404,7 +460,7 @@ fn read_with<R: Read + Seek>(r: R, join: bool, only: Option<usize>) -> Result<Ca
     } else {
         parts.into_iter().map(|p| p.0).collect()
     };
-    Ok(Capture {
+    sound(Capture {
         kind: Kind::WireSkein,
         tick_hz,
         id: head.get("id").and_then(|v| v.as_str()).map(String::from),
@@ -507,17 +563,20 @@ pub fn head_from<R: Read + Seek>(r: R) -> Result<(Capture, bool), String> {
     let head: Value = serde_json::from_slice(&read_entry(&mut z, CAPTURE).map_err(|_| "holds no capture")?)
         .map_err(|e| e.to_string())?;
     check_head(&head)?;
-    let th = head["tick_hz"].as_array().ok_or("no tick_hz")?;
-    let tick_hz = fraction(
-        th.first().and_then(|v| v.as_i64()).ok_or("tick_hz")?,
-        th.get(1).and_then(|v| v.as_i64()).ok_or("tick_hz")?,
-    );
+    let tick_hz = tick_of(&head)?;
     let cmeta = head
         .get("meta")
         .and_then(|v| v.as_object())
         .cloned()
         .unwrap_or_default();
     let raw = head["parts"].as_array().unwrap();
+    crate::sound::rate(tick_hz, "the tick rate")?;
+    for p in raw {
+        span(
+            p["ticks"].as_i64().unwrap_or(0),
+            p.get("tick0").and_then(|v| v.as_i64()),
+        )?;
+    }
     let layout = head["layout"].as_str().unwrap_or("timeline").to_string();
     let mut streamable = raw.iter().all(|p| {
         p["channels"].as_array().is_some_and(|cs| {

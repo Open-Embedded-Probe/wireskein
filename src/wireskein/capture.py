@@ -116,10 +116,11 @@ class Part:
         if self._view is not None:
             return self._view
         from ._engine import fileio
-        decoded = [fileio.decode(c) for c in self.channels]
         if self._file is not None:
             path, _, head = self._file
-            return fileio.view(head, decoded, path)
+            with fileformat.readable(path):
+                return fileio.sound(fileio.view(head, [fileio.decode(c) for c in self.channels], path), path)
+        decoded = [fileio.decode(c) for c in self.channels]
         if self._tick_hz is None:
             raise ValueError("a part not in a Capture has no tick rate: view it through its Capture")
         tick = Fraction(self._tick_hz)
@@ -161,7 +162,8 @@ def read(path: str | Path) -> Capture:
         return Capture(fileformat._fraction(v.meta.get("tick_hz") or Fraction(v.rate).limit_denominator(10**9)),
                        [Part._from_view(v)], meta=meta, path=path)
     raw = fileformat.read_header(path)
-    parts = [Part._from_file(path, k, fileformat.part_view(raw, k)) for k in range(len(raw["parts"]))]
+    with fileformat.readable(path):
+        parts = [Part._from_file(path, k, fileformat.part_view(raw, k)) for k in range(len(raw["parts"]))]
     return Capture(fileformat.tick_hz(raw), parts, raw.get("layout", "timeline"), list(raw.get("lost", [])),
                    dict(raw.get("meta", {})), raw.get("id"), path)
 

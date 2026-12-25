@@ -24,6 +24,8 @@ pub const PART_META: [&str; 4] = ["start_ns", "start_uncertainty_ns", "trigger_t
 const MAX_TERM: i128 = (1 << 53) - 1;
 /// a channel's data is deflated unless its first MiB does not shrink by a tenth
 const TRY_BYTES: usize = 1 << 20;
+/// The longest part written as a .sr, in ticks: over twenty minutes at 200 MHz.
+const SR_TICKS_MAX: i64 = 1 << 38;
 /// ticks per logic-1-N / analog-1-K-N file of a .sr
 const SR_CHUNK: i64 = 4 << 20;
 
@@ -1113,6 +1115,18 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
         _ => return Err(format!("{n_ch} channels: a .sr holds up to 32 here")),
     };
     let tick = cap.tick_hz;
+    if p.ticks > SR_TICKS_MAX {
+        return Err(format!(
+            "{} ticks: too long for a .sr, which holds a sample of every tick (keep it as a WireSkein file)",
+            p.ticks
+        ));
+    }
+    if round_frac(tick.0 as i128, tick.1 as i128) < 1 {
+        return Err(format!(
+            "a .sr's rate is whole hertz: {} Hz has no form in it",
+            crate::pyfmt::g(tick.0 as f64 / tick.1 as f64, 6)
+        ));
+    }
     // (index, trace, ticks a sample, first tick, volts)
     let mut held: Vec<(usize, &Analog, i64, i64, Vec<f32>)> = vec![];
     for (j, a) in p.analog.iter().enumerate() {

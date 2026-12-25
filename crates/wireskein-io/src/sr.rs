@@ -6,7 +6,8 @@
 //! channel's own samples at its own rate; else every tick's value. They are also named among the channels not read
 //! as logic.
 
-use crate::{Analog, Capture, Kind, Line, Part, fraction, limit_denominator};
+use crate::sound::{pair, whole};
+use crate::{Analog, Capture, Kind, Line, Part, limit_denominator};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
@@ -42,7 +43,10 @@ pub(crate) fn rate_of(text: &str) -> Result<f64, String> {
         "ghz" => 1e9,
         _ => return Err(format!("unknown samplerate {text:?}")),
     };
-    Ok(num.parse::<f64>().map_err(|_| format!("unknown samplerate {text:?}"))? * mult)
+    (num.parse::<f64>().ok())
+        .map(|x| x * mult)
+        .filter(|&r| r > 0.0 && r <= 1e15)
+        .ok_or_else(|| format!("unknown samplerate {text:?}"))
 }
 
 /// A sigrok session read.
@@ -60,8 +64,22 @@ pub fn unit_bytes<R: Read + std::io::Seek>(r: R) -> Result<usize, String> {
         .read_to_string(&mut text)
         .map_err(|e| e.to_string())?;
     let md = metadata(&text);
-    let n = md.get("device 1").and_then(|d| d.get("unitsize"));
-    Ok(n.and_then(|v| v.parse().ok()).unwrap_or(1))
+    md.get("device 1").map_or(Ok(1), unitsize_of)
+}
+
+/// The bytes a sample of the logic lines takes, by the device's `unitsize`.
+pub(crate) fn unitsize_of(dev: &BTreeMap<String, String>) -> Result<usize, String> {
+    let said = dev.get("unitsize").map_or("1", |v| v.trim());
+    (said.parse().ok())
+        .filter(|n| (1..=8).contains(n))
+        .ok_or_else(|| format!("a .sr sample of {said} bytes: up to 8 (64 channels) read"))
+}
+
+/// The channels the device says it has (none said: every bit of a sample).
+pub(crate) fn total_of(dev: &BTreeMap<String, String>, unitsize: usize) -> Result<usize, String> {
+    dev.get("total probes").map_or(Ok(unitsize * 8), |v| {
+        v.trim().parse().map_err(|_| format!("a .sr of {v:?} probes"))
+    })
 }
 
 /// A sigrok session read from a reader (a file on disk: its chunks decompressed as they are read).
@@ -78,23 +96,18 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         dev.get("samplerate")
             .ok_or("the .sr gives no samplerate (its metadata has none); analysis needs the sample rate")?,
     )?;
-    let unitsize: usize = dev.get("unitsize").and_then(|v| v.parse().ok()).unwrap_or(1);
-    if !(1..=8).contains(&unitsize) {
-        return Err(format!("a .sr sample of {unitsize} bytes: up to 8 (64 channels) read"));
-    }
+    let unitsize = unitsize_of(dev)?;
     let prefix = dev.get("capturefile").cloned().unwrap_or_else(|| "logic-1".into());
-    let names: BTreeMap<usize, String> = dev
+    let mut names: BTreeMap<usize, String> = dev
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("probe")?.parse::<usize>().ok()?, v.clone())))
         .collect();
-    let analog: BTreeMap<usize, String> = dev
+    let mut analog: BTreeMap<usize, String> = dev
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("analog")?.parse::<usize>().ok()?, v.clone())))
         .collect();
-    let total: usize = dev
-        .get("total probes")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(unitsize * 8);
+    crate::distinct(names.values_mut().chain(analog.values_mut()));
+    let total = total_of(dev, unitsize)?;
     let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)
         .into_iter()
         .filter(|n| *n == prefix || n.starts_with(&format!("{prefix}-")))
@@ -112,7 +125,7 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         Ok(mut f) => {
             let mut s = String::new();
             f.read_to_string(&mut s).map_err(|e| e.to_string())?;
-            serde_json::from_str(&s).unwrap_or(Value::Null)
+            serde_json::from_str(&s).map_err(|e| format!("{EXTRA}: {e}"))?
         }
         Err(_) => Value::Null,
     };
@@ -124,23 +137,19 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
     let bits: Vec<usize> = if names.is_empty() {
         (0..total.min(unitsize * 8)).collect()
     } else {
-        names.keys().map(|b| b - 1).collect()
+        names.keys().filter_map(|b| b.checked_sub(1)).collect()
     };
     let bits: Vec<usize> = bits.into_iter().filter(|&b| b < unitsize * 8).collect();
-    let own = |name: &str, k: &str| extra["channels"][name][k].as_i64();
     let lname = |b: usize| names.get(&(b + 1)).cloned().unwrap_or_else(|| format!("bit{b}"));
     // each line read at its own step and phase (step 1 unless the extra says): its samples at phase + k * step
-    let plan: Vec<(usize, String, i64, i64)> = bits
-        .iter()
-        .map(|&b| {
-            let n = lname(b);
-            let (s, p) = (
-                own(&n, "step").unwrap_or(1).max(1),
-                own(&n, "phase").unwrap_or(0).max(0),
-            );
-            (b, n, s, p)
-        })
-        .collect();
+    let mut plan: Vec<(usize, String, i64, i64)> = vec![];
+    for &b in &bits {
+        let n = lname(b);
+        let own = |k: &str| whole(&extra["channels"][&n][k], &format!("{n}: its {k}"));
+        let (s, p) = (own("step")?.unwrap_or(1), own("phase")?.unwrap_or(0));
+        crate::sound::grid(s, p).map_err(|e| format!("{n}: {e}"))?;
+        plan.push((b, n, s, p));
+    }
     let mut state: Vec<(Option<u8>, u8, Vec<i64>)> = vec![(None, 0, vec![]); plan.len()];
     let mut first_sample: Option<u64> = None;
     let every_tick = plan.iter().all(|&(_, _, step, phase)| step == 1 && phase == 0);
@@ -212,10 +221,8 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
                 .unwrap_or_default(),
         });
     }
-    let tick_hz = match extra["tick_hz"].as_array() {
-        Some(a) if a.len() == 2 => fraction(a[0].as_i64().unwrap_or(1), a[1].as_i64().unwrap_or(1)),
-        _ => limit_denominator(rate),
-    };
+    let own_tick = pair(&extra["tick_hz"], "tick_hz")?;
+    let tick_hz = own_tick.unwrap_or_else(|| limit_denominator(rate));
     let mut meta: Map<String, Value> = extra["meta"].as_object().cloned().unwrap_or_default();
     meta.insert("unitsize".into(), json!(unitsize));
     let skipped: Vec<Value> = analog
@@ -223,11 +230,10 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         .map(|n| json!({"name": n, "encoding": "analog-f32", "analog": true}))
         .collect();
     let mut traces = vec![];
+    // the longest analog channel's ticks: a .sr has a value for each, however slow the channel's own samples are
+    let mut longest = 0;
     // the tick a .sr's samples are at: the extra's, else its samplerate (as Python's Fraction(round(rate)))
-    let sr_tick = match extra["tick_hz"].as_array() {
-        Some(_) => tick_hz,
-        None => (rate.round_ties_even() as i64, 1),
-    };
+    let sr_tick = own_tick.unwrap_or((rate.round_ties_even() as i64, 1));
     for (idx, name) in &analog {
         let mut parts: Vec<(i64, String)> = crate::zip_names(&z)
             .into_iter()
@@ -244,31 +250,35 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
                 .read_to_end(&mut raw)
                 .map_err(|e| e.to_string())?;
         }
+        if raw.len() % 4 != 0 {
+            return Err(format!("{name}: {} bytes of samples of 4", raw.len()));
+        }
         let vals: Vec<f64> = raw
             .as_chunks::<4>()
             .0
             .iter()
             .map(|b| f32::from_le_bytes(*b) as f64)
             .collect();
+        longest = longest.max(vals.len() as i64);
         let info = &extra["analog"][name];
         let acquisition = info["acquisition"].as_object().cloned().unwrap_or_default();
-        let terms = |v: &Value| match v.as_array() {
-            Some(a) if a.len() == 2 => fraction(a[0].as_i64().unwrap_or(0), a[1].as_i64().unwrap_or(1)),
-            _ => (0, 1),
-        };
+        let terms = |k: &str| pair(&info[k], &format!("{name}: its {k}"))?.ok_or_else(|| format!("{name}: no {k}"));
         let file = info["file"]
             .as_str()
             .filter(|f| crate::zip_names(&z).iter().any(|n| n == f))
             .map(String::from);
         let trace = if let (Some(f), true) = (file, info.is_object()) {
             // written by WireSkein: the raw values come back
-            let width = info["width"].as_i64().unwrap_or(16);
+            let width = whole(&info["width"], &format!("{name}: its width"))?.unwrap_or(16);
             let mut data = vec![];
             z.by_name(&f)
                 .map_err(|e| e.to_string())?
                 .read_to_end(&mut data)
                 .map_err(|e| e.to_string())?;
-            let size = (width / 8).max(1) as usize;
+            let size = (width / 8) as usize;
+            if ![1, 2, 4].contains(&size) || data.len() % size != 0 {
+                return Err(format!("{name}: {} bytes of samples of {width} bits", data.len()));
+            }
             let values = data
                 .chunks_exact(size)
                 .map(|b| match size {
@@ -280,8 +290,8 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
             Analog {
                 name: name.clone(),
                 encoding: "analog".into(),
-                rate_hz: terms(&info["rate_hz"]),
-                t0_ticks: terms(&info["t0_ticks"]),
+                rate_hz: terms("rate_hz")?,
+                t0_ticks: terms("t0_ticks")?,
                 width,
                 value_bits: info["value_bits"].as_i64(),
                 zero: info["zero"].as_f64(),
@@ -292,8 +302,8 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
             }
         } else if info.is_object() {
             // volts written by WireSkein at its own rate: its samples picked from the ticks
-            let rate_hz = terms(&info["rate_hz"]);
-            let t0_ticks = terms(&info["t0_ticks"]);
+            let rate_hz = terms("rate_hz")?;
+            let t0_ticks = terms("t0_ticks")?;
             let per = ((sr_tick.0 as i128 * rate_hz.1 as i128) / (sr_tick.1 as i128 * rate_hz.0.max(1) as i128)).max(1)
                 as usize;
             let t0 = t0_ticks.0.div_euclid(t0_ticks.1.max(1)).max(0) as usize;
@@ -328,13 +338,9 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         };
         traces.push(trace);
     }
-    // no logic: as long as the longest analog channel's ticks
-    let n_ticks = if n_ticks > 0 {
-        n_ticks
-    } else {
-        traces.iter().map(|a| a.values.len() as i64).max().unwrap_or(0)
-    };
-    Ok(Capture {
+    // no logic: as long as the longest analog channel
+    let n_ticks = if n_ticks > 0 { n_ticks } else { longest };
+    crate::sound::sound(Capture {
         kind: Kind::Sr,
         tick_hz,
         id: extra["id"].as_str().map(String::from),

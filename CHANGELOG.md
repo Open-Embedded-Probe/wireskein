@@ -39,6 +39,12 @@
 - (JA) 修正、両方のアプリ: チャンネルの変更（名前、色、並び）を「元に戻す」と、その後で選んだ値の表し方（16 進など）や、隠したバスと行まで一緒に戻っていました。その変更だけを戻します。
 - (EN) Fix, both apps: writing a results list to a file when nothing was read ended the desktop app and stopped the page of the web app; it says that nothing was read.
 - (JA) 修正、両方のアプリ: 何も読めていないときに「読んだ結果」をファイルに書き出すと、デスクトップ版が落ち、web 版の画面が止まっていました。読んだものがないと言うようにしました。
+- (EN) Fix: **a damaged file is refused with what is wrong in it.** A recording cut short in a download, or written wrongly by a tool, could end the app, keep it busy for ever, or be shown as if nothing was wrong: a line whose data was cut short was drawn at 0 from there on. Every reader (`.wireskein`, `.sr`, `.vcd`, `.csv`; both command lines, both apps) now checks what it read once: a rate, lengths and times that can be, each line's changes in order inside its part, as much data as the header says ([file format](docs/wireskein-format.md) §3.4). A new test makes thousands of damaged files from a seed and reads each.
+- (JA) 修正: **壊れたファイルは、どこがおかしいかを示して断るようになりました**。ダウンロードが途中で切れた記録や、ツールが誤って書いた記録を開くと、アプリが落ちる、いつまでも終わらない、または正しいもののように表示される（データが途中で切れた線を、そこから先ずっと 0 として描く）ことがありました。どの形式（`.wireskein`、`.sr`、`.vcd`、`.csv`）でも、両方のコマンドラインと両方のアプリで、読んだものを最後に確かめます。周波数・長さ・時刻がありえる値か、変化が順に区画の中に並んでいるか、データがヘッダの言う量だけあるか、です（[ファイル形式](docs/wireskein-format.ja.md) §3.4）。壊れたファイルを乱数の種から何千個も作って読む試験も足しました。
+- (EN) A path that is not there says *no such file*; an empty file, a directory, and a `.wireskein` or `.sr` whose download was cut short each say so. All of them said *not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines*.
+- (JA) ファイルのパスを間違えたときは「no such file」と出ます。空のファイル、ディレクトリ、ダウンロードが途中で切れた `.wireskein`・`.sr` も、それぞれそう出ます。前はどれも「WireSkein のファイル、.sr、VCD、CSV のどれでもない」という表示でした。
+- (EN) Fix: a recording of voltages alone, saved as a `.sr` and opened again, was as many ticks long as it has samples: of a slow channel only the very start was there to see. It is as long as it was.
+- (JA) 修正: 電圧だけの記録を `.sr` に保存して開き直すと、記録の長さがサンプルの数になっていました。遅いチャンネルでは、先頭のごく一部しか見えませんでした。元の長さで開きます。
 - (EN) Fix, both apps: a voltage sample with no value (`nan` or an empty place in a file, a math line where it cannot be worked out) breaks the line there. One of them moved the drawn mean of all the samples around it, or left the line out, when zoomed out.
 - (JA) 修正、両方のアプリ: 値のない電圧のサンプル（ファイルの `nan` や空欄、計算の線で計算できない所）では、波形がそこで途切れます。前は、引いて見たときに、そういうサンプルが 1 つあるだけで周りの平均の線が消えたり、ずれたりしました。
 - (EN) Fix, the browser version: a script's request to a tab that was closed meanwhile was never answered; it is refused, saying so.

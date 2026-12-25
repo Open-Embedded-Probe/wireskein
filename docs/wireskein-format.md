@@ -207,6 +207,7 @@ A **part** is a block of samples with contiguous ticks: inside a part, no channe
 - **A capture with a loss is a failure.** Readers show the loss so that the user sees it (`wireskein info` prints it near the top). Checks report the capture as failed (NG, the reason from `lost`), with the results on the parts that were taken alongside, for reference. They MUST NOT pass a capture by looking only at what was taken.
 - A writer does not put `lost` in a capture without a loss. `complete` is always written (a file without the key is wrong).
 - **Readers refuse a capture.json that breaks these rules**, saying which: no `complete`, `complete` disagreeing with `lost`, a `layout` other than `timeline` / `segments`, no part, a part of a timeline without its `tick0`. A reader never takes a missing `complete` as complete, nor an unknown layout as a timeline.
+- **Nor do readers take a number that cannot be**: a rate not above 0, a part longer than 2^56 ticks, a `step` below 1, a `phase` below 0, a line that starts at another level than 0 or 1, a change outside its part or not after the one before. They refuse the file, saying which channel and what, and never read around it.
 
 ## 4. Channel data (`encoding`)
 
@@ -647,7 +648,8 @@ The conditions:
   - Attachments and notes cannot go into VCD. `convert` reports this.
   - When reading VCD from other tools:
     - The tick is the greatest common divisor of the change times.
-    - 1-bit variables become logic; vectors become one channel per bit (`NAME[k]`). x and z are read as 0, and their count goes into `meta.vcd_x_or_z`.
+    - A change there and back at one time (the steps of no time a simulator writes) is no change; the level at time 0 is the last one given for it. A time earlier than the one before it refuses the file.
+    - 1-bit variables become logic; vectors become one channel per bit (`NAME[k]`, k as the declared range numbers it, `[15:8]` or `[0:7]`; without one from 0 at the right; one wider than 4096 bits is not read, and its name is shown). Signals of one name in several scopes are named with their scopes from where these part (`clk`, `dut.clk`). x and z are read as 0, and their count goes into `meta.vcd_x_or_z`.
     - `real` is read as analog only when the change interval is constant (a sampled signal). Others are not read; their names are shown (so as not to create samples that do not exist).
   - sigrok reads `$timescale` as the sample rate (100 MHz in the 20 MHz example above; the change positions are the same).
 - **Other formats**: converted to a WireSkein file outside, with `wireskein.capture` (`logic`, `analog_volts`, `Part`, `Capture`, `write`; [extending](extending.md) §1).

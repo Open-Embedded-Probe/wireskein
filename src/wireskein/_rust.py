@@ -119,13 +119,17 @@ def built() -> bool:
     return _built
 
 
+class NoCore(RuntimeError):
+    """The Rust core was asked for and is not there."""
+
+
 def core():
     """The module wireskein._core (an error that says how to get it when it is not built)."""
     try:
         from . import _core
     except ImportError as e:
-        raise RuntimeError(f"{RUST_ENV}={os.environ.get(RUST_ENV, '')} needs the Rust core (wireskein._core), built "
-                           f"into the wheel (from a source tree: uv sync, or pip install .): {e}") from None
+        raise NoCore(f"{RUST_ENV}={os.environ.get(RUST_ENV, '')} needs the Rust core (wireskein._core), built "
+                     f"into the wheel (from a source tree: uv sync, or pip install .): {e}") from None
     return _core
 
 

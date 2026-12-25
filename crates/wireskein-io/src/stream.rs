@@ -126,6 +126,7 @@ pub fn file_source_of(path: &Path, part: usize, pins: Option<&[String]>) -> Resu
         return Ok(None);
     };
     let n = p["ticks"].as_i64().ok_or("a part without its ticks")?;
+    crate::sound::span(n, p["tick0"].as_i64())?;
     let chans: Vec<Value> = p["channels"]
         .as_array()
         .cloned()
@@ -152,15 +153,18 @@ pub fn file_source_of(path: &Path, part: usize, pins: Option<&[String]>) -> Resu
                 .read_to_end(&mut data)
                 .map_err(|e| e.to_string())?;
             let lines = crate::wsk::read_events_line(c, &data)?;
+            if let Some(t) = lines.edges.last().filter(|&&t| t >= n) {
+                return Err(format!("{name}: a change at tick {t}, in a part of {n} ticks"));
+            }
             initial.push(lines.initial);
             feeds.push(Feed::Events(lines.edges));
         } else {
             let mut first = [0u8; 1];
-            let got = z
-                .by_name(&entry)
-                .map_err(|e| e.to_string())?
-                .read(&mut first)
-                .map_err(|e| e.to_string())?;
+            let mut f = z.by_name(&entry).map_err(|e| format!("{entry}: {e}"))?;
+            let samples = c["n"].as_u64().and_then(|n| usize::try_from(n).ok());
+            crate::wsk::length(&name, f.size(), samples.ok_or("a channel without its n")?, 1)?;
+            let got = f.read(&mut first).map_err(|e| e.to_string())?;
+            drop(f);
             let init = if got > 0 { first[0] & 1 } else { 0 };
             initial.push(init);
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -277,29 +281,26 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
     if let Ok(mut f) = z.by_name(crate::sr::EXTRA) {
         let mut s = String::new();
         f.read_to_string(&mut s).map_err(|e| e.to_string())?;
-        let extra: Value = serde_json::from_str(&s).unwrap_or(Value::Null);
+        let extra: Value = serde_json::from_str(&s).map_err(|e| format!("{}: {e}", crate::sr::EXTRA))?;
         let own_step = extra["channels"].as_object().is_some_and(|cs| {
-            cs.values()
-                .any(|c| c.get("step").and_then(|v| v.as_i64()).unwrap_or(1) != 1)
+            cs.values().any(|c| {
+                let other = |k: &str, usual: i64| c.get(k).is_some_and(|v| v.as_i64() != Some(usual));
+                other("step", 1) || other("phase", 0)
+            })
         });
         if extra["analog"].as_object().is_some_and(|a| !a.is_empty()) || own_step {
             return Ok(None);
         }
     }
     let rate = crate::sr::rate_of(dev.get("samplerate").ok_or("the .sr gives no samplerate")?)?;
-    let unitsize: usize = dev.get("unitsize").and_then(|v| v.parse().ok()).unwrap_or(1);
-    if !(1..=8).contains(&unitsize) {
-        return Err(format!("a .sr sample of {unitsize} bytes: up to 8 (64 channels) read"));
-    }
+    let unitsize = crate::sr::unitsize_of(dev)?;
     let prefix = dev.get("capturefile").cloned().unwrap_or_else(|| "logic-1".into());
-    let names: std::collections::BTreeMap<usize, String> = dev
+    let mut names: std::collections::BTreeMap<usize, String> = dev
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("probe")?.parse::<usize>().ok()?, v.clone())))
         .collect();
-    let total: usize = dev
-        .get("total probes")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(unitsize * 8);
+    crate::distinct(names.values_mut());
+    let total = crate::sr::total_of(dev, unitsize)?;
     let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)
         .into_iter()
         .filter(|n| *n == prefix || n.starts_with(&format!("{prefix}-")))
@@ -316,7 +317,7 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
     let bits: Vec<usize> = if names.is_empty() {
         (0..total.min(unitsize * 8)).collect()
     } else {
-        names.keys().map(|b| b - 1).collect()
+        names.keys().filter_map(|b| b.checked_sub(1)).collect()
     };
     let mut plan: Vec<(String, usize)> = bits
         .into_iter()

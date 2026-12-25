@@ -571,7 +571,7 @@ class SrSource(Source):
                     raise ValueError("lines of their own step: read whole")
             self.unitsize = int(dev.get("unitsize", "1"))
             prefix = dev.get("capturefile", "logic-1")
-            names = {int(k[5:]): v for k, v in dev.items() if k.startswith("probe") and k[5:].isdigit()}
+            names, _ = srio._names(dev)
             total = int(dev.get("total probes", self.unitsize * 8))
             self.chunks = sorted((n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
                                  key=lambda n: int(n.rsplit("-", 1)[1]) if n != prefix else 0)

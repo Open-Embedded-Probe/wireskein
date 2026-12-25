@@ -68,22 +68,59 @@ def view(head: dict, decoded: list, path: str | Path | None = None, extras: dict
                          "skipped_channels": fileformat.skipped(head)}, analog=analog, events=events)
 
 
+def sound(cap: Capture, path) -> Capture:
+    """The view as read, or a ValueError that says what in the file cannot be (as wireskein-io's `sound`): what every
+    capture keeps to whatever file it came from, so that nothing past the readers asks again."""
+    top = fileformat.TICKS_MAX
+    try:
+        fileformat.check_rate(cap.meta.get("tick_hz") or cap.rate, "the tick rate")
+        fileformat.check_span(cap.n_samples)
+        names = [c.name for c in [*cap.channels, *cap.analog]]
+        if len(set(names)) < len(names):
+            raise ValueError(f"two channels named {next(n for n in names if names.count(n) > 1)!r}")
+        for c in [*cap.channels, *cap.events]:
+            if not (1 <= c.step <= top and 0 <= c.phase <= top):
+                raise ValueError(f"{c.name}: samples every {c.step} ticks from tick {c.phase}")
+        for c in cap.channels:
+            if c.initial not in (0, 1):
+                raise ValueError(f"{c.name}: starts at level {c.initial}")
+            e = np.asarray(c.edges)
+            back = np.flatnonzero(e[1:] <= e[:-1])
+            if len(back):
+                k = int(back[0])
+                raise ValueError(f"{c.name}: a change at tick {e[k + 1]} after one at {e[k]}")
+            if len(e) and e[0] < 0:
+                raise ValueError(f"{c.name}: a change at tick {e[0]}")
+            if len(e) and e[-1] >= cap.n_samples:
+                raise ValueError(f"{c.name}: a change at tick {e[-1]}, in a part of {cap.n_samples} ticks")
+        for a in cap.analog:
+            fileformat.check_rate(a.rate_hz, f"{a.name}: its sample rate")
+            if abs(a.t0_ticks) > top:
+                raise ValueError(f"{a.name}: its first sample is at tick {a.t0_ticks}")
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+    return cap
+
+
 def load(path: str | Path, part: int | None = None) -> Capture:
     """One part of a WireSkein file (a capture of several parts needs `part`, wireskein-format §3.4). meta carries
     whether the capture is complete and what was lost (a loss makes the whole capture a failure), the layout, and
     which part of how many."""
-    if _rust.on("io"):
-        return _rust.load(path, part)
-    head, chans = fileformat.read(path, part=part)
-    return view(head, [decode(c) for c in chans], path)
+    with fileformat.readable(path):
+        if _rust.on("io"):
+            return _rust.load(path, part)
+        head, chans = fileformat.read(path, part=part)
+        return sound(view(head, [decode(c) for c in chans], path), path)
 
 
 def load_parts(path: str | Path) -> list[Capture]:
     """Every part of a WireSkein file, in order (wireskein-format §3.4: analysis never crosses them)."""
-    if _rust.on("io"):
-        return _rust.load_parts(path)
-    ex = fileformat.extras(path)                     # read once for every part
-    return [view(head, [decode(c) for c in chans], path, ex) for head, chans in fileformat.read_parts(path)]
+    with fileformat.readable(path):
+        if _rust.on("io"):
+            return _rust.load_parts(path)
+        parts = fileformat.read_parts(path)
+        ex = fileformat.extras(path)                 # read once for every part
+        return [sound(view(head, [decode(c) for c in chans], path, ex), path) for head, chans in parts]
 
 
 def load_runs(path: str | Path) -> list[Capture]:

@@ -37,7 +37,9 @@ gaps, so a viewer can show exactly the samples that exist.
 from __future__ import annotations
 
 import array
+import contextlib
 import datetime
+import errno
 import json
 import math
 import os
@@ -45,6 +47,7 @@ import re
 import secrets
 import sys
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -1001,29 +1004,111 @@ def sniff(path: str | Path) -> str | None:
         return None
 
 
+def not_known(path: str | Path) -> str:
+    """Why a file is none sniff() knows, in words (as wireskein-io's `not_known`): not there, empty, cut short, or
+    another kind of file."""
+    path = Path(path)
+    if path.is_dir():
+        return "a directory, not a file"
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+        if not head:
+            return "an empty file"
+        if head == b"PK\x03\x04":
+            zipfile.ZipFile(path).close()
+    except FileNotFoundError:
+        return "no such file"
+    except PermissionError:
+        return "not allowed to read it"
+    except (OSError, zipfile.BadZipFile, ValueError, NotImplementedError):
+        return "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
+    return ("not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines (another format: convert it to a "
+            "WireSkein file with wireskein.capture)")
+
+
+TICKS_MAX = 1 << 56           # the longest a part can be, and the largest tick a file may name (§3.4)
+
+_MISHAPS = (LookupError, TypeError, AttributeError, ArithmeticError, EOFError, NotImplementedError, RecursionError,
+            MemoryError, RuntimeError, zlib.error, zipfile.BadZipFile)
+
+
+@contextlib.contextmanager
+def readable(path):
+    """A file with something wrong in it (a tool's mistake, a download cut short) refused in words: whatever its
+    reading trips over is a ValueError that names the file."""
+    from . import _rust
+    try:
+        yield
+    except _rust.NoCore:                        # nothing to do with the file
+        raise
+    except _MISHAPS as e:
+        said = f"no {e}" if isinstance(e, KeyError) and " " not in str(e) else (e.args[0] if e.args else type(e).__name__)
+        raise ValueError(f"{path}: cannot be read: {said}") from e
+    except OSError as e:
+        if e.errno != errno.EINVAL:             # not there, not allowed, a disk's: as they are
+            raise
+        raise ValueError(f"{path}: cannot be read: it points to a place before its start") from e
+    except ValueError as e:
+        if str(path) in str(e):
+            raise
+        raise ValueError(f"{path}: {e}") from e
+
+
+def distinct(names: list[str]) -> list[str]:
+    """Names made each its own: a later one of a name is "NAME (2)", then "NAME (3)". (A line is told by its name
+    everywhere; another tool's file may name two the same.)"""
+    taken, out = set(), []
+    for n in names:
+        if n in taken:
+            k = 2
+            while f"{n} ({k})" in taken or f"{n} ({k})" in names:
+                k += 1
+            n = f"{n} ({k})"
+        taken.add(n)
+        out.append(n)
+    return out
+
+
+def check_rate(r, what: str) -> None:
+    """ValueError unless r is a rate, up to a sample a femtosecond."""
+    if not 0 < r <= 10**15:
+        raise ValueError(f"{what} is {r} Hz")
+
+
+def check_span(ticks, tick0=None) -> None:
+    """ValueError unless a part can be as long as this and start there."""
+    if type(ticks) is not int or not 0 <= ticks <= TICKS_MAX:
+        raise ValueError(f"{ticks!r} ticks long")
+    if tick0 is not None and (type(tick0) is not int or abs(tick0) > 1 << 61):
+        raise ValueError(f"starts at tick {tick0!r}")
+
+
 def _check(z: zipfile.ZipFile, path) -> None:
     """ValueError unless z is a WireSkein file of this version."""
     if IDENT not in z.namelist():
         raise ValueError(f"{path}: not a WireSkein file (no {IDENT})")
-    fmt = json.loads(z.read(IDENT)).get("format")
+    with readable(path):
+        fmt = json.loads(z.read(IDENT)).get("format")
     if fmt != FORMAT:
         raise ValueError(f"{path}: format {fmt!r}; this version of wireskein reads {FORMAT!r} only")
 
 
 def read_header(path: str | Path) -> dict:
     """capture.json of a WireSkein file (ValueError: not one, a newer version, or no capture in it)."""
-    with zipfile.ZipFile(path) as z:
+    with readable(path), zipfile.ZipFile(path) as z:
         _check(z, path)
         if CAPTURE not in z.namelist():
             raise ValueError(f"{path}: holds no capture")
         head = json.loads(z.read(CAPTURE))
-    _check_head(head, path)
+        _check_head(head, path)
     return head
 
 
 def _check_head(head: dict, path) -> None:
     """ValueError for a capture.json against the reader's rules (wireskein-format §3, §3.4): `complete` is a boolean and
-    `lost` agrees with it, `layout` is one of LAYOUTS, there is a part, and every part of a timeline has its tick0."""
+    `lost` agrees with it, `layout` is one of LAYOUTS, there is a part, and every part of a timeline has its tick0;
+    its rate and its parts' lengths are ones that can be."""
     if not isinstance(head.get("complete"), bool):
         raise ValueError(f"{path}: capture.json has no complete (true / false): not a file to read as complete")
     if head["complete"] == bool(head.get("lost")):
@@ -1035,6 +1120,24 @@ def _check_head(head: dict, path) -> None:
         raise ValueError(f"{path}: capture.json has no parts")
     if head["layout"] == "timeline" and any("tick0" not in p for p in parts):
         raise ValueError(f"{path}: a timeline part without its tick0")
+    for p in parts:
+        if not isinstance(p.get("channels"), list):
+            raise ValueError(f"{path}: a part without channels")
+        for c in p["channels"]:
+            if not isinstance(c.get("name"), str):
+                raise ValueError(f"{path}: a channel's name is {json.dumps(c.get('name'))}, not text")
+            for k in ("n", "step", "phase", "start_level"):
+                if k in c and (type(c[k]) is not int or c[k] < 0):
+                    raise ValueError(f"{path}: {c['name']}: its {k} is {json.dumps(c[k])}")
+    t = head.get("tick_hz")
+    if not (isinstance(t, list) and len(t) == 2 and all(type(x) is int and x > 0 for x in t)):
+        raise ValueError(f"{path}: tick_hz is {json.dumps(t)}")
+    try:
+        check_rate(tick_hz(head), "the tick rate")
+        for p in parts:
+            check_span(p["ticks"], p.get("tick0"))
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
 
 
 def _channel_files(head: dict) -> set:
@@ -1081,9 +1184,10 @@ def read(path: str | Path, analog: bool = True, part: int | None = None,
         part = 0
     if not 0 <= part < n:
         raise ValueError(f"{path}: part {part} of {n}")
-    head = part_view(raw, part)
+    with readable(path):
+        head = part_view(raw, part)
     chans = []
-    with zipfile.ZipFile(path) as z:
+    with readable(path), zipfile.ZipFile(path) as z:
         for c in head["channels"]:
             enc = c.get("encoding")
             if enc == "bits":
