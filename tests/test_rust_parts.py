@@ -717,7 +717,8 @@ def _adc_uart(tmp_path):
 
 
 @rust_only
-@pytest.mark.parametrize("th", [{"TX": 1.65}, {"TX": (1.0, 2.3)}, {"TX": (1.0, 2.3), "TX2": 1.5}], ids=str)
+@pytest.mark.parametrize("th", [{"TX": 1.65}, {"TX": (1.0, 2.3)}, {"TX": (1.0, 2.3), "TX2": 1.5}, None, {"TX": None},
+                                {"TX": 1.65, "TX2": None}, {"*": None, "TX": 1.65}, {"*": None}], ids=str)
 @pytest.mark.parametrize("pins", [None, ["TX"]], ids=str)
 def test_analyze_thresholds_as_python(clean, tmp_path, th, pins):
     """Analog channels read as logic at a threshold (as_logic): the same document as Python's around the Rust
@@ -727,8 +728,14 @@ def test_analyze_thresholds_as_python(clean, tmp_path, th, pins):
     py = _adoc({"WIRESKEIN_ENGINE": "rust"}, p, thresholds=th, pins=pins)
     skipped = rs["parts"][0].pop("skipped_channels", [])
     assert rs == py
-    assert {c["name"] for c in skipped} == ({"TX", "TX2"} - set(th)) & set(pins or {"TX", "TX2"})
-    assert any("hello adc" in json.dumps(c["result"]) for c in rs["parts"][0]["claims"])
+    asked, them = th or {}, set(pins or {"TX", "TX2"})
+    given = {k for k, v in asked.items() if v is not None}
+    found = set() if "*" in asked else {"TX", "TX2"} - set(asked)         # the digital signals not told of are found
+    at = rs["parts"][0].get("thresholds_found", {})
+    assert set(at) == found & them and all(0.4 < lo < hi < 2.9 for lo, hi in at.values())
+    assert {c["name"] for c in skipped} == ({"TX", "TX2"} - given - found) & them
+    read = any("hello adc" in json.dumps(c["result"]) for c in rs["parts"][0]["claims"])
+    assert read == ("TX" in (given | found))
     for bad in ({"NOPE": 1.0}, {"IDLE": 1.0}, {"TX": (2.0, 1.0)}):
         errs = []
         for env in ({"WIRESKEIN_RUST": "analyze"}, {"WIRESKEIN_ENGINE": "rust"}):
@@ -736,6 +743,37 @@ def test_analyze_thresholds_as_python(clean, tmp_path, th, pins):
                 _adoc(env, p, thresholds=bad)
             errs.append(str(e.value))
         assert errs[0] == errs[1]
+
+
+@rust_only
+def test_a_line_recorded_twice_is_read_once_as_python(clean, tmp_path):
+    """A signal on a logic line and on an analog one (a mixed-signal scope): the bus told once, by the logic line;
+    a UART on another analog line and a sine beside: the UART read, the sine not."""
+    from wireskein import _fileformat as ff
+    rate, per = 1_000_000, 20
+    rng = np.random.default_rng(3)
+
+    def uart(text):
+        bits = [1] * 100
+        for byte in text:
+            bits += [0] + [(byte >> k) & 1 for k in range(8)] + [1, 1]
+        return np.repeat(bits + [1] * 100, per)
+
+    a, b = uart(b"the first one\n" * 4), uart(b"and another\r\n" * 4)
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    p = tmp_path / "m.wireskein"
+    ff.write(p, rate, [ff.Channel("D0", ff.pack(a.astype(np.uint8).tobytes()), n),
+                       ff.analog_volts("A0", (a * 3.3 + rng.normal(0, 0.1, n)).tolist(), rate),
+                       ff.analog_volts("A1", (b * 3.3 + rng.normal(0, 0.1, n)).tolist(), rate),
+                       ff.analog_volts("A2", (1.65 + 1.6 * np.sin(np.arange(n) / 70)).tolist(), rate)])
+    rs = _adoc({"WIRESKEIN_RUST": "analyze"}, p)
+    py = _adoc({"WIRESKEIN_ENGINE": "rust"}, p)
+    assert {c["name"] for c in rs["parts"][0].pop("skipped_channels")} == {"A0", "A2"}
+    assert rs == py
+    assert set(rs["parts"][0]["thresholds_found"]) == {"A1"}
+    assert sorted(c["roles"]["tx"] if "tx" in c["roles"] else next(iter(c["roles"].values()))
+                  for c in rs["parts"][0]["claims"]) == ["A1", "D0"]
 
 
 def _uart_edges(text, baud=115_200, rate=2_000_000, t=200.0):

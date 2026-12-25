@@ -251,6 +251,9 @@ pub struct Layout {
     /// digital lines made from analog ones by a threshold (`derived`), in the analog lines' units as shown
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived: Vec<crate::derived::Derived>,
+    /// the analog lines the user let go of the digital line of: none is made for them unasked (`derived::auto`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub digital_off: Vec<String>,
     /// analog lines made by an expression of others (`math`), on their values as shown; in order (one may name
     /// those before it)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -291,7 +294,12 @@ impl Layout {
             .chain(doc.analog.iter().map(|a| (a.name.clone(), true)));
         for (name, analog) in names {
             if self.style(&name).is_none() {
-                let color = PALETTE[self.channels.len() % PALETTE.len()];
+                // (a line made of an analog one has its colour: the two read as a pair)
+                let from = self.derived.iter().find(|x| x.name == name).map(|x| &x.from);
+                let color = match from.and_then(|f| self.style(f)) {
+                    Some(c) => c.color,
+                    None => PALETTE[self.channels.len() % PALETTE.len()],
+                };
                 let height = if analog { ANALOG_H } else { DIGITAL_H };
                 self.channels.push(ChannelStyle {
                     key: name.clone(),
@@ -306,7 +314,22 @@ impl Layout {
                     offset: None,
                     unit: None,
                 });
-                self.order.push(RowKey::Channel(name));
+                // (a line made of an analog one: right under it, after those made of it before)
+                let from_of = |n: &str| self.derived.iter().find(|x| x.name == n).map(|x| x.from.as_str());
+                let from = from_of(&name);
+                let under = from.and_then(|f| {
+                    let i = self
+                        .order
+                        .iter()
+                        .position(|r| matches!(r, RowKey::Channel(k) if k == f))?;
+                    let more = self.order[i + 1..]
+                        .iter()
+                        .take_while(|r| matches!(r, RowKey::Channel(k) if from_of(k) == from))
+                        .count();
+                    Some(i + 1 + more)
+                });
+                let at = under.unwrap_or(self.order.len());
+                self.order.insert(at, RowKey::Channel(name));
             }
         }
     }

@@ -103,10 +103,13 @@ def _save(path: str | Path, cap: Capture, **meta) -> Path:
     return fileio.save(path, cap, **meta)
 
 
-def as_logic(cap, thresholds: dict) -> Capture:
+def as_logic(cap, thresholds: dict | None = None) -> Capture:
     """The part's changes view with these analog channels also read as logic (name -> volts, or (low, high) for
     hysteresis), so the decoders see them: a UART or I2C line captured by an ADC. The analog channels stay as they
-    are. cap: a wireskein.capture.Capture of one part, a Part, or a view."""
+    are. Without thresholds: every analog channel that is a digital signal, at the threshold its samples ask for
+    (analyze_file does so by itself). cap: a wireskein.capture.Capture of one part, a Part, or a view."""
+    if thresholds is None:
+        return _with_analog(cap, None)
     from ._engine import analog
     cap = _load(cap)
     names = {c.name for c in cap.channels}
@@ -119,6 +122,22 @@ def as_logic(cap, thresholds: dict) -> Capture:
             raise ValueError(f"{name}: already a logic channel")
         extra.append(analog.to_logic(trace, cap.meta.get("tick_hz", cap.rate), th))
     return Capture(cap.rate, cap.n_samples, cap.channels + extra, cap.meta, cap.analog, cap.events)
+
+
+def _with_analog(cap, thresholds: dict | None, pins: list[str] | None = None) -> Capture:
+    """The view as the file commands read it: the analog channels given a threshold read as logic, then those of the
+    others that are digital signals (only of `pins`, when given). thresholds: {name: V | (LOW, HIGH) | None (not
+    read)}, "*": None for none but those given."""
+    from ._engine import analog
+    th = thresholds or {}
+    cap = as_logic(cap, {k: v for k, v in th.items() if v is not None})
+    if "*" in th:
+        return cap
+    names = {c.name for c in cap.channels}
+    own = [c for c in cap.channels if c.name not in th or c.name not in {a.name for a in cap.analog}]
+    extra = [c for a in cap.analog if a.name not in th and a.name not in names and (not pins or a.name in pins)
+             if (c := analog.auto_logic(a, cap.meta.get("tick_hz", cap.rate), own)) is not None]
+    return Capture(cap.rate, cap.n_samples, cap.channels + extra, cap.meta, cap.analog, cap.events) if extra else cap
 
 
 def analyze(cap, hints: dict | None = None):
@@ -1563,18 +1582,21 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
     """What analyze finds in a capture, as the same family of document as decode_file (wireskein-analysis): the
     capture, then each part with its claims (the export of `mode`, ticks from the part's tick 0). A WireSkein file
     is analysed part by part (analysis never crosses a gap); a .sr or a VCD is one part.
-    window_s / segment pick a time range inside one part: `part` names it when the file has several."""
+    window_s / segment pick a time range inside one part: `part` names it when the file has several.
+    thresholds: the analog channels also read as logic, {name: volts | (low, high) for hysteresis | None (not read)};
+    the others that are digital signals are read at a threshold found from their samples (thresholds_found in the
+    part), unless "*" is None."""
     import time
     from . import _rust
     if _rust.analyzes(path, hints, mode, select, alternatives, depth, window_s, segment, markers_hint, events,
                       thresholds, split, pins, items):                # WIRESKEIN_RUST=analyze (wireskein._rust)
         return _rust.analyze_file(path, hints, mode, window_s, part, split, pins, thresholds, items, segment,
                                   markers_hint, events, select, alternatives, depth)
-    from ._engine import markers
+    from ._engine import analog, markers
     path = Path(path)
     from . import split as _split
     opts = _split.options(split)
-    if opts and not (window_s or segment or thresholds) and part is None:
+    if opts and not (window_s or segment or any(v is not None for v in (thresholds or {}).values())) and part is None:
         # a .sr, or each part of a WireSkein file, read from the file as it goes (a short part: loaded, as always)
         kind = fileformat.sniff(path) if path.is_file() else None
         srcs = _file_sources(path, pins) if kind == "wireskein" else (
@@ -1615,14 +1637,13 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
     if items is not None:
         Path(items).write_text("")                    # written part after part
     for k in ks:
-        cap = views[k]
-        if thresholds:
-            cap = as_logic(cap, thresholds)
-        cap = only(cap, pins)
+        cap = only(_with_analog(views[k], thresholds, pins), pins)
+        at = analog.found(cap.channels)
+        found_th = {"thresholds_found": at} if at else {}
         if not (window_s or segment) and opts:
             got = _analyze_split(_split.CaptureSource(cap), hints, opts, depth, heads[k], items)
             if got is not None:                    # long: roles from the first piece, then every piece read with them
-                doc["parts"].append({**_part_head(heads[k], firsts[k], cap.n_samples, spans[k]), **got})
+                doc["parts"].append({**_part_head(heads[k], firsts[k], cap.n_samples, spans[k]), **got, **found_th})
                 continue
         if segment:
             _engines.python_only("segments")             # (the marker streams are read from its UART readings)
@@ -1651,6 +1672,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
             out["segment"] = {"path": hit[0].path(), "raw": hit[0].raw, "issues": hit[0].issues}
             if events or mode == "all":
                 out["events"] = seg_events
+        out |= found_th
         doc["parts"].append(out)
     doc["analysis_seconds"] = round(time.perf_counter() - t0, 3)
     return doc

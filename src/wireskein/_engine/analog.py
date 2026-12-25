@@ -125,3 +125,103 @@ def levels(a: AnalogTrace) -> dict | None:
         return {"samples": 0, **out}
     return {"samples": int(len(v)), "mean_v": float(v.mean()), "min_v": float(v.min()), "max_v": float(v.max()),
             "p2p_v": float(v.max() - v.min()), "std_v": float(v.std()), **out}
+
+
+# ---------------- the threshold found from the samples (wireskein-analysis's analog.rs, the same numbers) ----------------
+
+_BINS = 256
+LEAST_SWING_V = 0.25           # a smaller swing in volts is no digital signal (a supply's ripple)
+_TWO_LEVELS = 0.87             # the share of the values' spread between the two levels, from which they are two levels
+_TWO_LEVELS_RESTING = 0.78     # ... or from which they are, resting at one of them for _REST of the time (open drain)
+_REST = 0.4
+_LEAST_CHANGES = 4
+
+
+def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[float, float] | None:
+    """The threshold (low, high) an analog channel's samples ask for when they are a digital signal's, else None (a
+    sine, a sound, noise, a supply, more than two levels): the split into two sides the most alike within (Otsu's),
+    the middle of their two levels with a hysteresis of four times the noise around it, a tenth of the swing at
+    least."""
+    v = np.asarray(v, np.float64)
+    v = v[np.isfinite(v)]
+    n = len(v)
+    if n < 8:
+        return None
+    lo, hi = float(v.min()), float(v.max())
+    if hi - lo < least_swing or hi <= lo:
+        return None
+    width = (hi - lo) / _BINS
+    bins = np.bincount(np.minimum(((v - lo) / width).astype(np.int64), _BINS - 1), minlength=_BINS).astype(np.float64)
+    mid = lo + (np.arange(_BINS) + 0.5) * width
+    s, square = np.cumsum(bins * mid), float(np.cumsum(bins * mid * mid)[-1])
+    total = float(s[-1])
+    spread = square / n - (total / n) ** 2
+    n0, s0 = np.cumsum(bins)[:-1], s[:-1]
+    n1 = n - n0
+    both = (n0 > 0) & (n1 > 0)
+    if not both.any() or spread <= 0:
+        return None
+    n0, s0, n1 = n0[both], s0[both], n1[both]
+    m0, m1 = s0 / n0, (total - s0) / n1
+    between = n0 * n1 * (m1 - m0) ** 2 / (float(n) * n)
+    k = int(np.argmax(between))
+    base, top = float(m0[k]), float(m1[k])
+    swing = top - base
+    if swing < least_swing or swing <= 0:
+        return None
+    share = float(between[k]) / spread
+    if share < _TWO_LEVELS:
+        w = min(max(math.ceil(0.05 * swing / width), 1), _BINS)
+        c = np.concatenate([[0.0], np.cumsum(bins)])
+        if share < _TWO_LEVELS_RESTING or float((c[w:] - c[:-w]).max()) / n < _REST:
+            return None
+    steps = np.bincount(np.minimum((np.abs(np.diff(v)) / swing * 2000.0).astype(np.int64), 2000), minlength=2001)
+    median = int(np.argmax(2 * np.cumsum(steps) >= n - 1)) / 2000.0
+    half = min(max(4.0 * (1.4826 * median / math.sqrt(2)), 0.1), 0.3) * swing
+    step = 10.0 ** (math.floor(math.log10(swing)) - 2)
+
+    def rounded(x: float) -> float:                      # (half away from zero, as Rust's)
+        return float(f"{math.copysign(math.floor(abs(x / step) + 0.5), x) * step:.9f}")
+
+    low, high = rounded((base + top) / 2 - half), rounded((base + top) / 2 + half)
+    known = v[(v >= high) | (v <= low)] >= high
+    return (low, high) if np.count_nonzero(known[1:] != known[:-1]) >= _LEAST_CHANGES else None
+
+
+def same_signal(made: Channel, own: Channel, sample: float) -> bool:
+    """Whether `made` (an analog channel read as logic) is the signal a logic channel of the recording already has:
+    about as many changes, and nearly each at one of its, the same way. sample: the ticks of an analog sample."""
+    a, b = np.asarray(made.edges, np.int64), np.asarray(own.edges, np.int64)
+    if len(a) < 2 or abs(len(a) - len(b)) > max(len(a), len(b)) // 10 + 2:
+        return False
+    usual = int(np.sort(np.diff(a))[(len(a) - 1) // 2])
+    near = math.ceil(max(usual / 4, 4 * sample))
+    to, had = made.initial ^ (np.arange(len(a)) & 1), own.initial ^ (np.arange(len(b)) & 1)
+    found = 0
+    for level in (0, 1):                                 # (the level before the change)
+        x, y = a[to == level], b[had == level]
+        found += int(np.count_nonzero(np.searchsorted(y, x + near, "right") > np.searchsorted(y, x - near, "left")))
+    return found * 10 >= len(a) * 9
+
+
+def auto_logic(a: AnalogTrace, tick_hz, own) -> Channel | None:
+    """An analog channel as a logic channel at the threshold found from its samples, or None: not a digital signal, no
+    conversion to volts, or the signal of one of the recording's logic channels (`own`), which is read already."""
+    v = a.volts()
+    th = None if v is None else auto_threshold(v, LEAST_SWING_V if a.unit == "V" else 0.0)
+    if th is None:
+        return None
+    try:
+        made = to_logic(a, tick_hz, th)
+    except ValueError:
+        return None
+    sample = float(Fraction(tick_hz) / a.rate_hz)
+    if any(same_signal(made, o, sample) for o in own):
+        return None
+    made.acquisition["threshold_found"] = True
+    return made
+
+
+def found(channels) -> dict:
+    """The thresholds found for channels (auto_logic): {name: [low, high]}, as `thresholds` of analyze_file takes."""
+    return {c.name: list(c.acquisition["threshold_v"]) for c in channels if c.acquisition.get("threshold_found")}

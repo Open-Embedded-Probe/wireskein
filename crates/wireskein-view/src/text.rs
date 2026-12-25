@@ -694,10 +694,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.threshold", "Threshold", "しきい値"),
     (
         "ui.threshold_hint",
-        "a digital line made from this one: 1.65, or 1.4..1.9 with hysteresis (empty: none). Analysis, the pattern search, the measurements and CSV read it",
-        "このチャンネルからデジタルチャンネルを作ります: 1.65、ヒステリシス付きなら 1.4..1.9（空欄でなし）。解析・パターン検索・測定・CSV で使われます",
+        "a digital line made from this one: 1.65, or 1.4..1.9 with hysteresis (auto: found from the samples; empty: none). Analysis, the pattern search, the measurements and CSV read it",
+        "このチャンネルからデジタルチャンネルを作ります: 1.65、ヒステリシス付きなら 1.4..1.9（「自動」でサンプルから決める。空欄でなし）。解析・パターン検索・測定・CSV で使われます",
     ),
     ("ui.derived_from", "made from", "元のチャンネル"),
+    (
+        "msg.no_auto_threshold",
+        "not a digital signal's two levels, so there is no threshold to find (type one, as 1.65)",
+        "2 つの高さに分かれた信号ではないので、しきい値を決められません（1.65 のように入れてください）",
+    ),
+    ("ui.threshold_auto", "Digital: find the threshold", "デジタル化（自動）"),
+    (
+        "ui.threshold_auto_tip",
+        "Finds the threshold between the signal's two levels and puts the digital line under this one, read like any line",
+        "信号の 2 つの高さの間にしきい値を決めて、すぐ下にデジタルの線を出します。ほかの線と同じように解析します",
+    ),
     (
         "msg.threshold",
         "A threshold is a number, or LO..HI",

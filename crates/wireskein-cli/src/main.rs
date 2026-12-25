@@ -369,18 +369,26 @@ pub fn names(v: Option<&str>) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// --threshold NAME=V|NAME=LOW,HIGH (repeatable) -> (name, low, high).
-pub fn thresholds(items: &[&str]) -> Result<Vec<(String, f64, f64)>, String> {
-    let mut out = vec![];
+/// --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off (repeatable) -> which analog channels are read as logic.
+pub fn thresholds(items: &[&str]) -> Result<wireskein_analysis::analog::Cuts, String> {
+    let mut out = wireskein_analysis::analog::Cuts::default();
     for it in items {
+        if *it == "off" {
+            out.only = true;
+            continue;
+        }
         let Some((name, v)) = it.split_once('=') else {
             return Err(format!(
-                "--threshold {}: give NAME=V or NAME=LOW,HIGH",
+                "--threshold {}: give NAME=V, NAME=LOW,HIGH, NAME=off or off",
                 wireskein_io::j::py_str_repr(it)
             ));
         };
+        if v == "off" {
+            out.off.push(name.to_string());
+            continue;
+        }
         let (lo, hi) = wireskein_analysis::analog::threshold_of(v)?;
-        out.push((name.to_string(), lo, hi));
+        out.at.push((name.to_string(), lo, hi));
     }
     Ok(out)
 }

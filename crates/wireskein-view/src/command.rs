@@ -656,7 +656,8 @@ pub enum Command {
         unit: String,
     },
     /// a digital line made from analog line `from` by a threshold in its unit as shown: "1.65" (one), "1.4..1.9"
-    /// (with hysteresis: high above the higher, low below the lower); empty: the line let go. Named `name` (None:
+    /// (with hysteresis: high above the higher, low below the lower), "auto" (found from its samples, as on opening:
+    /// `derived::auto`); empty: the line let go. Named `name` (None:
     /// `from` and "_d"); one of that name made again. Read as any line by analyze, the pattern search, the
     /// measurements and CSV; kept in view/layout.json (`Layout::derived`, `derived`)
     SetDerived {

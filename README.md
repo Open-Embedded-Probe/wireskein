@@ -312,7 +312,8 @@ captures (an OEP probe's lease included). The waveform is drawn while it capture
 The latest release's is on GitHub Pages, nothing to install: <https://open-embedded-probe.github.io/wireskein/> (recordings are opened in the page and
 stay in the browser; nothing is uploaded). Two recordings to try it with:
 [an I2C and an SPI](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-1.wireskein) and
-[another mix](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-0.wireskein) (generated ones, `tests/data/examples`). The site is put
+[another mix](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-0.wireskein) (generated ones, `tests/data/examples`). More, each with its explanation (a bus that works, and what goes wrong on one):
+[sample waveforms, explained](https://open-embedded-probe.github.io/wireskein-samples/). The site is put
 there by the release (not by a beta), and by the *Build* workflow started by hand with `pages` ticked (to look at a
 build in a browser: the site is replaced by it).
 
@@ -380,7 +381,7 @@ wc.write("m.wireskein", wc.Capture(20_000_000, [wc.Part(n, [
 
 In a recorded run, pass the same channels to `rec.capture(t, tick_hz, channels=[...])`.
 
-`wireskein capture --source sigrok:<driver>` takes analog channels too (`--channels CLK=D0,VBUS=A0`). The analysis reads the logic channels; the checks read analog channels too (`voltage()`, and `threshold=` on the logic checks). The format is specified in `docs/wireskein-format.md`.
+`wireskein capture --source sigrok:<driver>` takes analog channels too (`--channels CLK=D0,VBUS=A0`). The analysis reads the logic channels, and the analog ones that are digital signals (at a threshold found from their samples; `--threshold` sets it); the checks read analog channels too (`voltage()`, and `threshold=` on the logic checks). The format is specified in `docs/wireskein-format.md`.
 
 A probe's analog start time is an estimate (an ADC may start some hundred microseconds off and run a little fast or slow). When the same signal is on a logic channel and an analog channel (the same net wired to both, or a marker pulse), `wireskein align` finds the offset and the time scale from its edges and stores them as `attach/alignment.json`; the samples and stored times are not changed:
 
@@ -438,7 +439,7 @@ A logic `.sr` is converted a block of samples at a time, straight into the WireS
 ```sh
 wireskein analyze capture.wireskein          # a WireSkein file, a sigrok .sr or a VCD
 wireskein analyze capture.sr --hint '{"protocols": ["i2c"]}'
-wireskein analyze m.wireskein --threshold TX=1.0,2.3        # also decode an analog channel, read as logic
+wireskein analyze m.wireskein --threshold TX=1.0,2.3        # an analog channel read as logic there (else at a threshold found from its samples)
 wireskein analyze capture.sr --mode all --out result.json
 wireskein segments capture.sr --results                   # a capture with marker lines on a UART
 ```

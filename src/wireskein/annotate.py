@@ -145,12 +145,13 @@ def build(cap, hints: dict | None = None) -> dict:
 def build_file(path: str | Path, hints: dict | None = None, prepare=None, part: int | None = None) -> dict:
     """The annotations document of a file: each part decoded on its own (analysis never crosses parts,
     wireskein-format §3.4), its rows naming it (`part`, §5.3) when the file has several. part: that one only.
-    prepare: a step from the loaded capture to the one decoded (e.g. analog read as logic)."""
+    prepare: a step from the loaded capture to the one decoded (default: the analog channels that are digital signals
+    read as logic too, decode.as_logic)."""
     from . import _fileformat as fileformat, _rust
     if _rust.annotates(path, hints, prepare):          # WIRESKEIN_RUST=annotate (wireskein._rust)
         return _rust.annotations_file(path, hints, part)
-    from .decode import _load as load
-    prepare = prepare or (lambda cap: cap)
+    from .decode import _load as load, as_logic
+    prepare = prepare or as_logic
     from ._engine import fileio
     n = len(fileformat.read_header(path)["parts"]) if fileformat.sniff(path) == "wireskein" else 1
     if n == 1:

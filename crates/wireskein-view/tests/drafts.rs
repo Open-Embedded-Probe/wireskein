@@ -863,7 +863,7 @@ fn marker_segments_from_the_screen() {
     let want = wireskein_analysis::segments::segments_file(
         &file,
         &serde_json::json!({}),
-        &[],
+        Default::default(),
         Some(&serde_json::json!({"pin": "tx", "dialect": null})),
         Some(&dialects),
         true,

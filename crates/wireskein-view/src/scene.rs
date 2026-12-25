@@ -83,6 +83,18 @@ pub fn mark_rects(x: f32, y0: f32, y1: f32) -> [(f32, f32, f32, f32); 4] {
     ]
 }
 
+/// The thresholds the digital lines made of analog line `name` change at (one where the two are the same).
+fn cuts_of(derived: &[crate::derived::Derived], name: &str) -> Vec<f32> {
+    let mut v: Vec<f32> = derived
+        .iter()
+        .filter(|d| d.from == name)
+        .flat_map(|d| [d.low as f32, d.high as f32])
+        .collect();
+    v.sort_by(f32::total_cmp);
+    v.dedup();
+    v
+}
+
 /// What a lane draws.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LaneContent {
@@ -92,6 +104,8 @@ pub enum LaneContent {
         min: f32,
         max: f32,
         unit: String,
+        /// the thresholds the digital line made of it changes at, on its values as shown
+        cuts: Vec<f32>,
     },
     /// a bus's value stretches and their text in its radix (None where too many changes)
     Bus(Vec<(BusSeg, Option<String>)>),
@@ -545,13 +559,14 @@ impl Session {
                     // its vertical scale as set, else its data's
                     let (min, max) = match self.layout.style(&a.name).and_then(|c| c.range) {
                         Some([lo, hi]) => (lo as f32, hi as f32),
-                        None => (a.lo(), a.hi()),
+                        None => a.scale(),
                     };
                     LaneContent::Analog {
                         view: a.read_view(&vp),
                         min,
                         max,
                         unit: a.unit.clone(),
+                        cuts: cuts_of(&self.layout.derived, &a.name),
                     }
                 }
                 LaneKind::Bus(id) => {
@@ -816,13 +831,14 @@ impl Session {
                     let a = &r.doc.analog[i];
                     let (min, max) = match self.layout.style(&a.name).and_then(|c| c.range) {
                         Some([lo, hi]) => (lo as f32, hi as f32),
-                        None => (a.lo(), a.hi()),
+                        None => a.scale(),
                     };
                     LaneContent::Analog {
                         view: a.read_view(&rvp),
                         min,
                         max,
                         unit: a.unit.clone(),
+                        cuts: vec![],
                     }
                 }
                 // its analysis's annotations, read at the reference's view of the same pixels (read only: no hit, no

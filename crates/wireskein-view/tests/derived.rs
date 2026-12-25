@@ -439,3 +439,134 @@ fn the_decoding_by_hand_undone() {
     assert!(s.apply(Command::AnalyzeRange { range: Some((5, 5)) }).is_err());
     assert_eq!(s.edits.undo.len(), n);
 }
+
+/// An I2C bus recorded as voltages alone (0.1 / 3.3 V, a slow rise, some noise), a sine and a supply beside it.
+fn analog_only() -> Document {
+    let cap = wireskein_view::synth::i2c_capture(12, 3);
+    let hz = cap.tick_hz;
+    let own = &cap.parts[0];
+    let ticks = own.ticks;
+    // some 20 samples of the shortest width
+    let shortest = own
+        .lines
+        .iter()
+        .flat_map(|l| l.edges.windows(2).map(|w| w[1] - w[0]))
+        .min()
+        .unwrap();
+    let dt = (shortest / 20).max(1);
+    let n = (ticks / dt) as usize;
+    let mut analog = vec![];
+    for (k, l) in own.lines.iter().take(2).enumerate() {
+        let (mut v, mut e, mut level) = (3.3f32, 0, l.initial);
+        let vals = (0..n)
+            .map(|i| {
+                while e < l.edges.len() && l.edges[e] <= i as Tick * dt {
+                    level ^= 1;
+                    e += 1;
+                }
+                v += if level == 1 { (3.3 - v) * 0.4 } else { (0.1 - v) * 0.9 };
+                v + if (i * 7 + k) % 3 == 0 { 0.03 } else { -0.03 }
+            })
+            .collect();
+        analog.push(AnalogLine::new(&format!("A{k}"), "V", 0.0, dt as f64, vals));
+    }
+    let sine = (0..n).map(|i| 1.6 + 1.5 * (i as f32 / 40.0).sin()).collect();
+    analog.push(AnalogLine::new("SIN", "V", 0.0, dt as f64, sine));
+    analog.push(AnalogLine::new("VCC", "V", 0.0, dt as f64, vec![3.3; n]));
+    let part = wireskein_io::Part {
+        lines: vec![],
+        ..own.clone()
+    };
+    let cap = wireskein_io::Capture {
+        tick_hz: hz,
+        parts: vec![part],
+        ..cap
+    };
+    let mut d = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    d.analog = analog;
+    d
+}
+
+/// A recording of voltages alone is read like any other as it is opened: the digital lines of the lines that are
+/// digital signals right under them, their thresholds on the analog lanes, the bus found on them.
+#[test]
+fn a_recording_of_voltages_is_read_without_being_asked() {
+    let mut s = open(analog_only());
+    let made: Vec<(&str, bool)> = s.layout.derived.iter().map(|d| (d.from.as_str(), d.auto)).collect();
+    assert_eq!(made, [("A0", true), ("A1", true)], "not the sine, not the supply");
+    for d in &s.layout.derived {
+        assert!(0.5 < d.low && d.low < d.high && d.high < 2.9, "{}", d.threshold_text());
+    }
+    let rows: Vec<&str> = s
+        .layout
+        .order
+        .iter()
+        .filter_map(|r| match r {
+            wireskein_view::layout::RowKey::Channel(k) => Some(k.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, ["A0", "A0_d", "A1", "A1_d", "SIN", "VCC"]);
+    let color = |k: &str| s.layout.style(k).unwrap().color;
+    assert!(color("A0") == color("A0_d") && color("A1") == color("A1_d") && color("A0") != color("A1"));
+    let a = s.analysis().expect("read");
+    let c = a.claims.iter().find(|c| c.protocol == "i2c").expect("an I2C bus");
+    let mut on: Vec<&str> = c.roles.iter().map(|(_, l)| l.as_str()).collect();
+    on.sort();
+    assert_eq!(on, ["A0_d", "A1_d"]);
+    // the thresholds on the analog lane
+    let sc = s.scene(wireskein_view::command::ViewId(1), 7.0).unwrap();
+    let cuts: Vec<usize> = sc
+        .lanes
+        .iter()
+        .filter_map(|l| match &l.content {
+            wireskein_view::scene::LaneContent::Analog { cuts, .. } => Some(cuts.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cuts, [2, 2, 0, 0]);
+    // a probe told of: the threshold follows the values shown
+    let before = s.layout.derived[0].high;
+    let edges = edges_of(&s, "A0_d").unwrap();
+    s.apply(Command::SetAnalogProbe {
+        key: "A0".into(),
+        probe: "10".into(),
+    })
+    .unwrap();
+    assert!((s.layout.derived[0].high / before - 10.0).abs() < 0.2);
+    assert_eq!(edges_of(&s, "A0_d").unwrap().1.len(), edges.1.len());
+}
+
+/// The digital line let go stays away when the recording is opened again with its layout, and "auto" brings it back;
+/// a line that is no digital signal says why it has none.
+#[test]
+fn a_line_made_unasked_can_be_let_go() {
+    let mut s = open(analog_only());
+    derive(&mut s, "").unwrap();
+    assert!(edges_of(&s, "A0_d").is_none());
+    let mut d = analog_only();
+    d.view_layout = serde_json::to_value(&s.layout).ok();
+    let mut s = open(d);
+    assert!(edges_of(&s, "A0_d").is_none() && edges_of(&s, "A1_d").is_some());
+    derive(&mut s, "auto").unwrap();
+    assert!(edges_of(&s, "A0_d").is_some() && s.layout.digital_off.is_empty());
+    let e = s
+        .apply(Command::SetDerived {
+            name: None,
+            from: "SIN".into(),
+            threshold: "auto".into(),
+        })
+        .unwrap_err();
+    assert!(e.contains("SIN") && !e.contains("msg."), "{e}");
+}
+
+#[test]
+fn a_line_that_never_changes_is_drawn_high_or_low() {
+    // on a scale from 0: a flat 3.3 V at the top of its lane, a flat 0 V at the bottom, a flat -5 V at the bottom
+    let of = |v: f32| AnalogLine::new("A", "V", 0.0, 1.0, vec![v; 100]).scale();
+    assert_eq!(of(3.3), (0.0, 3.3));
+    assert_eq!(of(0.0), (0.0, 1.0));
+    assert_eq!(of(-5.0), (-5.0, 0.0));
+    // one that changes: its own ends
+    assert_eq!(AnalogLine::new("A", "V", 0.0, 1.0, vec![1.0, 3.0]).scale(), (1.0, 3.0));
+}

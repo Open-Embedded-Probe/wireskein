@@ -1053,6 +1053,20 @@ await section('2', async () => {
   await page.close();
 });
 
+// 2a. a recording of voltages alone: a digital line under each analog one that is a digital signal (not under the
+// sound), read without being asked; let go of, it stays away until its threshold is found again
+await section('2a', async () => {
+  const page = await open('?file=files/analog/i2c_voltages.wireskein&gpu=webgl2&lang=en', 'voltages');
+  const made = () => page.evaluate(() => (window.__wsk.state()?.layout?.derived ?? []).filter((d) => d.auto).map((d) => d.name).join());
+  check(await until(async () => (await made()) === 'SCL_d,SDA_d'), `voltages: a digital line of each bus line (${await made()})`);
+  check(await until(() => page.evaluate(() => [...document.querySelectorAll('[data-listpick] [data-pick-bus]')].some((e) => /I2C/i.test(e.textContent)))), 'voltages: the I2C bus is read');
+  await page.evaluate(() => window.__wsk.cmd({ SetDerived: { name: null, from: 'SDA', threshold: '' } }));
+  check(await until(async () => (await made()) === 'SCL_d'), `voltages: a line let go (${await made()})`);
+  await page.evaluate(() => window.__wsk.cmd({ SetDerived: { name: null, from: 'SDA', threshold: 'auto' } }));
+  check(await until(async () => (await made()).split(',').sort().join() === 'SCL_d,SDA_d'), `voltages: its threshold found again (${await made()})`);
+  await page.close();
+});
+
 // 2b. the analysis steered and carried out, on a UART of text lines: its terminal (a line clicked), "not this" read
 // again without it and its chip let go, a list row's menu, the analysis exported (JSON) and kept in the file as
 // annotations (both downloads)

@@ -22,6 +22,9 @@ use crate::shapes::Seg;
 use crate::time::fmt_freq;
 use serde::Serialize;
 
+/// A dash of an analog lane's threshold, in pixels (as much between two).
+pub const DASH: f32 = 6.0;
+
 /// The theme's entries, in the order of the frontend's palette (web/src/gpu.ts `PALETTE_KEYS`).
 pub mod pal {
     pub const BG: usize = 0;
@@ -1221,7 +1224,13 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     }
                 }
             }
-            LaneContent::Analog { view, min, max, unit } => {
+            LaneContent::Analog {
+                view,
+                min,
+                max,
+                unit,
+                cuts,
+            } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
                 // (values beyond a scale set are drawn at the lane's edge)
                 let ymap = |v: f32| (bot - 4.0 - (v - lo) / (hi - lo) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
@@ -1230,6 +1239,15 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 for v in lines {
                     let y = ymap(v as f32);
                     p.rect(plot_l, y, w, y + 1.0, theme(pal::GRID), 0.5);
+                }
+                // where the digital line made of it changes: dashes at its thresholds
+                for &v in cuts.iter().filter(|v| lo <= **v && **v <= hi) {
+                    let y = ymap(v);
+                    let mut x = plot_l;
+                    while x < w {
+                        p.rect(x, y, (x + DASH).min(w), y + 1.0, theme(pal::DIM), 0.8);
+                        x += 2.0 * DASH;
+                    }
                 }
                 // (in a picture the trace would run through it, and the lane's range is said beside its name)
                 if step > 0.0 && !a.bare {

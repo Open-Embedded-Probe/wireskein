@@ -1420,7 +1420,13 @@ fn draw_lanes(
                     }
                 }
             }
-            LaneContent::Analog { view, min, max, unit } => {
+            LaneContent::Analog {
+                view,
+                min,
+                max,
+                unit,
+                cuts,
+            } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
                 // (values beyond a scale set are drawn at the lane's edge)
                 let ymap = |v: f32| {
@@ -1439,6 +1445,16 @@ fn draw_lanes(
                         y + 1.0,
                         pal.grid.gamma_multiply(0.5),
                     );
+                }
+                // where the digital line made of it changes: dashes at its thresholds
+                for &v in cuts.iter().filter(|v| lo <= **v && **v <= hi) {
+                    let y = ymap(v);
+                    let mut x = plot_l;
+                    while x < rect.right() {
+                        let to = (x + wireskein_view::paint::DASH).min(rect.right());
+                        rect_x(&mut mesh, x, to, y, y + 1.0, pal.dim.gamma_multiply(0.8));
+                        x += 2.0 * wireskein_view::paint::DASH;
+                    }
                 }
                 if step > 0.0 {
                     plot_painter.text(

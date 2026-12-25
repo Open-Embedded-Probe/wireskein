@@ -287,10 +287,9 @@ def analyze_file(path, hints: dict | None, mode: str, window_s, part, split, pin
     import time
     from . import __version__
     t0 = time.perf_counter()
-    th = {k: list(map(float, v)) if isinstance(v, (list, tuple)) else float(v) for k, v in (thresholds or {}).items()}
     doc = json.loads(core().analyze_file(
         str(path), json.dumps(_hints(hints, _device_dirs() or [])), part, mode, tuple(map(float, window_s)) if window_s else None,
-        _split_spec(split), list(pins) if pins else None, json.dumps(th) if th else None,
+        _split_spec(split), list(pins) if pins else None, _thresholds_json(thresholds),
         None if items is None else str(items), None if items is None else str(items), segment,
         None if markers_hint is None else json.dumps(markers_hint), _dialects() if segment else None, bool(events),
         list(select) if select else None, depth, bool(alternatives)))
@@ -545,7 +544,8 @@ def annotations_file(path, hints: dict | None, part, thresholds: dict | None = N
 
 
 def _thresholds_json(thresholds: dict | None) -> str | None:
-    th = {k: list(map(float, v)) if isinstance(v, (list, tuple)) else float(v) for k, v in (thresholds or {}).items()}
+    th = {k: list(map(float, v)) if isinstance(v, (list, tuple)) else None if v is None else float(v)
+          for k, v in (thresholds or {}).items()}
     return json.dumps(th) if th else None
 
 

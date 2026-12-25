@@ -125,7 +125,8 @@ fn items_over_the_range() {
     // the table's view: a row each, in the order kept, after the lines
     let v = s.measure_view();
     let names: Vec<&str> = v.lines.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names, ["clk", "d", "A0", "I0", "P", "Q", "duty", "f2", "pp"]);
+    // (A0_d: the trapezoid is a digital signal, a digital line made of it as the recording is opened)
+    assert_eq!(names, ["clk", "d", "A0_d", "A0", "I0", "P", "Q", "duty", "f2", "pp"]);
     let l = v.lines.iter().find(|l| l.name == "P").unwrap();
     assert_eq!(l.custom.as_ref().unwrap().expr, "mean(A0 * I0)");
     assert_eq!(l.values[0].1, "250.0000 mV·A");
@@ -282,7 +283,7 @@ fn items_read_other_items() {
     assert!(near(row(&s, "dr").1.value.mean, 3e-6));
     // the rows in the order kept
     let t = s.measures.table.as_ref().unwrap();
-    let names: Vec<&str> = t.lines.iter().map(|l| l.0.as_str()).skip(4).collect();
+    let names: Vec<&str> = t.lines.iter().map(|l| l.0.as_str()).skip(5).collect();
     assert_eq!(names, ["P", "P2", "P3", "delay", "dd", "m", "dr"]);
     // kept in a loop (from a recording): their rows say so; one reading an item not worked out says so
     let mut setup = s.measures.setup.clone();

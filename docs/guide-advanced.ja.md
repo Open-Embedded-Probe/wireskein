@@ -177,7 +177,7 @@ uart(data=TX) confirmed: 380 of 380 frames fit
 | `--window 1ms 5ms`、`--part K` | ある区画の、ある時間の範囲の項目だけ |
 | `--segment PATH` | マーカーの区間だけ。ターゲットが見出しの行（`# test`、`## step`）を UART に出し、その UART も取り込んでおきます（[マーカー](markers.ja.md)） |
 | `--pins A,B` | このチャンネルだけを読む |
-| `--threshold NAME=V` | アナログチャンネルもロジックとして読む |
+| `--threshold NAME=V`、`NAME=LOW,HIGH`、`NAME=off`、`off` | アナログチャンネルを、どの電圧を境にロジックとして読むか。デジタルの信号なら指定は不要（サンプルからしきい値を見つける）。`off` は、そのチャンネル、または指定したもの以外を読まない |
 
 ### 4.2 ヒント
 

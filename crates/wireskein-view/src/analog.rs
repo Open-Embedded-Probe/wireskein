@@ -159,6 +159,17 @@ impl AnalogLine {
     pub fn hi(&self) -> f32 {
         self.map(self.max)
     }
+    /// The range its lane shows when none is set: its least to its most value; one that never changes, from 0 to it
+    /// (a flat 3.3 V at the lane's top, a flat 0 V at its bottom: a range of nothing drew either at the bottom).
+    pub fn scale(&self) -> (f32, f32) {
+        let (lo, hi) = (self.lo(), self.hi());
+        match () {
+            _ if hi - lo > 1e-6 => (lo, hi),
+            _ if hi > 1e-6 => (0.0, hi),
+            _ if lo < -1e-6 => (lo, 0.0),
+            _ => (0.0, 1.0),
+        }
+    }
     /// The gain (above 0) and offset applied to its samples as shown.
     pub fn set_map(&mut self, gain: f64, offset: f64) {
         self.gain = gain as f32;

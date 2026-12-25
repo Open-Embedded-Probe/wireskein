@@ -177,6 +177,17 @@ for (const size of sizes)
       await p.browserContext().close();
     }
 
+    // a recording of voltages alone: the digital lines found under the analog ones, the thresholds as dashes, the card
+    if (want('analog')) {
+      const p = await open('&file=files/analog/i2c_voltages.wireskein', true);
+      await shot(p, 'analog');
+      const at = await p.evaluate(() => { const a = window.__wsk.areas(1); const r = document.querySelector('.canvas-box').getBoundingClientRect(); return [r.left + 40, r.top + a.lanes_top + 9]; });
+      await p.mouse.click(at[0], at[1]);
+      await p.waitForFunction('!!document.querySelector("[data-chan-card]")', { timeout: 5000 }).catch(() => console.log(`[${tag}] no card`));
+      await shot(p, 'analog-card');
+      await p.browserContext().close();
+    }
+
     // a recording: each tab of the ribbon, the band folded and unfolded by a tab, the menus, what drops below the band
     if (want('tabs') || want('lists') || want('lanes') || want('settings') || want('free')) {
       const p = await open('&file=files/examples/mixed-1.wireskein', true);

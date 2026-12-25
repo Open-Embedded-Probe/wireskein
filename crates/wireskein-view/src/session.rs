@@ -2727,6 +2727,19 @@ impl Session {
             derive(&self.layout, &mut doc);
             self.layout = fit_layout(std::mem::take(&mut self.layout), &doc);
         }
+        // an analog line that is a digital signal's is read as one without being asked (while a capture runs its
+        // samples are still coming: at its end)
+        if !matches!(doc.source, crate::document::Source::Live { .. }) && !doc.analog.is_empty() {
+            analog_maps(&self.layout, &mut doc);
+            let l = &self.layout;
+            let taken = |k: &str| l.derived.iter().any(|x| x.from == k) || l.digital_off.iter().any(|x| x == k);
+            let auto = doc.auto_derived(taken);
+            if !auto.is_empty() {
+                self.layout.derived.extend(auto);
+                derive(&self.layout, &mut doc);
+                self.layout = fit_layout(std::mem::take(&mut self.layout), &doc);
+            }
+        }
         let (lo, hi) = doc.bounds();
         for v in &mut self.views {
             v.vp = Viewport::fit_in(lo, hi, v.vp.width);
@@ -4601,8 +4614,19 @@ impl Session {
                 self.set_analog_map(&key, |c| c.unit = v)?;
             }
             C::SetDerived { name, from, threshold } => {
-                let th = crate::derived::parse_threshold(&threshold)
-                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.threshold", self.lang), threshold.trim()))?;
+                // ("auto": the one its samples ask for)
+                let auto = threshold.trim().eq_ignore_ascii_case("auto") || threshold.trim() == "自動";
+                let th = if auto {
+                    let a = self.doc()?.analog.iter().find(|a| a.name == from);
+                    let a = a.ok_or_else(|| format!("{from} is not an analog line"))?;
+                    let d = crate::derived::auto(a)
+                        .ok_or_else(|| format!("{from}: {}", crate::text::tr("msg.no_auto_threshold", self.lang)))?;
+                    Some((d.low, d.high))
+                } else {
+                    crate::derived::parse_threshold(&threshold).ok_or_else(|| {
+                        format!("{}: {}", crate::text::tr("msg.threshold", self.lang), threshold.trim())
+                    })?
+                };
                 let name = name
                     .map(|n| n.trim().to_string())
                     .filter(|n| !n.is_empty())
@@ -4622,9 +4646,16 @@ impl Session {
                         if n == self.layout.derived.len() {
                             return Err(format!("no derived line {name}"));
                         }
+                        // (none is made for it unasked from now on)
+                        let left = self.layout.derived.iter().any(|x| x.from == from);
+                        if !left && !self.layout.digital_off.contains(&from) {
+                            self.layout.digital_off.push(from);
+                        }
                     }
                     Some((low, high)) => {
+                        self.layout.digital_off.retain(|x| *x != from);
                         let x = crate::derived::Derived {
+                            auto,
                             name: name.clone(),
                             from,
                             low,
@@ -5061,6 +5092,14 @@ impl Session {
         self.derive_reference();
         self.tiles.clear();
         self.measures.key = None;
+        // (a threshold found, not set: found again on the values as they are shown now)
+        if let Some(a) = self.doc.as_ref().and_then(|d| d.analog.iter().find(|a| a.name == key)) {
+            for x in self.layout.derived.iter_mut().filter(|x| x.auto && x.from == key) {
+                if let Some(d) = crate::derived::auto(a) {
+                    (x.low, x.high) = (d.low, d.high);
+                }
+            }
+        }
         // a line made from it by a threshold or an expression in its unit as shown: made again
         if self.layout.derived.iter().any(|x| x.from == key) || self.layout.math.iter().any(|m| names_line(m, key)) {
             self.rederive();
@@ -5118,7 +5157,8 @@ impl Session {
             .iter()
             .find(|a| a.name == key)
             .ok_or(format!("no analog line {key}"))?;
-        Ok([a.lo() as f64, (a.hi() as f64).max(a.lo() as f64 + 1e-6)])
+        let (lo, hi) = a.scale();
+        Ok([lo as f64, hi as f64])
     }
 
     pub(crate) fn check_channels(&self, keys: &[String]) -> Result<(), String> {

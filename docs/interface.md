@@ -48,7 +48,7 @@ Global options, before the subcommand:
 | `--version` | Prints `PROG VERSION` (`wireskein 0.1.1`, `wireskein-rs 0.1.1`), exit 0 | S |
 | `--definitions DIR` | A definitions directory (protocols, `devices/`, `markers/`; [extending](extending.md)); repeatable; added to `WIRESKEIN_DEFINITIONS` | S |
 
-Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks dropped); `--threshold NAME=V` or `NAME=LOW,HIGH` (volts, hysteresis); times in seconds from the capture's (or part's) start (`--window`, `--from`, `--to`); `--part K` from 0; `--hint` protocol names (`uart,spi`), JSON, `@file.json`, or `saved` (`analyze`, `annotate`, `segments`, `summary`: the hints the GUI kept with the recording, `view/hints.json`; without any, `note: no saved hints in FILE` on stderr and the reading not narrowed). Options take `--opt value` or `--opt=value`.
+Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks dropped); `--threshold NAME=V` or `NAME=LOW,HIGH` (volts, hysteresis: an analog channel read as logic there; without it, one that is a digital signal is read at a threshold found from its samples, told on stderr), `NAME=off` (that one not), `off` (none but those given); times in seconds from the capture's (or part's) start (`--window`, `--from`, `--to`); `--part K` from 0; `--hint` protocol names (`uart,spi`), JSON, `@file.json`, or `saved` (`analyze`, `annotate`, `segments`, `summary`: the hints the GUI kept with the recording, `view/hints.json`; without any, `note: no saved hints in FILE` on stderr and the reading not narrowed). Options take `--opt value` or `--opt=value`.
 
 ## 3. Conventions
 

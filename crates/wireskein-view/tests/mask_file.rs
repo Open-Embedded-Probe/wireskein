@@ -597,8 +597,9 @@ fn the_other_tools_edits_undone_and_a_drag_ended() {
     s.apply(Command::Undo).unwrap();
     assert_eq!(s.measures.setup.limit("Q", Quantity::Frequency), None);
     s.apply(Command::Undo).unwrap();
-    assert!(s.layout.derived.is_empty());
-    assert_eq!(digital(&s), 0);
+    // (the one made as the recording was opened is back in its place)
+    assert!(s.layout.derived.len() == 1 && s.layout.derived[0].auto);
+    assert_eq!(digital(&s), 1);
     s.apply(Command::Undo).unwrap();
     assert!(s.layout.math.is_empty());
     assert!(!s.doc.as_ref().unwrap().analog.iter().any(|a| a.name == "S"));

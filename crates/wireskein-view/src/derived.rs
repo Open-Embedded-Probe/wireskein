@@ -19,6 +19,26 @@ pub struct Derived {
     pub from: String,
     pub low: f64,
     pub high: f64,
+    /// found from the samples when the recording was opened (`auto`), not set by the user
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+}
+
+/// The digital line an analog line `a` is read as without being asked: the threshold its samples ask for when they
+/// are a digital signal's (`wireskein_analysis::analog::auto_threshold`), on its values as shown. None for any other
+/// signal.
+pub fn auto(a: &AnalogLine) -> Option<Derived> {
+    use wireskein_analysis::analog::{LEAST_SWING_V, auto_threshold};
+    let least = if a.unit == "V" { LEAST_SWING_V } else { 0.0 };
+    let (g, o) = a.map64;
+    let (low, high) = auto_threshold(a.values.iter().map(|&v| v as f64 * g + o), least)?;
+    Some(Derived {
+        name: Derived::default_name(&a.name),
+        from: a.name.clone(),
+        low,
+        high,
+        auto: true,
+    })
 }
 
 impl Derived {
@@ -42,6 +62,7 @@ impl Derived {
             from: self.from.clone(),
             low: f(self.low),
             high: f(self.high),
+            auto: self.auto,
         }
     }
 }
@@ -154,6 +175,7 @@ mod tests {
             from: "A0".into(),
             low: 1.0,
             high: 2.0,
+            auto: false,
         };
         let l = threshold_line(&a, &d, 400);
         assert_eq!((l.initial, &l.edges[..]), (0, &[105, 205, 305][..]));

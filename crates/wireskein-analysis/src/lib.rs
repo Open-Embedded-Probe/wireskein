@@ -813,8 +813,8 @@ pub fn hints_of(arg: &str) -> Result<Value, String> {
 pub struct Asked<'a> {
     /// only these channels read (the others dropped before anything reads them)
     pub pins: Option<&'a [String]>,
-    /// analog channels also read as logic: (name, low, high) in volts
-    pub thresholds: &'a [(String, f64, f64)],
+    /// the analog channels also read as logic (the default: those that are digital signals)
+    pub thresholds: &'a analog::Cuts,
     /// a part read in pieces: its items written to this file as they are read (ndjson), with the name the
     /// document gives it
     pub items: Option<(&'a Path, &'a str)>,
@@ -858,14 +858,15 @@ pub fn analyze_file(
 }
 
 /// The lines of a part as analyze reads them: the analog channels asked read as logic too (after the part's own),
-/// then only the pins asked (Python's `as_logic`, then `only`).
+/// then those that are digital signals (`analog::auto_logic`), then only the pins asked (Python's `_with_analog`,
+/// then `only`).
 pub fn lines_asked(
     p: &wireskein_io::Part,
     tick_hz: (i64, i64),
     asked: &Asked,
 ) -> Result<Vec<wireskein_io::Line>, String> {
     let mut extra = vec![];
-    for (name, lo, hi) in asked.thresholds {
+    for (name, lo, hi) in &asked.thresholds.at {
         let a = p
             .analog
             .iter()
@@ -876,7 +877,16 @@ pub fn lines_asked(
         }
         extra.push(analog::to_logic(a, tick_hz, *lo, *hi)?);
     }
-    let Some(pins) = asked.pins.filter(|x| !x.is_empty()) else {
+    let pins = asked.pins.filter(|x| !x.is_empty());
+    for a in &p.analog {
+        if asked.thresholds.finds(&a.name)
+            && pins.is_none_or(|x| x.contains(&a.name))
+            && !p.lines.iter().any(|l| l.name == a.name)
+        {
+            extra.extend(analog::auto_logic(a, tick_hz, &p.lines));
+        }
+    }
+    let Some(pins) = pins else {
         let mut out = p.lines.clone();
         out.extend(extra);
         return Ok(out);
@@ -931,7 +941,7 @@ pub fn analyze_file_asked(
     // a WireSkein file of parts each read a block at a time when it is split (its header only, now); else read whole
     let kind = wireskein_io::sniff_path(path);
     let (cap, streamed) = match (kind, splitting) {
-        (Some(wireskein_io::Kind::WireSkein), Some(_)) if asked.thresholds.is_empty() => {
+        (Some(wireskein_io::Kind::WireSkein), Some(_)) if asked.thresholds.at.is_empty() => {
             let f = std::fs::File::open(path).map_err(|e| at(e.to_string()))?;
             match wireskein_io::wsk::head_from(f).map_err(at)? {
                 (c, true) if !cfg!(target_family = "wasm") => (c, true),
@@ -986,6 +996,7 @@ pub fn analyze_file_asked(
         head.extend(wireskein_io::wsk::part_keys(&p.meta));
         // a long part read in pieces (a WireSkein file's part straight from the file, a block at a time)
         let mut whole: Option<Vec<wireskein_io::Line>> = None;
+        let mut found = Map::new();
         if let Some(o) = splitting {
             let gf = decode::glitch_filter(&p.meta);
             let got = if streamed {
@@ -995,6 +1006,7 @@ pub fn analyze_file_asked(
                 split::analyze(&mut src, rate, hints, o, asked.items, &head, gf.as_ref(), shape.depth)?
             } else {
                 let lines = lines_asked(p, cap.tick_hz, asked)?;
+                found = analog::found(&lines);
                 let mut src = wireskein_io::stream::MemSource::new(&lines, p.ticks);
                 split::analyze(&mut src, rate, hints, o, asked.items, &head, gf.as_ref(), shape.depth)?
             };
@@ -1003,6 +1015,9 @@ pub fn analyze_file_asked(
                     let mut d = head;
                     d.insert("claims".into(), Value::Array(claims));
                     d.insert("split".into(), sp);
+                    if !found.is_empty() {
+                        d.insert("thresholds_found".into(), Value::Object(found));
+                    }
                     parts.push(Value::Object(d));
                     continue;
                 }
@@ -1018,6 +1033,7 @@ pub fn analyze_file_asked(
             None => lines_asked(p, cap.tick_hz, asked)?,
         };
         let lines: &[wireskein_io::Line] = &whole;
+        let found = analog::found(lines);
         let chans: Vec<Channel> = lines
             .iter()
             .map(|l| Channel::new(&l.name, l.initial, &l.edges))
@@ -1072,7 +1088,8 @@ pub fn analyze_file_asked(
             .iter()
             .filter(|x| {
                 let name = x["name"].as_str().unwrap_or("");
-                !asked.thresholds.iter().any(|(t, _, _)| t == name)
+                !asked.thresholds.at.iter().any(|(t, _, _)| t == name)
+                    && !found.contains_key(name)
                     && asked
                         .pins
                         .filter(|ps| !ps.is_empty())
@@ -1080,6 +1097,9 @@ pub fn analyze_file_asked(
             })
             .cloned()
             .collect();
+        if !found.is_empty() {
+            d.insert("thresholds_found".into(), Value::Object(found));
+        }
         if !skipped.is_empty() {
             d.insert("skipped_channels".into(), Value::Array(skipped));
         }

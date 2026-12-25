@@ -881,6 +881,26 @@ impl Document {
         true
     }
 
+    /// The digital lines made of its analog ones without being asked (`derived::auto`), but for those of `taken`, those
+    /// whose name a line has, and those of a signal a logic line of the recording has already.
+    pub fn auto_derived(&self, taken: impl Fn(&str) -> bool) -> Vec<crate::derived::Derived> {
+        let own = self.n_own_lines();
+        self.analog[..self.n_own_analog()]
+            .iter()
+            .filter(|a| !taken(&a.name))
+            .filter_map(|a| Some((a, crate::derived::auto(a)?)))
+            .filter(|(_, d)| !self.lines.iter().any(|l| l.name == d.name))
+            .filter(|(_, d)| !self.analog.iter().any(|a| a.name == d.name))
+            .filter(|(a, d)| {
+                let (g, o) = a.map64;
+                let made = crate::derived::threshold_line(a, &d.raw(g, o), self.n_ticks);
+                let has = |l| wireskein_analysis::analog::same_signal(&made, l, a.dt);
+                self.io_lines.len() < own || !self.io_lines[..own].iter().any(has)
+            })
+            .map(|(_, d)| d)
+            .collect()
+    }
+
     /// The derived lines made again from these definitions (on the samples as they are; one whose analog line the
     /// part has not left out); false when they are the ones it has. Their summaries are to be built
     /// (`summary_jobs_from(n_own_lines())`).

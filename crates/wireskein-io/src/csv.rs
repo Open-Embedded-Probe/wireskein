@@ -509,7 +509,7 @@ pub fn make_math(
 }
 
 /// `capture_csv_shown` with the digital lines a viewer makes by a threshold (`thresholds_of_layout`) after the
-/// recording's own, and the analog lines it makes by an expression (`math_of_layout`) after the recording's analog
+/// recording's own, in the order of the analog lines they are made from, and the analog lines it makes by an expression (`math_of_layout`) after the recording's analog
 /// ones (`mathexpr`, on the values as shown, at the samples of the line each names first, then shown as its own
 /// row in `shown` says, as any analog line; a value that is not a number written `nan`). One named as a line of the recording or an earlier one, one that does not read or names a
 /// line it may not (the recording's analog lines and the math lines before it), and a threshold from a line that is
@@ -627,13 +627,10 @@ pub fn capture_csv_view(
         }
         analog.push(col(&m.name, &m.unit, &p.analog[m.base], &m.values));
     }
-    // in the layout's order, after the recording's lines; a name of the recording's or a math line's left out
-    for th in thresholds {
-        if let Some((name, level, edges)) = made
-            .iter()
-            .find(|m| m.0 == th.name)
-            .filter(|m| !taken(m.0) && !maths.iter().any(|x| x.name == m.0))
-        {
+    // after the recording's lines, in the order of the lines they are made from (as a viewer's rows, each under its
+    // own); a name of the recording's or a math line's left out
+    for (name, level, edges) in &made {
+        if !taken(name) && !maths.iter().any(|x| x.name == *name) {
             digital.push(DigitalCol {
                 name,
                 level: *level,

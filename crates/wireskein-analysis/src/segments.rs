@@ -691,12 +691,12 @@ pub fn describe(
 }
 
 /// The segments document of a capture file (Python's `wireskein segments`): the capture (one part) read, the
-/// analog channels asked read as logic, analyzed by the core, its marker stream found (markers: {"pin", "dialect"};
+/// analog channels asked (or that are digital signals) read as logic, analyzed by the core, its marker stream found (markers: {"pin", "dialect"};
 /// dialects: as `dialects` takes them, None for WireSkein's own), described.
 pub fn segments_file(
     path: &std::path::Path,
     hints: &Value,
-    thresholds: &[(String, f64, f64)],
+    thresholds: &crate::analog::Cuts,
     markers: Option<&Value>,
     dialects_json: Option<&Value>,
     results: bool,

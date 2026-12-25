@@ -243,7 +243,7 @@ wireskein-gui --synth 1e8 --bench out.txt   # そのベンチ: ズームと掃�
 
 ## web アプリ（web/、開発中）
 
-最新のリリースのものは GitHub Pages にあり、インストールなしで使えます: <https://open-embedded-probe.github.io/wireskein/>（記録はページの中で開き、ブラウザの外には送りません）。試すための記録が 2 つあります: [I2C と SPI](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-1.wireskein)、[別の組み合わせ](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-0.wireskein)（生成したもの。`tests/data/examples`）。サイトはリリースのとき（ベータを除く）と、「Build」ワークフローを `pages` にチェックを入れて手動で起動したとき（ビルドをブラウザで確かめる用。サイトがそのビルドに置き換わります）に配信されます。
+最新のリリースのものは GitHub Pages にあり、インストールなしで使えます: <https://open-embedded-probe.github.io/wireskein/>（記録はページの中で開き、ブラウザの外には送りません）。試すための記録が 2 つあります: [I2C と SPI](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-1.wireskein)、[別の組み合わせ](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-0.wireskein)（生成したもの。`tests/data/examples`）。正常なバスと、よくある不具合の波形を解説付きで集めたものもあります: [解説付きサンプル波形集](https://open-embedded-probe.github.io/wireskein-samples/README.ja.html)。サイトはリリースのとき（ベータを除く）と、「Build」ワークフローを `pages` にチェックを入れて手動で起動したとき（ビルドをブラウザで確かめる用。サイトがそのビルドに置き換わります）に配信されます。
 
 各リリースには、ビルド済みのものが `wireskein-web-VERSION.zip`（と `.sha256`）としてアプリのアーカイブと並べて置かれています。展開して配信してください（展開したフォルダで `node tools/serve.mjs` を実行し（Node.js 22.12 以降）、http://127.0.0.1:8080/ を開きます。または `dist/` を任意の静的 web サーバに置きます。ページは http(s) で開く必要があり、ディスク上のファイルとしては開けません）。ソースからビルドするには次のようにします。
 
@@ -288,7 +288,7 @@ wc.write("m.wireskein", wc.Capture(20_000_000, [wc.Part(n, [
 
 テスト実行の記録では、同じチャンネルを `rec.capture(t, tick_hz, channels=[...])` に渡します。
 
-`wireskein capture --source sigrok:<driver>` はアナログチャンネルも取り込めます（`--channels CLK=D0,VBUS=A0`）。解析はデジタルチャンネルを読み、チェックはアナログチャンネルも読みます（`voltage()` と、ロジックのチェックの `threshold=`）。形式の仕様は `docs/wireskein-format.ja.md` にあります。
+`wireskein capture --source sigrok:<driver>` はアナログチャンネルも取り込めます（`--channels CLK=D0,VBUS=A0`）。解析はデジタルチャンネルと、アナログチャンネルのうちデジタルの信号であるもの（サンプルから見つけたしきい値で。`--threshold` で変えられます）を読み、チェックはアナログチャンネルも読みます（`voltage()` と、ロジックのチェックの `threshold=`）。形式の仕様は `docs/wireskein-format.ja.md` にあります。
 
 プローブが返すアナログの開始時刻は推定値です（ADC は数百 µs ずれて始まったり、わずかに速く・遅く動いたりします）。同じ信号をデジタルチャンネルとアナログチャンネルの両方で取り込んでいれば（同じネットを両方に配線する、または目印のパルス）、`wireskein align` がそのエッジから時刻のオフセットと時間の倍率を求め、`attach/alignment.json` に保存します。サンプルと保存済みの時刻は変更しません。
 
@@ -346,7 +346,7 @@ wireskein convert long.sr part.wireskein --from 0.1 --to 0.5   # 抜粋。先頭
 ```sh
 wireskein analyze capture.wireskein          # WireSkein ファイル、sigrok の .sr、VCD
 wireskein analyze capture.sr --hint '{"protocols": ["i2c"]}'
-wireskein analyze m.wireskein --threshold TX=1.0,2.3        # アナログチャンネルもロジックとして読んでデコードする
+wireskein analyze m.wireskein --threshold TX=1.0,2.3        # アナログチャンネルをこの電圧でロジックとして読む（指定しなければ、サンプルからしきい値を見つける）
 wireskein analyze capture.sr --mode all --out result.json
 wireskein segments capture.sr --results                   # UART にマーカー行がある取り込みデータ
 ```

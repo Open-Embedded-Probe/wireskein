@@ -252,12 +252,18 @@ def _probe_errors() -> tuple:
 
 
 def _thresholds(items: list[str] | None) -> dict:
-    """["RX=1.65", "SDA=1.0,2.3"] -> {"RX": 1.65, "SDA": (1.0, 2.3)}."""
+    """["RX=1.65", "SDA=1.0,2.3", "AUX=off"] -> {"RX": 1.65, "SDA": (1.0, 2.3), "AUX": None}; "off": {"*": None}."""
     out = {}
     for it in items or []:
+        if it == "off":
+            out["*"] = None
+            continue
         name, sep, v = it.partition("=")
         if not sep:
-            raise ValueError(f"--threshold {it!r}: give NAME=V or NAME=LOW,HIGH")
+            raise ValueError(f"--threshold {it!r}: give NAME=V, NAME=LOW,HIGH, NAME=off or off")
+        if v == "off":
+            out[name] = None
+            continue
         vals = [float(x) for x in v.split(",")]
         out[name] = vals[0] if len(vals) == 1 else tuple(vals)
     return out
@@ -367,6 +373,9 @@ def _warn(doc: dict, key: str) -> None:
     for p in doc.get("parts", []):
         split = "split" in p
         prefix = f"part {p.get('part')}: " if many or split else ""
+        for name, th in p.get("thresholds_found", {}).items():
+            print(f"{prefix}{name}: an analog channel, read as logic at {'..'.join(f'{x:g}' for x in th)} V (found from "
+                  f"its samples; --threshold {name}=LOW,HIGH sets it, {name}=off leaves it out)", file=sys.stderr)
         for x in p.get(key, []):
             _warn_one(x, prefix, "window" in p, split)
 
@@ -427,13 +436,9 @@ def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
 
 
 def _load_for_decoding(path, args):
-    """load(), with the analog channels named by --threshold read as logic too."""
-    cap = load(path)
-    th = _thresholds(getattr(args, "threshold", None))
-    if th:
-        from .decode import as_logic
-        cap = as_logic(cap, th)
-    return cap
+    """load(), with the analog channels named by --threshold, and those that are digital signals, read as logic."""
+    from .decode import _with_analog
+    return _with_analog(load(path), _thresholds(getattr(args, "threshold", None)))
 
 
 def survey_cmd(args) -> None:
@@ -478,11 +483,11 @@ def annotate_cmd(args) -> None:
     hints = hint_or_saved(args.hint, args.file)
     th = _thresholds(getattr(args, "threshold", None))
     from . import _rust
-    if th and _rust.annotates(args.file, hints, None):        # WIRESKEIN_RUST=annotate (wireskein._rust)
+    if _rust.annotates(args.file, hints, None):               # WIRESKEIN_RUST=annotate (wireskein._rust)
         doc = _rust.annotations_file(args.file, hints, None, th)
     else:
-        from .decode import as_logic
-        doc = annotate.build_file(args.file, hints, (lambda cap: as_logic(cap, th)) if th else None)
+        from .decode import _with_analog
+        doc = annotate.build_file(args.file, hints, lambda cap: _with_analog(cap, th))
     for r in doc["rows"]:
         bad = sum(i["level"] != "ok" for i in r["items"])
         part = f"part {r['part'] + 1}: " if "part" in r else ""
@@ -1215,8 +1220,9 @@ def main() -> None:
     a.add_argument("--devices", nargs="*", default=None, metavar="PATTERN",
                    help='device packs to use, paths under decl/devices: "i2c/**" "i2c/sensirion/*" "!spi/**"')
     a.add_argument("--out", type=Path, default=None)
-    a.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH",
-                   help="also decode this analog channel, read as logic at V (repeatable)")
+    a.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
+                   help="read this analog channel as logic at V (repeatable; those that are digital signals are "
+                        "read at a threshold found from their samples unless off)")
     a.add_argument("--window", nargs=2, type=_seconds, metavar=("FROM", "TO"), default=None,
                    help="only items inside this time range (e.g. 1ms 5ms; a plain number is seconds)")
     a.add_argument("--segment", default=None, metavar="PATH",
@@ -1248,8 +1254,9 @@ def main() -> None:
     sg = sub.add_parser("segments", help="the marker segment tree with per-segment activity and decoded items")
     sg.add_argument("capture", type=Path)
     sg.add_argument("--hint", default=None, help=HINT_HELP)
-    sg.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH",
-                    help="also decode this analog channel, read as logic at V (repeatable)")
+    sg.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
+                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
+                        "read at a threshold found from their samples unless off)")
     sg.add_argument("--markers", default=None, metavar="JSON")
     sg.add_argument("--results", action="store_true", help="include the decoded items of each segment")
     sg.add_argument("--events", action="store_true", help="include text lines (commands, responses, child markers) as events")
@@ -1443,8 +1450,9 @@ def main() -> None:
     an.add_argument("file", type=Path)
     an.add_argument("--save", action="store_true", help="store them in the file")
     an.add_argument("--hint", default=None, help="as for analyze: JSON or @file.json")
-    an.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH",
-                    help="also decode this analog channel, read as logic at V (repeatable)")
+    an.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
+                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
+                        "read at a threshold found from their samples unless off)")
     al = sub.add_parser("align", help="align analog tracks to the logic ticks by a signal on both (attach/alignment.json)")
     al.add_argument("file", type=Path)
     al.add_argument("--to", default=None, help="another WireSkein file to align this one onto (its --reference)")

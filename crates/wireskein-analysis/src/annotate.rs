@@ -296,17 +296,17 @@ pub fn annotations_file(
     part: Option<usize>,
     source: &str,
 ) -> Result<J, String> {
-    annotations_file_asked(path, hints, part, source, &[])
+    annotations_file_asked(path, hints, part, source, <&crate::analog::Cuts>::default())
 }
 
-/// `annotations_file` with analog channels also read as logic: (name, low, high) in volts (Python's `wireskein
-/// annotate --threshold`, its `as_logic` before decoding).
+/// `annotations_file` with the analog channels also read as logic given (Python's `wireskein annotate
+/// --threshold`; else those that are digital signals).
 pub fn annotations_file_asked(
     path: &Path,
     hints: &serde_json::Value,
     part: Option<usize>,
     source: &str,
-    thresholds: &[(String, f64, f64)],
+    thresholds: &crate::analog::Cuts,
 ) -> Result<J, String> {
     let at = |e: String| format!("{}: {e}", path.display());
     let cap = wireskein_io::read(path)?;

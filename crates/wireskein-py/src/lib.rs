@@ -361,7 +361,8 @@ fn verify(py: Python<'_>, run_dir: std::path::PathBuf, step: Option<Py<PyAny>>) 
 /// released while the file is read and analyzed. part: only the part (or the run of parts) holding it; mode: "final"
 /// or "all"; window: (from, to) in seconds, only the items inside; split: a long part read in pieces,
 /// "key=value,..." (the defaults when None) or "off"; pins: only these channels; thresholds_json: analog channels
-/// also read as logic ({name: V | [LOW, HIGH]}); items: a part read in pieces writes its items here (ndjson; named
+/// also read as logic ({name: V | [LOW, HIGH] | null}, "*": null for none but those given; the others that are digital
+/// signals are read too, thresholds_found in the part); items: a part read in pieces writes its items here (ndjson; named
 /// items_name in the document); segment: only the items inside the first marker segment matching this glob (the
 /// marker source markers_json {"pin", "dialect"}, the dialects dialects_json, WireSkein's heading when None; events:
 /// its text lines too); select: the layers named ("i2c.transactions", "*.final": the mode is then "select"); depth:
@@ -408,7 +409,7 @@ fn analyze_file(
         Some(t) => {
             wireskein_analysis::analog::thresholds_of(&json_of("thresholds", t)?).map_err(PyValueError::new_err)?
         }
-        None => vec![],
+        None => Default::default(),
     };
     let markers = markers_json.map(|t| json_of("markers", t)).transpose()?;
     let dialects = dialects_json.map(|t| json_of("dialects", t)).transpose()?;
@@ -500,8 +501,8 @@ fn survey_file(
 
 /// annotations_file(path, hints_json="null", part=None, source=None, thresholds_json=None) -> the annotations document
 /// of a capture file as JSON (Python's `wireskein.annotate.build_file`: each part decoded with the Rust core);
-/// thresholds_json: analog channels also read as logic first ({name: V | [LOW, HIGH]}: `wireskein annotate
-/// --threshold`).
+/// thresholds_json: analog channels also read as logic first ({name: V | [LOW, HIGH] | null}, "*": null for none
+/// but those given; the others that are digital signals are read too: `wireskein annotate --threshold`).
 #[pyfunction]
 #[pyo3(signature = (path, hints_json="null", part=None, source=None, thresholds_json=None))]
 fn annotations_file(
@@ -519,7 +520,7 @@ fn annotations_file(
             let v = serde_json::from_str(t).map_err(|e| PyValueError::new_err(format!("thresholds: {e}")))?;
             wireskein_analysis::analog::thresholds_of(&v).map_err(PyValueError::new_err)?
         }
-        None => vec![],
+        None => Default::default(),
     };
     let source = source.unwrap_or_else(|| format!("wireskein-core {} analyze", env!("CARGO_PKG_VERSION")));
     py.detach(|| wireskein_analysis::annotate::annotations_file_asked(&path, &hints, part, &source, &thresholds))
@@ -552,7 +553,7 @@ fn segments_file(
         Some(t) => {
             wireskein_analysis::analog::thresholds_of(&json_of("thresholds", t)?).map_err(PyValueError::new_err)?
         }
-        None => vec![],
+        None => Default::default(),
     };
     let markers = markers_json.map(|t| json_of("markers", t)).transpose()?;
     let dialects = dialects_json.map(|t| json_of("dialects", t)).transpose()?;

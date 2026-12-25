@@ -494,7 +494,7 @@ fn math_lines_and_thresholds_in_the_apps_csv_as_the_command_lines() {
     });
     let text = app_csv(&mut s);
     assert!(
-        text.starts_with("time_s,tick,A,Df_d,T_d,T (V),V (V),Df (W),Q (W),Z (V),Zo (V),Ze (V)\n"),
+        text.starts_with("time_s,tick,A,T_d,Df_d,T (V),V (V),Df (W),Q (W),Z (V),Zo (V),Ze (V)\n"),
         "{text}"
     );
     assert_eq!(text, cli(None));

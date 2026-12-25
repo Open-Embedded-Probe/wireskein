@@ -48,7 +48,7 @@
 | `--version` | `PROG VERSION`（`wireskein 0.1.1`、`wireskein-rs 0.1.1`）を出力し、終了コード 0 | S |
 | `--definitions DIR` | 定義ディレクトリ（プロトコル、`devices/`、`markers/`。[独自の解析を追加する](extending.ja.md)）。複数指定可。`WIRESKEIN_DEFINITIONS` に追加される | S |
 
-値の共通の書き方（S）: `--pins A,B`（チャンネル名をコンマで区切る。空の要素は無視）。`--threshold NAME=V` または `NAME=LOW,HIGH`（ボルト。後者はヒステリシス付き）。時刻は取り込みデータ（または区画）の始まりからの秒数（`--window`、`--from`、`--to`）。`--part K` は 0 から数える。`--hint` はプロトコル名（`uart,spi`）、JSON、`@file.json`、または `saved`（`analyze`、`annotate`、`segments`、`summary`: GUI が記録に保存したヒント `view/hints.json`。無ければ標準エラー出力に `note: no saved hints in FILE` と出し、絞らずに読む）。オプションは `--opt value` と `--opt=value` のどちらでも書けます。
+値の共通の書き方（S）: `--pins A,B`（チャンネル名をコンマで区切る。空の要素は無視）。`--threshold NAME=V` または `NAME=LOW,HIGH`（ボルト。後者はヒステリシス付き。アナログチャンネルをそこでロジックとして読む。指定しなければ、デジタルの信号であるものは、サンプルから見つけたしきい値で読み、標準エラー出力に知らせる）、`NAME=off`（そのチャンネルは読まない）、`off`（指定したもの以外は読まない）。時刻は取り込みデータ（または区画）の始まりからの秒数（`--window`、`--from`、`--to`）。`--part K` は 0 から数える。`--hint` はプロトコル名（`uart,spi`）、JSON、`@file.json`、または `saved`（`analyze`、`annotate`、`segments`、`summary`: GUI が記録に保存したヒント `view/hints.json`。無ければ標準エラー出力に `note: no saved hints in FILE` と出し、絞らずに読む）。オプションは `--opt value` と `--opt=value` のどちらでも書けます。
 
 ## 3. 規約
 

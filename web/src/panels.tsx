@@ -22,7 +22,7 @@ export const fmtSecs = (s: number) => {
   return `${Number((s * k).toPrecision(4))} ${u}`;
 };
 /** A digital line made from an analog one by a threshold (the core's `derived::Derived`, in the layout). */
-export type Derived = { name: string; from: string; low: number; high: number };
+export type Derived = { name: string; from: string; low: number; high: number; auto?: boolean };
 /** Its thresholds as typed back (`Derived::threshold_text`). */
 export const thresholdText = (d: Derived) => (d.low === d.high ? `${d.high}` : `${d.low}..${d.high}`);
 const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;

@@ -177,7 +177,7 @@ What to pass, to keep the document to what the question needs:
 | `--window 1ms 5ms`, `--part K` | Only the items in a stretch of time, of one part |
 | `--segment PATH` | Only a marker segment: the target prints heading lines (`# test`, `## step`) on a UART that is captured too ([markers](markers.md)) |
 | `--pins A,B` | Only these channels read |
-| `--threshold NAME=V` | An analog channel read as logic too |
+| `--threshold NAME=V`, `NAME=LOW,HIGH`, `NAME=off`, `off` | At which voltage an analog channel is read as logic. Not needed for a digital signal: its threshold is found from its samples. `off` leaves a channel, or all but those given, out |
 
 ### 4.2 Hints
 

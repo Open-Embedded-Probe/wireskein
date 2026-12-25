@@ -128,3 +128,68 @@ def test_info_explains_the_meta_flags(tmp_path):
     assert "time_base_slipped: the probe knows some samples were taken late" in out
     assert "trigger_tick 2000: the trigger at tick 2000 (1000.000 us from the start)" in out
     assert "+- 2 us" in out and ", id " in out
+
+
+# ---------------- read as logic without being asked ----------------
+
+def _bits(rng, n=1500, per=20):
+    return np.repeat(rng.integers(0, 2, n), per).astype(float)
+
+
+def test_the_threshold_a_digital_signal_asks_for():
+    """The middle of the two levels, with a hysteresis after the noise (the same signals as wireskein-analysis's)."""
+    from wireskein._engine.analog import auto_threshold
+    rng = np.random.default_rng(9)
+    b = _bits(rng)
+    assert auto_threshold(b * 3.3) == (1.32, 1.98)
+    for noise in (0.1, 0.26, 0.5):
+        low, high = auto_threshold(b * 3.3 + rng.normal(0, noise, len(b)))
+        assert 0.4 < low < high < 2.9
+    low, high = auto_threshold(b * 4 - 2)                       # RS-485's difference
+    assert -1 < low < high < 1
+    x, v = 0.0, []
+    for i in range(20_000):                                     # an open drain with a weak pull-up
+        x += (3.3 - x) / 6.6 if (i // 10) % 2 else -x * 0.95
+        v.append(x)
+    low, high = auto_threshold(np.array(v))
+    assert 0.1 < low < high < 2.5
+
+
+def test_what_is_no_digital_signal_gets_no_threshold():
+    from wireskein._engine.analog import auto_threshold
+    t = np.arange(20_000)
+    rng = np.random.default_rng(5)
+    for what, v in {"a sine": 1.65 + 1.65 * np.sin(t / 50), "a ramp": 3.3 * (t % 200) / 200,
+                    "a sound": np.sin(t / 13) + np.sin(t / 29) + np.sin(t / 57), "a supply": np.full(len(t), 3.3),
+                    "a ripple of 50 mV": 3.3 + 0.05 * (t % 40 < 20), "noise": rng.normal(0, 1, len(t)),
+                    "a supply switched on": 3.3 * (1 - np.exp(-np.maximum(t - 5000, 0) / 800)),
+                    "four levels": np.floor(t / 20) * 7 % 4, "nothing": np.full(100, np.nan)}.items():
+        assert auto_threshold(v) is None, what
+
+
+def test_the_commands_words_for_a_threshold():
+    from wireskein.cli import _thresholds
+    assert _thresholds(["RX=1.65", "SDA=1.0,2.3", "AUX=off"]) == {"RX": 1.65, "SDA": (1.0, 2.3), "AUX": None}
+    assert _thresholds(["off", "RX=1.65"]) == {"*": None, "RX": 1.65}
+    with pytest.raises(ValueError, match="NAME=off or off"):
+        _thresholds(["1.65"])
+
+
+def test_a_recording_of_voltages_alone_is_read(monkeypatch):
+    """An I2C bus on two analog lines (spikes, slow rises) beside a sound: read by the file's name alone; the sound no
+    line of it; not read when told so."""
+    from pathlib import Path
+    from wireskein import decode
+    f = Path(__file__).parent / "data" / "analog" / "i2c_voltages.wireskein"
+    for rust in ("none", None):
+        monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+        if rust:
+            monkeypatch.setenv("WIRESKEIN_RUST", rust)
+        p = decode.analyze_file(f)["parts"][0]
+        (c,) = p["claims"]
+        assert (c["protocol"], c["verdict"], c["roles"]) == ("i2c", "confirmed", {"scl": "SCL", "sda": "SDA"})
+        assert [t["bytes"].replace(" ", "") for t in c["result"]["transactions"]] == ["00", "1980"]
+        assert set(p["thresholds_found"]) == {"SCL", "SDA"}
+        p = decode.analyze_file(f, thresholds={"*": None})["parts"][0]
+        assert not p["claims"] and "thresholds_found" not in p
+    assert [c.name for c in decode.as_logic(f).channels] == ["SCL", "SDA"]

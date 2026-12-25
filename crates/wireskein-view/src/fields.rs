@@ -719,6 +719,18 @@ impl Session {
                     )
                     .tip(t("ui.analog_fit_hint")),
                 );
+                // the digital line made of it at the threshold its samples ask for
+                m.actions.push(
+                    Choice::new(
+                        t("ui.threshold_auto"),
+                        false,
+                        Act::Cmds(vec![Command::EditChannels {
+                            keys: b.keys.clone(),
+                            edit: ChanEdit::Digitise("auto".into()),
+                        }]),
+                    )
+                    .tip(t("ui.threshold_auto_tip")),
+                );
             }
             // ---- analysis
             Field::Headline => {

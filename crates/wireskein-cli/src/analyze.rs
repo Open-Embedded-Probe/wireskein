@@ -124,6 +124,18 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
         } else {
             String::new()
         };
+        for (name, th) in p.get("thresholds_found").items() {
+            let v: Vec<String> = th
+                .list()
+                .iter()
+                .map(|x| wireskein_io::pyfmt::g(x.f().unwrap_or(0.0), 6))
+                .collect();
+            eprintln!(
+                "{prefix}{name}: an analog channel, read as logic at {} V (found from its samples; --threshold \
+                 {name}=LOW,HIGH sets it, {name}=off leaves it out)",
+                v.join("..")
+            );
+        }
         let window = p.has("window");
         for x in p.get(key).list() {
             warn_one(x, &prefix, window, split, order);

@@ -2028,10 +2028,10 @@ impl Session {
                 let a = &d.analog[i];
                 let l = self.measures.setup.levels_of(&a.name);
                 let scale = (l.of_view && !l.absolute).then(|| {
-                    self.layout
-                        .style(&a.name)
-                        .and_then(|c| c.range)
-                        .unwrap_or([a.lo() as f64, a.hi() as f64])
+                    self.layout.style(&a.name).and_then(|c| c.range).unwrap_or_else(|| {
+                        let (lo, hi) = a.scale();
+                        [lo as f64, hi as f64]
+                    })
                 });
                 l.on_scale(scale)
             })

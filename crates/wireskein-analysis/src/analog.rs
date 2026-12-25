@@ -165,11 +165,50 @@ pub fn threshold_of(text: &str) -> Result<(f64, f64), String> {
     }
 }
 
-/// The thresholds as JSON ({name: V | [LOW, HIGH]}) in their order.
-pub fn thresholds_of(v: &Value) -> Result<Vec<(String, f64, f64)>, String> {
-    let mut out = vec![];
+/// Which analog channels are read as logic too, and at what: those given a threshold, and of the others those that
+/// are digital signals (`auto_logic`), unless told not to. The default: all that are digital signals.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Cuts {
+    /// (name, low, high) in volts
+    pub at: Vec<(String, f64, f64)>,
+    /// not read, whatever they are
+    pub off: Vec<String>,
+    /// none read but those of `at`
+    pub only: bool,
+}
+
+impl Default for &Cuts {
+    fn default() -> Self {
+        static NONE: Cuts = Cuts {
+            at: vec![],
+            off: vec![],
+            only: false,
+        };
+        &NONE
+    }
+}
+
+impl Cuts {
+    /// Whether channel `name` is read at a threshold found from its samples, if it is a digital signal.
+    pub fn finds(&self, name: &str) -> bool {
+        !self.only && !self.off.iter().any(|x| x == name) && !self.at.iter().any(|x| x.0 == name)
+    }
+}
+
+/// The thresholds as JSON, in their order: {name: V | [LOW, HIGH] | null (not read)}, "*": null for none but those
+/// given.
+pub fn thresholds_of(v: &Value) -> Result<Cuts, String> {
+    let mut out = Cuts::default();
     for (k, x) in v.as_object().into_iter().flatten() {
         let (lo, hi) = match x {
+            Value::Null if k == "*" => {
+                out.only = true;
+                continue;
+            }
+            Value::Null => {
+                out.off.push(k.clone());
+                continue;
+            }
             Value::Array(a) if a.len() == 2 => (
                 a[0].as_f64().ok_or("a threshold in volts")?,
                 a[1].as_f64().ok_or("a threshold in volts")?,
@@ -180,14 +219,306 @@ pub fn thresholds_of(v: &Value) -> Result<Vec<(String, f64, f64)>, String> {
             }
         };
         let (lo, hi) = thresholds(lo, hi)?;
-        out.push((k.clone(), lo, hi));
+        out.at.push((k.clone(), lo, hi));
     }
     Ok(out)
+}
+
+/// An analog channel as a logic line at the threshold found from its samples (`auto_threshold`; `to_logic`, its
+/// acquisition with `threshold_found`), or None: not a digital signal, no conversion to volts, or the signal of one
+/// of the recording's logic lines (`own`), which is read already.
+pub fn auto_logic(a: &Analog, tick_hz: (i64, i64), own: &[Line]) -> Option<Line> {
+    let v = a.volts()?;
+    let least = if a.unit == "V" { LEAST_SWING_V } else { 0.0 };
+    let (low, high) = auto_threshold(v.iter().copied(), least)?;
+    let mut l = to_logic(a, tick_hz, low, high).ok()?;
+    let sample = ticks_per_sample(tick_hz, a);
+    if own.iter().any(|o| same_signal(&l, o, sample)) {
+        return None;
+    }
+    l.acquisition.insert("threshold_found".into(), json!(true));
+    Some(l)
+}
+
+/// The thresholds found for lines (`auto_logic`): {name: [low, high]}, as `thresholds_of` takes them.
+pub fn found(lines: &[Line]) -> serde_json::Map<String, Value> {
+    lines
+        .iter()
+        .filter(|l| l.acquisition.get("threshold_found") == Some(&json!(true)))
+        .map(|l| (l.name.clone(), l.acquisition["threshold_v"].clone()))
+        .collect()
+}
+
+/// The bins the split of `auto_threshold` is looked for in.
+const BINS: usize = 256;
+/// The least swing taken for a digital signal in volts: a supply's ripple is less (a probe's x10 not set still more).
+pub const LEAST_SWING_V: f64 = 0.25;
+/// The share of the values' spread that is between the two levels, from which they are two levels (a UART with a
+/// noise of 15 % of its swing 0.92; a sine 0.81, a ramp 0.75, noise 0.64) ...
+const TWO_LEVELS: f64 = 0.87;
+/// ... or from which they are, with a rest at one of them of at least `REST` of the time within 5 % of the swing: an
+/// open drain whose slow rises never get to the top (0.82 to 0.85; a sine rests 14 % of the time).
+const TWO_LEVELS_RESTING: f64 = 0.78;
+const REST: f64 = 0.4;
+/// The least changes of a line worth having (a supply switched on is one).
+const LEAST_CHANGES: usize = 4;
+
+/// The threshold (low, high) an analog channel's samples ask for when they are a digital signal's, else None: the
+/// split into two sides the most alike within (Otsu's), the middle of their two levels with a hysteresis of four
+/// times the noise around it, a tenth of the swing at least. `least_swing`: a smaller one is none (`LEAST_SWING_V`
+/// for volts, 0 where the unit says nothing).
+pub fn auto_threshold(v: impl Iterator<Item = f64> + Clone, least_swing: f64) -> Option<(f64, f64)> {
+    let fin = v.filter(|x| x.is_finite());
+    let (mut lo, mut hi, mut n) = (f64::INFINITY, f64::NEG_INFINITY, 0u64);
+    for x in fin.clone() {
+        (lo, hi, n) = (lo.min(x), hi.max(x), n + 1);
+    }
+    if n < 8 || hi - lo < least_swing || hi <= lo {
+        return None;
+    }
+    let width = (hi - lo) / BINS as f64;
+    let mut bins = [0u64; BINS];
+    for x in fin.clone() {
+        bins[(((x - lo) / width) as usize).min(BINS - 1)] += 1;
+    }
+    let mid_of = |k: usize| lo + (k as f64 + 0.5) * width;
+    let n = n as f64;
+    let sum: f64 = (0..BINS).map(|k| bins[k] as f64 * mid_of(k)).sum();
+    let square: f64 = (0..BINS).map(|k| bins[k] as f64 * mid_of(k) * mid_of(k)).sum();
+    let all = square / n - (sum / n).powi(2);
+    // the best split (of a run of equal ones, bins with nothing in them, its middle does not matter: only the two
+    // sides' means are used)
+    let (mut n0, mut s0) = (0.0, 0.0);
+    let mut best = (0.0, 0.0, 0.0);
+    for (k, &b) in bins.iter().enumerate().take(BINS - 1) {
+        n0 += b as f64;
+        s0 += b as f64 * mid_of(k);
+        let n1 = n - n0;
+        if n0 == 0.0 || n1 == 0.0 {
+            continue;
+        }
+        let (m0, m1) = (s0 / n0, (sum - s0) / n1);
+        let between = n0 * n1 * (m1 - m0).powi(2) / (n * n);
+        if between > best.0 {
+            best = (between, m0, m1);
+        }
+    }
+    let (between, base, top) = best;
+    let swing = top - base;
+    if swing < least_swing || swing <= 0.0 || all <= 0.0 {
+        return None;
+    }
+    let share = between / all;
+    if share < TWO_LEVELS {
+        // resting at a level: the fullest 5 % of the swing
+        let w = ((0.05 * swing / width).ceil() as usize).clamp(1, BINS);
+        let rest = bins.windows(w).map(|b| b.iter().sum::<u64>()).max().unwrap_or(0) as f64 / n;
+        if share < TWO_LEVELS_RESTING || rest < REST {
+            return None;
+        }
+    }
+    // the noise: the middle of the steps from sample to sample (most are within a level), in bins of a 2000th of the
+    // swing
+    let mut steps = vec![0u64; 2001];
+    let mut before = None;
+    let mut m = 0u64;
+    for x in fin.clone() {
+        if let Some(b) = before.replace(x) {
+            steps[((f64::abs(x - b) / swing * 2000.0) as usize).min(2000)] += 1;
+            m += 1;
+        }
+    }
+    let mut seen = 0;
+    let median = steps
+        .iter()
+        .position(|&s| {
+            seen += s;
+            2 * seen >= m
+        })
+        .unwrap_or(0) as f64
+        / 2000.0;
+    let noise = 1.4826 * median / std::f64::consts::SQRT_2;
+    let half = (4.0 * noise).clamp(0.1, 0.3) * swing;
+    // (three digits of the swing are enough, and read well)
+    let step = 10f64.powi(swing.log10().floor() as i32 - 2);
+    let round = |x: f64| {
+        let r = (x / step).round() * step;
+        format!("{r:.9}").parse().unwrap_or(r)
+    };
+    let (low, high) = (round((base + top) / 2.0 - half), round((base + top) / 2.0 + half));
+    let (mut level, mut changes) = (None, 0);
+    for x in fin {
+        let to = match x {
+            x if x >= high => true,
+            x if x <= low => false,
+            _ => continue,
+        };
+        if level.replace(to).is_some_and(|l| l != to) {
+            changes += 1;
+            if changes >= LEAST_CHANGES {
+                return Some((low, high));
+            }
+        }
+    }
+    None
+}
+
+/// Whether line `made` (an analog channel read as logic) is the signal a logic line of the recording already has:
+/// about as many changes, and nearly each at one of its, the same way. Reading both would tell a bus twice.
+/// `sample`: the ticks of a sample of the analog channel.
+pub fn same_signal(made: &Line, own: &Line, sample: f64) -> bool {
+    let (a, b) = (&made.edges, &own.edges);
+    if a.len() < 2 || a.len().abs_diff(b.len()) > a.len().max(b.len()) / 10 + 2 {
+        return false;
+    }
+    // the thresholds differ: on a slow edge the two change apart, by no more than a quarter of a usual width
+    let mut gaps: Vec<i64> = a.windows(2).map(|w| w[1] - w[0]).collect();
+    let mid = gaps.len() / 2;
+    let usual = *gaps.select_nth_unstable(mid).1;
+    let near = (usual as f64 / 4.0).max(4.0 * sample).ceil() as i64;
+    let mut k = 0;
+    let mut found = 0;
+    for (i, &t) in a.iter().enumerate() {
+        let to = made.initial ^ (i as u8 & 1);
+        while k < b.len() && b[k] < t - near {
+            k += 1;
+        }
+        found += (k..b.len())
+            .take_while(|&j| b[j] <= t + near)
+            .any(|j| own.initial ^ (j as u8 & 1) == to) as usize;
+    }
+    found * 10 >= a.len() * 9
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A small generator (xorshift): the tests' noise and bits, the same each time.
+    struct Rng(u64);
+    impl Rng {
+        fn unit(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+        /// about normal, of deviation 1
+        fn normal(&mut self) -> f64 {
+            (0..12).map(|_| self.unit()).sum::<f64>() - 6.0
+        }
+    }
+    /// 1000 bits of 20 samples, 0 and 1.
+    fn bits(r: &mut Rng) -> Vec<f64> {
+        (0..1000).flat_map(|_| [f64::from(r.unit() < 0.5); 20]).collect()
+    }
+    fn auto(v: &[f64]) -> Option<(f64, f64)> {
+        auto_threshold(v.iter().copied(), LEAST_SWING_V)
+    }
+
+    #[test]
+    fn a_digital_signal_gets_its_threshold() {
+        let mut r = Rng(9);
+        let b = bits(&mut r);
+        let inside = |v: &[f64], lo: f64, hi: f64, what: &str| {
+            let (a, b) = auto(v).unwrap_or_else(|| panic!("{what}: none"));
+            assert!(lo < a && a <= b && b < hi, "{what}: {a}..{b}");
+        };
+        assert_eq!(auto(&b.iter().map(|x| x * 3.3).collect::<Vec<_>>()), Some((1.32, 1.98)));
+        for (noise, what) in [(0.1, "3 %"), (0.26, "8 %"), (0.5, "15 %")] {
+            let v: Vec<f64> = b.iter().map(|x| x * 3.3 + r.normal() * noise).collect();
+            inside(&v, 0.4, 2.9, what);
+        }
+        // RS-485's difference, a CAN line on 2.5 V, a x10 probe not told of
+        inside(
+            &b.iter().map(|x| x * 4.0 - 2.0).collect::<Vec<_>>(),
+            -1.0,
+            1.0,
+            "RS-485",
+        );
+        inside(&b.iter().map(|x| x + 2.5).collect::<Vec<_>>(), 2.6, 3.4, "CAN_H");
+        inside(&b.iter().map(|x| x * 0.33).collect::<Vec<_>>(), 0.05, 0.28, "x10");
+        // one short byte in a long idle, and a few spikes of 10 V
+        let mut v = vec![3.3; 100_000];
+        for (i, x) in b[..200].iter().enumerate() {
+            v[50_000 + i] = x * 3.3;
+        }
+        inside(&v, 0.5, 2.8, "a byte");
+        let mut v: Vec<f64> = b.iter().map(|x| x * 3.3).collect();
+        for i in (0..v.len()).step_by(1999) {
+            v[i] += 7.0;
+        }
+        inside(&v, 0.5, 2.8, "spikes");
+        // an open drain with a weak pull-up: the clock's rises get to 78 % and 57 % of the supply
+        for (tau, top) in [(6.6, 2.5), (12.0, 1.8)] {
+            let mut x = 0.0;
+            let v: Vec<f64> = (0..20_000)
+                .map(|i| {
+                    let up = (i / 10) % 2 == 1;
+                    x += if up { (3.3 - x) / tau } else { -x * 0.95 };
+                    x
+                })
+                .collect();
+            inside(&v, 0.1, top, "a weak pull-up");
+        }
+    }
+
+    #[test]
+    fn what_is_no_digital_signal_gets_none() {
+        let mut r = Rng(5);
+        let n = 20_000;
+        let of = |f: &mut dyn FnMut(f64) -> f64| (0..n).map(|i| f(i as f64)).collect::<Vec<f64>>();
+        for (what, v) in [
+            ("a sine", of(&mut |t| 1.65 + 1.65 * (t / 50.0).sin())),
+            ("a triangle", of(&mut |t| 3.3 * ((t % 200.0) / 100.0 - 1.0).abs())),
+            ("a ramp", of(&mut |t| 3.3 * (t % 200.0) / 200.0)),
+            (
+                "a sound",
+                of(&mut |t| (t / 13.0).sin() + (t / 29.0).sin() + (t / 57.0).sin()),
+            ),
+            ("a supply", of(&mut |_| 3.3)),
+            (
+                "a ripple of 50 mV",
+                of(&mut |t| 3.3 + if t % 40.0 < 20.0 { 0.05 } else { 0.0 }),
+            ),
+            (
+                "a supply switched on",
+                of(&mut |t| 3.3 * (1.0 - (-(t - 5000.0).max(0.0) / 800.0).exp())),
+            ),
+            ("noise", of(&mut |_| r.normal())),
+            ("four levels", of(&mut |t| ((t / 20.0).floor() * 7.0 % 4.0).floor())),
+        ] {
+            assert_eq!(auto(&v), None, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_the_recording_is_known_again() {
+        let own = Line {
+            name: "SCL".into(),
+            initial: 1,
+            edges: (1..100).map(|i| i * 100).collect(),
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        };
+        let made = |edges: Vec<i64>, initial| Line {
+            edges,
+            initial,
+            ..own.clone()
+        };
+        // each change a little later (another threshold), one lost at the end
+        assert!(same_signal(
+            &made((1..99).map(|i| i * 100 + 12).collect(), 1),
+            &own,
+            1.0
+        ));
+        // the other way up, another rate, a line that does not change
+        assert!(!same_signal(&made(own.edges.clone(), 0), &own, 1.0));
+        assert!(!same_signal(&made((1..100).map(|i| i * 137).collect(), 1), &own, 1.0));
+        assert!(!same_signal(&made(vec![], 1), &own, 1.0));
+    }
 
     fn trace(values: Vec<f64>) -> Analog {
         Analog {

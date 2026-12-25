@@ -225,6 +225,8 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
         cols.append((name, u, vals, src[0][3], src[0][4], src[0][5], src[0][6]))
     made = {}
     ths = [x for x in thresholds_of_layout(layout) if x[0] not in taken and not any(c[0] == x[0] for c in cols)]
+    at = {c[0]: k for k, c in enumerate(cols)}           # (in the order of the lines they are made from)
+    ths.sort(key=lambda x: at.get(x[1], len(at)))
     for name, frm, lo, hi in ths:
         c = next((c for c in cols if c[0] == frm), None)
         if c is None:

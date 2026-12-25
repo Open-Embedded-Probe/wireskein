@@ -173,6 +173,7 @@ const PART: &[&str] = &[
     "relations",
     "segment",
     "events",
+    "thresholds_found",
     "skipped_channels",
 ];
 const CLAIM: &[&str] = &[

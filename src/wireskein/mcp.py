@@ -1308,7 +1308,8 @@ TOOLS: dict[str, dict] = {
                          "description": "Only these layers, PROTOCOL.LAYER with wildcards (i2c.transactions, "
                                         "uart.lines, *.final): only the buses they name."},
               "threshold": {"type": "object", "description": "Analog channels also read as logic: {name: volts} or "
-                            "{name: [low, high]}."},
+                            "{name: [low, high]}; {name: \"off\"}: not read. The others that are digital signals are "
+                            "read at a threshold found from their samples (thresholds_found)."},
               "segment": {"type": "string", "description": "Only a marker segment (its path, a glob)."},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},
