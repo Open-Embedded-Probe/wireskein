@@ -151,8 +151,15 @@ pub fn roles_text(c: &Claim) -> String {
         .join(", ")
 }
 
-/// The annotation lanes' labels in `lang` (`ann_label`; the reference's own from its analysis: `ref_analysis`).
-pub fn label_lanes(lanes: &mut [Lane], a: Option<&Analysis>, ref_analysis: Option<&Analysis>, lang: Lang) {
+/// The annotation lanes' labels in `lang` (`ann_label`; the reference's own from its analysis: `ref_analysis`), a bus's
+/// first with the speed its ends are set to (`set_speed`; `hz`: the recording's tick rate and the reference's).
+pub fn label_lanes(
+    lanes: &mut [Lane],
+    a: Option<&Analysis>,
+    ref_analysis: Option<&Analysis>,
+    hz: (Option<f64>, Option<f64>),
+    lang: Lang,
+) {
     for l in lanes {
         let (an, claim, layer) = match l.kind {
             // (an I2C bus's bits)
@@ -160,34 +167,137 @@ pub fn label_lanes(lanes: &mut [Lane], a: Option<&Analysis>, ref_analysis: Optio
                 l.label = layer_name("bits", lang);
                 continue;
             }
-            LaneKind::Ann { claim, layer } => {
-                // a row of several layers is called by the bus ("I2C", "SPI MOSI")
-                let c = a.and_then(|a| a.claims.get(claim));
-                if let Some((c, m)) = c.and_then(|c| Some((c, crate::rows::merge_at(c, layer)?))) {
-                    l.label = crate::rows::merged_label(c, m);
-                    continue;
-                }
-                (a, claim, layer)
-            }
+            LaneKind::Ann { claim, layer } => (a, claim, layer),
             LaneKind::RefAnn { claim, layer } => (ref_analysis, claim, layer),
             _ => continue,
         };
-        if let Some(c) = an.and_then(|a| a.claims.get(claim)) {
-            l.label = ann_label(c, layer, lang);
+        let Some(c) = an.and_then(|a| a.claims.get(claim)) else {
+            continue;
+        };
+        let (merge, hz) = match l.kind {
+            LaneKind::Ann { .. } => (crate::rows::merge_at(c, layer), hz.0),
+            _ => (None, hz.1),
+        };
+        // a row of several layers is called by the bus ("I2C", "SPI MOSI")
+        l.label = match merge {
+            Some(m) => crate::rows::merged_label(c, m),
+            None => ann_label(c, layer, lang),
+        };
+        // ("UART 108300", "CAN frames · 500k")
+        if let Some(s) = set_speed(c, hz).filter(|_| l.head) {
+            l.tag = if l.label == protocol_name(&c.protocol) {
+                s
+            } else {
+                format!("· {s}")
+            };
         }
     }
 }
 
-/// A bus's speed as its claim tells it: a UART's baud (to four significant digits), else the rate its clock ran at (`Claim::clock_rate`: an SPI
-/// clock's, an I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
+/// A rate to four significant digits, as a clock's is said: the estimate from the edges is a few ppm off the rate set
+/// ("115202"), and every usual rate is whole at four (115200, 57600, 921600, 31250).
+fn four_digits(f: f64) -> f64 {
+    let unit = 10f64.powf((f.log10().floor() - 3.0).max(0.0));
+    (f / unit).round() * unit
+}
+
+/// A bit rate as people say a CAN's: "500k", "33.33k", "1M".
+fn bit_rate(f: f64) -> String {
+    let s = crate::time::fmt_speed(f);
+    s.trim_end_matches("Hz").replace(' ', "")
+}
+
+/// A claim's parameter that is a rate.
+fn rate_param(c: &Claim, key: &str) -> Option<f64> {
+    c.params[key].as_f64().filter(|b| b.is_finite() && *b > 0.0)
+}
+
+/// A bus's speed as its claim tells it: a UART's baud, a CAN's bit rate (with its data phase's where it has another),
+/// else the rate its clock ran at (`Claim::clock_rate`: an SPI clock's, an I2C SCL's, at the recording's tick rate
+/// `tick_hz`); None when it tells none.
 pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
-    if let Some(b) = c.params["baud"].as_f64().filter(|b| *b > 0.0) {
-        // four significant digits, as a clock's rate is said: the estimate from the edges is a few ppm off the
-        // rate set ("115202"), and every usual rate is whole at four (115200, 57600, 921600, 31250)
-        let unit = 10f64.powf((b.log10().floor() - 3.0).max(0.0));
-        return Some(format!("{} baud", (b / unit).round() * unit));
+    if let Some(b) = rate_param(c, "baud") {
+        return Some(format!("{} baud", four_digits(b)));
+    }
+    if let Some(b) = rate_param(c, "bitrate") {
+        let said = |f: f64| crate::time::fmt_speed(f).replace("Hz", "bit/s");
+        return Some(match rate_param(c, "data_bitrate") {
+            Some(d) => format!("{} / {}", said(b), said(d)),
+            None => said(b),
+        });
     }
     c.clock_rate(tick_hz).map(crate::time::fmt_speed)
+}
+
+/// The speed that stands beside a bus's name on its row: the one both its ends must be set to alike, or they do not
+/// understand each other ("108300", "500k", "500k/2M"). Not a clock's, which its own line tells whoever listens
+/// (`speed_of`, on the chip and in the tip), nor one a standard fixes (DMX512's, 1-Wire's). A UART's off a usual one
+/// says from which and how far: "108300 (115200 −6 %)".
+pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
+    match c.protocol.as_str() {
+        "uart" | "lin" => {
+            let s = four_digits(rate_param(c, "baud")?).to_string();
+            Some(match off_usual(c, tick_hz) {
+                Some((usual, off)) => {
+                    let sign = if off < 0.0 { "−" } else { "+" };
+                    format!("{s} ({usual} {sign}{:.0} %)", off.abs())
+                }
+                None => s,
+            })
+        }
+        "can" => {
+            let b = bit_rate(rate_param(c, "bitrate")?);
+            Some(match rate_param(c, "data_bitrate") {
+                Some(d) => format!("{b}/{}", bit_rate(d)),
+                None => b,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The rates most UARTs are set to: what one a little off was meant to be.
+const USUAL_BAUDS: [u32; 16] = [
+    1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000, 1500000, 2000000,
+    3000000,
+];
+/// Rates some use on purpose (MIDI's, SBUS's, a bootloader's 74880, those a round clock divides to): not off a usual one.
+const OWN_BAUDS: [u32; 20] = [
+    300, 600, 1800, 7200, 10400, 14400, 28800, 31250, 56000, 62500, 74880, 76800, 100000, 125000, 128000, 153600,
+    250000, 256000, 420000, 576000,
+];
+/// Off by this much, in %, from the usual rate nearest: less is what clocks differ by and receivers take; more is a rate
+/// of its own.
+const OFF: (f64, f64) = (2.0, 7.5);
+
+/// A UART's rate near a usual one but off it: that one, and by how many % (negative: slower). A sender on a clock that
+/// is not what its firmware thinks reads well here, at the rate measured, and wrong or not at all where it is sent.
+/// None where the rate is not measured finely enough to say so: a character of nine bits, each end a sample or so off.
+pub fn off_usual(c: &Claim, tick_hz: Option<f64>) -> Option<(u32, f64)> {
+    if c.protocol != "uart" {
+        return None;
+    }
+    let b = rate_param(c, "baud")?;
+    let off = |u: u32| (b / f64::from(u) - 1.0) * 100.0;
+    let fine = 100.0 * 2.0 / (9.0 * tick_hz? / b);
+    let least = OFF.0.max(fine);
+    if OWN_BAUDS.into_iter().any(|u| off(u).abs() < least) {
+        return None;
+    }
+    let near = USUAL_BAUDS
+        .into_iter()
+        .min_by(|&x, &y| off(x).abs().total_cmp(&off(y).abs()))?;
+    (off(near).abs() >= least && off(near).abs() <= OFF.1).then_some((near, off(near)))
+}
+
+/// `off_usual` in words: "6.0 % slower than 115200".
+pub fn off_text(c: &Claim, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
+    let (usual, off) = off_usual(c, tick_hz)?;
+    let k = if off < 0.0 { "results.slower" } else { "results.faster" };
+    Some(crate::plan::fill(
+        tr(k, lang),
+        &[("usual", usual.to_string()), ("off", format!("{:.1}", off.abs()))],
+    ))
 }
 
 /// A reading of a line as the tip writes it: "I2C SCL · 100 kHz — confirmed".
@@ -456,6 +566,63 @@ mod tests {
         assert!(layer_tip(&c, 0, Some(1e6), Lang::En).unwrap().contains("0.85"));
         let sure = crate::results::bus_row(0, &claim("confirmed", 0.99, 0.4), Some(1e6), Lang::En);
         assert_eq!(sure.tip, sure.lines);
+    }
+
+    /// Beside a bus's name stands the speed both its ends are set to, and how far a UART's is off a usual one; a
+    /// clock's, or one a standard fixes, does not.
+    #[test]
+    fn a_bus_says_the_speed_its_ends_are_set_to() {
+        let claim = |p: &str, role: &str, params: serde_json::Value| {
+            let doc = serde_json::json!({"parts": [{"part": 0, "claims": [{
+                "protocol": p, "verdict": "confirmed", "score": 1.0, "margin": 0.5, "roles": {role: "A"},
+                "params": params, "layers": {"frames": [{"s": 0, "e": 9}], "bytes": [{"s": 0, "e": 9, "value": 79}]}
+            }]}]});
+            crate::analysis::from_document(&doc, 0, &["A".into()]).claims.remove(0)
+        };
+        let uart = |baud: f64| claim("uart", "data", serde_json::json!({"baud": baud}));
+        let said = |c: &Claim, hz: f64| set_speed(c, Some(hz));
+        assert_eq!(said(&uart(115202.4), 20e6).as_deref(), Some("115200"));
+        assert_eq!(said(&uart(108288.0), 20e6).as_deref(), Some("108300 (115200 −6 %)"));
+        assert_eq!(said(&uart(117647.0), 20e6).as_deref(), Some("117600 (115200 +2 %)"));
+        assert_eq!(said(&uart(107000.0), 20e6).as_deref(), Some("107000 (115200 −7 %)"));
+        // rates of their own, and one within what clocks differ by
+        for (b, s) in [
+            (74880.0, "74880"),
+            (31250.0, "31250"),
+            (116500.0, "116500"),
+            (100300.0, "100300"),
+            (105000.0, "105000"),
+        ] {
+            assert_eq!(said(&uart(b), 20e6).as_deref(), Some(s));
+        }
+        // four samples a bit: a character's ends are too coarse to say so
+        assert_eq!(said(&uart(111111.0), 444444.0).as_deref(), Some("111100"));
+        assert_eq!(
+            off_text(&uart(108288.0), Some(20e6), Lang::Ja).as_deref(),
+            Some("115200 より 6.0 % 遅い")
+        );
+        let row = crate::results::bus_row(0, &uart(108288.0), Some(20e6), Lang::En);
+        assert_eq!(
+            (row.level, row.warn.as_deref()),
+            (crate::summary::Level::Warn, Some("6.0 % slower than 115200"))
+        );
+        assert!(row.chip().starts_with("UART 108300 baud · "), "{}", row.chip());
+        let can = claim("can", "data", serde_json::json!({"bitrate": 499993.0}));
+        assert_eq!(said(&can, 20e6).as_deref(), Some("500k"));
+        assert_eq!(speed_of(&can, Some(20e6)).as_deref(), Some("500 kbit/s"));
+        let fd = claim(
+            "can",
+            "data",
+            serde_json::json!({"bitrate": 500e3, "data_bitrate": 2e6}),
+        );
+        assert_eq!(said(&fd, 20e6).as_deref(), Some("500k/2M"));
+        assert_eq!(speed_of(&fd, Some(20e6)).as_deref(), Some("500 kbit/s / 2 Mbit/s"));
+        for (p, params) in [
+            ("dmx512", serde_json::json!({"baud": 250e3})),
+            ("swd", serde_json::json!({"clock_hz": 1e6})),
+        ] {
+            assert_eq!(said(&claim(p, "data", params), 20e6), None);
+        }
     }
 
     fn role(p: &str, r: &str, v: Verdict, score: f64) -> LineRole {

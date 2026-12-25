@@ -268,6 +268,9 @@ impl Session {
                 if let Some(w) = crate::lane_info::why_unsure(c, lang) {
                     out.notes.push((Level::Warn, w));
                 }
+                if let Some(o) = crate::lane_info::off_text(c, Some(d.tick_hz), lang) {
+                    out.notes.push((Level::Warn, o));
+                }
                 let k = c.confidence();
                 for (n, key, level) in [
                     (k.errors, "summary.errors", Level::Fail),

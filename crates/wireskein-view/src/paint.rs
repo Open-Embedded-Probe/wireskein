@@ -1016,6 +1016,18 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     format!("  {}", l.lane.label)
                 };
                 p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
+                // (the speed its ends are set to, in the ink of a value: "UART 108300")
+                if !l.lane.tag.is_empty() {
+                    p.text(
+                        4.0,
+                        cy,
+                        l.lane.tag.clone(),
+                        theme(pal::TEXT),
+                        AFTER + LEFT + MIDDLE,
+                        11.0,
+                        2,
+                    );
+                }
                 if l.lane.head
                     && let Some(cl) = analysis.and_then(|an| an.claims.get(*claim))
                 {
@@ -1048,6 +1060,18 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     format!("  {}", l.lane.label)
                 };
                 p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
+                // (the speed its ends are set to, in the ink of a value: "UART 108300")
+                if !l.lane.tag.is_empty() {
+                    p.text(
+                        4.0,
+                        cy,
+                        l.lane.tag.clone(),
+                        theme(pal::TEXT),
+                        AFTER + LEFT + MIDDLE,
+                        11.0,
+                        2,
+                    );
+                }
                 if l.lane.head
                     && let Some(cl) = s.reference_analysis().and_then(|an| an.claims.get(*claim))
                 {

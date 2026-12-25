@@ -30,6 +30,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{addr} の応答がありません",
     ),
     (
+        "results.slower",
+        "{off} % slower than {usual}",
+        "{usual} より {off} % 遅い",
+    ),
+    (
+        "results.faster",
+        "{off} % faster than {usual}",
+        "{usual} より {off} % 速い",
+    ),
+    (
         "results.unordered",
         "the order of {lines} is assumed",
         "{lines} の順は仮定です",

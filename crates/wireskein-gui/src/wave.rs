@@ -1222,13 +1222,23 @@ fn draw_lanes(
                 } else {
                     format!("  {}", l.lane.label)
                 };
-                label_painter.text(
+                let named = label_painter.text(
                     pos2(rect.left() + 14.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     name,
                     FontId::proportional(crate::theme::px(11.0)),
                     pal.dim,
                 );
+                // (the speed its ends are set to, in the ink of a value: "UART 108300")
+                if !l.lane.tag.is_empty() {
+                    label_painter.text(
+                        pos2(named.right() + 4.0, lr.center().y),
+                        Align2::LEFT_CENTER,
+                        &l.lane.tag,
+                        FontId::proportional(crate::theme::px(11.0)),
+                        pal.text,
+                    );
+                }
                 if l.lane.head
                     && let Some(cl) = analysis.and_then(|a| a.claims.get(*claim))
                 {
@@ -1246,13 +1256,23 @@ fn draw_lanes(
                 } else {
                     format!("  {}", l.lane.label)
                 };
-                label_painter.text(
+                let named = label_painter.text(
                     pos2(rect.left() + 14.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     name,
                     FontId::proportional(crate::theme::px(11.0)),
                     pal.dim,
                 );
+                // (the speed its ends are set to, in the ink of a value: "UART 108300")
+                if !l.lane.tag.is_empty() {
+                    label_painter.text(
+                        pos2(named.right() + 4.0, lr.center().y),
+                        Align2::LEFT_CENTER,
+                        &l.lane.tag,
+                        FontId::proportional(crate::theme::px(11.0)),
+                        pal.text,
+                    );
+                }
                 if l.lane.head
                     && let Some(cl) = s.reference_analysis().and_then(|a| a.claims.get(*claim))
                 {

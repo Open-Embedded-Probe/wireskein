@@ -142,14 +142,14 @@ pub struct BusTable {
     pub tool_names: Vec<(BusTool, String)>,
 }
 
-/// A claim's settings in a line: its params that are plain values, the baud left out (it is the speed).
+/// A claim's settings in a line: its params that are plain values, its rates left out (they are the speed).
 fn settings_text(params: &serde_json::Value) -> String {
     let Some(m) = params.as_object() else {
         return String::new();
     };
     let mut v = vec![];
     for (k, x) in m {
-        if k == "baud" {
+        if matches!(k.as_str(), "baud" | "bitrate" | "data_bitrate") {
             continue;
         }
         let text = match x {

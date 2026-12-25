@@ -345,6 +345,9 @@ pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow 
             fill(tr("results.unanswered", lang), &[("addr", a.join(" "))])
         }
     }));
+    // (a UART's rate near a usual one, off it by more than a receiver set to that one takes)
+    let off = crate::lane_info::off_text(c, tick_hz, lang);
+    warn.extend(off.clone());
     // (a flash's lines whose order nothing in the recording tells: its bytes are read in the order assumed)
     let unordered: Vec<&str> = c.params["unordered"]
         .as_array()
@@ -360,7 +363,7 @@ pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow 
         claim: i,
         level: if k.errors > 0 {
             Level::Fail
-        } else if sure(c) && c.unanswered.is_none() && unordered.is_empty() {
+        } else if sure(c) && c.unanswered.is_none() && unordered.is_empty() && off.is_none() {
             Level::Ok
         } else {
             Level::Warn

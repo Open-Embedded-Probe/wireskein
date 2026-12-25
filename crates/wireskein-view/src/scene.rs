@@ -536,7 +536,13 @@ impl Session {
     fn scene_of(&mut self, doc: &Document, axis: crate::time::TimeAxis, view: ViewId, char_px: f32) -> Option<Scene> {
         let vp = self.view_by(view)?.vp;
         let mut lanes = self.layout.lanes(doc);
-        crate::lane_info::label_lanes(&mut lanes, doc.analysis.as_ref(), None, self.lang);
+        crate::lane_info::label_lanes(
+            &mut lanes,
+            doc.analysis.as_ref(),
+            None,
+            (Some(doc.tick_hz), None),
+            self.lang,
+        );
         let mut out = vec![];
         let mut hidden = vec![];
         let mut y = 0.0;
@@ -800,8 +806,10 @@ impl Session {
             v.push(h);
             v.extend(crate::compare::lanes(r));
         }
-        let r = self.reference.as_ref().and_then(|r| r.doc.analysis.as_ref());
-        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), r, self.lang);
+        let r = self.reference.as_ref().map(|r| &r.doc);
+        let hz = (Some(doc.tick_hz), r.map(|d| d.tick_hz));
+        let r = r.and_then(|d| d.analysis.as_ref());
+        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), r, hz, self.lang);
         v
     }
 
@@ -818,7 +826,13 @@ impl Session {
         });
         y += h;
         let mut lanes = crate::compare::lanes(r);
-        crate::lane_info::label_lanes(&mut lanes, None, r.doc.analysis.as_ref(), self.lang);
+        crate::lane_info::label_lanes(
+            &mut lanes,
+            None,
+            r.doc.analysis.as_ref(),
+            (None, Some(r.doc.tick_hz)),
+            self.lang,
+        );
         for lane in lanes {
             let h = lane.height;
             let content = match lane.kind {
