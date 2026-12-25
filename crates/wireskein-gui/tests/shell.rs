@@ -711,3 +711,67 @@ fn files_opened_at_once_and_those_that_do_not_are_all_named() {
     assert_eq!(h.state().tabs.len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A sigrok session with a marker saved (Ctrl+S): offered beside it as a WireSkein file under a name no file has, a
+/// name that has one said to be written over; once saved the recording is that file's, among the recent ones, and the
+/// next save asks nothing.
+#[test]
+fn a_file_of_another_format_is_saved_beside_it() {
+    use wireskein_gui::app::Prompt;
+    let dir = std::env::temp_dir().join(format!("wsk-beside-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = dir.join("bus.csv");
+    std::fs::write(&from, "Time [s],A,B\n0,0,1\n0.001,1,1\n0.002,0,0\n").unwrap();
+    std::fs::write(dir.join("bus.wireskein"), "another day's").unwrap();
+    let mut h = harness(App::headless(args()), 1366.0, 768.0);
+    h.run_steps(2);
+    h.state_mut().open_path(&from.to_string_lossy());
+    settle(&mut h);
+    let mark = |h: &mut Harness<'static, App>, t: i64| {
+        let c = Command::AddMarker { t: Some(t), name: None };
+        h.state_mut().s.apply(c).unwrap();
+        h.run_steps(2);
+    };
+    let ctrl_s = |h: &mut Harness<'static, App>| {
+        h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::S);
+        h.run_steps(3);
+    };
+    mark(&mut h, 1);
+    ctrl_s(&mut h);
+    let Some(Prompt::Save { path, what }) = h.state().t.prompt.clone() else {
+        panic!("asked where: {:?}", h.state().u.status)
+    };
+    let to = dir.join("bus-2.wireskein");
+    assert_eq!(std::path::Path::new(&path), to);
+    // a name that has a file: said so
+    let over = "There is a file of this name";
+    assert_eq!(h.query_all_by_label_contains(over).count(), 0);
+    h.state_mut().t.prompt = Some(Prompt::Save {
+        what,
+        path: dir.join("bus.wireskein").to_string_lossy().into(),
+    });
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label_contains(over).count(), 1);
+    h.state_mut().t.prompt = None;
+    ctrl_s(&mut h);
+    h.query_all_by_label("Save").last().unwrap().click();
+    h.run_steps(3);
+    let app = h.state();
+    assert!(
+        app.t.prompt.is_none() && app.s.unsaved().is_none(),
+        "{:?}",
+        app.u.status
+    );
+    assert_eq!(app.s.doc.as_ref().unwrap().title, "bus-2.wireskein");
+    assert_eq!(app.u.recent.first().map(std::path::Path::new), Some(to.as_path()));
+    assert_eq!(std::fs::read(dir.join("bus.wireskein")).unwrap(), b"another day's");
+    mark(&mut h, 2);
+    ctrl_s(&mut h);
+    let app = h.state();
+    assert!(
+        app.t.prompt.is_none() && app.s.unsaved().is_none(),
+        "{:?}",
+        app.u.status
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

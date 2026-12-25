@@ -2588,3 +2588,176 @@ fn a_file_that_does_not_open_says_why() {
         assert_eq!(e, "gone.sr を開けませんでした。ファイルがありません");
     }
 }
+
+/// A recording opened from another format's file (.sr, .vcd, .csv), which holds no marker and no note: a save makes
+/// a WireSkein file of it, with them, and the recording comes from it from then on; the file it was opened from
+/// stays as it is. Let go before that, it is asked about.
+#[cfg(feature = "native")]
+#[test]
+fn another_format_s_file_is_saved_as_a_wireskein_file() {
+    use wireskein_view::capture::CaptureCmd;
+    use wireskein_view::command::UiAction;
+    use wireskein_view::session::Answer;
+    let dir = std::env::temp_dir().join(format!("wireskein-view-other-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = |s: &mut Session, t: Tick, name: &str| {
+        s.apply(Command::AddMarker {
+            t: Some(t),
+            name: Some(name.into()),
+        })
+        .unwrap()
+    };
+    for ext in ["sr", "vcd", "csv"] {
+        let from = dir.join(format!("計測.{ext}"));
+        wireskein_io::write::write(&from, &clock_and_glitch(), &[]).unwrap();
+        let was = std::fs::read(&from).unwrap();
+        let mut s = Session::new();
+        let open = |s: &mut Session, p: &std::path::Path| {
+            s.apply(Command::OpenPath {
+                path: p.to_string_lossy().into(),
+                part: 0,
+            })
+            .unwrap();
+        };
+        open(&mut s, &from);
+        assert!(s.unsaved().is_none(), "{ext}: nothing added");
+        let lines = s.doc.as_ref().unwrap().lines.len();
+        mark(&mut s, 5000, "glitch");
+        s.apply(Command::AddNote {
+            text: "looked at".into(),
+        })
+        .unwrap();
+        s.apply(Command::AddNote { text: "a slip".into() }).unwrap();
+        s.apply(Command::Undo).unwrap();
+        s.apply(Command::SetChannelHeight {
+            key: "clk".into(),
+            height: 77.0,
+        })
+        .unwrap();
+        let u = s.unsaved().unwrap();
+        assert!(
+            u.markers && u.notes && u.new_file && u.other_format && !u.capture,
+            "{ext}"
+        );
+
+        // a save asks where; closed, it is asked about, and the answer needs a path that can hold them
+        let ask = Outcome::Ui(UiAction::SaveRecording);
+        assert_eq!(s.apply(Command::SaveMarkers).unwrap(), ask);
+        assert_eq!(s.command_for("app.save"), Some(Command::Ui(UiAction::SaveRecording)));
+        s.apply(Command::Close).unwrap();
+        let save = |p: &std::path::Path| {
+            Command::Unsaved(Answer::Save {
+                path: Some(p.to_string_lossy().into()),
+            })
+        };
+        assert!(s.apply(Command::Unsaved(Answer::Save { path: None })).is_err());
+        assert!(
+            s.apply(save(&dir.join("other.vcd"))).is_err(),
+            "it would hold no marker"
+        );
+        assert!(s.confirm().is_some() && !dir.join("other.vcd").exists());
+        s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+
+        // saved: the recording is the WireSkein file's from then on
+        let to = dir.join(format!("計測-{ext}.wireskein"));
+        let to_same = Command::Capture(CaptureCmd::Save {
+            path: from.to_string_lossy().into(),
+        });
+        assert!(s.apply(to_same).is_err(), "{ext}: not over the file it was opened from");
+        s.apply(Command::Capture(CaptureCmd::Save {
+            path: to.to_string_lossy().into(),
+        }))
+        .unwrap();
+        assert!(s.unsaved().is_none(), "{ext}");
+        let d = s.doc.as_ref().unwrap();
+        assert!(d.in_wireskein() && !d.disk_changed(), "{ext}");
+        assert_eq!(d.title, format!("計測-{ext}.wireskein"));
+        assert_eq!(std::fs::read(&from).unwrap(), was, "{ext}: as it was");
+        // the next ones go straight into it
+        mark(&mut s, 6000, "two");
+        assert_eq!(s.apply(Command::SaveMarkers).unwrap(), Outcome::None);
+        s.apply(Command::AddNote { text: "after".into() }).unwrap();
+        assert!(s.unsaved().is_none(), "{ext}");
+
+        let mut r = Session::new();
+        open(&mut r, &to);
+        let d = r.doc.as_ref().unwrap();
+        assert_eq!(d.lines.len(), lines, "{ext}");
+        let names: Vec<_> = d.markers.iter().map(|m| (m.name.clone(), m.t)).collect();
+        assert_eq!(
+            names,
+            [("glitch".to_string(), 5000), ("two".to_string(), 6000)],
+            "{ext}"
+        );
+        let gone = wireskein_view::markers::withdrawn(&d.notes);
+        let notes: Vec<_> = (d.notes.iter().zip(gone))
+            .filter(|(n, gone)| !gone && n.withdraws().is_none())
+            .map(|(n, _)| n.text.as_str())
+            .collect();
+        assert_eq!(notes, ["looked at", "after"], "{ext}");
+        assert_eq!(r.layout.style("clk").unwrap().height, 77.0, "{ext}");
+
+        // opened from its bytes (the web): the file made is given to the user, of no place yet, and is the
+        // recording's from then on
+        let mut w = Session::new();
+        w.apply(Command::OpenBytes {
+            name: format!("x.{ext}"),
+            bytes: was.clone(),
+            part: 0,
+        })
+        .unwrap();
+        w.doc.as_mut().unwrap().origin = Some(format!("/files/x.{ext}"));
+        mark(&mut w, 5000, "glitch");
+        w.apply(Command::AddNoteAt {
+            text: "looked at".into(),
+            time: "2026-12-26T07:00:00+09:00".into(),
+        })
+        .unwrap();
+        let u = w.unsaved().unwrap();
+        assert!(u.markers && u.notes && u.other_format && !u.new_file, "{ext}");
+        for n in 1..3 {
+            let Outcome::File {
+                name, bytes, origin, ..
+            } = w.apply(Command::SaveMarkers).unwrap()
+            else {
+                panic!("a file to keep")
+            };
+            assert_eq!((name.as_str(), origin), ("x.wireskein", None), "{ext}");
+            assert!(w.unsaved().is_none(), "{ext}");
+            let d = Document::from_bytes(&name, bytes, 0).unwrap();
+            assert_eq!(
+                (d.lines.len(), d.markers.iter().count(), d.notes.len()),
+                (lines, n, 1),
+                "{ext}"
+            );
+            assert_eq!(d.capture_id, w.doc.as_ref().unwrap().capture_id, "{ext}");
+            assert_eq!(d.capture_id.as_ref().unwrap().len(), 32);
+            mark(&mut w, 7000, "more");
+        }
+    }
+
+    // a capture in memory keeps notes too, and has them in its file; saved as another format, what that cannot hold
+    // is still to save
+    let mut s = open(clock_and_glitch());
+    s.apply(Command::AddNote {
+        text: "before the first save".into(),
+    })
+    .unwrap();
+    mark(&mut s, 5000, "glitch");
+    let saved = |s: &mut Session, name: &str| {
+        let p = dir.join(name);
+        s.apply(Command::Capture(CaptureCmd::Save {
+            path: p.to_string_lossy().into(),
+        }))
+        .unwrap();
+        p
+    };
+    saved(&mut s, "capture.sr");
+    let u = s.unsaved().unwrap();
+    assert!(!u.capture && u.markers && u.notes);
+    let p = saved(&mut s, "capture.wireskein");
+    assert!(s.unsaved().is_none());
+    assert_eq!(wireskein_io::attach::notes(&p).unwrap().len(), 1);
+    assert_eq!(wireskein_io::markers::markers(&p).unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

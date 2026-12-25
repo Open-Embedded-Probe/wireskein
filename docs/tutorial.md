@@ -213,7 +213,7 @@ WireSkein does not fill in with a guess: the line of results (in a colour that s
 
 ### 6.4 Saving
 
-*Save* (Ctrl+S) saves it as `.wireskein`. A capture kept in memory is named after its device and its number in the app (`demo-buses-1.wireskein`), and asks where on its first save. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way.
+*Save* (Ctrl+S) saves it as `.wireskein`. A capture kept in memory is named after its device and its number in the app (`demo-buses-1.wireskein`), and asks where on its first save. The name offered is one no file has yet. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way. A sigrok `.sr`, a VCD or a CSV cannot hold these: saving makes a `.wireskein` of the recording with them (in the desktop app offered beside it, under its name), which is the recording open from then on; the file you opened stays as it is.
 
 ### 6.5 Tidying a long recording
 

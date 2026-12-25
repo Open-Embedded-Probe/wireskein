@@ -217,6 +217,9 @@ function UnsavedQuestion() {
           <Show when={c().notes}>
             <p class="warn">{t('unsaved.notes')}</p>
           </Show>
+          <Show when={c().other_format}>
+            <p>{t('unsaved.new_file')}</p>
+          </Show>
           <Show when={c().then === 'captured'}>
             <p>{t('unsaved.captured')}</p>
           </Show>

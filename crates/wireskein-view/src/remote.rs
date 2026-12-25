@@ -291,7 +291,11 @@ pub fn state(s: &Session) -> Value {
             "state": format!("{:?}", j.state), "progress": j.progress,
         })).collect::<Vec<_>>(),
         "busy": s.busy(),
-        "unsaved": s.unsaved().map(|u| json!({"capture": u.capture, "markers": u.markers, "notes": u.notes})),
+        "unsaved": s.unsaved().map(|u| json!({
+            "capture": u.capture, "markers": u.markers, "notes": u.notes,
+            // a save makes a file of its own: `{"Save": {"path": FILE}}` (or the command `{"Capture": {"Save": ...}}`)
+            "new_file": u.new_file,
+        })),
         "confirm": s.confirm().map(|c| json!({
             "reason": match c.reason {
                 crate::session::Reason::Unsaved => "unsaved",

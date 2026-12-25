@@ -1000,13 +1000,18 @@ impl App {
         self.opened_at(self.active_tab(), t, path)
     }
 
+    /// A recording's file opened, or one saved here: the first of the recent ones.
+    pub(crate) fn lately(&mut self, path: &str) {
+        self.config.opened(path);
+        self.u.recent = self.config.recent.clone();
+        self.config_dirty = true;
+    }
+
     /// A recording opened in tab i (the one in front, or one in a window of its own, from its own parts): drawn
     /// afresh, its file among the recent ones, its layout and its tab's name as kept for it.
     pub(crate) fn opened_at(&mut self, i: usize, t: Instant, path: Option<String>) {
         if let Some(p) = &path {
-            self.config.opened(p);
-            self.u.recent = self.config.recent.clone();
-            self.config_dirty = true;
+            self.lately(p);
         }
         self.u.perf.drawn = 0;
         let Some(slot) = self.tabs.get_mut(i) else { return };
@@ -1906,8 +1911,12 @@ impl App {
             Prompt::Open { path } => vec![path],
             Prompt::Files(paths) => paths,
             Prompt::Save { what, path } => {
-                if let Some((mut cx, _)) = self.tab_parts(i) {
-                    save_in(&mut cx, what, &path);
+                let recording = what == SaveWhat::Recording;
+                if let Some((mut cx, _)) = self.tab_parts(i)
+                    && save_in(&mut cx, what, &path)
+                    && recording
+                {
+                    self.lately(&path);
                 }
                 return;
             }
@@ -1938,11 +1947,19 @@ impl App {
     pub fn answer_unsaved_at(&mut self, i: usize, a: Answer) {
         let cancel = a == Answer::Cancel;
         let t = Instant::now();
+        let saved = match &a {
+            Answer::Save { path } => path.clone(),
+            _ => None,
+        };
         let Some((mut cx, _)) = self.tab_parts(i) else { return };
         let before = cx.s.doc.as_ref().map(|d| d.generation);
         if !cx.run(Command::Unsaved(a)) {
             return;
         }
+        if let Some(p) = saved {
+            self.lately(p.trim());
+        }
+        let Some((cx, _)) = self.tab_parts(i) else { return };
         cx.t.unsaved_path = None;
         // another recording open than before
         let after = cx.s.doc.as_ref().map(|d| d.generation) != before && cx.s.doc.is_some();
@@ -1967,8 +1984,8 @@ impl App {
 }
 
 /// A prompt's file written from a tab's parts (its session's range or capture, a text, bytes, a picture), said in
-/// the status line.
-pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) {
+/// the status line. True when it was written.
+pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) -> bool {
     let r = match what {
         SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
         SaveWhat::Bytes { bytes } => std::fs::write(path, &bytes[..]).map_err(|e| e.to_string()),
@@ -1977,8 +1994,9 @@ pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) {
             // (the session says how many were written: `Delivery::Note`)
             if let Err(e) = cx.s.apply(Command::ExportMarkerRanges { dir: path.into() }) {
                 cx.u.message(e, true);
+                return false;
             }
-            return;
+            return true;
         }
         SaveWhat::Recording => {
             cx.s.apply(Command::Capture(CaptureCmd::Save { path: path.into() }))
@@ -1988,10 +2006,14 @@ pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) {
             std::fs::write(path, crate::png::encode(w, h, &rgba)).map_err(|e| e.to_string())
         }
     };
+    let ok = r.is_ok();
     match r {
         Ok(()) => cx.u.message(format!("{}: {path}", tr("msg.saved", cx.s.lang)), false),
+        // (some name the file themselves)
+        Err(e) if e.starts_with(path) => cx.u.message(e, true),
         Err(e) => cx.u.message(format!("{path}: {e}"), true),
     }
+    ok
 }
 
 /// The path of a session's recording on a disk.
@@ -2187,6 +2209,7 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
     let mut go = false;
     let mut chosen: Option<Vec<PathBuf>> = None;
     let dialogs = cx.u.dialogs;
+    let pal = cx.u.pal;
     let recent = cx.u.recent.clone();
     egui::Window::new(if open { t("ui.open") } else { t("ui.save") })
         .collapsible(false)
@@ -2221,6 +2244,9 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
                     }
                 }
             });
+            if matches!(p, Prompt::Save { .. }) {
+                exists_said(ui, &pal, lang, &path);
+            }
             if open {
                 ui.label(RichText::new(t("ui.open_hint")).small());
                 for r in &recent {
@@ -2278,14 +2304,9 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            p.with_file_name(format!("{stem}-copy.wireskein"))
-                .to_string_lossy()
-                .into()
+            free_path(p.with_file_name(format!("{stem}-copy.wireskein")))
         }
-        _ => default_dir()
-            .join(wireskein_name(&c.unsaved.title))
-            .to_string_lossy()
-            .into(),
+        _ => recording_path(cx.s),
     });
     let mut answer = None;
     let dialogs = cx.u.dialogs;
@@ -2309,13 +2330,19 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
         if c.unsaved.markers {
             ui.label(RichText::new(t("unsaved.markers")).color(pal.alert));
         }
+        if c.unsaved.notes {
+            ui.label(RichText::new(t("unsaved.notes")).color(pal.alert));
+        }
+        if c.unsaved.other_format {
+            ui.label(t("unsaved.new_file"));
+        }
         if c.then == Then::OpenCaptured {
             ui.label(t("unsaved.captured"));
         }
         if !changed {
             ui.label(t("unsaved.ask"));
         }
-        if c.unsaved.capture || changed {
+        if c.unsaved.new_file || changed {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
                 if dialogs && ui.button(t("ui.browse")).clicked() {
@@ -2332,6 +2359,7 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
                     }
                 }
             });
+            exists_said(ui, &pal, lang, &path);
         }
         ui.horizontal(|ui| {
             if changed {
@@ -2346,7 +2374,7 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
             } else {
                 if ui.button(RichText::new(t("unsaved.save")).strong()).clicked() {
                     answer = Some(Answer::Save {
-                        path: c.unsaved.capture.then(|| path.clone()),
+                        path: c.unsaved.new_file.then(|| path.clone()),
                     });
                 }
                 if ui.button(t("unsaved.discard")).clicked() {
@@ -2378,13 +2406,46 @@ pub(crate) fn wireskein_name(title: &str) -> String {
     format!("{}.wireskein", if name.is_empty() { "capture" } else { name })
 }
 
-/// The prompt that asks where the recording held in memory (a capture's) is saved: named as its tab is
-/// (`demo-buses-1.wireskein`, the name the core gives a capture's recording: the same in the web).
+/// The prompt that asks where the recording is saved that is in no WireSkein file yet (`recording_path`).
 pub(crate) fn save_recording_prompt(s: &Session) -> Prompt {
-    let title = s.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
     Prompt::Save {
         what: SaveWhat::Recording,
-        path: default_dir().join(wireskein_name(&title)).to_string_lossy().into(),
+        path: recording_path(s),
+    }
+}
+
+/// Where a recording in no WireSkein file yet is offered to be saved, under a name no file has: a capture's is named
+/// as its tab is (`demo-buses-1.wireskein`, the name the core gives it: the same in the web; the numbers begin again
+/// with each start of the app, so an earlier day's file may have it); one opened from another format's file goes
+/// beside it, under its name.
+pub(crate) fn recording_path(s: &Session) -> String {
+    let title = s.doc.as_ref().map(|d| d.title.as_str()).unwrap_or_default();
+    free_path(match recording_path_of(s) {
+        Some(p) => std::path::Path::new(&p).with_extension("wireskein"),
+        None => default_dir().join(wireskein_name(title)),
+    })
+}
+
+/// The path, or when there is a file of that name one with a number after it (`x-2.wireskein`) that has none.
+pub(crate) fn free_path(p: PathBuf) -> String {
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let free = std::iter::once(p.clone())
+        .chain((2..1000).map(|n| p.with_file_name(format!("{stem}-{n}{ext}"))))
+        .find(|p| !p.exists());
+    free.unwrap_or(p).to_string_lossy().into()
+}
+
+/// Said under a path to save to when there is a file of that name.
+fn exists_said(ui: &mut egui::Ui, pal: &Pal, lang: Lang, path: &str) {
+    if std::path::Path::new(path.trim()).is_file() {
+        ui.label(RichText::new(tr("save.exists", lang)).color(pal.alert).small());
     }
 }
 

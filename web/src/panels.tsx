@@ -1250,7 +1250,7 @@ export function RecordingMore() {
           </p>
         )}
       </For>
-      <Show when={d().kind === 'WireSkein'}>
+      <Show when={d().kind}>
         <NoteForm />
         <Dim>{t('web.notes_kept')}</Dim>
       </Show>

@@ -138,7 +138,8 @@ pub struct Document {
     /// where the frontend fetched the recording's bytes (the web served by `wireskein gui`: its URL), so that a save
     /// goes back there (`Outcome::File`'s `origin`); None: a file chosen or dropped, or not from bytes
     pub origin: Option<String>,
-    /// notes added to a recording held in memory (`add_note_bytes`) and not given back yet (`save_markers_bytes`)
+    /// notes added and in no file yet: to a recording held in memory (`add_note_held`) and not given back
+    /// (`save_markers_bytes`), a capture's, one opened from another format's file
     pub notes_dirty: bool,
     /// the file on a disk as it was read or last written here (feature `native`, `Source::Path`): a save that
     /// rewrites it asks first when it is not so any more (`disk_changed`: another tool wrote it since); None: not
@@ -166,8 +167,9 @@ pub struct Document {
     /// the capture's losses as its file gives them (`capture.json`'s `lost`, §3.4: the analysis document's)
     pub lost_doc: Vec<Value>,
     /// the entries a recording held in memory (`Source::Memory`) carries besides its capture, its markers and its
-    /// view's entries - a cut's annotation rows, notes and attachments (`export::carried_range`) - written with it
-    /// when it is saved
+    /// view's entries - a cut's annotation rows, notes and attachments (`export::carried_range`), the notes added -
+    /// written with it when it is saved; of a file that is no WireSkein file (.sr, .vcd, .csv), which holds none, the
+    /// notes added
     pub carried: Vec<(String, Vec<u8>)>,
     /// a test run's verdicts kept in the file (`verify/verdicts.json`, wireskein-format §5.8: `wireskein verify
     /// --mark`), of every part: shown as the run's sections when no run is open
@@ -589,11 +591,17 @@ impl Document {
     pub fn reopen(&self, part: usize) -> Result<Document, String> {
         match &self.source {
             #[cfg(feature = "native")]
-            Source::Path(p) => Document::open_path(p, part),
+            Source::Path(p) => {
+                let mut d = Document::open_path(p, part)?;
+                self.hand_notes(&mut d);
+                Ok(d)
+            }
             Source::Bytes { name, bytes } => {
                 // its notes and markers as the bytes hold them; where it came from kept (a save goes back there)
                 let mut d = Document::from_bytes(name, bytes.clone(), part)?;
                 d.origin = self.origin.clone();
+                d.notes_dirty = self.notes_dirty;
+                self.hand_notes(&mut d);
                 Ok(d)
             }
             Source::Memory(cap) => {
@@ -622,6 +630,38 @@ impl Document {
         }
     }
 
+    /// Whether it comes from a WireSkein file, which holds its markers, notes and layout. Another format's (.sr,
+    /// .vcd, .csv) cannot: they are kept here until a save makes a WireSkein file of it, and the file it came from
+    /// stays as it is.
+    pub fn in_wireskein(&self) -> bool {
+        match &self.source {
+            #[cfg(feature = "native")]
+            Source::Path(_) => self.kind == Some(wireskein_io::Kind::WireSkein),
+            Source::Bytes { .. } => self.kind == Some(wireskein_io::Kind::WireSkein),
+            _ => false,
+        }
+    }
+
+    /// Whether a save makes a file of its own, at a path to be given (`save_as`): a capture held in memory, or a file
+    /// on a disk of another format. (Of bytes, the file made is given to the user.)
+    pub fn saved_as_new(&self) -> bool {
+        match &self.source {
+            Source::Memory(_) => true,
+            #[cfg(feature = "native")]
+            Source::Path(_) => !self.in_wireskein(),
+            _ => false,
+        }
+    }
+
+    /// The notes kept here (its file cannot hold them) handed to another part of it.
+    fn hand_notes(&self, d: &mut Document) {
+        if !self.in_wireskein() {
+            d.carried = self.carried.clone();
+            d.notes = self.notes.clone();
+            d.notes_dirty = self.notes_dirty;
+        }
+    }
+
     /// A recording held in memory as a WireSkein file's bytes, its lines alone: for an engine apart from the session
     /// to open (None: another kind of source, or it cannot be written).
     pub fn memory_bytes(&self) -> Option<Vec<u8>> {
@@ -637,10 +677,9 @@ impl Document {
     pub fn extras(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         match &self.source {
             #[cfg(feature = "native")]
-            Source::Path(p) if self.kind == Some(wireskein_io::Kind::WireSkein) => wireskein_io::markers::extras(p),
-            Source::Bytes { bytes, .. } => wireskein_io::markers::extras_bytes(bytes),
-            Source::Memory(_) => Ok(self.carried.clone()),
-            _ => Ok(vec![]),
+            Source::Path(p) if self.in_wireskein() => wireskein_io::markers::extras(p),
+            Source::Bytes { bytes, .. } if self.in_wireskein() => wireskein_io::markers::extras_bytes(bytes),
+            _ => Ok(self.carried.clone()),
         }
     }
 
@@ -1144,11 +1183,7 @@ impl Document {
             &[(wireskein_analysis::annotate::ENTRY, text.as_bytes())],
         )?);
         *bytes = new.clone();
-        let file = if name.to_ascii_lowercase().ends_with(".wireskein") {
-            name.clone()
-        } else {
-            format!("{}.wireskein", name.rsplit_once('.').map(|x| x.0).unwrap_or(name))
-        };
+        let file = wireskein_file(name);
         self.given = (false, self.notes_dirty);
         self.notes_dirty = false;
         Ok((file, new))
@@ -1305,17 +1340,91 @@ impl Document {
         Ok(out)
     }
 
+    /// The recording written to a file at `to` (by its extension: .sr, .vcd, .csv, else WireSkein), which it comes
+    /// from from then on (feature `native`): a capture held in memory at its first save, or one opened from another
+    /// format's file, which stays as it is. In a WireSkein file its notes, markers and layout go with it; in another
+    /// they stay here, still to save.
+    #[cfg(feature = "native")]
+    pub fn save_as(
+        &mut self,
+        to: &std::path::Path,
+        layout: Option<&Value>,
+        lang: crate::text::Lang,
+    ) -> Result<(), String> {
+        use crate::text::tr;
+        let said = |e: String| format!("{}: {e}", to.display());
+        match &self.source {
+            Source::Memory(cap) => wireskein_io::write::write(to, cap, &self.carried).map_err(said)?,
+            Source::Path(from) if !self.in_wireskein() => {
+                if to.exists() && std::fs::canonicalize(to).ok() == std::fs::canonicalize(from).ok() {
+                    return Err(said(tr("save.same_file", lang).into()));
+                }
+                // every part as the file holds it; when the file changed since, the part in view as it was read
+                let cap = if self.disk_changed() {
+                    crate::export::range_capture(self, 0, self.n_ticks).map_err(|k| tr(k, lang))?
+                } else {
+                    wireskein_io::read(from)?
+                };
+                wireskein_io::write::write(to, &cap, &self.carried).map_err(said)?;
+            }
+            _ => return Err(tr("cap.save_memory_only", lang).into()),
+        }
+        self.kind = Some(kind_by_name(to));
+        self.source = Source::Path(to.to_path_buf());
+        self.title = to
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.disk = DiskStamp::of(to);
+        if self.in_wireskein() {
+            self.capture_id = wireskein_io::markers::read_header(to)
+                .ok()
+                .and_then(|h| h.get("id").s().map(str::to_string));
+            self.carried.clear();
+            self.notes_dirty = false;
+            self.save_markers(layout)?;
+        }
+        Ok(())
+    }
+
+    /// Bytes of another format (.sr, .vcd, .csv) made a WireSkein file's, with the notes added: what the recording
+    /// comes from from then on, under a name of its own and of no place yet (`origin`: the file it came from stays as
+    /// it is).
+    fn make_wireskein(&mut self) -> Result<(), String> {
+        let Source::Bytes { name, bytes } = &self.source else {
+            return Err("not a file held in memory".into());
+        };
+        let mut cap = wireskein_io::read_bytes(bytes)?;
+        // (an id by what it holds: a wasm core has no clock to make one by)
+        let id = cap.id.take().unwrap_or_else(|| id_of(bytes));
+        cap.id = Some(id.clone());
+        let mut out = std::io::Cursor::new(vec![]);
+        wireskein_io::write::write_wireskein_to(&mut out, &cap, &self.carried)?;
+        let name = wireskein_file(name);
+        self.title = name.clone();
+        self.source = Source::Bytes {
+            name,
+            bytes: Arc::new(out.into_inner()),
+        };
+        self.kind = Some(wireskein_io::Kind::WireSkein);
+        self.capture_id = Some(id);
+        self.origin = None;
+        self.carried.clear();
+        Ok(())
+    }
+
     /// The markers (and the channel layout when given) written into a WireSkein file held in memory (opened from
     /// bytes: the web, which has no disk): its name and its new bytes, which the recording now comes from (another
-    /// part opened again keeps them). The frontend gives them to the user to keep (a download).
+    /// part opened again keeps them). The frontend gives them to the user to keep (a download). Bytes of another
+    /// format become a WireSkein file's first.
     pub fn save_markers_bytes(&mut self, layout: Option<&Value>) -> Result<(String, Arc<Vec<u8>>), String> {
+        if matches!(self.source, Source::Bytes { .. }) && !self.in_wireskein() {
+            self.make_wireskein()?;
+        }
         let part = (self.n_file_parts() > 1).then(|| self.part_number());
         let Source::Bytes { name, bytes } = &self.source else {
             return Err("not a file held in memory".into());
         };
-        if self.kind != Some(wireskein_io::Kind::WireSkein) {
-            return Err("markers are kept in a WireSkein file only".into());
-        }
         let n = wireskein_io::markers::n_parts_bytes(bytes, name)?;
         let entries = self.saved_entries(n, part, layout)?;
         let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
@@ -1333,12 +1442,7 @@ impl Document {
         let Source::Bytes { name, .. } = &self.source else {
             unreachable!()
         };
-        let file = if name.to_ascii_lowercase().ends_with(".wireskein") {
-            name.clone()
-        } else {
-            format!("{}.wireskein", name.rsplit_once('.').map(|x| x.0).unwrap_or(name))
-        };
-        Ok((file, new))
+        Ok((wireskein_file(name), new))
     }
 
     /// A note appended to the file's log (feature `native`, a WireSkein file on a disk; notes are never rewritten).
@@ -1362,22 +1466,31 @@ impl Document {
         Ok(())
     }
 
-    /// A note added to a WireSkein file held in memory (the web): `notes/NNNN.json` written into its bytes as
-    /// `attach::note` writes it on a disk (`{"time", "content", "by": "viewer"}`; `time` the frontend's, a wasm
-    /// core has no clock of its own), kept until given back with the markers (`save_markers_bytes`).
-    pub fn add_note_bytes(&mut self, text: &str, time: &str) -> Result<(), String> {
+    /// A note added to a recording that is in no WireSkein file on a disk: `notes/NNNN.json` as `attach::note` writes
+    /// it there (`{"time", "content", "by": "viewer"}`; `time` the frontend's, a wasm core has no clock of its own),
+    /// written into a WireSkein file's bytes held in memory (the web; given back with the markers,
+    /// `save_markers_bytes`), else (a capture in memory, another format's file) kept here until it is saved.
+    pub fn add_note_held(&mut self, text: &str, time: &str) -> Result<(), String> {
         let entry = J::Dict(vec![
             ("time".into(), J::from(time)),
             ("content".into(), J::from(text)),
             ("by".into(), J::from("viewer")),
         ]);
-        self.put_note_bytes(entry).map(|_| ())
+        self.put_note(entry).map(|_| ())
     }
 
-    /// A note's entry written into the bytes of a WireSkein file held in memory: its number.
-    fn put_note_bytes(&mut self, entry: J) -> Result<usize, String> {
-        if self.kind != Some(wireskein_io::Kind::WireSkein) {
-            return Err("notes are kept in a WireSkein file only".into());
+    /// A note's entry kept with the recording until it is saved (`add_note_held`): its number.
+    fn put_note(&mut self, entry: J) -> Result<usize, String> {
+        if matches!(self.source, Source::Live { .. } | Source::Synth { .. }) {
+            return Err("nothing to keep a note with yet".into());
+        }
+        if !self.in_wireskein() {
+            let n = self.carried.iter().filter(|(x, _)| x.starts_with("notes/")).count() + 1;
+            self.carried
+                .push((format!("notes/{n:04}.json"), entry.dumps_py().into_bytes()));
+            self.notes.push(Note::from_j(&entry));
+            self.notes_dirty = true;
+            return Ok(n);
         }
         let Source::Bytes { name, bytes } = &mut self.source else {
             return Err("not a file held in memory".into());
@@ -1410,18 +1523,8 @@ impl Document {
             ("by".into(), J::from("viewer")),
         ];
         match &self.source {
-            Source::Bytes { .. } => {
-                let mut entry = J::Dict(vec![("time".into(), J::from(time)), ("content".into(), content)]);
-                for (k, v) in &fields {
-                    entry.set(k, v.clone());
-                }
-                self.put_note_bytes(entry)
-            }
             #[cfg(feature = "native")]
-            Source::Path(path) => {
-                if self.kind != Some(wireskein_io::Kind::WireSkein) {
-                    return Err("notes are kept in a WireSkein file only".into());
-                }
+            Source::Path(path) if self.in_wireskein() => {
                 let path = path.clone();
                 let was = !self.disk_changed();
                 let k = wireskein_io::attach::note_at(&path, &content, &fields, time).map_err(|e| e.to_string())?;
@@ -1431,7 +1534,13 @@ impl Document {
                 self.notes = wireskein_io::attach::notes(&path)?.iter().map(Note::from_j).collect();
                 Ok(k)
             }
-            _ => Err("notes are kept in a WireSkein file only".into()),
+            _ => {
+                let mut entry = J::Dict(vec![("time".into(), J::from(time)), ("content".into(), content)]);
+                for (k, v) in &fields {
+                    entry.set(k, v.clone());
+                }
+                self.put_note(entry)
+            }
         }
     }
 
@@ -1466,6 +1575,35 @@ fn measures_value(data: &[u8]) -> Option<Value> {
 fn analysis_value(data: &[u8]) -> Option<Value> {
     let j = wireskein_io::markers::view_analysis_of(data)?;
     serde_json::from_str(&j.dumps()).ok()
+}
+
+/// What a recording saved under that name is written as (`wireskein_io::write::write`).
+pub(crate) fn kind_by_name(path: &std::path::Path) -> wireskein_io::Kind {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("sr") => wireskein_io::Kind::Sr,
+        Some("vcd") => wireskein_io::Kind::Vcd,
+        Some("csv") => wireskein_io::Kind::Csv,
+        _ => wireskein_io::Kind::WireSkein,
+    }
+}
+
+/// The name of the WireSkein file a recording's file (or bytes) of that name is saved as: `x.sr` as `x.wireskein`.
+fn wireskein_file(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".wireskein") {
+        return name.into();
+    }
+    format!("{}.wireskein", name.rsplit_once('.').map(|x| x.0).unwrap_or(name))
+}
+
+/// A capture id by what a file holds (the same file, the same id): FNV-1a's way over 128 bits, 8 bytes at a time.
+fn id_of(bytes: &[u8]) -> String {
+    let mut h: u128 = 0x6c62272e07bb014262b821756295c58d;
+    for c in bytes.chunks(8) {
+        let mut w = [0u8; 8];
+        w[..c.len()].copy_from_slice(c);
+        h = (h ^ u64::from_le_bytes(w) as u128).wrapping_mul(0x1000000000000000000013b);
+    }
+    format!("{h:032x}")
 }
 
 fn layout_value(data: &[u8]) -> Option<Value> {

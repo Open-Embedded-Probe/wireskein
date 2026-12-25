@@ -655,6 +655,7 @@ pub fn state(s: &Session) -> Value {
                 },
                 "title": c.unsaved.title,
                 "capture": c.unsaved.capture,
+                "other_format": c.unsaved.other_format,
                 "markers": c.unsaved.markers,
                 "notes": c.unsaved.notes,
                 "cancel": c.can_cancel(),

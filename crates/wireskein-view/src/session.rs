@@ -110,9 +110,14 @@ pub struct Unsaved {
     pub title: String,
     /// a capture taken here, in memory, never written to a file
     pub capture: bool,
+    /// a save makes a file of its own, so it needs a path (`Answer::Save`): a capture in memory, or a file on a disk
+    /// of another format (.sr, .vcd, .csv), which cannot hold them and stays as it is
+    pub new_file: bool,
+    /// it was opened from another format's file (.sr, .vcd, .csv): it is saved as a WireSkein file
+    pub other_format: bool,
     /// markers changed and not written back to the file (or, for a capture in memory, with it)
     pub markers: bool,
-    /// notes added to a recording held in memory and not given back (`Document::add_note_bytes`)
+    /// notes added and in no file yet (`Document::add_note_held`)
     pub notes: bool,
 }
 
@@ -1191,11 +1196,11 @@ impl Session {
             "app.keys" => Command::Ui(UiAction::ShowKeys),
             "app.settings" => Command::Ui(UiAction::Settings),
             "app.open" => Command::Ui(UiAction::OpenFile),
-            // a capture in memory: asked where at its first save; else its markers, notes, hints and layout written
+            // a capture in memory, another format's file: asked where at its first save; else its markers, notes, hints and layout written
             // into its file (or, opened from bytes, the file given back)
-            "app.save" => match &self.doc.as_ref()?.source {
-                crate::document::Source::Memory(_) => Command::Ui(UiAction::SaveRecording),
-                _ => Command::SaveMarkers,
+            "app.save" => match self.doc.as_ref()?.saved_as_new() {
+                true => Command::Ui(UiAction::SaveRecording),
+                false => Command::SaveMarkers,
             },
             "app.summary" => Command::Ui(UiAction::ShowSummary),
             "app.theme" => Command::Ui(UiAction::ToggleTheme),
@@ -1897,9 +1902,9 @@ impl Session {
     // what is unsaved
 
     /// What the recording open has that is kept nowhere else (None: nothing): a capture held in memory, markers
-    /// not written back (to the file on a disk, or for a recording opened from bytes into a file given to the user).
-    /// A growing capture is not (its recording comes when it ends); nor are markers that could not be kept anyway
-    /// (a made-up recording, .sr / .vcd).
+    /// not written back (to the file on a disk, or for a recording opened from bytes into a file given to the user;
+    /// of another format's file, to a WireSkein file of its own). A growing capture is not (its recording comes when
+    /// it ends); nor are markers that could not be kept anyway (a made-up recording).
     pub fn unsaved(&self) -> Option<Unsaved> {
         let d = self.doc.as_ref()?;
         if self.discard_ok == Some(d.generation) {
@@ -1910,9 +1915,9 @@ impl Session {
         let keeps = match &d.source {
             Source::Memory(_) => true,
             // the web: written into the bytes and given to the user to keep (`Outcome::File`)
-            Source::Bytes { .. } => d.kind == Some(wireskein_io::Kind::WireSkein),
+            Source::Bytes { .. } => true,
             #[cfg(feature = "native")]
-            Source::Path(_) => d.kind == Some(wireskein_io::Kind::WireSkein),
+            Source::Path(_) => true,
             _ => false,
         };
         let markers = keeps && d.markers.dirty;
@@ -1920,6 +1925,8 @@ impl Session {
         (capture || markers || notes).then(|| Unsaved {
             title: d.title.clone(),
             capture,
+            new_file: d.saved_as_new(),
+            other_format: !capture && !d.in_wireskein(),
             markers,
             notes,
         })
@@ -2101,9 +2108,14 @@ impl Session {
                     self.discard_ok = Some(d.generation);
                 }
             }
-            Answer::Save { path } | Answer::SaveCopy { path } if c.unsaved.capture => {
+            Answer::Save { path } | Answer::SaveCopy { path } if c.unsaved.new_file => {
                 let p = path.filter(|p| !p.trim().is_empty());
                 let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
+                // (another format would let the markers and notes go: said, and still asked)
+                let kind = crate::document::kind_by_name(std::path::Path::new(p.trim()));
+                if (c.unsaved.markers || c.unsaved.notes) && kind != wireskein_io::Kind::WireSkein {
+                    return Err(crate::text::tr("save.cannot_hold", self.lang).into());
+                }
                 self.save_captured(p.trim())?;
             }
             Answer::Save { .. } => {
@@ -2237,6 +2249,8 @@ impl Session {
         let unsaved = self.unsaved().unwrap_or_else(|| Unsaved {
             title: d.title.clone(),
             capture: false,
+            new_file: false,
+            other_format: false,
             markers: d.markers.dirty,
             notes: d.notes_dirty,
         });
@@ -2503,29 +2517,17 @@ impl Session {
         Ok(())
     }
 
-    /// The recording a capture gave (in memory) written to a file and kept there (its markers with it).
+    /// The recording a capture gave (in memory), or one opened from another format's file, written to a file and
+    /// kept there (its markers and notes with it; `Document::save_as`).
     fn save_captured(&mut self, path: &str) -> Result<(), String> {
         #[cfg(feature = "native")]
         {
             let lang = self.lang;
             let layout = self.layout_for_file();
             let d = self.doc_mut()?;
-            let crate::document::Source::Memory(cap) = &d.source else {
-                return Err(crate::text::tr("cap.save_memory_only", lang).into());
-            };
-            let p = std::path::PathBuf::from(path);
-            wireskein_io::write::write(&p, cap, &d.carried).map_err(|e| format!("{path}: {e}"))?;
-            d.kind = std::fs::read(&p).ok().and_then(|b| wireskein_io::sniff(&b));
-            d.source = crate::document::Source::Path(p.clone());
-            d.title = p
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if d.kind == Some(wireskein_io::Kind::WireSkein) {
-                // its markers and its channel layout with it
-                d.save_markers(layout.as_ref())?;
-            }
-            if let Some(r) = self.capture.run.as_mut().filter(|r| r.saved.is_none()) {
+            let capture = matches!(d.source, crate::document::Source::Memory(_));
+            d.save_as(std::path::Path::new(path), layout.as_ref(), lang)?;
+            if capture && let Some(r) = self.capture.run.as_mut().filter(|r| r.saved.is_none()) {
                 r.saved = Some(path.into());
             }
             Ok(())
@@ -2534,6 +2536,17 @@ impl Session {
         {
             let _ = path;
             Err(crate::text::tr("msg.native_only", self.lang).into())
+        }
+    }
+
+    /// The recording open, when a note can be kept with it: not one that still grows, nor a made-up one.
+    fn keeps_notes(&mut self) -> Result<&mut Document, String> {
+        use crate::document::Source;
+        let lang = self.lang;
+        let d = self.doc_mut()?;
+        match d.source {
+            Source::Live { .. } | Source::Synth { .. } => Err(crate::text::tr("note.nothing_to_keep", lang).into()),
+            _ => Ok(d),
         }
     }
 
@@ -3072,6 +3085,7 @@ impl Session {
     /// An export's text handed over: the analysis document to save, the annotation rows into the recording.
     fn deliver_export(&mut self, what: crate::analysis_export::ExportWhat, text: String) -> Result<Delivery, String> {
         use crate::analysis_export::ExportWhat;
+        let lang = self.lang;
         let d = self.doc.as_mut().ok_or("no recording open")?;
         match what {
             ExportWhat::Analysis => {
@@ -3106,7 +3120,7 @@ impl Session {
                     d.put_annotations(&text)?;
                     Ok(Delivery::Notice("msg.annotations_saved"))
                 }
-                _ => Err("annotations are kept in a WireSkein file (save the recording as one first)".into()),
+                _ => Err(crate::text::tr("save.as_wireskein_first", lang).into()),
             },
         }
     }
@@ -4060,9 +4074,11 @@ impl Session {
                 self.queue(j);
             }
             C::SaveAnnotations => {
-                let j =
-                    self.doc()?
-                        .export_job(crate::analysis_export::ExportWhat::Annotations, self.job_hints(), None)?;
+                let d = self.doc()?;
+                if d.saved_as_new() {
+                    return Err(crate::text::tr("save.as_wireskein_first", self.lang).into());
+                }
+                let j = d.export_job(crate::analysis_export::ExportWhat::Annotations, self.job_hints(), None)?;
                 self.queue(j);
             }
             C::AddTerminal { source } => {
@@ -4477,6 +4493,7 @@ impl Session {
                 let t = self.next_marker(here, fwd).ok_or("no more markers")?;
                 self.go_to(t);
             }
+            C::SaveMarkers if self.doc()?.saved_as_new() => return Ok(Outcome::Ui(UiAction::SaveRecording)),
             C::SaveMarkers => {
                 return match self.save_markers(false)? {
                     Some(o) => Ok(o),
@@ -4502,36 +4519,30 @@ impl Session {
                 self.ask_changed(Then::Stay);
             }
             C::AddNote { text } => {
-                let d = self.doc_mut()?;
-                if matches!(d.source, crate::document::Source::Bytes { .. }) {
-                    // a recording held in memory: written into its bytes at the time now (a wasm core has no
-                    // clock: the web gives it, `AddNoteAt`)
-                    #[cfg(feature = "native")]
-                    d.add_note_bytes(&text, &wireskein_io::attach::now_local())?;
-                    #[cfg(not(feature = "native"))]
-                    return Err("AddNoteAt: the time is the frontend's here".into());
-                } else {
-                    #[cfg(feature = "native")]
-                    d.add_note(&text)?;
-                    #[cfg(not(feature = "native"))]
-                    {
-                        let _ = text;
-                        return Err(crate::text::tr("msg.native_only", self.lang).into());
+                // (a wasm core has no clock: the web gives the time, `AddNoteAt`)
+                #[cfg(feature = "native")]
+                {
+                    let d = self.keeps_notes()?;
+                    if matches!(d.source, crate::document::Source::Path(_)) && d.in_wireskein() {
+                        d.add_note(&text)?;
+                    } else {
+                        d.add_note_held(&text, &wireskein_io::attach::now_local())?;
                     }
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = text;
+                    return Err("AddNoteAt: the time is the frontend's here".into());
                 }
             }
             C::AddNoteAt { text, time } => {
                 if text.trim().is_empty() {
                     return Err("an empty note".into());
                 }
-                let d = self.doc_mut()?;
+                let d = self.keeps_notes()?;
                 match &d.source {
-                    crate::document::Source::Bytes { .. } => d.add_note_bytes(&text, &time)?,
                     #[cfg(feature = "native")]
-                    crate::document::Source::Path(path) => {
-                        if d.kind != Some(wireskein_io::Kind::WireSkein) {
-                            return Err("notes are kept in a WireSkein file only".into());
-                        }
+                    crate::document::Source::Path(path) if d.in_wireskein() => {
                         let path = path.clone();
                         let by = [("by".to_string(), wireskein_io::j::J::from("viewer"))];
                         wireskein_io::attach::note_at(&path, &wireskein_io::j::J::from(text.as_str()), &by, &time)
@@ -4541,7 +4552,7 @@ impl Session {
                             .map(crate::markers::Note::from_j)
                             .collect();
                     }
-                    _ => return Err("notes are kept in a WireSkein file only".into()),
+                    _ => d.add_note_held(&text, &time)?,
                 }
             }
 

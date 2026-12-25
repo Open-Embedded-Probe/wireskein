@@ -519,8 +519,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.keep_markers", "Keep in the file", "ファイルに保存"),
     (
         "ui.keep_markers_tip",
-        "Write the markers into the recording's markers/ (WireSkein files)",
-        "マーカーを記録の markers/ に書き込みます（WireSkein 形式のファイル）",
+        "Write the markers into the recording's file (Ctrl+S; a .sr, a VCD or a CSV is saved as a WireSkein file)",
+        "マーカーを記録のファイルに書き込みます（Ctrl+S。.sr・VCD・CSV は WireSkein のファイルとして保存します）",
     ),
     (
         "ui.marker_hint",
@@ -1062,8 +1062,28 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "cap.save_memory_only",
-        "Only a capture taken here (in memory) is saved this way",
-        "この方法で保存できるのは、ここで取り込んだ（メモリ上の）記録だけです",
+        "It is in a WireSkein file already: save it there",
+        "すでに WireSkein の記録です。そのまま保存してください",
+    ),
+    (
+        "save.same_file",
+        "it is the file the recording was opened from: give another name",
+        "開いた元のファイルです。別の名前にしてください",
+    ),
+    (
+        "save.cannot_hold",
+        "Only a .wireskein file holds markers and notes: give a name that ends in .wireskein",
+        "マーカーとメモを保存できるのは .wireskein だけです。.wireskein で終わる名前にしてください",
+    ),
+    (
+        "save.as_wireskein_first",
+        "Annotations are kept in a WireSkein file: save the recording as one first (Ctrl+S)",
+        "注釈は WireSkein のファイルに保存します。先に記録を保存（Ctrl+S）してください",
+    ),
+    (
+        "note.nothing_to_keep",
+        "There is nothing to keep a note with yet: the capture still runs, or the recording is a made-up one",
+        "まだメモを保存する記録がありません（取り込みの途中か、作り物の記録です）",
     ),
     ("cap.follow", "Follow the end", "末尾を追従"),
     (
@@ -1088,12 +1108,23 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Save it before it is let go?",
         "閉じる前に保存しますか？",
     ),
+    (
+        "unsaved.new_file",
+        "The file it was opened from cannot hold them, and stays as it is: the recording is saved with them as a \
+         WireSkein file.",
+        "元のファイルには書き込めない形式です。元のファイルはそのままにして、記録と一緒に WireSkein のファイルとして保存します。",
+    ),
+    (
+        "save.exists",
+        "There is a file of this name: it will be written over",
+        "同じ名前のファイルがあります。上書きされます",
+    ),
     ("unsaved.save", "Save", "保存"),
     ("unsaved.discard", "Discard", "保存しない"),
     (
         "unsaved.need_path",
-        "Give a file to save the capture to",
-        "取り込みの保存先ファイルを指定してください",
+        "Give a file to save it to",
+        "保存先のファイルを指定してください",
     ),
     (
         "unsaved.captured",
@@ -1119,8 +1150,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // the web app (no disk: files come as bytes and leave as downloads)
     (
         "web.open_hint",
-        "A recording (.wireskein, .sr, .vcd): choose it, or drop it on the window",
-        "記録（.wireskein・.sr・.vcd）を選択するか、ウィンドウにドロップしてください",
+        "A recording (.wireskein, .sr, .vcd, .csv): choose it, or drop it on the window",
+        "記録（.wireskein・.sr・.vcd・.csv）を選択するか、ウィンドウにドロップしてください",
     ),
     ("web.drop", "Drop a recording to open it", "ドロップして記録を開く"),
     (
