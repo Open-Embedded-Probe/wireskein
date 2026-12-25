@@ -106,7 +106,7 @@ async function request(method: string, path: string, opts: { query?: Record<stri
     query: params.toString(),
     body: body === undefined ? '' : JSON.stringify(body),
     timeout: typeof body?.timeout === 'number' ? body.timeout : undefined,
-  });
+  }).catch((e: Error) => ({ ...err(409, e.message), ui: undefined }));
   // what only the screen does (a panel brought forward): for the tab in front, drawn again with the state it left (a
   // frame brings the panels' state too)
   if (key === tabKeyAt()) {

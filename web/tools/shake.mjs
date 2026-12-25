@@ -258,7 +258,8 @@ async function step(a, s) {
     await within(act(a, s), STUCK_MS, 'the page stands still');
     at.push(Date.now());
     // the core's worker answers, and the page has drawn (one behind a window just opened draws nothing)
-    await within(a.page.evaluate(() => window.wireskein.state().then(() => 0)), STUCK_MS, "the core's worker does not answer");
+    // (asked again when the tab asked was the one the step closed)
+    await within(a.page.evaluate(() => window.wireskein.state().catch(() => window.wireskein.state()).then(() => 0)), STUCK_MS, "the core's worker does not answer");
     if ((await a.context.pages()).length > 1) await a.page.bringToFront();
     await within(a.page.evaluate(() => new Promise((r) => (document.hidden ? r(0) : requestAnimationFrame(() => r(0))))), STUCK_MS, 'the page draws nothing');
     at.push(Date.now());

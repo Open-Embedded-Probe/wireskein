@@ -19,7 +19,9 @@ const wasmModule = compileOnce(wasmUrl);
 // (the page's parameters the worker reads go as its name)
 const workerName = JSON.stringify({ summaryWorkers: new URLSearchParams(location.search).get('summaryWorkers') ?? undefined });
 let nextId = 1;
-const pending = new Map<number, (v: unknown) => void>();
+/** What waits for a worker's answer, by its id. `gone`: told when the tab asked is closed first (its worker answers no
+ * more); without one it is let go (what the screen of that tab was to do with the answer). */
+const pending = new Map<number, { w: Worker; res: (v: unknown) => void; gone?: (e: Error) => void }>();
 
 export const [ready, setReady] = createSignal(false);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -244,8 +246,13 @@ function removeTab(key: number) {
   const i = tabList.findIndex((x) => x.key === key);
   if (i < 0) return;
   if (key === front) switchTab(tabList[i + 1 < tabList.length ? i + 1 : i - 1].key);
-  tabList[i].worker.terminate();
-  tabList.splice(i, 1);
+  const [{ worker: w }] = tabList.splice(i, 1);
+  w.terminate();
+  for (const [id, p] of pending) {
+    if (p.w !== w) continue;
+    pending.delete(id);
+    p.gone?.(new Error('the tab was closed'));
+  }
   showTabs();
 }
 
@@ -305,8 +312,8 @@ export function requestTab<T>(key: number, m: ToCore, transfer: Transferable[] =
   const x = tabList.find((t) => t.key === key);
   if (!x) return Promise.reject(new Error(`no tab ${key}`));
   const id = nextId++;
-  return new Promise<T>((res) => {
-    pending.set(id, res as (v: unknown) => void);
+  return new Promise<T>((res, gone) => {
+    pending.set(id, { w: x.worker, res: res as (v: unknown) => void, gone });
     x.worker.postMessage({ ...m, id } as ToCore, transfer);
   });
 }
@@ -363,7 +370,7 @@ function send(m: ToCore, transfer: Transferable[] = []) {
 function request<T>(m: ToCore, transfer: Transferable[] = []): Promise<T> {
   const id = nextId++;
   return new Promise<T>((res) => {
-    pending.set(id, res as (v: unknown) => void);
+    pending.set(id, { w: worker, res: res as (v: unknown) => void });
     send({ ...m, id } as ToCore, transfer);
   });
 }
@@ -825,7 +832,7 @@ function onMessage(tab: Tab, e: MessageEvent) {
   if (m.t === 'res' && m.id !== undefined) {
     const f = pending.get(m.id);
     pending.delete(m.id);
-    f?.(m.v);
+    f?.res(m.v);
   }
 }
 
