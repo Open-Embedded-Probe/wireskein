@@ -13,7 +13,10 @@
 // and a note saved back into a temporary copy of a recording (read back with Python), a run opened with the
 // server's verification, two recordings compared from the list.
 //
-//   node tools/smoke.mjs [--chrome PATH] [--shot DIR] [--timeout S] [--python PATH]
+//   node tools/smoke.mjs [--chrome PATH] [--shot DIR] [--timeout S] [--python PATH] [--only 2b,2e]
+//
+// --only: those sections alone (their numbers are in the comments below), for a change on the way; CI runs all.
+// On CI a failure is a note on the run too (its page and the API show it without the log).
 //
 // WebGL2 (?gpu=webgl2): headless Chrome leaves WebGPU canvases out of its screenshots, and the check reads pixels.
 
@@ -29,6 +32,7 @@ const args = process.argv.slice(2);
 let chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
 let shots = null;
 let timeoutS = 240;
+let only = null;
 // a Python with wireskein (for `wireskein gui`, section 5): --python, WIRESKEIN_PYTHON, else the checkout's .venv
 const venv = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.venv', 'bin', 'python');
 let python = process.env.WIRESKEIN_PYTHON ?? (fs.existsSync(venv) ? venv : null);
@@ -37,7 +41,10 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--shot') shots = args[++i];
   else if (args[i] === '--timeout') timeoutS = Number(args[++i]);
   else if (args[i] === '--python') python = args[++i];
+  else if (args[i] === '--only') only = args[++i].split(',');
 }
+/** Whether a section is to run (`--only 2b,2e`: those alone, for a change on the way; all without it). */
+const wanted = (name) => !only || only.includes(name);
 // (the pictures' directory made if it is not there: a run that asked for pictures ended at its first one)
 if (shots) fs.mkdirSync(shots, { recursive: true });
 if (!fs.existsSync(path.join(here, '..', 'dist', 'index.html'))) {
@@ -127,15 +134,21 @@ async function open(url, name, full = null, ready = true) {
   });
   const t0 = Date.now();
   await page.goto(full ?? base + url, { waitUntil: 'load' });
-  if (!ready) return page;
-  await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
-  console.log(`[${name}] ready after ${((Date.now() - t0) / 1e3).toFixed(1)} s`);
+  if (ready) {
+    await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
+    console.log(`[${name}] ready after ${((Date.now() - t0) / 1e3).toFixed(1)} s`);
+  } else if (await page.evaluate(() => !!document.querySelector('script[type=module]'))) {
+    // (nothing is opened: the core's state is there as soon as it runs; the server's list, /browse, is no page of the app)
+    await page.waitForFunction('!!window.__wsk?.state()?.screen', { timeout: 60000, polling: 200 }).catch(() => {});
+  }
   // the ribbon's band is folded at first (checked once); the checks below press what is on it
   const folded = await page.evaluate(async () => {
     const was = window.__wsk?.state()?.screen?.folded;
     if (was) await window.__wsk.cmd({ Screen: { Fold: false } });
     return was;
   });
+  // (the core has unfolded it; the page draws it a moment later)
+  if (folded) await page.waitForFunction('!!document.querySelector("[data-band-row]")', { timeout: 30000, polling: 100 }).catch(() => problems.push(`[${name}] the band did not unfold`));
   if (!foldedSeen && folded !== undefined) {
     foldedSeen = true;
     check(folded === true, 'ribbon: its band folded at first');
@@ -225,6 +238,10 @@ async function snap(why) {
       () => {},
     );
 }
+/** What went wrong as a note on the CI run: it is read on the run's page and by its API, without the log. */
+function annotate(what) {
+  if (process.env.GITHUB_ACTIONS) console.log(`::error title=smoke::${what.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
+}
 function check(ok, what) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) {
@@ -232,13 +249,28 @@ function check(ok, what) {
     snaps.push(snap(what));
   }
 }
+/** A section of the test (`--only`): an exception in it is a problem told, and the sections after it still run. */
+async function section(name, run) {
+  if (!wanted(name)) return;
+  try {
+    await run();
+  } catch (e) {
+    console.error(e);
+    problems.push(`section ${name} ended early: ${e?.stack ?? e}`);
+    await snap(`section ${name} ended early`);
+  }
+  // (what an exception left open: the first page is the browser's own)
+  await Promise.allSettled(snaps);
+  for (const p of (await browser.pages()).slice(1)) await p.close().catch(() => {});
+}
 process.on('uncaughtException', (e) => {
   console.error(e);
+  [String(e?.stack ?? e), ...problems].forEach(annotate);
   void snap(String(e?.message ?? e)).finally(() => process.exit(1));
 });
 
 // 1. a made-up recording, worked a little
-{
+await section('1', async () => {
   const page = await open('?synth=1e6&gpu=webgl2&lang=en', 'synth');
   await pause(500);
   check(await until(async () => (await colours(page)) > 4), 'synth: the waveform is drawn');
@@ -998,10 +1030,10 @@ process.on('uncaughtException', (e) => {
   await page.keyboard.up('Control');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.picked ?? []).length === 1)), 'channels: a name Ctrl+clicked is picked');
   await page.close();
-}
+});
 
 // 2. a recording file: read, analysed in the engine's worker, a list exported as CSV
-{
+await section('2', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=ja&layout=two', 'mixed-1');
   await pause(500);
   check(await until(async () => (await colours(page)) > 4), 'mixed-1: the waveform is drawn');
@@ -1019,12 +1051,12 @@ process.on('uncaughtException', (e) => {
   console.log(`[mixed-1] status: ${await status(page)}`);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-mixed-1.png') });
   await page.close();
-}
+});
 
 // 2b. the analysis steered and carried out, on a UART of text lines: its terminal (a line clicked), "not this" read
 // again without it and its chip let go, a list row's menu, the analysis exported (JSON) and kept in the file as
 // annotations (both downloads)
-{
+await section('2b', async () => {
   const page = await open('?file=files/uart_truth/uart_C_baud_offset.wireskein&gpu=webgl2&lang=en', 'steer');
   const nClaims = () => page.evaluate(() => window.__wsk.state()?.claims?.claims?.length ?? -1);
   check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
@@ -1109,11 +1141,11 @@ process.on('uncaughtException', (e) => {
   fs.rmSync(dl, { recursive: true, force: true });
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-steer.png') });
   await page.close();
-}
+});
 
 // 2c. the start screen with nothing open (docs/tutorial.md §4-§6): "Try the demo", the capture settings' four steps
 // with the demo's four buses, the pass conditions ticked, captured (the demo made in the page), the summary judged
-{
+await section('2c', async () => {
   const page = await open('?gpu=webgl2&lang=en', 'start', null, false);
   check(await until(() => page.evaluate(() => !!document.querySelector('[data-start] [data-start-device]'))), 'start: the start screen, the devices listed on it');
   // nothing chosen: every "Capture" is greyed and says why in the same words; the steps after the device are there,
@@ -1332,11 +1364,11 @@ process.on('uncaughtException', (e) => {
   check(verdict && verdict.ng === 0 && verdict.ok === 3, `start: judged by the conditions (${JSON.stringify(verdict)})`);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-start.png') });
   await page.close();
-}
+});
 
 // 2c'. "Try the demo" is one press: pressed with a real pointer, the demo device is chosen and captured, no panel
 // dropped in its place
-{
+await section('2c', async () => {
   const page = await open('?gpu=webgl2&lang=en', 'start-demo', null, false);
   await until(() => page.evaluate(() => !!document.querySelector('[data-start] [data-start-demo]')));
   const b = await page.evaluate(() => {
@@ -1355,12 +1387,12 @@ process.on('uncaughtException', (e) => {
   }), 60000), 'start: Try the demo, one press to a recording');
   check(await page.evaluate(() => !document.querySelector('.rdrop[data-drop="capture"]') && !document.querySelector('.modal.unsaved')), 'start: no panel and no question on the way');
   await page.close();
-}
+});
 
 // 2d. the panels moved freely ("Fixed arrangement" off): an arrangement kept by the app before this screen opens as it
 // was, the ribbon over it (a panel a group asks for is the dock's), one that cannot be read gives the dock as the
 // screen is, and back to the fixed one; a panel dropped below the band, its item pressed again: gone
-{
+await section('2d', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'arrange');
   const S = (f, ...a) => page.evaluate(f, ...a);
   await S(() => {
@@ -1407,13 +1439,13 @@ process.on('uncaughtException', (e) => {
   await bandPress(page, '[data-open="search"]');
   check(await until(() => S(() => !document.querySelector('.rdrop'))), 'arrange: pressed again, gone');
   await page.close();
-}
+});
 
 // 2e. the screen of docs/design.md §6: the ribbon's tabs and its band (folded: a tab unfolds it), the
 // line of results, the lists below (the channels' table with its rows ticked and changed together, the buses' table,
 // folded), a lane's eye, a window too narrow for the band (groups folded to buttons, the rest under »), and a
 // phone's width (every group a button that opens a sheet from below); nothing wider than the window
-{
+await section('2e', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'screen');
   const S = (f, ...a) => page.evaluate(f, ...a);
   const screen = () => S(() => window.__wsk.state().screen);
@@ -1573,12 +1605,14 @@ process.on('uncaughtException', (e) => {
       check(l0.off === !l0.does && !!l0.shown, `list: how values are written is shown, and can be chosen where it matters (${JSON.stringify(l0)})`);
       if (l0.does) {
         const body = () => S(() => document.querySelector('.upanel.front .lbody')?.textContent ?? '');
-        const b0 = await body();
+        // (the layer chosen above is drawn a moment after the core has it: the rows read once they hold still)
+        let b0 = '';
+        await until(async () => { const a = await body(); await pause(300); return !!a && a === (await body()) && ((b0 = a), true); }, 8000);
         const to = l0.shown === 'Bin' ? 'Hex' : 'Bin';
         await S((to) => { const s = document.querySelector('.upanel.front [data-list-radix]'); s.value = to; s.dispatchEvent(new Event('change', { bubbles: true })); }, to);
         check(await until(async () => (await L1()).own === to && (await body()) !== b0, 5000), `list: another way chosen, the rows are written so (${JSON.stringify(await L1())})`);
         await S(() => { const s = document.querySelector('.upanel.front [data-list-radix]'); s.value = window.__wsk.state().layout.radix; s.dispatchEvent(new Event('change', { bubbles: true })); });
-        check(await until(async () => (await L1()).own === null && (await body()) === b0, 5000), `list: the screen's own way chosen, it follows the screen again (${JSON.stringify(await L1())})`);
+        check(await until(async () => (await L1()).own === null && (await body()) === b0, 5000), `list: the screen's own way chosen, it follows the screen again (${JSON.stringify(await L1())}; ${JSON.stringify([b0.slice(0, 90), (await body()).slice(0, 90)])})`);
       }
       await press('.upanel.front [data-list-columns]');
       const names = await until(() => S(() => { const c = [...document.querySelectorAll('.upanel.front .cols label')].map((e) => e.textContent.trim()); return c.length ? c : null; }));
@@ -1852,7 +1886,7 @@ process.on('uncaughtException', (e) => {
   check(await fitsWindow(), 'screen: nothing wider than the window (390)');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-phone.png') });
   await page.close();
-}
+});
 
 // 2g. the ribbon says what to do, and the lists below say what they are (docs/design.md §6): at 1366 px no group
 // of any band folds, in Japanese and in English; every control of a band has a sentence of what a press does, and
@@ -1861,7 +1895,7 @@ process.on('uncaughtException', (e) => {
 // the order results, then the two tables of settings (after a divider), named by the core; a list with nothing
 // to show says what it is for; a results list read as a table or as text in its own text view (no tab, no choice
 // of a bus of its own); the button of what is chosen named for it, pressed while open
-{
+await section('2g', async () => {
   for (const lang of ['ja', 'en']) {
     const page = await open(`?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=${lang}`, `says-${lang}`);
     await page.setViewport({ width: 1366, height: 768 });
@@ -2019,17 +2053,20 @@ process.on('uncaughtException', (e) => {
   await page.setViewport({ width: 1366, height: 500 });
   const mid = await S(() => { const r = document.querySelector('[data-start]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + 20]; });
   await page.mouse.move(mid[0], mid[1]);
+  // (the window's new height is laid out first: a wheel over a screen that still fits scrolls nothing)
+  const box = () => S(() => { const e = document.querySelector('[data-start]'); return { top: e.scrollTop, all: e.scrollHeight, seen: e.clientHeight }; });
+  await until(async () => { const b = await box(); return b.all > b.seen + 1; }, 8000);
   await page.mouse.wheel({ deltaY: 120 });
-  check(await until(() => S(() => document.querySelector('[data-start]').scrollTop > 0), 3000), 'start: scrolled by the wheel');
+  check(await until(async () => (await box()).top > 0, 5000), `start: scrolled by the wheel (${JSON.stringify(await box())})`);
   await page.setViewport({ width: 1366, height: 768 });
   const demo = await S(() => { const e = document.querySelector('[data-start-demo]'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
   await page.mouse.click(demo[0], demo[1]);
   check(await until(() => S(() => !!window.__wsk.state()?.doc && !window.__wsk.state()?.setup?.capturing && window.__wsk.state().doc.changes > 0), 60000), 'start: "Try the demo" pressed by a real pointer captures');
   await page.close();
-}
+});
 
 // 3. markers not saved: opening another file asks first; cancel keeps the first, save downloads it with its marker
-{
+await section('3', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'unsaved');
   check(await until(async () => (await colours(page)) > 4), 'unsaved: the waveform is drawn');
   const client = await page.createCDPSession();
@@ -2070,11 +2107,11 @@ process.on('uncaughtException', (e) => {
   check(await page.evaluate(() => !window.__wsk.state()?.unsaved && !window.__wsk.state()?.confirm), 'unsaved: nothing left to ask');
   fs.rmSync(dl, { recursive: true, force: true });
   await page.close();
-}
+});
 
 // 3b. the waveform tools (the measurements table, every period, a pattern, a span typed) and tabs: a second recording
 // in a tab of its own, switched, a tab with a marker not saved closed through the question
-{
+await section('3b', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'tools');
   check(await until(async () => (await colours(page)) > 4), 'tools: the waveform is drawn');
   const S = (f, ...a) => page.evaluate(f, ...a);
@@ -2259,11 +2296,11 @@ process.on('uncaughtException', (e) => {
   check(await until(() => S(() => window.__wsk.tabs().length === 1 && window.__wsk.state()?.doc?.title === 'mixed-0.wireskein')), 'tabs: discarded, the tab goes, the other in front');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-tools.png') });
   await page.close();
-}
+});
 
 // 3c. the measurements' limits (their failures marked and gone through), the delay between two lines with a limit, a
 // pattern in two stages, tabs renamed and moved by a drag
-{
+await section('3c', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'checks');
   check(await until(async () => (await colours(page)) > 4), 'checks: the waveform is drawn');
   const S = (f, ...a) => page.evaluate(f, ...a);
@@ -2442,12 +2479,12 @@ process.on('uncaughtException', (e) => {
   check(await until(() => S(([a, b]) => JSON.stringify(window.__wsk.tabs()) === JSON.stringify([b, a]), [k1, k2])), 'tabs: dragged after the other');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-checks.png') });
   await page.close();
-}
+});
 
 // 3d. the tools' tables downloaded (the measurements, the limits' failures, a pattern's hits), their findings as bands
 // under the ruler (a band clicked shows its failure), a parallel bus's value in the pattern and the measurements, a
 // tab's name kept for its recording in this browser
-{
+await section('3d', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'tables');
   check(await until(async () => (await colours(page)) > 4), 'tables: the waveform is drawn');
   const S = (f, ...a) => page.evaluate(f, ...a);
@@ -2555,12 +2592,12 @@ process.on('uncaughtException', (e) => {
   fs.rmSync(dl, { recursive: true, force: true });
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-tables.png') });
   await page.close();
-}
+});
 
 // 3d'. automated actions (crates/wireskein-view automation.rs): a rule made in the automation panel's form (a limit's
 // failures, a marker at each, once), acting on the failures of a limit set after it; turned off by its times; kept in
 // this browser's storage and given to the page opened again
-{
+await section('3d', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'auto');
   const S = (f, ...a) => page.evaluate(f, ...a);
   const field = (sel, value, ev = 'input') =>
@@ -2657,11 +2694,11 @@ process.on('uncaughtException', (e) => {
   await A(() => window.__wsk.cmd({ Auto: { Remove: 0 } }));
   check(await until(() => A(() => localStorage.getItem('wireskein.auto_rules') === null)), 'auto: taken away, not kept');
   await again.close();
-}
+});
 
 // 3e. scripts in the page (`window.wireskein`, the desktop's automation API without a network): the core's answers,
 // a command waiting for its jobs, the events, a picture of the view as PNG; device packs chosen in the browser
-{
+await section('3e', async () => {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'script');
   const S = (f, ...a) => page.evaluate(f, ...a);
   check(await until(() => S(() => !!window.wireskein)), 'script: window.wireskein');
@@ -2913,12 +2950,12 @@ process.on('uncaughtException', (e) => {
   );
   check((await picked()) === null, 'drafts: the list closed after it');
   await page.close();
-}
+});
 
 // 3z. ranges and markers by what is wanted (docs/design.md §6.1): a cut in place undone (F), markers in the table
 // below (B), the view narrowed to a marker's stretch and back with the recording as it is, said in words on the line
 // of results (A, C), a marker hidden and shown, a range in a tab of its own (E), saved under another name (D)
-{
+await section('3z', async () => {
   // (a recording of a file: a made-up one has no lines to cut a range from)
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'ranges');
   check(await until(async () => (await colours(page)) > 4), 'ranges: the waveform is drawn');
@@ -2973,10 +3010,10 @@ process.on('uncaughtException', (e) => {
   fs.rmSync(dir, { recursive: true, force: true });
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-ranges.png') });
   await page.close();
-}
+});
 
 // 4. a made-up recording's analysis stepped on the core worker: no step holds the frames long
-{
+await section('4', async () => {
   const page = await open('?synth=1e8&gpu=webgl2&lang=en', 'synth-1e8');
   const done = await until(
     () => page.evaluate(() => {
@@ -2997,12 +3034,13 @@ process.on('uncaughtException', (e) => {
   // ms, so only half a second fails here
   check(longest !== null && longest < 500, `synth-1e8: no step holds the frames half a second (${longest?.toFixed(1)} ms)`);
   await page.close();
-}
+});
 
 // 5. served by `wireskein gui` (Python's server, the app as dist/): a temporary copy of a recording given a marker
 // and a note and saved back in place (read back with Python), a run opened with its verification, its verdicts
 // marked into its capture and listed with the capture alone, two recordings compared from the list's choice
-if (python) {
+if (!wanted('5')) console.log('(served by wireskein gui: not asked for)');
+else if (python) await section('5', async () => {
   const tmp = tempDir('wsk-smoke-gui-');
   const data = path.join(here, '..', '..', 'tests', 'data');
   fs.copyFileSync(path.join(data, 'examples', 'mixed-1.wireskein'), path.join(tmp, 'kept.wireskein'));
@@ -3297,11 +3335,13 @@ if (python) {
   }
   gui.kill();
   fs.rmSync(tmp, { recursive: true, force: true });
-} else console.log('(no Python with wireskein: --python PATH or WIRESKEIN_PYTHON; served by wireskein gui not tried)');
+});
+else console.log('(no Python with wireskein: --python PATH or WIRESKEIN_PYTHON; served by wireskein gui not tried)');
 
 await Promise.allSettled(snaps);
 await kill();
 if (problems.length) {
+  problems.forEach(annotate);
   console.log(`\n${problems.length} problem(s):\n${problems.join('\n')}`);
   process.exit(1);
 }

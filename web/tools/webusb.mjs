@@ -136,6 +136,8 @@ let bad = 0;
 const check = (name, ok, what = '') => {
   if (!ok) bad++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !what ? '' : `: ${what}`}`);
+  // (a note on the CI run: read on its page and by the API, without the log)
+  if (!ok && process.env.GITHUB_ACTIONS) console.log(`::error title=webusb::${`${name}: ${what ?? ''}`.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
 };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const quit = async (code) => {
