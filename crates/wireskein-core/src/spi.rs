@@ -10,6 +10,9 @@ use crate::sampled::Sampled;
 use crate::sync::{edges_to, keeping};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const CLEAN: f64 = 0.3; // a run under this share of the clock's half period is noise
 pub const DATA_KEEPS: f64 = 0.5; // a data line keeps to the clock this well at least
@@ -36,6 +39,72 @@ pub(crate) struct Clock {
     pub(crate) falls: Vec<i64>,
     pub(crate) half: f64,
     pub(crate) initial: u8,
+}
+
+/// What the readings on a clock, as one view takes it, share: each is read with many selects and sets of data lines,
+/// and this is the same in all of them, worked out once.
+struct Paced {
+    /// the capture's lines, by their place, with the noise at the clock's period out, and how well each keeps to the
+    /// clock (`unexplained`)
+    beside: Vec<(OnceCell<Vec<i64>>, OnceCell<f64>)>,
+    /// the median between its falls and between its rises
+    unit: [OnceCell<f64>; 2],
+    /// its bursts (`transfers_of`)
+    bursts: OnceCell<Vec<(i64, i64)>>,
+}
+
+impl Paced {
+    fn new(view: &View) -> Paced {
+        Paced {
+            beside: view.channels.iter().map(|_| Default::default()).collect(),
+            unit: Default::default(),
+            bursts: OnceCell::new(),
+        }
+    }
+}
+
+/// A data line as a reading takes it on a clock, the same whatever it is read with.
+struct Line {
+    /// its changes, the noise out (`CLEAN`)
+    changes: Rc<Vec<i64>>,
+    /// the middle distance of its changes from the clock's falls and from its rises (None: no changes, or no clock)
+    from: [Option<f64>; 2],
+    /// `kernels::divided`, a bit the median between the clock's falls and between its rises
+    divided: [OnceCell<f64>; 2],
+}
+
+/// The data lines read on a clock so far, by their names: of one settling of the lines (a name with other changes is
+/// another's).
+#[derive(Default)]
+struct Lines(RefCell<BTreeMap<String, Rc<Line>>>);
+
+impl Lines {
+    fn line(&self, d: &Channel, ck: &Clock) -> Rc<Line> {
+        if let Some(l) = self.0.borrow().get(d.name) {
+            return l.clone();
+        }
+        let changes = deglitch(d.edges, (CLEAN * ck.half) as i64);
+        let from = [&ck.falls, &ck.rises].map(|t| {
+            if changes.is_empty() || t.len() < 2 {
+                return None;
+            }
+            let ds: Vec<f64> = changes
+                .iter()
+                .map(|&x| {
+                    let j = t.partition_point(|&y| y < x).clamp(1, t.len() - 1);
+                    (x - t[j]).abs().min((x - t[j - 1]).abs()) as f64
+                })
+                .collect();
+            Some(median(&ds))
+        });
+        let l = Rc::new(Line {
+            changes: Rc::new(changes),
+            from,
+            divided: Default::default(),
+        });
+        self.0.borrow_mut().insert(d.name.to_string(), l.clone());
+        l
+    }
 }
 
 /// How a line is made to settle: pulses taken out (spikes, crosstalk) or bounces merged at their first change.
@@ -211,6 +280,7 @@ fn unexplained<'a>(
     cs: Option<&Channel>,
     datas: &[&Channel],
     ww: &[(i64, i64)],
+    paced: &Paced,
 ) -> (f64, Option<&'a str>) {
     let n = view.n_samples;
     let span: i64 = ww.iter().map(|&(a, b)| (b.min(n) - a.max(0)).max(0)).sum();
@@ -221,11 +291,11 @@ fn unexplained<'a>(
     let period = ((2.0 * ck.half).round() as i64).max(2);
     let cc = Channel::new(clk.name, ck.initial, &ck.edges);
     let mut worst = (0.0, None);
-    for ch in &view.channels {
+    for (ch, (e, keeps)) in view.channels.iter().zip(&paced.beside) {
         if ch.name == clk.name || cs.is_some_and(|c| c.name == ch.name) || datas.iter().any(|d| d.name == ch.name) {
             continue;
         }
-        let e = deglitch(ch.edges, period);
+        let e = e.get_or_init(|| deglitch(ch.edges, period));
         if e.is_empty() {
             continue;
         }
@@ -240,7 +310,7 @@ fn unexplained<'a>(
         if lift == 0.0 {
             continue;
         }
-        let keeps = keeping(&e, &cc);
+        let keeps = *keeps.get_or_init(|| keeping(e, &cc));
         let u = lift * (1.0 - (-(k as f64) / SCALE).exp()) * (keeps / DATA_KEEPS).min(1.0);
         if u > worst.0 {
             worst = (u, Some(ch.name));
@@ -823,7 +893,7 @@ struct Pending {
     /// some of its transfers to other targets)
     shape: Vec<(usize, bool)>,
     rise: bool,
-    des: Vec<Vec<i64>>,
+    des: Vec<Rc<Vec<i64>>>,
     cpol: u8,
     active: Option<u8>,
     /// bits a word (8; the hints' `word_bits`)
@@ -928,6 +998,9 @@ pub struct Given {
 
 /// The SPI reading of (clk, cs, data lines), or None; under what the hints give the bus (`given`: on the sampling
 /// edge of its mode, its select active at the level given, its words of the bits given), else as the lines say.
+/// One reading: a clock as a view takes it, a select or none, its data lines. `paced` and `known`: what the readings
+/// on this clock share, and on these settled lines (`Paced`, `Lines`).
+#[allow(clippy::too_many_arguments)]
 fn read(
     view: &View,
     clk: &Channel,
@@ -935,6 +1008,8 @@ fn read(
     cs: Option<&Channel>,
     datas: &[&Channel],
     given: Given,
+    paced: &Paced,
+    known: &Lines,
 ) -> Option<(Candidate, Pending)> {
     let n = view.n_samples;
     let word = given.word_bits.unwrap_or(8);
@@ -942,33 +1017,18 @@ fn read(
     if w.is_empty() {
         return None;
     }
-    let des: Vec<Vec<i64>> = datas
-        .iter()
-        .map(|d| deglitch(d.edges, (CLEAN * ck.half) as i64))
-        .collect();
+    let own: Vec<Rc<Line>> = datas.iter().map(|d| known.line(d, ck)).collect();
+    let des: Vec<Rc<Vec<i64>>> = own.iter().map(|l| l.changes.clone()).collect();
     // the sampling edge: the one farther from where the data changes
-    let dist = |t: &[i64]| -> f64 {
-        let mut v = vec![];
-        for de in &des {
-            if de.is_empty() || t.len() < 2 {
-                continue;
-            }
-            let ds: Vec<f64> = de
-                .iter()
-                .map(|&x| {
-                    let j = t.partition_point(|&y| y < x).clamp(1, t.len() - 1);
-                    (x - t[j]).abs().min((x - t[j - 1]).abs()) as f64
-                })
-                .collect();
-            v.push(median(&ds));
-        }
+    let dist = |rise: usize| -> f64 {
+        let v: Vec<f64> = own.iter().filter_map(|l| l.from[rise]).collect();
         if v.is_empty() {
             f64::NAN
         } else {
             v.iter().sum::<f64>() / v.len() as f64
         }
     };
-    let (dr, df) = (dist(&ck.rises), dist(&ck.falls));
+    let (dr, df) = (dist(1), dist(0));
     // (no change of the data to tell the edge by: read on the edge the hints give, else none)
     if dr.is_nan() && given.rise.is_none() {
         return None;
@@ -1096,18 +1156,26 @@ fn read(
             continue;
         }
         let mut k = 0usize;
-        let mut per_period = std::collections::HashMap::new();
-        for &x in de {
+        // (the changes come in time's order: those of a period one after the other)
+        let (mut periods, mut of_one, mut last, mut run) = (0usize, 0usize, None, 0usize);
+        for &x in de.iter() {
             let i = ww.partition_point(|&(a, _)| a <= x);
             if i > 0 && x < ww[i - 1].1 {
                 k += 1;
                 let p = take.partition_point(|&y| y <= x);
-                *per_period.entry(p).or_insert(0usize) += 1;
+                if last == Some(p) {
+                    run += 1;
+                } else {
+                    periods += 1;
+                    of_one += (run == 1) as usize;
+                    (last, run) = (Some(p), 1);
+                }
             }
         }
+        of_one += (run == 1) as usize;
         inside.push(k as f64 / de.len() as f64);
-        if !per_period.is_empty() {
-            once.push(per_period.values().filter(|&&c| c <= 1).count() as f64 / per_period.len() as f64);
+        if periods > 0 {
+            once.push(of_one as f64 / periods as f64);
         }
     }
     if inside.is_empty() && given.rise.is_none() {
@@ -1135,11 +1203,14 @@ fn read(
     // in step with the clock: 0x33 in every byte), no data: the reading as sure as its least data line
     // (kernels::divided, a bit the median between sampling edges; Python's declarative term `divided`, rust plan
     // notes §79)
-    let unit = median(&take.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
-    let divided = des
+    let unit = *paced.unit[rise as usize]
+        .get_or_init(|| median(&take.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>()));
+    let divided = own
         .iter()
         .zip(datas)
-        .map(|(e, d)| crate::kernels::divided(e, unit, Some(d.edges)))
+        .map(|(l, d)| {
+            *l.divided[rise as usize].get_or_init(|| crate::kernels::divided(&l.changes, unit, Some(d.edges)))
+        })
         .fold(1.0, f64::min);
     // as many words as the windows of whole bytes hold, on each data line (Python's q(words, 5), its words counted per
     // data pin: two lines read together are twice the evidence)
@@ -1154,7 +1225,7 @@ fn read(
     // its windows hold the clock (a window with none is another target's selection) snugly (the margins before and
     // after the clock's span no longer than the span)
     let (framed, used, snug) = if cs.is_some() {
-        let bs = transfers_of(&ck.edges);
+        let bs = paced.bursts.get_or_init(|| transfers_of(&ck.edges));
         let inside_w = bs
             .iter()
             .filter(|&&(a, b)| {
@@ -1233,7 +1304,7 @@ fn read(
     } else {
         1.0
     };
-    let (unexplained, left_out) = unexplained(view, clk, ck, cs, datas, &ww);
+    let (unexplained, left_out) = unexplained(view, clk, ck, cs, datas, &ww, paced);
     let score = whole
         * (covered / 0.9).min(1.0)
         * framed
@@ -1441,7 +1512,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
             }
         }
         let cc = Channel::new(clk.name, clk.initial, &ck.edges);
+        let paced = Paced::new(view);
         for (v, settled) in variants.iter().enumerate() {
+            let known = Lines::default();
             let lines: Vec<Channel> = act
                 .iter()
                 .zip(settled)
@@ -1566,7 +1639,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                     sets.push(set);
                 }
                 for set in sets {
-                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, g) {
+                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, g, &paced, &known) {
                         // (no reading with a data line its frames read as none: `flat_data`)
                         let raw: Vec<&Channel> = set
                             .iter()
@@ -1662,6 +1735,8 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 props.clear();
                             }
                             let mut done: Vec<(Vec<&str>, Option<&str>)> = vec![];
+                            // (the lines found are in their role's view, not as they settled)
+                            let in_role = Lines::default();
                             for (dn, sn) in props {
                                 if dn.is_empty()
                                     || (dn == base && sn == cs.map(|c| c.name))
@@ -1687,7 +1762,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                     }),
                                     ..g
                                 };
-                                let Some((mut c2, mut p2)) = read(view, clk, ck, sch.as_ref(), &refs, g2) else {
+                                let Some((mut c2, mut p2)) =
+                                    read(view, clk, ck, sch.as_ref(), &refs, g2, &paced, &in_role)
+                                else {
                                     continue;
                                 };
                                 let added: Vec<&str> = dn.iter().copied().filter(|d| !base.contains(d)).collect();
@@ -1930,7 +2007,7 @@ pub fn fixed(view: &View, clk: &str, cs: Option<&str>, data: &[&str], given: Giv
         return None;
     }
     let ck = clock_of(clk, deglitch, AS_IS)?;
-    let (mut c, mut p) = read(view, clk, &ck, cs, &datas, given)?;
+    let (mut c, mut p) = read(view, clk, &ck, cs, &datas, given, &Paced::new(view), &Lines::default())?;
     c.params.insert("clean".into(), json!(CLEAN_NAMES[AS_IS]));
     c.evidence.insert("reading_only".into(), json!(true));
     let m = cs
