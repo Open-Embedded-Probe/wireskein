@@ -9,7 +9,8 @@
 //! - `recording`: its length, rate, parts and channels, `complete` and `lost` (the losses, where and how long);
 //! - `buses[]`: each claim (`claim`: its index), its protocol, roles, verdict, score, settings, its result's items a
 //!   layer (as final mode gives it: the app, the CLI and MCP alike), `errors` (items whose checks did not hold),
-//!   `unread` (stretches no item read), `restored`, `no_answer` (who did not answer, where somebody did not);
+//!   `unread` (stretches no item read), `restored`, `off_usual` (a UART's rate near a usual one but off it),
+//!   `no_answer` (who did not answer, where somebody did not);
 //! - `quality`: from each claim's `reading` and `undersampled` (docs/analysis-format.md §3.1): `undersampled`
 //!   (the rate a clock needs), `noisy` (a line's share of glitches or ringing over 1 %), `stopped` (a line silent
 //!   while the bus went on, or oscillating);
@@ -114,9 +115,35 @@ pub struct Bus {
     pub unread: usize,
     /// items read with a lost clock restored
     pub restored: usize,
+    /// a UART's rate near a usual one but off it (absent: a usual rate, or one of its own)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_usual: Option<OffUsual>,
     /// what nobody answered (absent: nobody missing)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_answer: Option<NoAnswer>,
+}
+
+/// The usual rate a UART's is off, and by how much (`lane_info::off_usual`), as the document has it:
+/// `{"baud": 115200, "percent": -6.0}`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OffUsual {
+    pub baud: u32,
+    /// negative: slower than the usual one
+    pub percent: f64,
+}
+
+impl OffUsual {
+    fn of(protocol: &str, params: &Value, tick_hz: f64) -> Option<OffUsual> {
+        let (baud, off) = crate::lane_info::off_usual_of(protocol, params, tick_hz)?;
+        Some(OffUsual {
+            baud,
+            percent: (off * 10.0).round() / 10.0,
+        })
+    }
+    /// "6.0 % slower than 115200"
+    pub fn text(&self, lang: Lang) -> String {
+        crate::lane_info::off_words(self.baud, self.percent, lang)
+    }
 }
 
 /// What nobody answered on a bus (`analysis::Unanswered`), as the document has it: `{"addr": [72]}`, `{"frames": 21}`.
@@ -394,8 +421,8 @@ pub fn recording_of(d: &Document) -> Recording {
     }
 }
 
-/// A claim as a bus of the summary.
-pub fn bus_of(i: usize, c: &Claim) -> Bus {
+/// A claim as a bus of the summary, of a recording of `rate` ticks a second.
+pub fn bus_of(i: usize, c: &Claim, rate: f64) -> Bus {
     let k = c.confidence();
     Bus {
         claim: i,
@@ -408,8 +435,15 @@ pub fn bus_of(i: usize, c: &Claim) -> Bus {
         errors: k.errors,
         unread: k.unread,
         restored: k.restored,
+        off_usual: OffUsual::of(&c.protocol, &c.params, rate),
         no_answer: c.unanswered.as_ref().map(NoAnswer::from),
     }
+}
+
+/// The claims of the session's analysis as the buses of its summary.
+fn buses_of(a: &Analysis, s: &Session) -> Vec<Bus> {
+    let rate = s.doc.as_ref().map_or(0.0, |d| d.tick_hz);
+    a.claims.iter().enumerate().map(|(i, c)| bus_of(i, c, rate)).collect()
 }
 
 fn line_of_role(roles: &[(String, String)], role: &str) -> Option<String> {
@@ -616,7 +650,7 @@ pub fn verdict_of(s: &Session, lang: Lang) -> Option<Verdict> {
         let buses: Option<Vec<Bus>> = s
             .analysis()
             .filter(|a| a.error.is_none() && !s.analysing())
-            .map(|a| a.claims.iter().enumerate().map(|(i, c)| bus_of(i, c)).collect());
+            .map(|a| buses_of(a, s));
         let complete = s.doc.as_ref().map(recording_of).is_none_or(|r| r.complete);
         add_conditions(&mut v2, c, &expected, buses.as_deref(), complete, lang);
     }
@@ -660,7 +694,7 @@ impl Summary {
         Summary {
             format: FORMAT.into(),
             recording: s.doc.as_ref().map(recording_of),
-            buses: analysed.map(|a| a.claims.iter().enumerate().map(|(i, c)| bus_of(i, c)).collect()),
+            buses: analysed.map(|a| buses_of(a, s)),
             quality: analysed.map(quality_of),
             verdict: verdict_of(s, lang),
             analysing,
@@ -789,12 +823,17 @@ impl Summary {
                     if b.restored > 0 {
                         parts.push(fill(t("summary.restored"), &[("n", b.restored.to_string())]));
                     }
+                    parts.extend(b.off_usual.map(|o| o.text(lang)));
                     parts.extend(b.no_answer.as_ref().map(|n| n.text(lang)));
                     let level = if b.errors > 0 {
                         Level::Fail
                     } else {
                         match b.verdict.as_str() {
-                            "confirmed" | "declared" if b.unread == 0 && b.no_answer.is_none() => Level::Ok,
+                            "confirmed" | "declared"
+                                if b.unread == 0 && b.no_answer.is_none() && b.off_usual.is_none() =>
+                            {
+                                Level::Ok
+                            }
                             "confirmed" | "declared" | "likely" => Level::Note,
                             _ => Level::Warn,
                         }
@@ -1000,9 +1039,9 @@ fn count(v: &Value) -> usize {
 /// A claim of an analysis document (or a bus of a decode's) as a bus of the summary: its result's layers counted,
 /// `errors` the most of its items whose checks did not hold (`analysis::status_of`), its frames read that were not
 /// ok, and those framed that did not fit (`reading`); `unread` its stretches not read (`uninterpreted`, else
-/// `reading.unread`); `restored` its frames read with a lost clock restored; `no_answer` what nobody answered, from
-/// its result's own frames.
-pub fn bus_of_document(i: usize, c: &Value) -> Bus {
+/// `reading.unread`); `restored` its frames read with a lost clock restored; `off_usual` a UART's rate off a usual
+/// one, of a recording of `rate` ticks a second; `no_answer` what nobody answered, from its result's own frames.
+pub fn bus_of_document(i: usize, c: &Value, rate: f64) -> Bus {
     let roles_key = if c["pins"].is_object() { "pins" } else { "roles" };
     let r = &c["reading"];
     let mut items = BTreeMap::new();
@@ -1050,6 +1089,7 @@ pub fn bus_of_document(i: usize, c: &Value) -> Bus {
             .or_else(|| c["uninterpreted_summary"]["count"].as_u64().map(|n| n as usize))
             .unwrap_or_else(|| count(&r["unread"])),
         restored: restored.max(count(&r["restored"])),
+        off_usual: OffUsual::of(c["protocol"].as_str().unwrap_or(""), &c["params"], rate),
         no_answer: c["result"]
             .as_object()
             .and_then(|o| crate::analysis::unanswered(c["protocol"].as_str().unwrap_or(""), o))
@@ -1097,10 +1137,17 @@ impl Summary {
         for (i, c) in claims.iter().enumerate() {
             quality_add(&mut q, i, &roles_of(c, "roles"), &c["reading"], &c["undersampled"]);
         }
+        let rate = recording.rate_hz as f64;
         Summary {
             format: FORMAT.into(),
             recording: Some(recording),
-            buses: Some(claims.iter().enumerate().map(|(i, c)| bus_of_document(i, c)).collect()),
+            buses: Some(
+                claims
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| bus_of_document(i, c, rate))
+                    .collect(),
+            ),
             quality: Some(q),
             verdict: None,
             analysing: false,
@@ -1187,6 +1234,9 @@ impl Summary {
                 }
                 if b.restored > 0 {
                     tail += &format!(", {} restored", b.restored);
+                }
+                if let Some(o) = &b.off_usual {
+                    tail += &format!(", {}", o.text(Lang::En));
                 }
                 if let Some(n) = &b.no_answer {
                     tail += &format!(", {}", n.text(Lang::En));

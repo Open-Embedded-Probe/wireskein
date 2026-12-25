@@ -298,6 +298,38 @@ fn nothing_open_and_while_it_analyses() {
     assert_eq!(sum.to_json()["analysing"], true);
 }
 
+/// A UART's rate off a usual one: in the document and on the bus's row, which is then not as all is well.
+#[test]
+fn a_uart_off_the_usual_rate_is_in_the_document_and_on_the_bus_s_row() {
+    use serde_json::json;
+    let of = |baud: f64, rate: f64| {
+        let c = json!({"protocol": "uart", "roles": {"data": "TX"}, "verdict": "confirmed", "score": 1.0,
+                       "params": {"baud": baud}, "result": {"lines": ["ok"]}});
+        wireskein_view::summary::bus_of_document(0, &c, rate)
+    };
+    let slow = of(108_290.0, 20e6);
+    assert_eq!(
+        serde_json::to_value(&slow).unwrap()["off_usual"],
+        json!({"baud": 115_200, "percent": -6.0})
+    );
+    // the usual one, a rate of its own, one measured too coarsely to say (two samples a bit)
+    for b in [of(115_200.0, 20e6), of(76_800.0, 20e6), of(108_290.0, 200e3)] {
+        assert!(serde_json::to_value(&b).unwrap().get("off_usual").is_none(), "{b:?}");
+    }
+    let rec = json!({"file": "a.wireskein", "seconds": 0.1, "rate_hz": 20_000_000, "parts": 1, "channels": ["TX"],
+                     "complete": true, "lost": []});
+    let doc = json!({"format": "wireskein-summary/1", "recording": rec, "buses": [slow], "verdict": null});
+    let sum: Summary = serde_json::from_value(doc).unwrap();
+    for (lang, words) in [
+        (Lang::En, "6.0 % slower than 115200"),
+        (Lang::Ja, "115200 より 6.0 % 遅い"),
+    ] {
+        let rows = sum.rows(lang);
+        let r = rows.iter().find(|r| r.section == Section::Buses).unwrap();
+        assert!(r.text.contains(words) && r.level == Level::Note, "{r:?}");
+    }
+}
+
 #[test]
 fn who_does_not_answer_is_in_the_document_and_on_the_bus_s_row() {
     use serde_json::json;
@@ -312,7 +344,7 @@ fn who_does_not_answer_is_in_the_document_and_on_the_bus_s_row() {
     };
     let can = json!({"protocol": "can", "roles": {"data": "D2"}, "verdict": "likely", "score": 0.7,
                      "result": {"frames": [{"s": 0, "e": 9, "id": 1, "ack": false}, {"s": 20, "e": 29, "id": 1, "ack": false}]}});
-    let of = |c: &serde_json::Value| wireskein_view::summary::bus_of_document(0, c);
+    let of = |c: &serde_json::Value| wireskein_view::summary::bus_of_document(0, c, 1e6);
     let silent = of(&i2c(&[(0x44, true), (0x48, false), (0x48, false)]));
     assert_eq!(
         serde_json::to_value(&silent).unwrap()["no_answer"],

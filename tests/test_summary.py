@@ -86,6 +86,39 @@ def test_a_can_node_with_nobody_to_acknowledge_it_is_said():
     assert "nobody acknowledges" in run("summary", f)[0]
 
 
+def uart_file(path, baud):
+    """A line of text at `baud`, 20 MS/s, written by the maker of test waveforms."""
+    import numpy as np
+
+    from wireskein import _fileformat as fileformat
+    from wireskein._engine import fileio, gen
+    tx = gen.Wave(1)
+    end = gen.uart(tx, 1e-4, b"boot ok, 25.4 C\r\n", baud)
+    cap = gen.quantize({"TX": tx}, 20e6, end + 2e-4, np.random.default_rng(0))
+    return fileformat.write(path, 20_000_000, parts=[fileformat.Part(
+        [fileio.to_channel(c, cap.n_samples) for c in cap.channels], {}, 0)])
+
+
+@pytest.mark.parametrize("baud,usual", [
+    (108300, {"baud": 115200, "percent": -6.0}),
+    (9900, {"baud": 9600, "percent": 3.1}),
+    (115200, None), (116500, None),      # the usual rate; what clocks differ by
+    (76800, None), (100000, None),       # rates used on purpose
+])
+def test_a_uart_off_the_usual_rate_is_said(tmp_path, baud, usual):
+    f = uart_file(tmp_path / "tx.wireskein", baud)
+    (b,) = json.loads(run("summary", f, "--json")[0])["buses"]
+    assert b["protocol"] == "uart" and abs(b["params"]["baud"] / baud - 1) < 0.002, b
+    got = b.get("off_usual")
+    assert (got and got["baud"]) == (usual and usual["baud"]), b
+    text = run("summary", f)[0]
+    if usual:
+        assert abs(got["percent"] - usual["percent"]) <= 0.11, b
+        assert f" % {'slower' if usual['percent'] < 0 else 'faster'} than {usual['baud']}" in text, text
+    else:
+        assert " than " not in text, text
+
+
 def test_a_loss_is_said_and_fails(tmp_path):
     n = 4000
     parts = [wc.Part(n, [wc.logic("D0", 0, [100 * (k + 1), 100 * (k + 1) + 50], n)]) for k in range(2)]

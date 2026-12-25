@@ -1479,6 +1479,18 @@ def test_summary_says_who_does_not_answer(env, tmp_path):
 
 
 @engine
+def test_summary_says_a_uart_off_the_usual_rate(env, tmp_path):
+    """A UART 6 % slower than 115200, and one at a rate used on purpose: alike from both command lines."""
+    from test_summary import uart_file
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    for baud, usual in ((108300, 115200), (76800, None)):
+        f = uart_file(tmp_path / f"tx{baud}.wireskein", baud)
+        assert (" % slower than 115200" in same("summary", f)[0]) == bool(usual)
+        (b,) = json.loads(same("summary", f, "--json", stdout_json=True)[0])["buses"]
+        assert (b.get("off_usual") or {}).get("baud") == usual, b
+
+
+@engine
 def test_lost_data_is_said_and_fails(env, tmp_path):
     """A recording that lost data: summary, analyze, decode and survey say INCOMPLETE on stderr as capture does,
     and exit 1, the answer given all the same; both command lines alike."""

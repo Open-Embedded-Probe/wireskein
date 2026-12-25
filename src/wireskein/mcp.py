@@ -1320,8 +1320,8 @@ TOOLS: dict[str, dict] = {
         "Summarize a recording or a run (no app)",
         "Start here. The summary of a recording (wireskein-summary/1, `wireskein summary --json`): the recording "
         "(length, rate, parts, channels, complete / lost), each bus found (claim: its index for read_items; "
-        "protocol, roles, verdict, score, params, items a layer, errors, unread, restored, no_answer: the I2C addresses "
-        "or the CAN frames nobody acknowledged), the reading's quality "
+        "protocol, roles, verdict, score, params, items a layer, errors, unread, restored, off_usual: a UART's rate off the "
+        "usual one, no_answer: the I2C addresses or the CAN frames nobody acknowledged), the reading's quality "
         "(undersampled with the rates to capture at, noisy, stopped lines) and, for a test run's directory, the "
         "verdict (counts and the results that failed). About 1 KB whatever the recording's length. A recording that "
         "lost data is a failed capture (recording.complete false).",

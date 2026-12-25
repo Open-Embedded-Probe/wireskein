@@ -11,6 +11,7 @@
 use crate::analysis::{Analysis, Claim, Verdict};
 use crate::layout::{Lane, LaneKind};
 use crate::text::{Lang, tr};
+use serde_json::Value;
 
 /// A reading of a line: a claim's protocol and the role the line plays in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -274,12 +275,17 @@ const OFF: (f64, f64) = (2.0, 7.5);
 /// is not what its firmware thinks reads well here, at the rate measured, and wrong or not at all where it is sent.
 /// None where the rate is not measured finely enough to say so: a character of nine bits, each end a sample or so off.
 pub fn off_usual(c: &Claim, tick_hz: Option<f64>) -> Option<(u32, f64)> {
-    if c.protocol != "uart" {
+    off_usual_of(&c.protocol, &c.params, tick_hz?)
+}
+
+/// `off_usual` of a bus by its protocol and settings (a document's, a summary's).
+pub fn off_usual_of(protocol: &str, params: &Value, tick_hz: f64) -> Option<(u32, f64)> {
+    if protocol != "uart" {
         return None;
     }
-    let b = rate_param(c, "baud")?;
+    let b = params["baud"].as_f64().filter(|b| b.is_finite() && *b > 0.0)?;
     let off = |u: u32| (b / f64::from(u) - 1.0) * 100.0;
-    let fine = 100.0 * 2.0 / (9.0 * tick_hz? / b);
+    let fine = 100.0 * 2.0 / (9.0 * tick_hz / b);
     let least = OFF.0.max(fine);
     if OWN_BAUDS.into_iter().any(|u| off(u).abs() < least) {
         return None;
@@ -293,11 +299,16 @@ pub fn off_usual(c: &Claim, tick_hz: Option<f64>) -> Option<(u32, f64)> {
 /// `off_usual` in words: "6.0 % slower than 115200".
 pub fn off_text(c: &Claim, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
     let (usual, off) = off_usual(c, tick_hz)?;
+    Some(off_words(usual, off, lang))
+}
+
+/// A rate `off` % from the usual one, in words.
+pub fn off_words(usual: u32, off: f64, lang: Lang) -> String {
     let k = if off < 0.0 { "results.slower" } else { "results.faster" };
-    Some(crate::plan::fill(
+    crate::plan::fill(
         tr(k, lang),
         &[("usual", usual.to_string()), ("off", format!("{:.1}", off.abs()))],
-    ))
+    )
 }
 
 /// A reading of a line as the tip writes it: "I2C SCL · 100 kHz — confirmed".

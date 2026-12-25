@@ -138,8 +138,41 @@ def _no_answer_text(n: dict) -> str:
     return f"no answer from {' '.join(f'0x{a:02x}' for a in n['addr'])}" if n.get("addr") else "nobody acknowledges"
 
 
-def bus_of_document(i: int, c: dict) -> dict:
-    """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document)."""
+# the view's lane_info: the rates most UARTs are set to, those some use on purpose, and how far off (in %) one is off
+USUAL_BAUDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000, 1500000,
+               2000000, 3000000)
+OWN_BAUDS = (300, 600, 1800, 7200, 10400, 14400, 28800, 31250, 56000, 62500, 74880, 76800, 100000, 125000, 128000,
+             153600, 250000, 256000, 420000, 576000)
+OFF_USUAL = (2.0, 7.5)
+
+
+def off_usual(protocol: str, params, rate_hz: float) -> dict | None:
+    """A UART's rate near a usual one but off it (the view's lane_info::off_usual): {"baud": 115200, "percent": -6.0}
+    (negative: slower), a sender on a clock that is not what its firmware thinks; None: a usual rate, one of its own,
+    or not measured finely enough to say (a character of nine bits, each end a sample or so off)."""
+    b = params.get("baud") if protocol == "uart" and isinstance(params, dict) else None
+    if not isinstance(b, (int, float)) or isinstance(b, bool) or b <= 0 or rate_hz <= 0:
+        return None
+
+    def off(u):
+        return (b / u - 1.0) * 100.0
+
+    least = max(OFF_USUAL[0], 100.0 * 2.0 / (9.0 * rate_hz / b))
+    if any(abs(off(u)) < least for u in OWN_BAUDS):
+        return None
+    near = min(USUAL_BAUDS, key=lambda u: abs(off(u)))
+    if not least <= abs(off(near)) <= OFF_USUAL[1]:
+        return None
+    return {"baud": near, "percent": _round(off(near) * 10) / 10}
+
+
+def _off_usual_text(o: dict) -> str:
+    return f"{abs(o['percent']):.1f} % {'slower' if o['percent'] < 0 else 'faster'} than {o['baud']}"
+
+
+def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
+    """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document), of a recording
+    of `rate_hz` ticks a second."""
     roles_key = "pins" if isinstance(c.get("pins"), dict) else "roles"
     r = c.get("reading") or {}
     items, bad, restored = {}, 0, 0
@@ -170,6 +203,9 @@ def bus_of_document(i: int, c: dict) -> dict:
          "params": _sorted(c.get("params")),
          "items": dict(sorted(items.items())), "errors": max(bad, not_ok, not_fit), "unread": unread,
          "restored": max(restored, _count(r.get("restored")))}
+    off = off_usual(b["protocol"], c.get("params"), rate_hz)
+    if off:
+        b["off_usual"] = off
     silent = no_answer(b["protocol"], c.get("result"))
     if silent:
         b["no_answer"] = silent
@@ -215,7 +251,8 @@ def of_document(rec: dict, doc: dict) -> dict:
     q = {"undersampled": [], "noisy": [], "stopped": []}
     for i, c in enumerate(claims):
         _quality_add(q, i, _roles(c, "roles"), c.get("reading"), c.get("undersampled"))
-    return {"format": FORMAT, "recording": rec, "buses": [bus_of_document(i, c) for i, c in enumerate(claims)],
+    return {"format": FORMAT, "recording": rec,
+            "buses": [bus_of_document(i, c, rec["rate_hz"]) for i, c in enumerate(claims)],
             "quality": q, "verdict": None}
 
 
@@ -373,6 +410,8 @@ def text(s: dict) -> list[str]:
                 tail += f", {b['unread']} unread"
             if b["restored"]:
                 tail += f", {b['restored']} restored"
+            if b.get("off_usual"):
+                tail += f", {_off_usual_text(b['off_usual'])}"
             if b.get("no_answer"):
                 tail += f", {_no_answer_text(b['no_answer'])}"
             out.append(f"{b['protocol']:{pw}}  {b['verdict']:{vw}}  {what}  {tail}")
