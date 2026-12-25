@@ -29,6 +29,7 @@ use wireskein_view::{MemSize, Session, Viewport};
 pub fn outcome_json(r: Result<Outcome, String>) -> Value {
     match r {
         Ok(Outcome::None) => json!({"ok": true}),
+        Ok(Outcome::Copy { text, said }) => json!({"ok": true, "copy": {"text": text, "said": said}}),
         Ok(Outcome::Text { name, mime, text }) => {
             json!({"ok": true, "text": {"name": name, "mime": mime, "text": text}})
         }

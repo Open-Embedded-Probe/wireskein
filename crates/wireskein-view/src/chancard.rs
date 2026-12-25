@@ -149,7 +149,8 @@ impl Session {
         })
     }
 
-    /// A press on a channel's lane label (its name): the channel chosen and its card opened. `add` (Ctrl or ⌘
+    /// A press on a channel's lane label (its name): the channel chosen and its card opened; pressed again, let go
+    /// and the card closed. `add` (Ctrl or ⌘
     /// held): the channel picked beside those chosen, or let go; `range` (Shift held): every channel from the one
     /// chosen last to this one, in the lanes' order. The card stays open while a channel is chosen. The commands
     /// to send.
@@ -184,6 +185,13 @@ impl Session {
                 None => keys.push(key.to_string()),
             }
             keys
+        } else if now == [key] {
+            // the one chosen pressed again: let go
+            return vec![
+                Command::PickChannels { keys: vec![] },
+                Command::Choose(crate::detail::Subject::Recording),
+                Command::Screen(ScreenCmd::Card(false)),
+            ];
         } else {
             vec![key.to_string()]
         };
@@ -333,6 +341,15 @@ mod tests {
         press(&mut s, "D3", true, false);
         assert!(s.chan_targets().is_empty());
         assert!(!s.screen.card && s.chan_card().is_none());
+        // pressed again without Ctrl: let go too; one of several pressed is chosen alone first
+        press(&mut s, "D3", false, false);
+        press(&mut s, "D3", false, false);
+        assert!(s.chan_targets().is_empty() && s.chan_card().is_none());
+        press(&mut s, "D3", false, false);
+        press(&mut s, "D5", true, false);
+        press(&mut s, "D3", false, false);
+        assert_eq!(s.chan_targets(), ["D3"]);
+        press(&mut s, "D3", false, false);
         // rows ticked in the table: the same card once it is opened
         s.apply(Command::PickChannels {
             keys: vec!["D0".into(), "D7".into()],

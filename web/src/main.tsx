@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { render } from '@solidjs/web';
-import { activeKey, anyUnsaved, beepsPlayed, captureInTab, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, beepsPlayed, captureInTab, closeTab, cmd, copyText, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { arrange, openedFixed } from './dock';
 import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, phone, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
@@ -35,6 +35,7 @@ const params = new URLSearchParams(location.search);
 // ------------------------------------------------------------------------------------------------ what comes back
 
 function outcome(o: Outcome) {
+  if (o.copy) void copyText(o.copy.text).then((ok) => setNotice(ok ? o.copy!.said : t('msg.no_clipboard')));
   if (o.text) download(o.text.name, o.text.text, o.text.mime);
   // a recording given back to keep: to its file when served by `wireskein gui`, else a download
   if (o.file) keepFile(o.file);

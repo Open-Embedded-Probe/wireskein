@@ -431,15 +431,21 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
           <input type="checkbox" checked={model()?.follow ?? true} onChange={(e) => cmd({ ListFollow: { list: id, on: e.currentTarget.checked } })} />
           {t('ui.linked')}
         </label>
-        <select
-          title={t('ui.radix')}
-          value={JSON.stringify(model()?.radix ?? null)}
-          onChange={(e) => cmd({ ListRadix: { list: id, radix: JSON.parse(e.currentTarget.value) } })}
-        >
-          <option value="null">{t('ui.radix_default')}</option>
-          <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>{(r) => <option value={JSON.stringify(r)}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
-        </select>
-        <button onClick={() => setShowCols(!showCols())}>{t('ui.columns')}</button>
+        {/* the radix it is shown in now; the layout's chosen: the list follows that one again */}
+        <label class={{ dim: !model()?.in_radix }} title={t(model()?.in_radix ? 'list.radix_tip' : 'list.radix_none')}>
+          {t('list.radix')}{' '}
+          <select
+            data-list-radix
+            disabled={!model()?.in_radix}
+            onChange={(e) => cmd({ ListRadix: { list: id, radix: e.currentTarget.value === st()?.layout?.radix ? null : (e.currentTarget.value as never) } })}
+          >
+            <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>{(r) => <option value={r} selected={r === (model()?.radix ?? st()?.layout?.radix)}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
+          </select>
+        </label>
+        <button data-list-columns aria-expanded={showCols() ? 'true' : 'false'} onClick={() => setShowCols(!showCols())}>
+          {t('ui.columns')} {showCols() ? '▲' : '▼'}
+        </button>
+        <button data-list-copy title={t('list.copy_tip')} onClick={() => cmd({ CopyTable: { list: id } })}>{t('list.copy_short')}</button>
         <button onClick={() => cmd({ ExportTable: { list: id, format: 'Csv' } })}>CSV</button>
         <button onClick={() => cmd({ ExportTable: { list: id, format: 'Json' } })}>JSON</button>
         <Show when={props.onDetach}>
@@ -460,7 +466,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
                   checked={!(model()?.hidden ?? []).includes(c)}
                   onChange={(e) => cmd({ ListColumn: { list: id, column: c, shown: e.currentTarget.checked } })}
                 />
-                {c}
+                {colName(c)}
               </label>
             )}
           </For>

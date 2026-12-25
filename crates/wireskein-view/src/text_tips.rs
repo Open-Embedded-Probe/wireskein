@@ -463,8 +463,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "この記録にアナログの線はありません",
     ),
     // the lists below: what each is, and what one with nothing in it is for (`Session::bottom_help`)
-    ("bottom.channels", "Channel settings (table)", "チャンネルの設定（表）"),
-    ("bottom.buses", "Bus settings (table)", "バスの設定（表）"),
+    ("bottom.channels", "Channel settings", "チャンネルの設定"),
+    ("bottom.buses", "Bus settings", "バスの設定"),
     (
         "bottom.tip.results",
         "What the analysis read on a bus, row by row or as text",

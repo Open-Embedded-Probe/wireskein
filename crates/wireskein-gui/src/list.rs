@@ -287,7 +287,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             ui.menu_button(t("ui.columns"), |ui| {
                 for col in &l.columns {
                     let mut on = !model.hidden.contains(col);
-                    if ui.checkbox(&mut on, col).changed() {
+                    if ui
+                        .checkbox(&mut on, wireskein_view::list::column_title(col, lang))
+                        .changed()
+                    {
                         cmds.push(Command::ListColumn {
                             list,
                             column: col.clone(),
@@ -308,23 +311,32 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                 query: st.filter.clone(),
             });
         }
-        let radix = model.radix;
-        egui::ComboBox::from_id_salt(("radix", list.0))
-            .selected_text(match radix {
-                Some(r) => t(r.text_key()),
-                None => t("ui.radix_default"),
-            })
-            .width(70.0)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(radix.is_none(), t("ui.radix_default")).clicked() {
-                    cmds.push(Command::ListRadix { list, radix: None });
-                }
-                for r in Radix::ALL {
-                    if ui.selectable_label(radix == Some(r), t(r.text_key())).clicked() {
-                        cmds.push(Command::ListRadix { list, radix: Some(r) });
+        // the radix it is shown in now; the layout's chosen: the list follows that one again
+        let layout = cx.s.layout.radix;
+        let radix = model.radix.unwrap_or(layout);
+        let does = cx.s.list_in_radix(list);
+        ui.add_enabled_ui(does, |ui| {
+            ui.label(t("list.radix"));
+            let r = egui::ComboBox::from_id_salt(("radix", list.0))
+                .selected_text(t(radix.text_key()))
+                .width(70.0)
+                .show_ui(ui, |ui| {
+                    for r in Radix::ALL {
+                        if ui.selectable_label(radix == r, t(r.text_key())).clicked() {
+                            let radix = (r != layout).then_some(r);
+                            cmds.push(Command::ListRadix { list, radix });
+                        }
                     }
-                }
-            });
+                })
+                .response;
+            crate::panels::read_as(ui, &r, t("list.radix"));
+            r.on_hover_text(t("list.radix_tip"))
+                .on_disabled_hover_text(t("list.radix_none"));
+        });
+        let copy = ui.button(t("list.copy_short")).on_hover_text(t("list.copy_tip"));
+        if copy.clicked() {
+            cmds.push(Command::CopyTable { list });
+        }
         let mut follow = model.follow;
         if ui.checkbox(&mut follow, t("msg.follow")).changed() {
             cmds.push(Command::ListFollow { list, on: follow });
@@ -364,15 +376,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let heads: Vec<String> = cols
         .iter()
-        .enumerate()
-        .map(|(i, c)| match i {
-            0 => t("col.index").to_string(),
-            1 => t("col.time").to_string(),
-            2 => t("col.duration").to_string(),
-            _ => wireskein_view::text::field_title(c, cx.s.lang)
-                .map(String::from)
-                .unwrap_or_else(|| c.clone()),
-        })
+        .map(|c| wireskein_view::list::column_title(c, cx.s.lang))
         .collect();
     // each column as wide as its heading and the values seen in it
     let head_w = |text: &str| {

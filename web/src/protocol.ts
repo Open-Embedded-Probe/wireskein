@@ -90,6 +90,8 @@ export interface Outcome {
   ok: boolean;
   error?: string;
   text?: { name: string; mime: string; text: string };
+  /** text for the clipboard, and what to say once it is there */
+  copy?: { text: string; said: string };
   /** a file to keep (a recording with its markers written in), its bytes with it; `origin`: the URL it was
    * fetched from (served by `wireskein gui`, written back there), null: a download; `overwrite`: written back even
    * when the file changed there since it was fetched (the question's "overwrite anyway": `If-Match: *`) */

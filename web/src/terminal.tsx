@@ -4,7 +4,7 @@
 // the row the core says to bring into view comes with them). A click on a line shows it on the waveform.
 
 import { For, Show, createSignal, onSettled, untrack } from 'solid-js';
-import { cmd, onFrame, setNotice, st, stateNow, t, terminalRows, terminalText } from './core';
+import { cmd, copyText, onFrame, setNotice, st, stateNow, t, terminalRows, terminalText } from './core';
 import { ExportButtons } from './tools';
 
 const ROW_H = 18;
@@ -115,13 +115,7 @@ export function TerminalPanel(props: { term: number; shot?: boolean; owned?: boo
   const pair = () => !!model()?.shown && 'Relation' in (model()!.shown as object);
   const sourceKey = (s: unknown) => JSON.stringify(s ?? null);
   const copy = async () => {
-    const text = await terminalText(id);
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice(t('term.copied'));
-    } catch {
-      setNotice(t('term.copied'));
-    }
+    setNotice(t((await copyText(await terminalText(id))) ? 'term.copied' : 'msg.no_clipboard'));
   };
 
   return (

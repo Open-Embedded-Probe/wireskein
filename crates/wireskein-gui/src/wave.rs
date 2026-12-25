@@ -807,6 +807,27 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pal.accent.gamma_multiply(0.10),
         );
     }
+    // the item chosen: its time across the lanes, and its row framed where no box of it is drawn
+    if let Some(ch) = &scene.chosen {
+        let (a, b) = (plot_l + ch.x0, plot_l + ch.x1);
+        let band = Rect::from_min_max(pos2(a, lanes_top), pos2(b, rect.bottom()));
+        fp.rect_filled(band, 0.0, pal.sel.gamma_multiply(0.10));
+        for x in [a, b] {
+            fp.line_segment(
+                [pos2(x, lanes_top), pos2(x, rect.bottom())],
+                Stroke::new(1.0, pal.sel.gamma_multiply(0.6)),
+            );
+        }
+        let lp = painter.with_clip_rect(Rect::from_min_max(pos2(plot_l, lanes_top), rect.max));
+        for l in ch.lanes.iter().map(|&i| &scene.lanes[i]) {
+            let y = lanes_top - st.scroll_y + l.y;
+            let r = Rect::from_min_max(
+                pos2(a.max(plot_l - 4.0), y + 1.0),
+                pos2(b.min(rect.right() + 4.0), y + l.lane.height - 1.0),
+            );
+            lp.rect_stroke(r, 0.0, Stroke::new(2.0, pal.sel), egui::StrokeKind::Inside);
+        }
+    }
     for m in &scene.markers {
         let c = m.color.map(rgba).unwrap_or(pal.marker);
         let (a, b) = (plot_l + m.x0, plot_l + m.x1);
@@ -2320,7 +2341,10 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             } else if let Some(lane) = lane {
                 // a bus's name clicked: chosen, its details shown
                 if let LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } = &lane.kind {
-                    cx.run(Command::Choose(Subject::Bus(*claim)));
+                    // (pressed again: let go)
+                    let now = Subject::Bus(*claim);
+                    let on = cx.s.subject() == now;
+                    cx.run(Command::Choose(if on { Subject::Recording } else { now }));
                 }
             }
         } else if in_plot(p)

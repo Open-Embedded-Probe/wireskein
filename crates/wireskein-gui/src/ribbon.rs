@@ -42,8 +42,9 @@ fn t<'k>(cx: &Ctx, k: &'k str) -> &'k str {
 /// What the band needs worked out once a frame: the core's (`fields::FieldCx`).
 type Models = FieldCx;
 
-/// The ribbon in the top of `area`: where what is under it begins.
-pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> f32 {
+/// The ribbon in the top of `area`: where what is under it begins, and the room at the right of its tabs that the
+/// line of results can have (None: too little, `LINE_BESIDE_TABS`).
+pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> (f32, Option<Rect>) {
     let pal = cx.u.pal;
     let tabs = Rect::from_min_max(area.min, pos2(area.right(), area.top() + TABS_H));
     // a capture asked for that could not start (F5) while a recording is open: the Capture tab's band shown (with
@@ -66,13 +67,15 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> f32 {
             .max_rect(tabs.shrink2(vec2(8.0, 2.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    tabs_row(&mut child, cx);
+    let free = tabs_row(&mut child, cx);
+    let line = Rect::from_x_y_ranges(free, tabs.y_range());
+    let line = (line.width() >= wireskein_view::results::LINE_BESIDE_TABS).then_some(line);
     ui.painter()
         .hline(tabs.x_range(), tabs.bottom(), Stroke::new(1.0, pal.line));
     // folded: the tabs' row alone (a tab pressed unfolds the band: `ScreenCmd::Press`; it is never laid over what
     // is under it)
     if folded {
-        return tabs.bottom() + 1.0;
+        return (tabs.bottom() + 1.0, line);
     }
     let band = Rect::from_min_max(
         pos2(area.left(), tabs.bottom() + 1.0),
@@ -89,11 +92,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> f32 {
     band_ui(&mut child, cx, salt);
     ui.painter()
         .hline(band.x_range(), band.bottom(), Stroke::new(1.0, pal.line));
-    band.bottom() + 1.0
+    (band.bottom() + 1.0, line)
 }
 
-/// The tabs, and at the right the band folded or kept open.
-fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
+/// The tabs, and at the right the band folded or kept open; the room left between them.
+fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) -> egui::Rangef {
     let pal = cx.u.pal;
     let folded = cx.s.screen.folded;
     let now = cx.s.screen.tab;
@@ -115,6 +118,7 @@ fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
             cx.u.keep = true;
         }
     }
+    let left = ui.cursor().left() + 8.0;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let (key, mark) = if folded {
             ("rb.unfold", "▼")
@@ -127,7 +131,9 @@ fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
             cx.s.screen.folded = !folded;
             cx.u.keep = true;
         }
-    });
+        egui::Rangef::new(left, r.rect.left() - 8.0)
+    })
+    .inner
 }
 
 /// The width a group folded takes: its caption over its value, and the mark that it opens.

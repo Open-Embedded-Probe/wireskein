@@ -15,7 +15,7 @@
 
 pub mod core;
 pub mod input;
-pub mod paint;
+pub use wireskein_view::paint;
 pub mod state;
 pub mod tools;
 #[cfg(target_arch = "wasm32")]

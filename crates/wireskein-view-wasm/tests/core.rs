@@ -1113,7 +1113,7 @@ fn the_screen_of_the_design_is_in_the_state() {
     assert_eq!(tabs, ["capture", "analysis", "tools", "view"]);
     assert_eq!(
         s["screen"],
-        json!({"tab": "capture", "folded": false, "bottom": "results", "bottom_open": true, "card": false, "tools": []})
+        json!({"tab": "capture", "folded": true, "bottom": "results", "bottom_open": true, "card": false, "tools": []})
     );
     let fields: Vec<&str> = s["fields"]
         .as_array()

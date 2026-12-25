@@ -694,6 +694,18 @@ def test_measure(env, tmp_path):
     same("measure", tmp_path / "missing.wireskein")
 
 
+def test_image(env, tmp_path):
+    """The waveform alone as a picture: the same bytes from both command lines, in each look; what cannot be drawn
+    said by both."""
+    f = DATA / "examples" / "mixed-1.wireskein"
+    text, _, code = same("image", f, "-o", "-", "--from", "1.1ms", "--to", "1.3ms", "--theme", "mono")
+    assert code == 0 and text.startswith("<svg ") and "I2C" in text
+    text, _, code = same("image", f, "-o", "-", "--from", "1.1ms", "--to", "1.3ms", "--lines", "D1,D2", "--plain")
+    assert code == 0 and ">D1<" in text and "I2C" not in text and ">D0<" not in text
+    assert same("image", f, "-o", "-", "--lines", "XX")[2] == 1
+    assert same("image", tmp_path / "missing.wireskein", "-o", "-")[2] == 1
+
+
 def test_measure_by_section(tmp_path):
     """A run's directory worked out section by section (each one's capture, part and window), and the sections a
     recording keeps (verify --mark's verdicts) with --sections: the same from both command lines; a limit that fails

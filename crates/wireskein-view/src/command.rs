@@ -886,6 +886,11 @@ pub enum Command {
     },
 
     // export
+    /// a list's rows as they are shown, as text for the clipboard (a tab between the cells), given back as
+    /// `Outcome::Copy`
+    CopyTable {
+        list: ListId,
+    },
     /// a list's rows (as filtered and sorted) as text, given back as `Outcome::Text`
     ExportTable {
         list: ListId,
@@ -903,6 +908,11 @@ pub enum Command {
     /// the lines shown (digital and analog), as CSV a row a change or a sample, over the selected range (else what the
     /// view shows), given back as `Outcome::Text` (`export::changes_csv`)
     ExportCsv,
+    /// the focused view's waveform alone as an SVG picture (the ruler, the lanes, the buses; no panel), given back
+    /// as `Outcome::Text` (`picture`)
+    ExportPicture {
+        theme: crate::picture::Theme,
+    },
     /// `ExportCsv` at a row every such interval (a time as typed, "1ms"; empty: a row where any line changes;
     /// `Session::csv_every`)
     SetCsvEvery {
@@ -1128,6 +1138,24 @@ pub const CATALOGUE: &[CommandInfo] = &[
         Some("Alt+Shift+N"),
     ),
     c("export.png", "Save the view as PNG…", "表示を PNG で保存…", None),
+    c(
+        "export.svg_light",
+        "Save the waveform as SVG, in color on white…",
+        "波形を SVG で保存（カラー・白背景）…",
+        None,
+    ),
+    c(
+        "export.svg_dark",
+        "Save the waveform as SVG, in color on black…",
+        "波形を SVG で保存（カラー・黒背景）…",
+        None,
+    ),
+    c(
+        "export.svg_mono",
+        "Save the waveform as SVG, black and white for print…",
+        "波形を SVG で保存（モノクロ・印刷用）…",
+        None,
+    ),
     c(
         "export.range",
         "Save the selection as a recording…",
@@ -1501,6 +1529,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "list.detach",
         "Results list in a window of its own",
         "結果一覧を別ウィンドウで開く",
+        None,
+    ),
+    c(
+        "list.copy",
+        "Copy the results list as text",
+        "結果一覧をテキストでコピー",
         None,
     ),
     c(

@@ -311,6 +311,17 @@ pub fn item_text_at(it: &Value, rate: Option<f64>, protocol: &str) -> (String, S
     item_text(it)
 }
 
+/// A control character as it is written in C, where it has such a name one knows: `\n`, `\r`, `\t`, `\0`.
+pub fn control_name(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\n' => "\\n",
+        '\r' => "\\r",
+        '\t' => "\\t",
+        '\0' => "\\0",
+        _ => return None,
+    })
+}
+
 /// The full and short text of an item: a bus transaction as a viewer writes it, a byte, a bit, else its fields.
 pub fn item_text(it: &Value) -> (String, String) {
     // a message's own text (a protocol table's, docs/extending.md §3)
@@ -351,7 +362,7 @@ pub fn item_text(it: &Value) -> (String, String) {
     if let Some(b) = it.get("bit") {
         return (b.to_string(), b.to_string());
     }
-    // a UART's character ({"s", "value", "ok"}) as itself ('H'; one not printable as its hex), and a byte of a
+    // a UART's character ({"s", "value", "ok"}) as itself ('H'; a line's end as \n; another not printable as its hex), and a byte of a
     // column of bytes ({"s", "hex"}) as its hex: their fields' names in a row are noise ("ok=true value=72")
     let only = |keys: &[&str]| {
         it.as_object().is_some_and(|o| {
@@ -363,6 +374,10 @@ pub fn item_text(it: &Value) -> (String, String) {
         it.get("value").and_then(|v| v.as_u64()),
         only(&["value", "ok"]) && it.get("ok").is_some(),
     ) {
+        // (a line's end and a tab by the names they have in a program)
+        if let Some(n) = char::from_u32(v as u32).and_then(control_name) {
+            return (n.into(), n.into());
+        }
         let c = char::from_u32(v as u32).filter(|c| v < 0x80 && (c.is_ascii_graphic() || *c == ' '));
         let s = c.map(|c| format!("'{c}'")).unwrap_or(format!("0x{v:02x}"));
         let short = c.map(|c| c.to_string()).unwrap_or(format!("{v:02x}"));
@@ -999,7 +1014,9 @@ mod tests {
         let it = serde_json::json!({"s": 1000, "value": 72, "ok": true});
         assert_eq!(item_text(&it), ("'H'".into(), "H".into()));
         let it = serde_json::json!({"s": 1000, "value": 10, "ok": true});
-        assert_eq!(item_text(&it), ("0x0a".into(), "0a".into()));
+        assert_eq!(item_text(&it), ("\\n".into(), "\\n".into()));
+        let it = serde_json::json!({"s": 1000, "value": 27, "ok": true});
+        assert_eq!(item_text(&it), ("0x1b".into(), "1b".into()));
         let it = serde_json::json!({"s": 1000, "e": 1100, "hex": "48"});
         assert_eq!(item_text(&it), ("48".into(), "48".into()));
         // another item with a value keeps its fields

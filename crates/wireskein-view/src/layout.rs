@@ -90,6 +90,8 @@ impl Radix {
             Radix::Ascii => {
                 if v < 0x80 && (v as u8).is_ascii_graphic() || v == 0x20 {
                     format!("'{}'", v as u8 as char)
+                } else if let Some(n) = crate::analysis::control_name(v as u8 as char).filter(|_| v < 0x80) {
+                    n.into()
                 } else {
                     format!("\\x{v:02x}")
                 }
@@ -721,7 +723,8 @@ mod tests {
         assert_eq!(Radix::Bin.format(5, 4), "0b0101");
         assert_eq!(Radix::Dec.format(200, 8), "200");
         assert_eq!(Radix::Ascii.format(b'A' as u64, 8), "'A'");
-        assert_eq!(Radix::Ascii.format(0x0a, 8), "\\x0a");
+        assert_eq!(Radix::Ascii.format(0x0a, 8), "\\n");
+        assert_eq!(Radix::Ascii.format(0x1b, 8), "\\x1b");
         assert_eq!(Rgba::from_hex("#102030").unwrap().hex(), "#102030");
         assert_eq!(Rgba::from_hex("#10203040").unwrap().0, [0x10, 0x20, 0x30, 0x40]);
         assert!(Rgba::from_hex("102030").is_none());

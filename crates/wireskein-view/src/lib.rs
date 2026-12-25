@@ -78,8 +78,10 @@ pub mod measure;
 #[cfg(feature = "native")]
 pub mod measure_report;
 pub mod overview;
+pub mod paint;
 pub mod pattern;
 pub mod persist;
+pub mod picture;
 pub mod plan;
 pub mod protocols;
 pub mod quick;

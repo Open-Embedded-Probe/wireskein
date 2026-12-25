@@ -1,5 +1,6 @@
-//! A wave panel's frame as a display list for the web: shapes for the GPU (one kind of instance, drawn in one call)
-//! and texts for a 2D canvas laid over it. The same picture as the desktop app's waveform (crates/wireskein-gui
+//! A wave panel's frame as a display list, for the web (shapes for the GPU, one kind of instance, drawn in one call,
+//! and texts for a 2D canvas laid over it) and for a picture in a file (`picture`: no overview and none of the marks a
+//! pointer takes, [`Areas::picture`]). The same picture as the desktop app's waveform (crates/wireskein-gui
 //! wave.rs): the overview with the strip of parts, gaps and losses, the ruler and grid, the test run's sections, the
 //! lanes (labels, digital lines, analog bands, bus values, annotation bands with their confidence, unread activity,
 //! group heads), the selection, markers, trigger, cursors, the pointer with its pulse or item.
@@ -9,17 +10,17 @@
 //! [`pal`]), else `0xRRGGBB` (a channel's own colour); `alpha` multiplies it. Statuses and the rest of the theme stay
 //! the frontend's (dark / light is a change of its palette, not of the frame).
 
+use crate::Session;
+use crate::analog::AnalogView;
+use crate::ann::Status;
+use crate::bands::BandKind;
+use crate::layout::{LaneKind, Rgba};
+use crate::overview::{MarkKind, SpanKind};
+use crate::run::RunStatus;
+use crate::scene::{LaneContent, Scene};
+use crate::shapes::Seg;
+use crate::time::fmt_freq;
 use serde::Serialize;
-use wireskein_view::Session;
-use wireskein_view::analog::AnalogView;
-use wireskein_view::ann::Status;
-use wireskein_view::bands::BandKind;
-use wireskein_view::layout::{LaneKind, Rgba};
-use wireskein_view::overview::{MarkKind, SpanKind};
-use wireskein_view::run::RunStatus;
-use wireskein_view::scene::{LaneContent, Scene};
-use wireskein_view::shapes::Seg;
-use wireskein_view::time::fmt_freq;
 
 /// The theme's entries, in the order of the frontend's palette (web/src/gpu.ts `PALETTE_KEYS`).
 pub mod pal {
@@ -148,6 +149,9 @@ pub struct Areas {
     pub band_t: f32,
     pub band_b: f32,
     pub lanes_top: f32,
+    /// a picture to look at: no overview, no grips, eyes and other marks to press
+    #[serde(skip)]
+    pub bare: bool,
 }
 
 impl Areas {
@@ -171,6 +175,28 @@ impl Areas {
             band_t: sect_b,
             band_b,
             lanes_top: band_b + 2.0,
+            bare: false,
+        }
+    }
+    /// A picture's: the ruler at the top, the labels `label_w` wide, nothing to press.
+    pub fn picture(w: f32, h: f32, label_w: f32, has_run: bool) -> Areas {
+        let sect_b = RULER_H + if has_run { SECT_H } else { 0.0 };
+        Areas {
+            w,
+            h,
+            plot_l: label_w,
+            label_r: label_w - 2.0,
+            mm_t: 0.0,
+            mm_b: 0.0,
+            strip_b: 0.0,
+            ruler_t: 0.0,
+            ruler_b: RULER_H,
+            sect_t: RULER_H,
+            sect_b,
+            band_t: sect_b,
+            band_b: sect_b,
+            lanes_top: sect_b + 2.0,
+            bare: true,
         }
     }
     pub fn plot_w(&self) -> f32 {
@@ -351,7 +377,7 @@ fn draw_segs(p: &mut Paint, segs: &[Seg], left: f32, cl: f32, cr: f32, y_hi: f32
 }
 
 fn tr(s: &Session, key: &str) -> String {
-    wireskein_view::text::tr(key, s.lang).to_string()
+    crate::text::tr(key, s.lang).to_string()
 }
 
 /// What a wave panel keeps of the pointer for drawing (the input's state, `crate::input`).
@@ -370,7 +396,395 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
     let (w, plot_l) = (a.w, a.plot_l);
     let vp = scene.viewport;
 
-    // ---------------------------------------------------------------- the overview and the strip
+    if !a.bare {
+        overview(&mut p, s, scene, a, ptr);
+    }
+
+    // ---------------------------------------------------------------- ruler and grid
+    for t in &scene.ruler {
+        let x = plot_l + t.x;
+        let h = if t.major { 7.0 } else { 3.0 };
+        p.vline(x, a.ruler_b - h, a.ruler_b, theme(pal::DIM), 1.0, 1.0);
+        if t.major {
+            p.vline(x, a.lanes_top, a.h, theme(pal::GRID), 0.6, 1.0);
+            p.text(
+                x + 3.0,
+                a.ruler_t + 2.0,
+                t.label.clone(),
+                theme(pal::DIM),
+                LEFT + TOP,
+                -10.5,
+                4,
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------- the run's sections
+    if a.sect_b > a.sect_t {
+        for sh in &scene.sections {
+            let (x0, x1) = ((plot_l + sh.x0).max(plot_l), (plot_l + sh.x1).min(w));
+            let x1 = x1.max(x0 + 2.0);
+            let c = run_color(sh.status);
+            p.rect(x0, a.sect_t + 1.0, x1, a.sect_b - 1.0, c, 0.35);
+            p.outline(x0, a.sect_t + 1.0, x1, a.sect_b - 1.0, c, 1.0, 1.0);
+            p.texts.push(Text(
+                x0 + 3.0,
+                (a.sect_t + a.sect_b) / 2.0,
+                sh.path.clone(),
+                theme(pal::TEXT),
+                LEFT + MIDDLE,
+                10.5,
+                4,
+                x1 - x0 - 4.0,
+                None,
+            ));
+        }
+        p.text(
+            6.0,
+            (a.sect_t + a.sect_b) / 2.0,
+            tr(
+                s,
+                if s.sections_recorded() {
+                    "panel.verdicts"
+                } else {
+                    "panel.run"
+                },
+            ),
+            theme(pal::DIM),
+            LEFT + MIDDLE,
+            10.5,
+            2,
+        );
+        // a section under the pointer: its path, status and checks
+        if let Some((px, _)) = ptr.at.filter(|&(x, y)| y >= a.sect_t && y < a.sect_b && x >= plot_l)
+            && let Some(sh) = scene.sections.iter().find(|sh| {
+                let x = px - plot_l;
+                x >= sh.x0 - 1.0 && x <= sh.x1.max(sh.x0 + 2.0) + 1.0
+            })
+        {
+            p.texts.push(Text(
+                px + 8.0,
+                a.sect_b + 2.0,
+                sh.tip(s.lang),
+                theme(pal::TEXT),
+                LEFT + TOP,
+                11.0,
+                3,
+                0.0,
+                Some(theme(pal::BG)),
+            ));
+        }
+    }
+
+    // ---------------------------------------------------------------- the tools' bands
+    if a.band_b > a.band_t {
+        for b in &scene.bands {
+            let y0 = a.band_t + 1.0 + b.kind.row() as f32 * BAND_ROW_H;
+            let (x0, x1) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(w));
+            let x1 = x1.max(x0 + 2.0);
+            let c = match b.kind {
+                BandKind::Limits => pal::FAIL,
+                BandKind::Pattern => pal::CURSOR_A,
+                BandKind::Delays if b.strong => pal::FAIL,
+                BandKind::Delays => pal::OK + 2,
+            };
+            p.rect(
+                x0,
+                y0,
+                x1,
+                y0 + BAND_ROW_H - 1.0,
+                theme(c),
+                if b.current { 1.0 } else { 0.7 },
+            );
+            if b.current {
+                p.outline(x0, y0, x1, y0 + BAND_ROW_H - 1.0, theme(pal::TEXT), 1.0, 1.0);
+            }
+        }
+        p.text(
+            6.0,
+            (a.band_t + a.band_b) / 2.0,
+            tr(s, "bands.title"),
+            theme(pal::DIM),
+            LEFT + MIDDLE,
+            10.0,
+            2,
+        );
+    }
+
+    // ---------------------------------------------------------------- lanes
+    lanes(&mut p, s, scene, a, ptr);
+
+    // the selection being dragged
+    if let (Some(x0), Some((px, _))) = (ptr.select_from, ptr.at) {
+        let (l, r) = (plot_l + x0.min(px - plot_l), plot_l + x0.max(px - plot_l));
+        p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
+            p.rect(l, a.lanes_top, r, a.h, theme(pal::ACCENT), 0.15)
+        });
+    }
+    p.vline(plot_l, a.lanes_top, a.h, theme(pal::GRID), 1.0, 1.0);
+
+    // ---------------------------------------------------------------- selection, markers, trigger, cursors, pointer
+    p.with_clip([plot_l, a.ruler_t, w, a.h], |p| {
+        if let Some((x0, x1)) = scene.selection {
+            p.rect(
+                plot_l + x0,
+                a.lanes_top,
+                plot_l + x1.max(x0 + 1.0),
+                a.h,
+                theme(pal::ACCENT),
+                0.10,
+            );
+        }
+        // the item chosen: its time across the lanes, and its row framed where no box of it is drawn
+        if let Some(ch) = &scene.chosen {
+            let (x0, x1) = (plot_l + ch.x0, plot_l + ch.x1);
+            p.rect(x0, a.lanes_top, x1, a.h, theme(pal::SEL), 0.10);
+            p.vline(x0, a.lanes_top, a.h, theme(pal::SEL), 0.6, 1.0);
+            p.vline(x1, a.lanes_top, a.h, theme(pal::SEL), 0.6, 1.0);
+            p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
+                for l in ch.lanes.iter().map(|&i| &scene.lanes[i]) {
+                    let y = a.lanes_top - ptr.scroll_y + l.y;
+                    let (y0, y1) = (y + 1.0, y + l.lane.height - 1.0);
+                    p.outline(x0.max(plot_l - 4.0), y0, x1.min(w + 4.0), y1, theme(pal::SEL), 1.0, 2.0);
+                }
+            });
+        }
+        for m in &scene.markers {
+            let (c, ca) = match m.color {
+                Some(c) => (rgb(c), alpha_of(c)),
+                None => (theme(pal::MARKER), 1.0),
+            };
+            let (x0, x1) = (plot_l + m.x0, plot_l + m.x1);
+            if x1 > x0 + 1.0 {
+                p.rect(x0, a.lanes_top, x1, a.h, c, ca * 0.08);
+                p.vline(x1, a.ruler_t, a.h, c, ca * 0.7, 1.0);
+            }
+            p.vline(x0, a.ruler_t, a.h, c, ca, 1.5);
+            let name = if m.zero {
+                format!("{} (t=0)", m.name)
+            } else {
+                m.name.clone()
+            };
+            p.texts.push(Text(
+                x0 + 1.0,
+                a.ruler_t,
+                name,
+                rgb(Rgba::rgb(0, 0, 0)),
+                LEFT + TOP,
+                11.0,
+                0,
+                0.0,
+                Some(c),
+            ));
+        }
+        // the compared recording's markers: thin lines over the lanes in a colour of their own, their names at the
+        // lanes' top (read only: never dragged)
+        for m in &scene.ref_markers {
+            let c = theme(pal::REF_MARKER);
+            let (x0, x1) = (plot_l + m.x0, plot_l + m.x1);
+            if x1 > x0 + 1.0 {
+                p.rect(x0, a.lanes_top, x1, a.h, c, 0.06);
+                p.vline(x1, a.lanes_top, a.h, c, 0.5, 1.0);
+            }
+            p.vline(x0, a.lanes_top, a.h, c, 0.8, 1.0);
+            p.texts.push(Text(
+                x0 + 1.0,
+                a.lanes_top + 1.0,
+                m.name.clone(),
+                rgb(Rgba::rgb(0xff, 0xff, 0xff)),
+                LEFT + TOP,
+                10.5,
+                0,
+                0.0,
+                Some(c),
+            ));
+        }
+        // a ring capture running: what goes when it stops shaded, a line where what it keeps starts (the desktop
+        // app's: the web has no capture yet)
+        if let Some((x0, _)) = scene.ring_kept {
+            let x = plot_l + x0.clamp(0.0, a.w - plot_l);
+            if x > plot_l {
+                p.rect(plot_l, a.lanes_top, x, a.h, theme(pal::DIM), 0.12);
+            }
+            if x0 >= 0.0 {
+                p.vline(x, a.ruler_t, a.h, theme(pal::ACCENT), 1.0, 1.0);
+                p.text(
+                    x + 3.0,
+                    a.lanes_top + 1.0,
+                    crate::text::tr("live.ring_kept", s.lang),
+                    theme(pal::ACCENT),
+                    LEFT + TOP,
+                    10.5,
+                    0,
+                );
+            }
+        }
+        // the callouts: a box of text with an arrow to its tip, over the lanes
+        let (ox, oy) = (plot_l, a.lanes_top - ptr.scroll_y);
+        p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
+            use crate::callouts::{LINE_PX, arrow_from, head};
+            for c in &scene.callouts {
+                let (col, ca) = match c.color {
+                    Some(c) => (rgb(c), alpha_of(c)),
+                    None => (theme(pal::ACCENT), 1.0),
+                };
+                // a range: a band on its line's lane (on the time axis: a strip along the lanes' top), its ends
+                // marked
+                if let Some((sx0, sx1)) = c.span {
+                    let (ly, lh) = c.lane.unwrap_or((0.0, 6.0));
+                    let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
+                    p.rect(bx0, by0, bx1, by1, col, ca * 0.18);
+                    p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
+                    p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
+                }
+                // another arrow's colour: its own, else the callout's
+                let own = |m: &crate::scene::ArrowShape| match m.color {
+                    Some(x) => (rgb(x), alpha_of(x)),
+                    None => (col, ca),
+                };
+                // its other arrows' ranges, as its first's, each in its arrow's colour
+                for m in &c.more {
+                    if let Some((sx0, sx1)) = m.span {
+                        let (mc, ma) = own(m);
+                        let (ly, lh) = m.lane.unwrap_or((0.0, 6.0));
+                        let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
+                        p.rect(bx0, by0, bx1, by1, mc, ma * 0.18);
+                        p.seg(bx0, by0, bx0, by1, mc, ma, 1.5);
+                        p.seg(bx1, by0, bx1, by1, mc, ma, 1.5);
+                    }
+                }
+                // an arrow from the box to each tip
+                for (t, (ac, aa)) in std::iter::once((c.tip, (col, ca))).chain(c.more.iter().map(|m| (m.tip, own(m)))) {
+                    let tip = (ox + t.0, oy + t.1);
+                    let f = arrow_from(c.bx, t);
+                    p.seg(ox + f.0, oy + f.1, tip.0, tip.1, ac, aa, 1.5);
+                    for h in head(f, t, 7.0) {
+                        p.seg(tip.0, tip.1, ox + h.0, oy + h.1, ac, aa, 1.5);
+                    }
+                }
+                let [x0, y0, x1, y1] = [ox + c.bx[0], oy + c.bx[1], ox + c.bx[2], oy + c.bx[3]];
+                p.rect(x0, y0, x1, y1, theme(pal::BG), 0.92);
+                p.outline(x0, y0, x1, y1, col, ca, 1.0);
+                // the corner a drag makes it larger or smaller by
+                if !a.bare {
+                    p.seg(x1 - 7.0, y1 - 2.0, x1 - 2.0, y1 - 7.0, col, ca, 1.0);
+                    p.seg(x1 - 4.0, y1 - 2.0, x1 - 2.0, y1 - 4.0, col, ca, 1.0);
+                }
+                // its text as wrapped to the box (`CalloutShape::lines`)
+                for (i, l) in c.lines.iter().enumerate() {
+                    p.text(
+                        x0 + 5.0,
+                        y0 + 3.0 + i as f32 * LINE_PX,
+                        l,
+                        theme(pal::TEXT),
+                        LEFT + TOP,
+                        -11.0,
+                        1,
+                    );
+                }
+            }
+        });
+        if let Some(x) = scene.trigger {
+            let x = plot_l + x;
+            p.vline(x, a.ruler_t, a.h, theme(pal::FAIL), 1.0, 1.0);
+            p.text(x + 2.0, a.ruler_b, "T", theme(pal::FAIL), LEFT + BOTTOM, 11.0, 0);
+        }
+        for (c, x) in &scene.cursors {
+            let k = *c as usize;
+            let x = plot_l + x;
+            let col = theme(pal::CURSOR_A + k);
+            p.vline(x, a.ruler_t, a.h, col, 1.0, 1.5);
+            p.text(
+                x + 3.0,
+                a.ruler_b - 1.0,
+                if k == 0 { "A" } else { "B" },
+                col,
+                LEFT + BOTTOM,
+                11.0,
+                0,
+            );
+        }
+        if let Some(m) = s.cursor_measure() {
+            let (xa, xb) = (plot_l + vp.x_of(m.a as f64), plot_l + vp.x_of(m.b as f64));
+            let yb = (a.ruler_t + a.ruler_b) / 2.0;
+            p.rect(xa.min(xb), yb - 0.5, xa.max(xb), yb + 0.5, theme(pal::ACCENT), 1.0);
+            let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
+            let axis = s.axis();
+            p.text(
+                (xa + xb) / 2.0,
+                yb,
+                format!("Δ {} · {}", axis.duration(m.dt.abs() as f64), fmt_freq(m.freq(hz))),
+                theme(pal::ACCENT),
+                CENTER + BOTTOM,
+                11.0,
+                0,
+            );
+        }
+    });
+    if let Some(x) = scene.hover.filter(|_| ptr.at.is_some_and(|(x, y)| a.in_plot(x, y))) {
+        let x = plot_l + x;
+        p.with_clip([plot_l, a.ruler_t, w, a.h], |p| {
+            p.vline(x, a.ruler_t, a.h, theme(pal::DIM), 0.6, 1.0)
+        });
+        // the time under the pointer: on a box of its own in the ruler's strip, never over the waves (its width
+        // as a monospace font's of 10.5 px about writes it)
+        if let Some((t, _)) = s.hover {
+            let label = s.axis().label(t);
+            let tw = label.chars().count() as f32 * TIME_CHAR_PX;
+            let bx = plot_l + crate::scene::pointer_time_x(x - plot_l, tw + 4.0, w - plot_l);
+            p.texts.push(Text(
+                bx + 2.0,
+                a.ruler_t + 1.0,
+                label,
+                theme(pal::TEXT),
+                LEFT + TOP,
+                -10.5,
+                0,
+                0.0,
+                Some(theme(pal::BG)),
+            ));
+        }
+        pointer_tip(&mut p, s, scene, a, a.lanes_top - ptr.scroll_y, ptr.at);
+    }
+    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`)
+    if let Some((px, py)) = ptr.at.filter(|(x, y)| *x < plot_l && *y >= a.lanes_top) {
+        let y0 = a.lanes_top - ptr.scroll_y;
+        if let Some(tip) = scene
+            .lanes
+            .iter()
+            .find(|l| py >= y0 + l.y && py < y0 + l.y + l.lane.height)
+            .and_then(|l| s.lane_tip(&l.lane.kind))
+        {
+            p.texts.push(Text(
+                px + 12.0,
+                py + 14.0,
+                tip,
+                theme(pal::TEXT),
+                LEFT + TOP,
+                11.5,
+                3,
+                0.0,
+                Some(theme(pal::BG)),
+            ));
+        }
+    }
+    if scene.summary_progress < 1.0 {
+        p.text(
+            w - 6.0,
+            a.h - 4.0,
+            format!("{} {:.0}%", tr(s, "job.summary"), scene.summary_progress * 100.0),
+            theme(pal::DIM),
+            RIGHT + BOTTOM,
+            11.0,
+            0,
+        );
+    }
+    p
+}
+
+/// The overview above the ruler: the lines' activity, its marks and the views, the strip of parts, the recording's name.
+fn overview(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) {
+    let (w, plot_l) = (a.w, a.plot_l);
     p.rect(plot_l, a.mm_t, w, a.strip_b, theme(pal::LANE_ALT), 1.0);
     let mm_w = (w - plot_l).max(1.0);
     if let Some(o) = s.overview(mm_w as usize) {
@@ -535,371 +949,6 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
             None,
         ));
     }
-
-    // ---------------------------------------------------------------- ruler and grid
-    for t in &scene.ruler {
-        let x = plot_l + t.x;
-        let h = if t.major { 7.0 } else { 3.0 };
-        p.vline(x, a.ruler_b - h, a.ruler_b, theme(pal::DIM), 1.0, 1.0);
-        if t.major {
-            p.vline(x, a.lanes_top, a.h, theme(pal::GRID), 0.6, 1.0);
-            p.text(
-                x + 3.0,
-                a.ruler_t + 2.0,
-                t.label.clone(),
-                theme(pal::DIM),
-                LEFT + TOP,
-                -10.5,
-                4,
-            );
-        }
-    }
-
-    // ---------------------------------------------------------------- the run's sections
-    if a.sect_b > a.sect_t {
-        for sh in &scene.sections {
-            let (x0, x1) = ((plot_l + sh.x0).max(plot_l), (plot_l + sh.x1).min(w));
-            let x1 = x1.max(x0 + 2.0);
-            let c = run_color(sh.status);
-            p.rect(x0, a.sect_t + 1.0, x1, a.sect_b - 1.0, c, 0.35);
-            p.outline(x0, a.sect_t + 1.0, x1, a.sect_b - 1.0, c, 1.0, 1.0);
-            p.texts.push(Text(
-                x0 + 3.0,
-                (a.sect_t + a.sect_b) / 2.0,
-                sh.path.clone(),
-                theme(pal::TEXT),
-                LEFT + MIDDLE,
-                10.5,
-                4,
-                x1 - x0 - 4.0,
-                None,
-            ));
-        }
-        p.text(
-            6.0,
-            (a.sect_t + a.sect_b) / 2.0,
-            tr(
-                s,
-                if s.sections_recorded() {
-                    "panel.verdicts"
-                } else {
-                    "panel.run"
-                },
-            ),
-            theme(pal::DIM),
-            LEFT + MIDDLE,
-            10.5,
-            2,
-        );
-        // a section under the pointer: its path, status and checks
-        if let Some((px, _)) = ptr.at.filter(|&(x, y)| y >= a.sect_t && y < a.sect_b && x >= plot_l)
-            && let Some(sh) = scene.sections.iter().find(|sh| {
-                let x = px - plot_l;
-                x >= sh.x0 - 1.0 && x <= sh.x1.max(sh.x0 + 2.0) + 1.0
-            })
-        {
-            p.texts.push(Text(
-                px + 8.0,
-                a.sect_b + 2.0,
-                sh.tip(s.lang),
-                theme(pal::TEXT),
-                LEFT + TOP,
-                11.0,
-                3,
-                0.0,
-                Some(theme(pal::BG)),
-            ));
-        }
-    }
-
-    // ---------------------------------------------------------------- the tools' bands
-    if a.band_b > a.band_t {
-        for b in &scene.bands {
-            let y0 = a.band_t + 1.0 + b.kind.row() as f32 * BAND_ROW_H;
-            let (x0, x1) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(w));
-            let x1 = x1.max(x0 + 2.0);
-            let c = match b.kind {
-                BandKind::Limits => pal::FAIL,
-                BandKind::Pattern => pal::CURSOR_A,
-                BandKind::Delays if b.strong => pal::FAIL,
-                BandKind::Delays => pal::OK + 2,
-            };
-            p.rect(
-                x0,
-                y0,
-                x1,
-                y0 + BAND_ROW_H - 1.0,
-                theme(c),
-                if b.current { 1.0 } else { 0.7 },
-            );
-            if b.current {
-                p.outline(x0, y0, x1, y0 + BAND_ROW_H - 1.0, theme(pal::TEXT), 1.0, 1.0);
-            }
-        }
-        p.text(
-            6.0,
-            (a.band_t + a.band_b) / 2.0,
-            tr(s, "bands.title"),
-            theme(pal::DIM),
-            LEFT + MIDDLE,
-            10.0,
-            2,
-        );
-    }
-
-    // ---------------------------------------------------------------- lanes
-    lanes(&mut p, s, scene, a, ptr);
-
-    // the selection being dragged
-    if let (Some(x0), Some((px, _))) = (ptr.select_from, ptr.at) {
-        let (l, r) = (plot_l + x0.min(px - plot_l), plot_l + x0.max(px - plot_l));
-        p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
-            p.rect(l, a.lanes_top, r, a.h, theme(pal::ACCENT), 0.15)
-        });
-    }
-    p.vline(plot_l, a.lanes_top, a.h, theme(pal::GRID), 1.0, 1.0);
-
-    // ---------------------------------------------------------------- selection, markers, trigger, cursors, pointer
-    p.with_clip([plot_l, a.ruler_t, w, a.h], |p| {
-        if let Some((x0, x1)) = scene.selection {
-            p.rect(
-                plot_l + x0,
-                a.lanes_top,
-                plot_l + x1.max(x0 + 1.0),
-                a.h,
-                theme(pal::ACCENT),
-                0.10,
-            );
-        }
-        for m in &scene.markers {
-            let (c, ca) = match m.color {
-                Some(c) => (rgb(c), alpha_of(c)),
-                None => (theme(pal::MARKER), 1.0),
-            };
-            let (x0, x1) = (plot_l + m.x0, plot_l + m.x1);
-            if x1 > x0 + 1.0 {
-                p.rect(x0, a.lanes_top, x1, a.h, c, ca * 0.08);
-                p.vline(x1, a.ruler_t, a.h, c, ca * 0.7, 1.0);
-            }
-            p.vline(x0, a.ruler_t, a.h, c, ca, 1.5);
-            let name = if m.zero {
-                format!("{} (t=0)", m.name)
-            } else {
-                m.name.clone()
-            };
-            p.texts.push(Text(
-                x0 + 1.0,
-                a.ruler_t,
-                name,
-                rgb(Rgba::rgb(0, 0, 0)),
-                LEFT + TOP,
-                11.0,
-                0,
-                0.0,
-                Some(c),
-            ));
-        }
-        // the compared recording's markers: thin lines over the lanes in a colour of their own, their names at the
-        // lanes' top (read only: never dragged)
-        for m in &scene.ref_markers {
-            let c = theme(pal::REF_MARKER);
-            let (x0, x1) = (plot_l + m.x0, plot_l + m.x1);
-            if x1 > x0 + 1.0 {
-                p.rect(x0, a.lanes_top, x1, a.h, c, 0.06);
-                p.vline(x1, a.lanes_top, a.h, c, 0.5, 1.0);
-            }
-            p.vline(x0, a.lanes_top, a.h, c, 0.8, 1.0);
-            p.texts.push(Text(
-                x0 + 1.0,
-                a.lanes_top + 1.0,
-                m.name.clone(),
-                rgb(Rgba::rgb(0xff, 0xff, 0xff)),
-                LEFT + TOP,
-                10.5,
-                0,
-                0.0,
-                Some(c),
-            ));
-        }
-        // a ring capture running: what goes when it stops shaded, a line where what it keeps starts (the desktop
-        // app's: the web has no capture yet)
-        if let Some((x0, _)) = scene.ring_kept {
-            let x = plot_l + x0.clamp(0.0, a.w - plot_l);
-            if x > plot_l {
-                p.rect(plot_l, a.lanes_top, x, a.h, theme(pal::DIM), 0.12);
-            }
-            if x0 >= 0.0 {
-                p.vline(x, a.ruler_t, a.h, theme(pal::ACCENT), 1.0, 1.0);
-                p.text(
-                    x + 3.0,
-                    a.lanes_top + 1.0,
-                    wireskein_view::text::tr("live.ring_kept", s.lang),
-                    theme(pal::ACCENT),
-                    LEFT + TOP,
-                    10.5,
-                    0,
-                );
-            }
-        }
-        // the callouts: a box of text with an arrow to its tip, over the lanes
-        let (ox, oy) = (plot_l, a.lanes_top - ptr.scroll_y);
-        p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
-            use wireskein_view::callouts::{LINE_PX, arrow_from, head};
-            for c in &scene.callouts {
-                let (col, ca) = match c.color {
-                    Some(c) => (rgb(c), alpha_of(c)),
-                    None => (theme(pal::ACCENT), 1.0),
-                };
-                // a range: a band on its line's lane (on the time axis: a strip along the lanes' top), its ends
-                // marked
-                if let Some((sx0, sx1)) = c.span {
-                    let (ly, lh) = c.lane.unwrap_or((0.0, 6.0));
-                    let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
-                    p.rect(bx0, by0, bx1, by1, col, ca * 0.18);
-                    p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
-                    p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
-                }
-                // another arrow's colour: its own, else the callout's
-                let own = |m: &wireskein_view::scene::ArrowShape| match m.color {
-                    Some(x) => (rgb(x), alpha_of(x)),
-                    None => (col, ca),
-                };
-                // its other arrows' ranges, as its first's, each in its arrow's colour
-                for m in &c.more {
-                    if let Some((sx0, sx1)) = m.span {
-                        let (mc, ma) = own(m);
-                        let (ly, lh) = m.lane.unwrap_or((0.0, 6.0));
-                        let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
-                        p.rect(bx0, by0, bx1, by1, mc, ma * 0.18);
-                        p.seg(bx0, by0, bx0, by1, mc, ma, 1.5);
-                        p.seg(bx1, by0, bx1, by1, mc, ma, 1.5);
-                    }
-                }
-                // an arrow from the box to each tip
-                for (t, (ac, aa)) in std::iter::once((c.tip, (col, ca))).chain(c.more.iter().map(|m| (m.tip, own(m)))) {
-                    let tip = (ox + t.0, oy + t.1);
-                    let f = arrow_from(c.bx, t);
-                    p.seg(ox + f.0, oy + f.1, tip.0, tip.1, ac, aa, 1.5);
-                    for h in head(f, t, 7.0) {
-                        p.seg(tip.0, tip.1, ox + h.0, oy + h.1, ac, aa, 1.5);
-                    }
-                }
-                let [x0, y0, x1, y1] = [ox + c.bx[0], oy + c.bx[1], ox + c.bx[2], oy + c.bx[3]];
-                p.rect(x0, y0, x1, y1, theme(pal::BG), 0.92);
-                p.outline(x0, y0, x1, y1, col, ca, 1.0);
-                // the corner a drag makes it larger or smaller by
-                p.seg(x1 - 7.0, y1 - 2.0, x1 - 2.0, y1 - 7.0, col, ca, 1.0);
-                p.seg(x1 - 4.0, y1 - 2.0, x1 - 2.0, y1 - 4.0, col, ca, 1.0);
-                // its text as wrapped to the box (`CalloutShape::lines`)
-                for (i, l) in c.lines.iter().enumerate() {
-                    p.text(
-                        x0 + 5.0,
-                        y0 + 3.0 + i as f32 * LINE_PX,
-                        l,
-                        theme(pal::TEXT),
-                        LEFT + TOP,
-                        -11.0,
-                        1,
-                    );
-                }
-            }
-        });
-        if let Some(x) = scene.trigger {
-            let x = plot_l + x;
-            p.vline(x, a.ruler_t, a.h, theme(pal::FAIL), 1.0, 1.0);
-            p.text(x + 2.0, a.ruler_b, "T", theme(pal::FAIL), LEFT + BOTTOM, 11.0, 0);
-        }
-        for (c, x) in &scene.cursors {
-            let k = *c as usize;
-            let x = plot_l + x;
-            let col = theme(pal::CURSOR_A + k);
-            p.vline(x, a.ruler_t, a.h, col, 1.0, 1.5);
-            p.text(
-                x + 3.0,
-                a.ruler_b - 1.0,
-                if k == 0 { "A" } else { "B" },
-                col,
-                LEFT + BOTTOM,
-                11.0,
-                0,
-            );
-        }
-        if let Some(m) = s.cursor_measure() {
-            let (xa, xb) = (plot_l + vp.x_of(m.a as f64), plot_l + vp.x_of(m.b as f64));
-            let yb = (a.ruler_t + a.ruler_b) / 2.0;
-            p.rect(xa.min(xb), yb - 0.5, xa.max(xb), yb + 0.5, theme(pal::ACCENT), 1.0);
-            let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
-            let axis = s.axis();
-            p.text(
-                (xa + xb) / 2.0,
-                yb,
-                format!("Δ {} · {}", axis.duration(m.dt.abs() as f64), fmt_freq(m.freq(hz))),
-                theme(pal::ACCENT),
-                CENTER + BOTTOM,
-                11.0,
-                0,
-            );
-        }
-    });
-    if let Some(x) = scene.hover.filter(|_| ptr.at.is_some_and(|(x, y)| a.in_plot(x, y))) {
-        let x = plot_l + x;
-        p.with_clip([plot_l, a.ruler_t, w, a.h], |p| {
-            p.vline(x, a.ruler_t, a.h, theme(pal::DIM), 0.6, 1.0)
-        });
-        // the time under the pointer: on a box of its own in the ruler's strip, never over the waves (its width
-        // as a monospace font's of 10.5 px about writes it)
-        if let Some((t, _)) = s.hover {
-            let label = s.axis().label(t);
-            let tw = label.chars().count() as f32 * TIME_CHAR_PX;
-            let bx = plot_l + wireskein_view::scene::pointer_time_x(x - plot_l, tw + 4.0, w - plot_l);
-            p.texts.push(Text(
-                bx + 2.0,
-                a.ruler_t + 1.0,
-                label,
-                theme(pal::TEXT),
-                LEFT + TOP,
-                -10.5,
-                0,
-                0.0,
-                Some(theme(pal::BG)),
-            ));
-        }
-        pointer_tip(&mut p, s, scene, a, a.lanes_top - ptr.scroll_y, ptr.at);
-    }
-    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`)
-    if let Some((px, py)) = ptr.at.filter(|(x, y)| *x < plot_l && *y >= a.lanes_top) {
-        let y0 = a.lanes_top - ptr.scroll_y;
-        if let Some(tip) = scene
-            .lanes
-            .iter()
-            .find(|l| py >= y0 + l.y && py < y0 + l.y + l.lane.height)
-            .and_then(|l| s.lane_tip(&l.lane.kind))
-        {
-            p.texts.push(Text(
-                px + 12.0,
-                py + 14.0,
-                tip,
-                theme(pal::TEXT),
-                LEFT + TOP,
-                11.5,
-                3,
-                0.0,
-                Some(theme(pal::BG)),
-            ));
-        }
-    }
-    if scene.summary_progress < 1.0 {
-        p.text(
-            w - 6.0,
-            a.h - 4.0,
-            format!("{} {:.0}%", tr(s, "job.summary"), scene.summary_progress * 100.0),
-            theme(pal::DIM),
-            RIGHT + BOTTOM,
-            11.0,
-            0,
-        );
-    }
-    p
 }
 
 /// The channel a lane is of (its key).
@@ -972,7 +1021,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 }
                 // a bus's row: its eye hides it (`Session::row_eye`); the bus's first row says how many are hidden,
                 // a press there shows them (`row_more`), where a channel's label has its trigger's mark
-                if h >= MARKS_MIN_H && s.row_eye(&l.lane).is_some() {
+                if !a.bare && h >= MARKS_MIN_H && s.row_eye(&l.lane).is_some() {
                     let right = plot_l - 4.0;
                     let more = s.row_more(&l.lane).map(|m| m.0);
                     p.with_clip(label_clip, |p| {
@@ -1042,7 +1091,9 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     pal::TEXT
                 };
                 // a channel's: its grip before the name, its marks after it (docs/design.md §6)
-                let mark = channel_key(s, &l.lane.kind).and_then(|k| marks.iter().find(|m| m.key == *k));
+                let mark = channel_key(s, &l.lane.kind)
+                    .filter(|_| !a.bare)
+                    .and_then(|k| marks.iter().find(|m| m.key == *k));
                 if mark.is_none() {
                     p.text(10.0, cy, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 2);
                     if !l.lane.tag.is_empty() {
@@ -1130,7 +1181,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                             // the trigger's mark, where the device open has the line
                             if let Some(t) = mark.trigger {
                                 let tx = right - MARK_W * 1.5;
-                                let on = t != wireskein_view::capture::TrigMark::None;
+                                let on = t != crate::capture::TrigMark::None;
                                 // (a line with none set has no sign of it: its place under the pointer only)
                                 let over = ptr.at.is_some_and(|(px, py)| px < plot_l && py >= top && py < bot);
                                 if on {
@@ -1140,11 +1191,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                                     p.text(
                                         tx,
                                         cy,
-                                        if on {
-                                            mark.glyph
-                                        } else {
-                                            wireskein_view::chantable::TRIGGER_HINT
-                                        },
+                                        if on { mark.glyph } else { crate::chantable::TRIGGER_HINT },
                                         theme(if on { pal::OK + 2 } else { pal::DIM }),
                                         CENTER + MIDDLE,
                                         11.5,
@@ -1168,7 +1215,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 // where a reading took its bits on this clock: a small arrow at each instant (`reads`)
                 for m in scene.reads.iter().filter(|m| m.lane == li) {
                     for k in &m.marks {
-                        for (x0, y0, x1, y1) in wireskein_view::reads::arrow_rects(plot_l + k.x, cy, m.rise) {
+                        for (x0, y0, x1, y1) in crate::reads::arrow_rects(plot_l + k.x, cy, m.rise) {
                             p.rect(x0, y0, x1, y1, theme(pal::TEXT), 1.0);
                         }
                     }
@@ -1179,16 +1226,17 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 // (values beyond a scale set are drawn at the lane's edge)
                 let ymap = |v: f32| (bot - 4.0 - (v - lo) / (hi - lo) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
                 // its grid: a line a division, the division's size at the lane's top left
-                let (step, lines) = wireskein_view::analog::grid(lo as f64, hi as f64, h - 8.0);
+                let (step, lines) = crate::analog::grid(lo as f64, hi as f64, h - 8.0);
                 for v in lines {
                     let y = ymap(v as f32);
                     p.rect(plot_l, y, w, y + 1.0, theme(pal::GRID), 0.5);
                 }
-                if step > 0.0 {
+                // (in a picture the trace would run through it, and the lane's range is said beside its name)
+                if step > 0.0 && !a.bare {
                     p.texts.push(Text(
                         plot_l + 4.0,
                         top + 1.0,
-                        wireskein_view::analog::per_div(step, unit),
+                        crate::analog::per_div(step, unit),
                         theme(pal::DIM),
                         LEFT + TOP,
                         9.5,
@@ -1205,20 +1253,23 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         }
                     }
                     AnalogView::Bands(bs) => {
+                        // the ranges first, those of one height side by side as one; the means over them
+                        let span = |b: &Option<crate::analog::Band>| b.map(|b| (ymap(b.max) - 0.5, ymap(b.min) + 0.5));
+                        let mut x = 0;
+                        for run in bs.chunk_by(|a, b| span(a) == span(b)) {
+                            if let Some((y0, y1)) = span(&run[0]) {
+                                let xx = plot_l + x as f32;
+                                p.rect(xx, y0, xx + run.len() as f32, y1, c, ca * 0.45);
+                            }
+                            x += run.len();
+                        }
                         let mut last: Option<(f32, f32)> = None;
                         for (x, b) in bs.iter().enumerate() {
-                            match b {
-                                Some(b) => {
-                                    let xx = plot_l + x as f32;
-                                    p.rect(xx, ymap(b.max) - 0.5, xx + 1.0, ymap(b.min) + 0.5, c, ca * 0.45);
-                                    let m = (xx + 0.5, ymap(b.mean));
-                                    if let Some(q) = last {
-                                        p.seg(q.0, q.1, m.0, m.1, c, ca, 1.0);
-                                    }
-                                    last = Some(m);
-                                }
-                                None => last = None,
+                            let m = b.as_ref().map(|b| (plot_l + x as f32 + 0.5, ymap(b.mean)));
+                            if let (Some(q), Some(m)) = (last, m) {
+                                p.seg(q.0, q.1, m.0, m.1, c, ca, 1.0);
                             }
+                            last = m;
                         }
                     }
                 }
@@ -1268,7 +1319,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     let fill = status(b.status);
                     if let Some(x) = b.at {
                         // an event at an instant: its mark, as the core gives it
-                        for (m0, n0, m1, n1) in wireskein_view::scene::mark_rects(plot_l + x, y0, y1) {
+                        for (m0, n0, m1, n1) in crate::scene::mark_rects(plot_l + x, y0, y1) {
                             if m1 > plot_l && m0 < w {
                                 p.rect(m0.max(plot_l), n0, m1.min(w), n1, fill, 1.0);
                             }
@@ -1386,7 +1437,7 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
     } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
         let x = px - a.plot_l;
         // the main recording's item, or the reference's on the main one's time
-        if let (Some(b), Some(kind)) = (wireskein_view::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
+        if let (Some(b), Some(kind)) = (crate::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
             && let Some(row) = b.row
         {
             text = s.item_tip(&b.lane_of(kind), row);
@@ -1394,8 +1445,7 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
     }
     // a mark where a bit was read, under the pointer: what was read there, before the pulse's
     if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
-        && let Some(m) =
-            wireskein_view::reads::mark_at(&scene.reads, li, px - a.plot_l, wireskein_view::reads::REACH_PX)
+        && let Some(m) = crate::reads::mark_at(&scene.reads, li, px - a.plot_l, crate::reads::REACH_PX)
     {
         text = Some(match text {
             Some(t) => format!("{}\n{t}", m.said),

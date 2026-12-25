@@ -1016,7 +1016,8 @@ fn an_spi_bus_and_a_uart_are_two_rows_that_follow_the_zoom() {
         .iter()
         .find(|b| b.row == Some(1) && b.layer.is_none())
         .expect("the line");
-    assert_eq!(one.text.as_deref(), Some(text.as_str()));
+    // (with the end it has on the wire)
+    assert_eq!(one.text, Some(format!("{text}\\r\\n")));
 }
 
 /// A row of a bus can be hidden (docs/design.md §6): a UART as its text alone. The bus's first row says how many

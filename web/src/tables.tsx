@@ -202,7 +202,7 @@ export function ChanTablePanel() {
         return (
           <span class="row tight">
             {/* its own name: pressed, the channel is chosen (its lane marked, the ribbon's tab about it) */}
-            <button type="button" class={['quiet', 'mono', 'ckey', { on: r().chosen }]} style={{ color: hexOf(r().color) }} disabled={!r().look} aria-pressed={r().chosen ? 'true' : 'false'} data-choose={r().key} onClick={() => void cmd({ Choose: { Channel: r().key } })}>
+            <button type="button" class={['quiet', 'mono', 'ckey', { on: r().chosen }]} style={{ color: hexOf(r().color) }} disabled={!r().look} aria-pressed={r().chosen ? 'true' : 'false'} data-choose={r().key} onClick={() => void cmd({ Choose: r().chosen ? 'Recording' : { Channel: r().key } })}>
               {r().key}
             </button>
             {text(() => r().named, () => true)}

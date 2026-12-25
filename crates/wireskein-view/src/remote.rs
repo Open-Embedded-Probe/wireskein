@@ -618,6 +618,7 @@ pub fn outcome_json(o: &Outcome, save_to: Option<&str>) -> Result<Value, String>
         Outcome::Text { name, mime, text } => {
             json!({"kind": "text", "name": name, "mime": mime, "text": text, "saved": saved(text.as_bytes())?})
         }
+        Outcome::Copy { text, said } => json!({"kind": "copy", "text": text, "said": said}),
         Outcome::File { name, mime, bytes, .. } => {
             json!({"kind": "file", "name": name, "mime": mime, "size": bytes.len(), "saved": saved(&bytes[..])?})
         }

@@ -124,7 +124,8 @@ impl Session {
 #[serde(default)]
 pub struct Screen {
     pub tab: RibbonTab,
-    /// the band folded away: only the tabs' row is left; a tab pressed unfolds it (`ScreenCmd::Press`)
+    /// the band folded away: only the tabs' row is left; a tab pressed unfolds it (`ScreenCmd::Press`). So at first:
+    /// the start screen and the line at the top capture and open, and the waveform wants the height
     pub folded: bool,
     pub bottom: Bottom,
     /// the lists below shown (false: folded to their head)
@@ -148,7 +149,7 @@ impl Default for Screen {
     fn default() -> Self {
         Screen {
             tab: RibbonTab::Capture,
-            folded: false,
+            folded: true,
             bottom: Bottom::Results,
             bottom_open: true,
             start_open: false,

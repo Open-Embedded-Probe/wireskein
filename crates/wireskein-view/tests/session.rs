@@ -2453,3 +2453,100 @@ fn a_button_zooms_about_the_left_edge_and_a_key_about_the_pointer() {
     let key = wireskein_view::KeyChord::parse("-").unwrap();
     assert_eq!(s.command_for_key(&key), Some(Command::ZoomOut));
 }
+
+#[test]
+fn a_list_is_copied_as_it_is_shown_and_its_chosen_row_is_seen_at_any_zoom() {
+    let mut s = Session::new();
+    let cap = wireskein_view::synth::i2c_capture(20, 3);
+    let doc = Document::from_capture(cap.clone(), "i2c", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    s.open(doc);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    while s.step_jobs(1 << 14) {}
+    let a = s.analysis().expect("read");
+    let claim = a.claims.iter().position(|c| c.protocol == "i2c").expect("an I2C bus");
+    let layer = |n: &str| a.claims[claim].layers.iter().position(|l| l.name == n).unwrap();
+    let (tx, words) = (layer("transactions"), layer("words"));
+    s.apply(Command::ListShow {
+        list: L,
+        claim,
+        layer: tx,
+    })
+    .unwrap();
+    let cols = s.list_columns(L);
+    let bytes = cols.iter().position(|c| c == "bytes").expect("bytes");
+    // bytes follow the radix, and the table says that it matters
+    assert!(s.list_in_radix(L));
+    let hex = s.list_rows(L, 0, 1)[0].cells[bytes].clone();
+    s.apply(Command::ListRadix {
+        list: L,
+        radix: Some(Radix::Dec),
+    })
+    .unwrap();
+    let dec = s.list_rows(L, 0, 1)[0].cells[bytes].clone();
+    let want: Vec<String> = hex
+        .split(' ')
+        .map(|h| u8::from_str_radix(h, 16).unwrap().to_string())
+        .collect();
+    assert_eq!(dec, want.join(" "));
+    // copied: the headings, then the rows as shown
+    let Outcome::Copy { text, said } = s.apply(Command::CopyTable { list: L }).unwrap() else {
+        panic!()
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), s.list_len(L) + 1);
+    assert!(said.contains(&s.list_len(L).to_string()));
+    let head: Vec<String> = cols
+        .iter()
+        .map(|c| wireskein_view::list::column_title(c, s.lang))
+        .collect();
+    assert_eq!(lines[0], head.join("\t"));
+    assert_eq!(lines[1].split('\t').nth(bytes), Some(dec.as_str()));
+
+    // the transaction chosen: seen with its words drawn (a frame on the bus's row), and as its own box
+    let item = ItemRef {
+        claim,
+        layer: tx,
+        row: 0,
+    };
+    let it = *s.analysis().unwrap().layer(claim, tx).unwrap().track.item(0);
+    s.apply(Command::SelectItem { item, from: None }).unwrap();
+    let mut look = |span: f64| {
+        s.apply(Command::ShowRange {
+            t0: it.s as f64 - span * 0.05,
+            t1: it.s as f64 + span,
+        })
+        .unwrap();
+        let sc = s.scene(V, 7.0).unwrap();
+        let ch = sc.chosen.clone().expect("in view");
+        let own = sc.lanes.iter().any(|l| match &l.content {
+            LaneContent::Ann(b) => b.iter().any(|b| b.selected),
+            _ => false,
+        });
+        assert!(ch.x1 >= ch.x0 + 2.0);
+        for &i in &ch.lanes {
+            assert!(matches!(sc.lanes[i].lane.kind, LaneKind::Ann { claim: c, .. } if c == claim));
+        }
+        (own, ch.lanes.len())
+    };
+    let len = (it.e - it.s) as f64;
+    assert_eq!(look(len * 1.1), (false, 1), "its words are drawn: its row is framed");
+    let (own, framed) = look(len * 25.0);
+    assert!(own != (framed == 1), "its box, or a frame: {own} {framed}");
+    // a word chosen has its own box there
+    s.apply(Command::SelectItem {
+        item: ItemRef {
+            claim,
+            layer: words,
+            row: 0,
+        },
+        from: None,
+    })
+    .unwrap();
+    // out of view: nothing
+    s.apply(Command::ShowRange {
+        t0: it.e as f64 + len * 5.0,
+        t1: it.e as f64 + len * 6.0,
+    })
+    .unwrap();
+    assert!(s.scene(V, 7.0).unwrap().chosen.is_none());
+}

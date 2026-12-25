@@ -22,11 +22,14 @@ fn harness(lang: Lang, w: f32, h: f32) -> Harness<'static, App> {
         lang: Some(lang.code().into()),
         ..Default::default()
     };
+    let mut app = App::headless(args);
+    // (folded at first: here what is on the band is looked at)
+    app.s.screen.folded = false;
     Harness::builder()
         .with_size(egui::vec2(w, h))
         .with_max_steps(10_000)
         .with_accessibility_check(false)
-        .build_ui_state(|ui, app: &mut App| app.frame(ui), App::headless(args))
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app)
 }
 
 fn settle(h: &mut Harness<'static, App>) {

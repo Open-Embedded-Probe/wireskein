@@ -202,6 +202,18 @@ impl SectionShape {
     }
 }
 
+/// The item chosen as the wave view shows it: its time across the lanes, and its row framed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChosenShape {
+    /// its time, in pixels, no narrower than 2
+    pub x0: f32,
+    pub x1: f32,
+    /// the lanes (of `Scene::lanes`) to frame it in: its row, where no box of it is drawn there. The zoom has a
+    /// transaction as its words, a word in its transaction's box or in a merge of many: what is chosen is seen all
+    /// the same.
+    pub lanes: Vec<usize>,
+}
+
 /// What a wave view draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -215,6 +227,8 @@ pub struct Scene {
     pub cursors: Vec<(Cursor, f32)>,
     pub hover: Option<f32>,
     pub selection: Option<(f32, f32)>,
+    /// the item chosen, while it is in view
+    pub chosen: Option<ChosenShape>,
     pub trigger: Option<f32>,
     /// the summaries' progress (the right of the view may still be drawn "not summarised")
     pub summary_progress: f64,
@@ -695,8 +709,10 @@ impl Session {
             Some(a) if !self.layout.read_marks_off => crate::reads::marks_in(doc, &a.claims, &out, &vp, self.lang),
             _ => vec![],
         };
+        let chosen = self.chosen_shape(doc, &vp, &out);
         Some(Scene {
             view,
+            chosen,
             viewport: vp,
             reads,
             height: y,
@@ -718,6 +734,41 @@ impl Session {
             ring_kept: None,
             callouts,
         })
+    }
+
+    /// The item chosen in view `vp`, whose lanes are `lanes`.
+    fn chosen_shape(&self, doc: &crate::Document, vp: &Viewport, lanes: &[LaneScene]) -> Option<ChosenShape> {
+        let it = self.item?;
+        let a = doc.analysis.as_ref()?;
+        let c = a.claims.get(it.claim)?;
+        let l = c.layers.get(it.layer)?;
+        let t = *(it.row < l.len()).then(|| l.track.item(it.row))?;
+        let (x0, x1) = (vp.x_of(t.s as f64), vp.x_of(t.e as f64));
+        if x1 < 0.0 || x0 > vp.width {
+            return None;
+        }
+        let x1 = x1.max(x0 + 2.0);
+        // its own row, or the one that shows its layer among others; a layer with no row of its own (a bus's
+        // frames): the bus's rows of several layers
+        let of = |own: bool| -> Vec<usize> {
+            let is = |k: &LaneKind| match k {
+                LaneKind::Ann { claim, layer } if *claim == it.claim => match crate::rows::merge_at(c, *layer) {
+                    Some(m) => !own || m.has(it.layer) || m.over == it.layer,
+                    None => *layer == it.layer,
+                },
+                _ => false,
+            };
+            (0..lanes.len()).filter(|&i| is(&lanes[i].lane.kind)).collect()
+        };
+        let mut rows = of(true);
+        if rows.is_empty() {
+            rows = of(false);
+        }
+        rows.retain(|&i| match &lanes[i].content {
+            LaneContent::Ann(bs) => !bs.iter().any(|b| b.selected),
+            _ => true,
+        });
+        Some(ChosenShape { x0, x1, lanes: rows })
     }
 
     /// The reference's header (its title, how it is aligned, where its tick 0 falls), in the session's language.

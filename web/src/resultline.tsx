@@ -1,6 +1,6 @@
-// The one line of results over the waveform (docs/design.md §6; the core's `results::ResultLine`, `state.result_line`),
-// as the desktop app draws it (crates/wireskein-gui resultline.rs): the headline, the buses found (a press goes to
-// one), the problems only when there are any, "Add a bus" and "Analyze again", and at the right the recording in a few
+// The one line of results at the right of the ribbon's tabs (a narrow window: under them; docs/design.md §6; the core's `results::ResultLine`, `state.result_line`),
+// as the desktop app draws it (crates/wireskein-gui resultline.rs): the headline, the buses found while the lists below are folded (a press
+// goes to one; open, they are there), the problems only when there are any, "Add a bus" and "Analyze again", and at the right the recording in a few
 // words. Quiet when all is well: only a problem has a colour that stands out. While a capture runs it says, in the
 // results' place, the time run, the rate, what was taken, the backlog, and has "Stop".
 //
@@ -10,7 +10,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { cmd, fitLine, runId, st, t, type LineFit } from './core';
 import { levelDot, type Level } from './look';
-import { showPanel } from './screen';
+import { listsOpen, showPanel } from './screen';
 
 interface BusRow {
   claim: number;
@@ -58,7 +58,11 @@ interface Line {
   working: boolean;
 }
 
-const line = (): Line | null => st()?.result_line ?? null;
+/** (The buses are the results list's chips: in the line only while the lists below are folded.) */
+const line = (): Line | null => {
+  const l = (st()?.result_line ?? null) as Line | null;
+  return l && listsOpen() ? { ...l, buses: [] } : l;
+};
 const fill = (key: string, n: number | string) => t(key).replace('{n}', String(n));
 /** A bus as a chip: "SPI 7.69 MHz · 8 transfers" (the core's `BusRow::chip`). */
 const chip = (b: BusRow) => {

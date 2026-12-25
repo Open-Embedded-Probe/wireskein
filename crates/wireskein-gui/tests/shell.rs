@@ -26,7 +26,9 @@ fn args() -> Args {
     }
 }
 
-fn harness(app: App, w: f32, h: f32) -> Harness<'static, App> {
+fn harness(mut app: App, w: f32, h: f32) -> Harness<'static, App> {
+    // (folded at first: here what is on the band is pressed)
+    app.s.screen.folded = false;
     Harness::builder()
         .with_size(egui::vec2(w, h))
         .with_max_steps(10_000)
@@ -86,7 +88,7 @@ fn a_tool_below_keeps_the_height_and_stays_closed() {
         assert_eq!(wave(&h), before, "{tab:?} opened");
     }
     assert_eq!(tools_open(&h.state().s), [Tab::Periods, Tab::Stats, Tab::Delays]);
-    for name in ["Bus settings (table)", "Channel settings (table)", "Results read"] {
+    for name in ["Bus settings", "Channel settings", "Results read"] {
         h.get_by_label(name).click();
         h.run_steps(3);
         assert_eq!(wave(&h), before, "{name} pressed");
@@ -107,7 +109,7 @@ fn a_tool_below_keeps_the_height_and_stays_closed() {
     assert!(h.state().shows(&Tab::List(l)), "the results in front after it");
     // whatever is pressed next, it does not come back
     for name in [
-        "Bus settings (table)",
+        "Bus settings",
         "Results read",
         "Analysis",
         "Measure",
@@ -126,6 +128,29 @@ fn a_tool_below_keeps_the_height_and_stays_closed() {
     assert_eq!(tools_open(&h.state().s), [Tab::Periods, Tab::Delays, Tab::Stats]);
     assert!(h.state().shows(&Tab::Stats));
     assert_eq!(wave(&h), before);
+}
+
+/// At first the band is folded, and the line of results stands at the right of the tabs where a window is wide enough
+/// for it, else in a row of its own.
+#[test]
+fn at_first_the_waveform_has_the_height() {
+    let app = App::headless(args());
+    assert!(app.s.screen.folded);
+    let kept = wireskein_gui::config::ShellKept::default();
+    assert!(kept.band_folded);
+    // (a version before kept its own default by another name: not taken for a choice)
+    let old: wireskein_gui::config::ShellKept = serde_json::from_str(r#"{"folded": false}"#).unwrap();
+    assert!(old.band_folded);
+    let at = |w: f32| {
+        let mut h = captured(Lang::En, w, 768.0);
+        h.state_mut().s.screen.folded = true;
+        h.run_steps(3);
+        let line = h.get_by_label("Analyze again").rect().center().y;
+        let tab = h.get_all_by_label("Analysis").next().unwrap().rect().center().y;
+        (line - tab).abs()
+    };
+    assert!(at(1366.0) < 4.0, "beside the tabs");
+    assert!(at(800.0) > 20.0, "a row of its own");
 }
 
 #[test]
@@ -198,7 +223,7 @@ fn the_ribbon_shows_a_band_and_folds() {
     h.get_by_label("Fold").click();
     h.run_steps(2);
     assert!(!screen(&h).bottom_open);
-    h.get_by_label("Bus settings (table)").click();
+    h.get_by_label("Bus settings").click();
     h.run_steps(2);
     assert!(screen(&h).bottom_open && h.state().shows(&Tab::Buses));
     // every panel's name opens it somewhere (the automation API's names)

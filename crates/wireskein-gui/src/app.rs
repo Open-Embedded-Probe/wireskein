@@ -380,6 +380,11 @@ impl Ctx<'_> {
     pub fn outcome(&mut self, r: Result<Outcome, String>) -> bool {
         match r {
             Ok(Outcome::None) => true,
+            Ok(Outcome::Copy { text, said }) => {
+                self.t.copy = Some(text);
+                self.u.message(said, false);
+                true
+            }
             Ok(Outcome::Text { name, text, .. }) => {
                 let path = default_dir().join(name).to_string_lossy().to_string();
                 self.t.prompt = Some(Prompt::Save {
@@ -1617,6 +1622,9 @@ impl App {
         self.u.perf.frame(ui.input(|i| i.time), dt_ms);
         self.ppp = ui.ctx().pixels_per_point();
         let ctx = ui.ctx().clone();
+        if let Some(text) = self.t.copy.take() {
+            ctx.copy_text(text);
+        }
         let front = self.active_key();
         // recordings asked to be opened from a tab's own window
         for p in std::mem::take(&mut self.open_later) {

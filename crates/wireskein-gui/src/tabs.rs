@@ -33,6 +33,8 @@ use wireskein_view::text::tr;
 /// status line, the keys being bound).
 #[derive(Default)]
 pub struct TabUi {
+    /// text to put on the clipboard at the next frame
+    pub copy: Option<String>,
     pub search_text: String,
     pub note_text: String,
     pub rename: Option<(String, String)>,

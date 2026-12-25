@@ -532,7 +532,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.note", "Note", "メモ"),
     // channels
     ("ui.radix", "Values in", "表示形式"),
-    ("ui.radix_default", "As set", "既定"),
     ("ui.ann_layers", "Layers shown of each bus", "バスごとの表示レイヤー"),
     (
         "ui.channels_hint",
@@ -572,7 +571,25 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "すべての語に一致する項目を探します: addr=0x50、addr>0x40、nack、error / エラー、要確認、write / 書き込み、read / 読み出し、または項目内の文字列。Enter で検索",
     ),
     ("ui.filter", "Filter", "フィルタ"),
-    ("ui.columns", "Columns", "列"),
+    ("ui.columns", "Columns shown", "表示する列"),
+    ("list.radix", "Values in", "値の表し方"),
+    (
+        "list.radix_tip",
+        "How this table writes its values and bytes: 0x19, 25, 0b00011001 or as characters",
+        "この表の値とバイトの書き方です（16 進・10 進・2 進・文字）",
+    ),
+    (
+        "list.radix_none",
+        "No column of this table holds a value or bytes to write otherwise",
+        "この表には、書き方を変えられる値やバイトの列がありません",
+    ),
+    ("list.copy_short", "Copy", "コピー"),
+    (
+        "list.copy_tip",
+        "Copy the rows as shown (filtered, sorted, these columns) as text; pasted into a spreadsheet each cell has its own",
+        "いま出ている行（絞り込み・並び・列のまま）をテキストでコピーします。表計算に貼るとセルに分かれます",
+    ),
+    ("list.copied", "{n} rows copied", "{n} 行をコピーしました"),
     ("ui.rows", "rows", "行"),
     // jobs
     ("ui.no_jobs", "Nothing running", "実行中の処理はありません"),

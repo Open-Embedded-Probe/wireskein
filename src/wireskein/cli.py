@@ -17,6 +17,9 @@
                       [--measures FILE.py] [--setup FILE [--save]] [--json] [--all]
                                         the items of one's own of view/measures.json worked out (as the apps);
                                         by section the window from each one's start; exit 1 when a limit fails
+    wireskein image FILE -o OUT.svg [--from T] [--to T] [--lines D0,D1] [--theme light|dark|mono|auto]
+                    [--width PX] [--height PX] [--plain] [--part K] [--lang en|ja]
+                                        the waveform alone as a picture (SVG); mono: black and greys, for print
     wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
     wireskein note FILE.wireskein TEXT [--json] [--kind K]
     wireskein attach FILE.wireskein NAME [SRC | --text TEXT] [--replace]
@@ -110,6 +113,22 @@ def measure_cmd(args) -> None:
     if failed:                                   # a limit not held: said, exit 1 (as verify's NG)
         print(f"wireskein measure: {failed}", file=sys.stderr)
         raise SystemExit(1)
+
+
+def image_cmd(args) -> None:
+    """The waveform alone as an SVG picture, drawn by the apps' core, as `wireskein-rs image` gives it (the same code:
+    wireskein._core.picture_file)."""
+    from . import _rust
+    lines = [x.strip() for x in (args.lines or "").split(",") if x.strip()]
+    try:
+        svg = _rust.core().picture_file(str(args.file), args.part, args.start, args.end, lines, args.plain,
+                                        args.width, args.height, args.theme, args.lang)
+    except ValueError as e:
+        raise SystemExit(f"wireskein image: {e}") from None
+    if args.out == "-":
+        sys.stdout.write(svg)
+    else:
+        Path(args.out).write_bytes(svg.encode("utf-8"))
 
 
 def info(args) -> None:
@@ -1382,6 +1401,21 @@ def main() -> None:
     ms.add_argument("--save", action="store_true", help="write the --setup into the recording (view/measures.json)")
     ms.set_defaults(parser=ms)
     ms.add_argument("--out", default=None, help="write it to this file")
+    im = sub.add_parser("image", help="a recording's waveform alone as a picture (SVG): the ruler, the lanes, the "
+                                      "buses read; in color on white or black, or black and greys for print")
+    im.add_argument("file", type=Path)
+    im.add_argument("-o", "--output", dest="out", required=True, metavar="OUT.svg", help="- for stdout")
+    im.add_argument("--part", type=int, default=0, help="the part (from 0)")
+    im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
+    im.add_argument("--to", dest="end", default=None, metavar="T", help="to this time (default: the end)")
+    im.add_argument("--lines", default=None, metavar="D0,D1", help="only these channels, in this order")
+    im.add_argument("--plain", action="store_true", help="the lines alone, no bus read")
+    im.add_argument("--theme", choices=("light", "dark", "mono", "auto"), default="light",
+                    help="color on white, color on black, black and greys on white (print), or as the reader's "
+                         "system (default: light)")
+    im.add_argument("--width", type=float, default=1000.0, help="px (default: 1000)")
+    im.add_argument("--height", type=float, default=None, help="px (default: as tall as its lanes)")
+    im.add_argument("--lang", choices=("en", "ja"), default="en")
     sm = sub.add_parser("summary", help="a recording's or a test run's summary (wireskein-summary/1): the recording, "
                                         "the buses found, how well they read, the verdict; exit 1 on lost data or a "
                                         "verdict that fails")
@@ -1441,7 +1475,7 @@ def main() -> None:
         return mcp.main(args=args)
     files = {"survey": survey_cmd, "info": info, "note": note_cmd, "attach": attach_cmd, "convert": convert, "capture": capture_cmd,
              "gui": gui_cmd, "align": align_cmd, "annotate": annotate_cmd, "states": states_cmd,
-             "measure": measure_cmd, "summary": summary_cmd}
+             "measure": measure_cmd, "image": image_cmd, "summary": summary_cmd}
     if args.cmd in files:
         try:
             return files[args.cmd](args)

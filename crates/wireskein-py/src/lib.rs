@@ -1010,7 +1010,49 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(candidates, m)?)?;
     m.add_function(wrap_pyfunction!(readings, m)?)?;
     m.add_function(wrap_pyfunction!(measure_file, m)?)?;
+    m.add_function(wrap_pyfunction!(picture_file, m)?)?;
     Ok(())
+}
+
+/// picture_file(path, part=0, start=None, end=None, lines=[], plain=False, width=1000, height=None, theme="light",
+/// lang="en") -> str: the recording's waveform alone as an SVG, as `wireskein-rs image` gives it
+/// (wireskein_view::picture). start, end: times as typed ("1.5ms").
+#[pyfunction]
+#[pyo3(signature = (path, part=0, start=None, end=None, lines=vec![], plain=false, width=1000.0, height=None,
+                    theme="light", lang="en"))]
+#[allow(clippy::too_many_arguments)]
+fn picture_file(
+    py: Python<'_>,
+    path: &str,
+    part: usize,
+    start: Option<&str>,
+    end: Option<&str>,
+    lines: Vec<String>,
+    plain: bool,
+    width: f32,
+    height: Option<f32>,
+    theme: &str,
+    lang: &str,
+) -> PyResult<String> {
+    use wireskein_view::picture::{Look, Request, Theme, file};
+    let theme = Theme::named(theme).ok_or_else(|| PyValueError::new_err(format!("no theme {theme}")))?;
+    let lang = match lang {
+        "ja" => wireskein_view::Lang::Ja,
+        _ => wireskein_view::Lang::En,
+    };
+    py.detach(|| {
+        file(&Request {
+            path: std::path::Path::new(path),
+            part,
+            from: start,
+            to: end,
+            lines,
+            plain,
+            lang,
+            look: Look { width, height, theme },
+        })
+    })
+    .map_err(PyValueError::new_err)
 }
 
 /// measure_file(path, part=0, start=None, end=None, measures=[], python=None, all=False, sections=False,

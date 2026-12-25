@@ -363,12 +363,36 @@ fn clip(t: &str, room: f32, char_px: f32) -> Option<String> {
     (max >= 4).then(|| t.chars().take(max - 1).chain(['…']).collect())
 }
 
+/// A UART's line `i` as its row writes it: its text (no more of it than has room), a control character in it by its
+/// name, and the end it has on the wire, `\n` or `\r\n` (the line's own text is without it).
+fn line_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> String {
+    let (lines, words) = (&c.layers[m.over].track, &c.layers[m.words].track);
+    let n = (room / char_px.max(1.0)).max(0.0) as usize + 2;
+    let mut out = String::new();
+    for ch in lines.text(i).chars().take(n) {
+        match crate::analysis::control_name(ch) {
+            Some(name) => out.push_str(name),
+            None => out.push(if ch.is_control() { ' ' } else { ch }),
+        }
+    }
+    let it = lines.item(i);
+    let last = words.items().partition_point(|w| w.s <= it.e);
+    let first = words.items()[..last].partition_point(|w| w.s < it.s);
+    if last > first && words.short(last - 1) == "\\n" {
+        if last - first > 1 && words.short(last - 2) == "\\r" {
+            out.push_str("\\r");
+        }
+        out.push_str("\\n");
+    }
+    out
+}
+
 /// What item `i` of the coarse layer says as one box, where the row writes its own: of an SPI bus what the row's data
 /// line carried ("9f 00 00 00"), of a UART its text; as much as `room` has. None: the layer's own text.
 fn over_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> Option<Option<String>> {
     match m.of {
         Of::I2c => None,
-        Of::Text => Some(clip(c.layers[m.over].track.text(i), room, char_px)),
+        Of::Text => Some(clip(&line_text(c, m, i, room, char_px), room, char_px)),
         Of::Spi => {
             let Rows::Json(rows) = &c.layers[m.over].rows else {
                 return None;
@@ -653,9 +677,13 @@ fn tail(
         r.start,
         status.unwrap_or(Status::Ok),
         &|room| {
-            // (a control character as a space, no more characters than have room)
+            // (a control character by its name, one without as a space; no more characters than have room)
             let n = (room / char_px.max(1.0)).max(0.0) as usize + 2;
-            let one = |i: usize| Some(words.short(i)).filter(|s| s.chars().count() == 1).unwrap_or(" ");
+            let one = |i: usize| {
+                let s = words.short(i);
+                let whole = s.chars().count() == 1 || s.starts_with('\\');
+                if whole { s } else { " " }
+            };
             clip(&r.clone().take(n).map(one).collect::<String>(), room, char_px)
         },
     );
@@ -856,6 +884,24 @@ mod tests {
             Some((m.words, 4))
         );
         assert_eq!(hit(&c, 0, m.lane, 700, &far), None, "between them, nothing");
+    }
+
+    #[test]
+    fn a_uart_s_line_end_is_written_on_its_row() {
+        let c = prompt();
+        let m = merges_of(&c)[0];
+        // each character by itself
+        let near = view(-100.0, 1500.0);
+        let LaneContent::Ann(b) = merged_content(&c, m, &near, 7.0, |_, _| (false, false)) else {
+            panic!()
+        };
+        let t: Vec<_> = b.iter().filter_map(|b| b.text.as_deref()).collect();
+        assert_eq!(t[..4], ["'O'", "'K'", "\\r", "\\n"]);
+        // the line as one box: which end it has
+        assert_eq!(line_text(&c, m, 0, 100.0, 7.0), "OK\\r\\n");
+        assert_eq!(over_text(&c, m, 0, 60.0, 7.0), Some(Some("OK\\r\\n".into())));
+        // its own text stays as it reads (the lists, what is copied)
+        assert_eq!(c.layers[m.over].track.text(0), "OK");
     }
 
     #[test]

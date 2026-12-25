@@ -15,10 +15,11 @@ import { arrange, deleteSaved, keepArrangement, layoutNames } from './dock';
 import { PANELS, type Single } from './kinds';
 import { LaneHeight } from './laneheight';
 import { Hint, Item as Row, levelDot, type Level } from './look';
+import { ResultLine } from './resultline';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
 import { AddProbe, ChannelGrid, ChoiceGrid, blocked } from './start';
 import { sideScroll } from './touch';
-import { KINDS, TITLE, change, coreScreen, fixed, keyNames, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
+import { KINDS, TITLE, change, coreScreen, fixed, keyNames, lineBeside, setLineBeside, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
 type Act = { cmds: unknown[] } | { id: string } | { panel: string } | { ui: string };
 interface Choice {
@@ -140,6 +141,26 @@ export function Ribbon() {
     setPopOpen(null);
   };
   let root!: HTMLDivElement;
+  // the line of results at the right of the tabs where it has the room (a phone's width: in a row of its own)
+  let row!: HTMLDivElement;
+  let names!: HTMLDivElement;
+  let fold!: HTMLButtonElement;
+  const LINE_BESIDE_TABS = 640;
+  const place = () => {
+    const last = names?.lastElementChild as HTMLElement | null;
+    const first = names?.firstElementChild as HTMLElement | null;
+    const wide = last && first ? last.offsetLeft + last.offsetWidth - first.offsetLeft : 0;
+    setLineBeside(fixed() && !phone() && row.clientWidth - wide - fold.offsetWidth - 24 >= LINE_BESIDE_TABS);
+  };
+  onSettled(() => {
+    const ro = new ResizeObserver(place);
+    for (const e of [row, names, fold]) ro.observe(e);
+    return () => ro.disconnect();
+  });
+  createEffect(
+    () => [fixed(), phone(), bands().map((b) => b.name).join()].join('|'),
+    () => queueMicrotask(place),
+  );
   // a capture asked for that could not start (F5) while a recording is open: the Capture tab's band shown, the
   // setting to put right focused (with nothing open the start screen does the same with its steps)
   createEffect(
@@ -169,8 +190,8 @@ export function Ribbon() {
   });
   return (
     <div class={['ribbon', { folded: sc().folded, narrow: phone() }]} ref={root} data-ribbon={sc().tab}>
-      <div class="rtabs">
-        <div class="rtabs-in" role="tablist" ref={sideScroll}>
+      <div class={['rtabs', { 'with-line': lineBeside() }]} ref={row}>
+        <div class="rtabs-in" role="tablist" ref={(e: HTMLDivElement) => { names = e; return sideScroll(e); }}>
           <For each={bands()} keyed={(b) => b.tab}>
             {(b) => {
               const on = () => b().tab === sc().tab && open();
@@ -189,8 +210,12 @@ export function Ribbon() {
             }}
           </For>
         </div>
+        <Show when={lineBeside()}>
+          <ResultLine />
+        </Show>
         <button
           type="button"
+          ref={fold}
           class="quiet rfoldall"
           data-ribbon-fold
           aria-label={t(sc().folded ? 'rb.unfold' : 'rb.fold')}

@@ -208,7 +208,7 @@ lists as wanted, in windows of their own), errors, losses, gaps and parts and a 
 sections along the time axis, cursors and their measurements, markers with names, notes and colours kept in the
 file, channel names, colours, order, groups and buses, a decode added by hand from the core's list of protocols, a
 search by words over the decoded items, exports (a table as CSV / JSON, the selected range as a recording, the view
-as PNG), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
+as PNG, the waveform alone as SVG in color or in black and white for print), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
 A test run's verification runs in the background, its progress moving a section at a time (the sections judged
 counted), its captures open meanwhile. A merge of
 decoded items too narrow to tell apart (and the overview) shows the share of them that are errors, doubtful or

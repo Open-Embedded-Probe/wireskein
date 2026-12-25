@@ -1,5 +1,5 @@
-//! The one line of results over the waveform (docs/design.md §6; the core's `results::ResultLine`): the headline,
-//! the buses found (a press goes to one), the problems only when there are any, "Add a bus" and "Analyze again",
+//! The one line of results at the right of the ribbon's tabs (docs/design.md §6; the core's `results::ResultLine`):
+//! the headline, the buses found while the lists below are folded (open, they are there), the problems only when there are any, "Add a bus" and "Analyze again",
 //! and at the right the recording in a few words. Quiet when all is well: only a problem has a colour that stands
 //! out. While a capture runs it says, in the results' place, the time run, the rate, what was taken, the backlog,
 //! and has "Stop".
@@ -14,6 +14,7 @@ use wireskein_view::results::{LineRoom, Live, ResultLine, fit_chips, fit_line};
 use wireskein_view::summary::{Level, Target};
 use wireskein_view::text::tr;
 
+/// Its height as a row of its own (`LINE_BESIDE_TABS`).
 pub const HEIGHT: f32 = 32.0;
 
 fn t<'k>(cx: &Ctx, k: &'k str) -> &'k str {
@@ -192,10 +193,12 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
             let left = room - (ui.min_rect().width() + 8.0) - (fixed - notes_w);
             // the problems first to be kept: they are what is to be seen
             let problem_w: Vec<f32> = line.problems.iter().map(|p| chip_w(ui, &p.text) + 16.0).collect();
-            let bus_w: Vec<f32> = line.buses.iter().map(|b| chip_w(ui, &b.chip())).collect();
+            // (the buses are the results list's chips: here only while the lists below are folded)
+            let line_buses = if cx.s.lists_open() { &[][..] } else { &line.buses[..] };
+            let bus_w: Vec<f32> = line_buses.iter().map(|b| chip_w(ui, &b.chip())).collect();
             let (shown_problems, shown_buses, hidden) = fit_chips(left, &problem_w, &bus_w);
             let problems: Vec<_> = shown_problems.iter().map(|i| &line.problems[*i]).collect();
-            for b in shown_buses.iter().map(|i| &line.buses[*i]) {
+            for b in shown_buses.iter().map(|i| &line_buses[*i]) {
                 let c = egui::Button::new(b.chip())
                     .stroke(Stroke::new(1.0, pal.line))
                     .corner_radius(10.0);

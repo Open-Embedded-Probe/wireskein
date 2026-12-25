@@ -27,7 +27,9 @@ fn args() -> Args {
     }
 }
 
-fn harness(app: App) -> Harness<'static, App> {
+fn harness(mut app: App) -> Harness<'static, App> {
+    // (folded at first: here what is on the band is pressed)
+    app.s.screen.folded = false;
     Harness::builder()
         .with_size(egui::vec2(1200.0, 800.0))
         .with_max_steps(10_000)

@@ -106,6 +106,7 @@ setTimeout(() => {
 
 /** A page of the app (`url` on the static server, or `full`: a whole URL), once its recording is ready (`ready`
  * false: as soon as it loads). */
+let foldedSeen = false;
 async function open(url, name, full = null, ready = true) {
   const page = await browser.newPage();
   page.on('console', (m) => {
@@ -129,6 +130,16 @@ async function open(url, name, full = null, ready = true) {
   if (!ready) return page;
   await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
   console.log(`[${name}] ready after ${((Date.now() - t0) / 1e3).toFixed(1)} s`);
+  // the ribbon's band is folded at first (checked once); the checks below press what is on it
+  const folded = await page.evaluate(async () => {
+    const was = window.__wsk?.state()?.screen?.folded;
+    if (was) await window.__wsk.cmd({ Screen: { Fold: false } });
+    return was;
+  });
+  if (!foldedSeen && folded !== undefined) {
+    foldedSeen = true;
+    check(folded === true, 'ribbon: its band folded at first');
+  }
   return page;
 }
 
@@ -1019,8 +1030,8 @@ process.on('uncaughtException', (e) => {
   check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
   // the line of results says how it went on opening: its headline, the bus a chip; all of it dropped below the
   // band when asked for: its document, the bus a row; clicked, its first item chosen
-  const chips = await until(() => page.evaluate(() => document.querySelectorAll('[data-result-line] [data-line-bus]').length));
-  check(chips > 0 && (await page.evaluate(() => !!document.querySelector('[data-result-line] [data-headline]')?.textContent.trim())), `line: its headline, the bus a chip (${chips})`);
+  const chips = await until(() => page.evaluate(() => document.querySelectorAll('[data-listpick] [data-pick-bus]').length));
+  check(chips > 0 && (await page.evaluate(() => !!document.querySelector('[data-result-line] [data-headline]')?.textContent.trim())), `line: its headline; the bus a chip of the results list below (${chips})`);
   check(await page.evaluate(() => !document.querySelector('.summary') && window.__wsk.state().screen.bottom === 'results'), 'line: the results\' list below in front, nothing dropped by itself');
   await page.evaluate(() => window.__wsk.showPanel('summary'));
   check(await until(() => page.evaluate(() => !!document.querySelector('.rdrop[data-drop="summary"]') && window.__wsk.state().screen.tab === 'analysis')), 'summary: dropped below the Analysis tab\'s band');
@@ -1219,7 +1230,7 @@ process.on('uncaughtException', (e) => {
       mark('note', !!document.querySelector('[data-wave-note]')?.textContent.trim());
       mark('recorded', !st?.setup?.capturing && (st?.doc?.changes ?? 0) > 0);
       mark('working', !!document.querySelector('[data-result-line] [data-headline][data-working] .spin'));
-      mark('buses', document.querySelectorAll('[data-result-line] [data-line-bus]').length > 0);
+      mark('buses', document.querySelectorAll('[data-listpick] [data-pick-bus]').length > 0);
     };
     new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     seen.pressed = performance.now();
@@ -1507,7 +1518,11 @@ process.on('uncaughtException', (e) => {
     check(await onBand(page, '[data-field="lane_scale"] [data-lanes="auto"][aria-pressed="true"]'), 'lanes: the same control on the View tab, "Auto" pressed');
     await page.keyboard.press('Escape');
   }
-  // the line of results: the headline, the buses as chips, Add a bus and Analyze again
+  // the line of results: at the right of the ribbon's tabs at this width; the headline, Add a bus and Analyze again;
+  // the buses as chips only while the lists below are folded (open, they are the results list's)
+  check(await S(() => !!document.querySelector('.rtabs [data-result-line]') && document.querySelectorAll('[data-result-line]').length === 1), 'line: at the right of the tabs, no row of its own');
+  check(await until(() => S(() => !document.querySelector('[data-line-bus]') && !!document.querySelector('[data-pick-bus]'))), 'line: the buses not said twice');
+  await S(() => window.__wsk.cmd({ Screen: { ListsOpen: false } }));
   await until(() => S(() => !window.__wsk.state().busy && document.querySelectorAll('[data-line-bus]').length > 0));
   const line = await S(() => ({ head: document.querySelector('[data-result-line] [data-headline]')?.textContent.trim() ?? '', buses: document.querySelectorAll('[data-line-bus]').length, add: !!document.querySelector('[data-line-add]'), again: !!document.querySelector('[data-line-again]') }));
   check(!!line.head && line.buses > 0 && line.add && line.again, `line: the headline, the buses, Add a bus, Analyze again (${JSON.stringify(line)})`);
@@ -1535,6 +1550,8 @@ process.on('uncaughtException', (e) => {
       // (the fault this replaces: the list changed and the drop-down still showed its first entry)
       check(!!p1 && (await until(async () => agrees(await pk()), 3000)), `pick: another bus's chip pressed, the list shows it and its chip is the one pressed in (${JSON.stringify(await pk())})`);
       // the line of results' chip of the first bus chooses it here as well
+      await S(() => window.__wsk.cmd({ Screen: { ListsOpen: false } }));
+      await until(() => S(() => !!document.querySelector('[data-line-bus]')));
       await press(`[data-line-bus="${p0.claim}"]`);
       check(await until(async () => { const p = await pk(); return !!p && p.claim === p0.claim && agrees(p); }, 5000), `pick: a chip of the line of results chooses the same bus here (${JSON.stringify(await pk())})`);
     }
@@ -1547,6 +1564,28 @@ process.on('uncaughtException', (e) => {
       await S((to) => document.querySelector(`.upanel.front [data-pick-layer="${to}"]`).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })), to);
       check(await until(async () => { const p = await pk(); return !!p && p.layer === (to + 1) % p2.layers && agrees(p); }, 5000), `pick: Right moves to the next layer (${JSON.stringify(await pk())})`);
       await S(() => window.__wsk.cmd({ ListShow: { list: window.__wsk.state().lists[0].id, claim: window.__wsk.state().lists[0].claim, layer: 0 } }));
+    }
+    // the table's tools: the way values are written shows the one in force and changes the rows; the columns' ticks have
+    // the headings' names; the table copied says how many rows
+    {
+      const L1 = () => S(() => { const l = window.__wsk.state().lists[0]; const s = document.querySelector('.upanel.front [data-list-radix]'); return { id: l.id, own: l.radix ?? null, does: l.in_radix, shown: s?.value, off: s?.disabled }; });
+      const l0 = await L1();
+      check(l0.off === !l0.does && !!l0.shown, `list: how values are written is shown, and can be chosen where it matters (${JSON.stringify(l0)})`);
+      if (l0.does) {
+        const body = () => S(() => document.querySelector('.upanel.front .lbody')?.textContent ?? '');
+        const b0 = await body();
+        const to = l0.shown === 'Bin' ? 'Hex' : 'Bin';
+        await S((to) => { const s = document.querySelector('.upanel.front [data-list-radix]'); s.value = to; s.dispatchEvent(new Event('change', { bubbles: true })); }, to);
+        check(await until(async () => (await L1()).own === to && (await body()) !== b0, 5000), `list: another way chosen, the rows are written so (${JSON.stringify(await L1())})`);
+        await S(() => { const s = document.querySelector('.upanel.front [data-list-radix]'); s.value = window.__wsk.state().layout.radix; s.dispatchEvent(new Event('change', { bubbles: true })); });
+        check(await until(async () => (await L1()).own === null && (await body()) === b0, 5000), `list: the screen's own way chosen, it follows the screen again (${JSON.stringify(await L1())})`);
+      }
+      await press('.upanel.front [data-list-columns]');
+      const names = await until(() => S(() => { const c = [...document.querySelectorAll('.upanel.front .cols label')].map((e) => e.textContent.trim()); return c.length ? c : null; }));
+      check(!!names && !names.some((n) => /_/.test(n)), `list: the columns' ticks have names in words (${JSON.stringify(names)})`);
+      await press('.upanel.front [data-list-columns]');
+      const r = await S(() => window.__wsk.cmd({ CopyTable: { list: window.__wsk.state().lists[0].id } }));
+      check(r?.copy?.text?.split('\n').length > 2 && r.copy.text.includes('\t'), `list: the table as text to copy (${JSON.stringify(r?.copy?.text?.slice(0, 80))})`);
     }
     // the table below says there is more of it: its scroll bar has a width of its own (not one laid over the rows
     // that shows only while they move)
@@ -1664,6 +1703,10 @@ process.on('uncaughtException', (e) => {
     check(await gone(), 'card: a press outside closes it');
     // several: Ctrl and a press on another name; one card for both, a change goes to each
     if (at2) {
+      // the channel chosen, its name pressed again: let go (no card, nothing chosen)
+      await page.mouse.click(r.x + 40, r.y + a.lanes_top + 9);
+      check(await until(() => S(() => (window.__wsk.state().chan_bulk?.keys ?? []).length === 0 && !document.querySelector('[data-chan-card]')), 4000), 'card: the name of the channel chosen pressed again lets it go');
+      await new Promise((r) => setTimeout(r, 600)); // (not a double click)
       await page.mouse.click(r.x + 40, r.y + a.lanes_top + 9);
       await until(async () => (await card())?.keys === first, 4000);
       await page.keyboard.down('Control');
@@ -1900,7 +1943,7 @@ process.on('uncaughtException', (e) => {
     check(/^list(,list)*,channels,claims/.test(kinds) && !/terminal/.test(kinds), `lists (${lang}): what was read, then the two tables of settings (${kinds})`);
     const named = tabs.tabs.filter((x) => ['list', 'channels', 'claims'].includes(x.k));
     check(named.every((x) => x.title.length >= 8 && tabs.names.some((n) => x.text.startsWith(n))) && named.every((x) => x.settings === (x.k !== 'list')), `lists (${lang}): each named for what it is, with its sentence; the tables of settings marked as such (${JSON.stringify(named)})`);
-    check(tabs.names.join() === (lang === 'ja' ? '読んだ結果,チャンネルの設定（表）,バスの設定（表）' : 'Results read,Channel settings (table),Bus settings (table)'), `lists (${lang}): their names (${tabs.names})`);
+    check(tabs.names.join() === (lang === 'ja' ? '読んだ結果,チャンネルの設定,バスの設定' : 'Results read,Channel settings,Bus settings'), `lists (${lang}): their names (${tabs.names})`);
     // with rows to show, no line of help
     await S(() => window.__wsk.cmd({ Screen: { Bottom: 'results' } }));
     check(await until(() => S(() => !!document.querySelector('[data-upanel^="list-"].front') && !document.querySelector('[data-under-help]'))), `lists (${lang}): a list with rows says nothing more`);

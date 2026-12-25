@@ -229,8 +229,23 @@ for (const size of sizes)
       if (want('lists')) {
         await tab(p, 'analysis');
         await core(p, { Screen: { Bottom: 'results' } });
-        await press(p, '[data-line-bus]');
+        await press(p, '[data-pick-bus]');
         await shot(p, 'list-results-bus-chosen');
+        // an I2C transaction chosen with its words drawn: the band over its time, and the frame on the bus's row
+        {
+          const i2c = await p.evaluate(() => { const cs = window.__wsk.state().claims?.claims ?? []; return cs.findIndex((c) => c.protocol === 'i2c'); });
+          if (i2c >= 0) {
+            const id = await p.evaluate(() => window.__wsk.state().lists[0].id);
+            await core(p, { ListShow: { list: id, claim: i2c, layer: 0 } });
+            const n = await p.evaluate(() => window.__wsk.state().doc.n_ticks);
+            await core(p, { ShowRange: { t0: 0, t1: n / 40 } });
+            await core(p, { SelectItem: { item: { claim: i2c, layer: 0, row: 1 }, from: null } });
+            await shot(p, 'list-item-chosen');
+            await press(p, '.upanel.front [data-list-columns]');
+            await shot(p, 'list-columns');
+            await press(p, '.upanel.front [data-list-columns]');
+          }
+        }
         // what the list shows, chosen in steps: another bus's chip, a layer's button, the candidates' side, and
         // (where the chips find no room) every bus under "N more"
         {

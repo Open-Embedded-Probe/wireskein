@@ -28,7 +28,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "rb.lines_hint",
         "A line's name, colour and trigger: press its name at the left of the waveform, or the channels' table below",
-        "線ごとの名前・色・トリガは、波形の左の名前を押すか、下の「チャンネルの設定（表）」で決めます",
+        "線ごとの名前・色・トリガは、波形の左の名前を押すか、下の「チャンネルの設定」で決めます",
     ),
     ("rb.buses_given", "Buses given", "バスの指定"),
     ("rb.conditions", "Pass conditions", "合否"),
@@ -64,7 +64,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "card.table_tip",
         "Opens the channels' table below: every channel's settings at once",
-        "下の「チャンネルの設定（表）」を開きます。全チャンネルの設定を一度に見て変えられます",
+        "下の「チャンネルの設定」を開きます。全チャンネルの設定を一度に見て変えられます",
     ),
     (
         "card.open",
@@ -76,7 +76,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "rb.no_target_hint",
         "Press a channel's name at the left of the waveform, or tick rows of the channels' table below",
-        "波形の左の名前を押すか、下の「チャンネルの設定（表）」でチェックを付けます",
+        "波形の左の名前を押すか、下の「チャンネルの設定」でチェックを付けます",
     ),
     ("rb.n_channels", "{n} channels", "{n} 本"),
     (

@@ -1344,6 +1344,17 @@ aside.details {
   gap: 4px;
   padding: 0 6px;
 }
+/* the line of results between the tabs and the fold button, where it has the room */
+.rtabs.with-line .rtabs-in {
+  flex: none;
+}
+.rtabs .rline-bar {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-bottom: none;
+  background: none;
+}
 .rtabs-in {
   flex: 1;
   min-width: 0;

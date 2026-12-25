@@ -578,6 +578,15 @@ export const terminalRows = (term: number, first: number, count: number) =>
     first,
     count,
   });
+/** Text put on the clipboard; false where the browser does not let the page. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** A terminal's rows as text to copy. */
 export const terminalText = (term: number) => request<string>({ t: 'termText', term });
 

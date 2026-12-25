@@ -318,7 +318,10 @@ pub fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
         cx.run(Command::PickChannels { keys });
     }
     if let Some(k) = choose {
-        cx.run(Command::Choose(Subject::Channel(k)));
+        // (pressed again: let go)
+        let now = Subject::Channel(k);
+        let on = cx.s.subject() == now;
+        cx.run(Command::Choose(if on { Subject::Recording } else { now }));
     }
     for (keys, edit) in edits {
         cx.run(Command::EditChannels { keys, edit });

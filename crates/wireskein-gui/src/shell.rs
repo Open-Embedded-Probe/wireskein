@@ -402,7 +402,7 @@ pub fn screen(ui: &mut egui::Ui, cx: &mut Ctx, dock: &mut DockState<Tab>, salt: 
         arranged(ui, cx, full, salt);
     } else {
         // the ribbon over the dock: every action is where it is in the fixed arrangement
-        let top = crate::ribbon::show(ui, cx, full, salt);
+        let (top, _) = crate::ribbon::show(ui, cx, full, salt);
         let rest = Rect::from_min_max(pos2(full.left(), top), full.max);
         let mut added = vec![];
         part(ui, ("free", salt), rest, |ui| {
@@ -457,17 +457,21 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
         };
         cx.t.shell.bottom_seen = b;
     }
-    let top = crate::ribbon::show(ui, cx, area, salt);
-    let line = Rect::from_min_max(
+    // the line of results: at the right of the ribbon's tabs, or with too little room there a row of its own
+    let (mut top, beside) = crate::ribbon::show(ui, cx, area, salt);
+    let line = beside.unwrap_or(Rect::from_min_max(
         pos2(area.left(), top),
         pos2(area.right(), top + crate::resultline::HEIGHT),
-    );
+    ));
     part(ui, ("result-line", salt), line, |ui| {
         crate::resultline::show(ui, cx, line)
     });
-    ui.painter()
-        .hline(line.x_range(), line.bottom(), Stroke::new(1.0, pal.line));
-    let mid = Rect::from_min_max(pos2(area.left(), line.bottom() + 1.0), area.max);
+    if beside.is_none() {
+        ui.painter()
+            .hline(line.x_range(), line.bottom(), Stroke::new(1.0, pal.line));
+        top = line.bottom() + 1.0;
+    }
+    let mid = Rect::from_min_max(pos2(area.left(), top), area.max);
 
     let away = cx.t.os_lists.clone();
     let front = under_front(cx.s, &cx.t.shell, &away);

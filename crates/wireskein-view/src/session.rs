@@ -44,6 +44,11 @@ pub struct WaveView {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     None,
+    /// text for the clipboard, and what to say once it is there ("12 rows copied")
+    Copy {
+        text: String,
+        said: String,
+    },
     /// text made for the user (an export): a file name to offer, its media type, its text
     Text {
         name: String,
@@ -1225,6 +1230,15 @@ impl Session {
             "export.png" => Command::Ui(UiAction::ExportPng),
             "export.range" => Command::Ui(UiAction::ExportRange),
             "export.csv" => Command::ExportCsv,
+            "export.svg_light" => Command::ExportPicture {
+                theme: crate::picture::Theme::Light,
+            },
+            "export.svg_dark" => Command::ExportPicture {
+                theme: crate::picture::Theme::Dark,
+            },
+            "export.svg_mono" => Command::ExportPicture {
+                theme: crate::picture::Theme::Mono,
+            },
             "file.next_part" => Command::OpenPart(part + 1),
             "file.prev_part" => Command::OpenPart(part.checked_sub(1)?),
             "analysis.run" => Command::Analyze {
@@ -1385,6 +1399,7 @@ impl Session {
             "list.layer_next" => self.list_layer_step(list?, 1)?,
             "list.layer_prev" => self.list_layer_step(list?, -1)?,
             "list.detach" => Command::Ui(UiAction::DetachList),
+            "list.copy" => Command::CopyTable { list: list? },
             "list.export_csv" => Command::ExportTable {
                 list: list?,
                 format: TableFormat::Csv,
@@ -4905,8 +4920,10 @@ impl Session {
             C::ListRadix { list, radix } => self.list_mut(list)?.radix = radix,
 
             C::ExportTable { list, format } => return self.export_table(list, format),
+            C::CopyTable { list } => return self.copy_table(list),
             C::ExportTool { table, format } => return self.export_tool(table, format),
             C::ExportCsv => return self.export_csv(),
+            C::ExportPicture { theme } => return self.export_picture(theme),
             C::SetCsvEvery { every } => {
                 let w = every.trim();
                 self.csv_every = if w.is_empty() || w == "0" {
@@ -5231,12 +5248,14 @@ impl Session {
         let Some(lay) = a.layer(claim, layer) else {
             return vec![];
         };
-        let cache = l.cells.keyed(crate::list::CellsKey {
+        let key = crate::list::CellsKey {
             rows_gen,
             columns: cols.clone(),
             radix,
             axis,
-        });
+        };
+        let cache = l.cells.keyed(key, lay);
+        let bytes = cache.bytes();
         let end = first.saturating_add(count).min(rows.len());
         (first.min(end)..end)
             .map(|pos| {
@@ -5248,7 +5267,10 @@ impl Session {
                     cells.push(r.to_string());
                     cells.push(axis.label(it.s as f64));
                     cells.push(axis.duration((it.e - it.s) as f64));
-                    cells.extend(cols[3..].iter().map(|c| crate::list::cell(&v, c, radix)));
+                    cells.extend(
+                        (3..cols.len())
+                            .map(|k| crate::list::cell_shown(&v, &cols[k], radix, bytes[k], crate::list::CELL_BYTES)),
+                    );
                     cells
                 });
                 RowView {
@@ -5271,6 +5293,53 @@ impl Session {
             .find(|l| l.id == list)
             .map(|l| l.rows(a).len())
             .unwrap_or(0)
+    }
+    /// Whether the choice of the radix changes anything a list shows (a table of texts, of events has no values).
+    pub fn list_in_radix(&self, list: ListId) -> bool {
+        let (Some(a), Some(l)) = (self.analysis(), self.list(list)) else {
+            return false;
+        };
+        let cols = l.columns(a);
+        l.layer(a)
+            .is_some_and(|y| cols.iter().skip(3).any(|c| crate::list::in_radix(y, c)))
+    }
+    /// A list's rows as they are shown (filtered, sorted, its columns, its radix) as text to copy: a line a row, a tab
+    /// between the cells, the headings first; long bytes whole.
+    fn copy_table(&mut self, list: ListId) -> Result<Outcome, String> {
+        let (axis, lang, layout_radix) = (self.axis(), self.lang, self.layout.radix);
+        let a = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.analysis.as_ref())
+            .ok_or("no analysis")?;
+        let l = self
+            .lists
+            .iter_mut()
+            .find(|l| l.id == list)
+            .ok_or(format!("no list {}", list.0))?;
+        let rows = l.rows(a).to_vec();
+        let (cols, radix) = (l.columns(a), l.radix.unwrap_or(layout_radix));
+        let y = l.layer(a).ok_or("nothing read")?;
+        let bytes: Vec<bool> = cols.iter().map(|c| crate::list::holds_bytes(y, c)).collect();
+        let heads: Vec<String> = cols.iter().map(|c| crate::list::column_title(c, lang)).collect();
+        let mut text = heads.join("\t") + "\n";
+        for &r in &rows {
+            let (it, v) = (y.track.item(r), y.value(r));
+            text += &format!(
+                "{r}\t{}\t{}",
+                axis.label(it.s as f64),
+                axis.duration((it.e - it.s) as f64)
+            );
+            for (c, b) in cols.iter().zip(&bytes).skip(3) {
+                text.push('\t');
+                // (a tab or a line's end in a text would break the row)
+                let cell = crate::list::cell_shown(&v, c, radix, *b, usize::MAX);
+                text += &cell.replace(['\t', '\n', '\r'], " ");
+            }
+            text.push('\n');
+        }
+        let said = crate::plan::fill(crate::text::tr("list.copied", lang), &[("n", rows.len().to_string())]);
+        Ok(Outcome::Copy { text, said })
     }
     /// The columns a list shows.
     pub fn list_columns(&self, list: ListId) -> Vec<String> {

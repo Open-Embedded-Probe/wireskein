@@ -80,7 +80,8 @@ pub struct ShellKept {
     pub side: crate::shell::Side,
     pub detail_open: bool,
     pub tab: wireskein_view::ribbon::RibbonTab,
-    pub folded: bool,
+    /// (by a name of its own since the band is folded at first: what a version before kept is that version's default)
+    pub band_folded: bool,
     pub bottom_open: bool,
 }
 
@@ -90,7 +91,7 @@ impl Default for ShellKept {
             side: Default::default(),
             detail_open: true,
             tab: Default::default(),
-            folded: false,
+            band_folded: true,
             bottom_open: true,
         }
     }
@@ -102,14 +103,14 @@ impl ShellKept {
             side: Default::default(),
             detail_open: s.detail_open,
             tab: screen.tab,
-            folded: screen.folded,
+            band_folded: screen.folded,
             bottom_open: screen.bottom_open,
         }
     }
     /// Put in place: the shell's part given back, the session's set.
     pub fn put(&self, screen: &mut wireskein_view::ribbon::Screen) -> crate::shell::Shell {
         screen.tab = self.tab;
-        screen.folded = self.folded;
+        screen.folded = self.band_folded;
         screen.bottom_open = self.bottom_open;
         crate::shell::Shell {
             detail_open: self.detail_open,

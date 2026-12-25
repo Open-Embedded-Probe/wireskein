@@ -53,10 +53,13 @@ export interface CoreScreen {
   /** the card of the channels chosen is open at their lane's label (`chancard`) */
   card: boolean;
 }
-const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true, tools: [], card: false };
+const FIRST: CoreScreen = { tab: 'capture', folded: true, bottom: 'results', bottom_open: true, tools: [], card: false };
 /** Whether the lists below are unfolded now (with nothing open only once asked for: `Session::lists_open`). */
 export const listsOpen = (): boolean => (st()?.lists_open as boolean | undefined) ?? false;
 export const coreScreen = (): CoreScreen => (st()?.screen as CoreScreen | undefined) ?? FIRST;
+/** The room at the right of the ribbon's tabs is enough for the line of results (the core's `LINE_BESIDE_TABS`; set by
+ * the ribbon, which measures it): it stands there, else in a row of its own. */
+export const [lineBeside, setLineBeside] = createSignal(false);
 /** A change of the core's part (`Command::Screen`). */
 export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean } | { ListsOpen: boolean } | { CloseTool: string } | { Card: boolean }) => cmd({ Screen: c } as never);
 /** The tools opened among the lists below (the core's `screen.tools`), those this page has a panel for. */

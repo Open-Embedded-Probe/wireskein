@@ -41,7 +41,7 @@ const MENUS: [string, () => Entry[]][] = [
       { sep: true },
       {
         name: t('menu.export'),
-        sub: () => cs('export.range', 'export.by_markers', 'export.csv', 'export.png', 'list.export_csv', 'list.export_json', 'analysis.export', 'analysis.save_annotations'),
+        sub: () => cs('export.range', 'export.by_markers', 'export.csv', 'export.png', 'export.svg_light', 'export.svg_dark', 'export.svg_mono', 'list.export_csv', 'list.export_json', 'analysis.export', 'analysis.save_annotations'),
       },
     ],
   ],

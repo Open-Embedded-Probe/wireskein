@@ -12,6 +12,10 @@ use crate::summary::{Level, Row, Section, Summary};
 use crate::text::{Lang, tr};
 use serde::Serialize;
 
+/// The room at the right of the ribbon's tabs (px) from which the line of results stands there; with less it has a row
+/// of its own under the ribbon.
+pub const LINE_BESIDE_TABS: f32 = 640.0;
+
 /// A bus found, as a line of the list.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BusRow {

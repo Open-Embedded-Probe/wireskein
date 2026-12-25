@@ -273,6 +273,8 @@ fn lists(s: &Session) -> Value {
                 "sort": l.sort,
                 "follow": l.follow,
                 "radix": l.radix,
+                // whether that changes anything it shows
+                "in_radix": s.list_in_radix(l.id),
                 "columns": s.list_columns(l.id),
                 "all_columns": s.analysis().and_then(|a| l.layer(a)).map(|y| y.columns.clone()).unwrap_or_default(),
                 // what it offers to choose from and what is chosen (`listpick`: the buses as chips, the layers

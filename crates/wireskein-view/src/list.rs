@@ -166,6 +166,8 @@ pub(crate) struct CellsKey {
 #[derive(Debug, Default)]
 pub(crate) struct CellCache {
     key: Option<CellsKey>,
+    /// which of the key's columns hold bytes (`holds_bytes`)
+    bytes: Arc<[bool]>,
     cells: HashMap<usize, Arc<[String]>>,
 }
 
@@ -174,12 +176,16 @@ const CELLS_KEPT: usize = 4096;
 
 impl CellCache {
     /// The cells kept for `key` (those for another key let go).
-    pub fn keyed(&mut self, key: CellsKey) -> &mut Self {
+    pub fn keyed(&mut self, key: CellsKey, l: &Layer) -> &mut Self {
         if self.key.as_ref() != Some(&key) {
+            self.bytes = key.columns.iter().map(|c| holds_bytes(l, c)).collect();
             self.key = Some(key);
             self.cells.clear();
         }
         self
+    }
+    pub fn bytes(&self) -> Arc<[bool]> {
+        self.bytes.clone()
     }
     /// The cells of the row at `pos`, written by `make` unless kept.
     pub fn get_or_make(&mut self, pos: usize, make: impl FnOnce() -> Vec<String>) -> Arc<[String]> {
@@ -236,6 +242,76 @@ impl SortKey {
 /// The columns whose numbers are values (written in the radix); others are written as numbers.
 pub const VALUE_COLUMNS: [&str; 8] = ["addr", "id", "reg", "data", "value", "byte", "cmd", "word"];
 
+/// A column's name as its heading and the choice of columns say it: the same words in both.
+pub fn column_title(col: &str, lang: crate::text::Lang) -> String {
+    use crate::text::{field_title, tr};
+    match col {
+        "#" => tr("col.index", lang).into(),
+        "time" => tr("col.time", lang).into(),
+        "duration" => tr("col.duration", lang).into(),
+        c => field_title(c, lang).unwrap_or(c).into(),
+    }
+}
+
+/// The rows looked at to tell what a column holds.
+const LOOKED_AT: usize = 64;
+
+/// Whether a column of `l` holds bytes as a string of hex ("1980"): each of its first rows' is one, and one of them at
+/// least is not empty.
+pub fn holds_bytes(l: &Layer, col: &str) -> bool {
+    let mut some = false;
+    for i in 0..l.len().min(LOOKED_AT) {
+        match l.value(i).get(col) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(s)) if s.is_empty() => {}
+            Some(Value::String(s)) if s.len() % 2 == 0 && s.bytes().all(|b| b.is_ascii_hexdigit()) => some = true,
+            _ => return false,
+        }
+    }
+    some && col != "text"
+}
+
+/// Whether the radix changes what a column of `l` shows: a value's number, or bytes.
+pub fn in_radix(l: &Layer, col: &str) -> bool {
+    holds_bytes(l, col)
+        || VALUE_COLUMNS.contains(&col)
+            && (0..l.len().min(LOOKED_AT)).any(|i| l.value(i).get(col).is_some_and(Value::is_u64))
+}
+
+/// Bytes given as a string of hex ("1980") written in the radix, one by one: "19 80", "25 128"; as ASCII run together,
+/// what is no character as \\x19. No more than `most` of them, "…" after.
+pub fn bytes_text(hex: &str, radix: Radix, most: usize) -> String {
+    let bytes = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok());
+    let one = |b: u8| match radix {
+        Radix::Hex => format!("{b:02x}"),
+        Radix::Dec => b.to_string(),
+        Radix::Bin => format!("{b:08b}"),
+        Radix::Ascii => match b {
+            b' '..=b'~' => (b as char).to_string(),
+            _ => crate::analysis::control_name(b as char).map_or(format!("\\x{b:02x}"), String::from),
+        },
+    };
+    let mut out: Vec<String> = bytes.take(most.saturating_add(1)).map(one).collect();
+    let cut = out.len() > most;
+    out.truncate(most);
+    let mut t = out.join(if radix == Radix::Ascii { "" } else { " " });
+    if cut {
+        t.push('…');
+    }
+    t
+}
+
+/// The bytes a cell of a list shows at most.
+pub const CELL_BYTES: usize = 64;
+
+/// A cell as a list shows it: `cell`, and a column of bytes (`holds_bytes`) in the radix too.
+pub fn cell_shown(v: &Value, col: &str, radix: Radix, bytes: bool, most: usize) -> String {
+    match v.get(col) {
+        Some(Value::String(s)) if bytes => bytes_text(s, radix, most),
+        _ => cell(v, col, radix),
+    }
+}
+
 /// A cell's text: a row's column in the radix (values), ✓ / × for booleans, long values cut.
 pub fn cell(v: &Value, col: &str, radix: Radix) -> String {
     match v.get(col) {
@@ -267,5 +343,20 @@ pub fn cell(v: &Value, col: &str, radix: Radix) -> String {
                 s
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_written_in_the_radix() {
+        assert_eq!(bytes_text("1980", Radix::Hex, 9), "19 80");
+        assert_eq!(bytes_text("1980", Radix::Dec, 9), "25 128");
+        assert_eq!(bytes_text("05", Radix::Bin, 9), "00000101");
+        assert_eq!(bytes_text("4f4b0d0a80", Radix::Ascii, 9), "OK\\r\\n\\x80");
+        assert_eq!(bytes_text("010203", Radix::Hex, 2), "01 02…");
+        assert_eq!(bytes_text("", Radix::Hex, 2), "");
     }
 }

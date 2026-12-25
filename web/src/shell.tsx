@@ -19,7 +19,7 @@ import { Settings } from './prefs';
 import { ChanCard } from './chancard';
 import { ResultLine } from './resultline';
 import { Ribbon } from './ribbon';
-import { SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, listsOpen, onDetachList, openTools, phone, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
+import { SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, lineBeside, listsOpen, onDetachList, openTools, phone, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
 import { TerminalPanel } from './terminal';
 import { sideScroll, watchTouch } from './touch';
 import { WavePanel } from './wave';
@@ -81,7 +81,9 @@ function Arranged() {
   };
   return (
     <div class="arranged">
-      <ResultLine />
+      <Show when={!lineBeside()}>
+        <ResultLine />
+      </Show>
       <div class="mid">
         <div class="waves">
           <For each={views()} keyed={(v) => v.id}>
