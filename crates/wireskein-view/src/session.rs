@@ -213,6 +213,8 @@ pub struct Session {
     /// what the last command chose (`subject` gives it as long as it is there)
     pub(crate) chosen: crate::detail::Subject,
     pub search: Search,
+    /// the buses of the reading in place, by which what holds one goes with it into the next (`follow`)
+    pub(crate) buses: crate::follow::Buses,
     pub lists: Vec<ListModel>,
     /// markers placed or moved snap to edges
     pub snap: bool,
@@ -387,6 +389,7 @@ impl Session {
             item_from: None,
             chosen: Default::default(),
             search: Search::default(),
+            buses: Default::default(),
             lists: vec![ListModel::new(ListId(1))],
             snap: false,
             glitch_ticks: 0,
@@ -1611,6 +1614,7 @@ impl Session {
                     if let Some(e) = &a.error {
                         state = JobState::Failed(e.clone());
                     }
+                    r.layout.find_hidden(&a.claims);
                     r.doc.analysis = Some(a);
                 }
                 None
@@ -2538,6 +2542,7 @@ impl Session {
         d.analysis = Some(a);
         self.analysis_gen += 1;
         self.item = None;
+        self.follow_buses();
         for l in &mut self.lists {
             l.invalidate();
         }
@@ -2781,7 +2786,7 @@ impl Session {
         // the measurements' quantities and limits: the file's, else the ones before for the same lines
         self.measure_setup_on_open(doc.view_measures.as_ref(), same, again);
         if !self.measures.setup.is_empty() || doc.view_measures.is_some() {
-            doc.view_measures = serde_json::to_value(&self.measures.setup).ok();
+            doc.view_measures = self.setup_kept();
         }
         // the mask's: the file's, else the one before
         self.mask_on_open(&mut doc, again);
@@ -2838,8 +2843,14 @@ impl Session {
         // the differences were the recording before's (found again below with the jobs)
         self.differences = None;
         self.difference = None;
+        if !same {
+            self.forget_buses();
+        }
         if !jobs {
-            return self.doc.replace(doc);
+            let before = self.doc.replace(doc);
+            // (its reading is there: a cut taken back)
+            self.follow_buses();
+            return before;
         }
         let summaries = doc.summary_jobs();
         let analysis = if self.manual.is_empty() {
@@ -3108,7 +3119,7 @@ impl Session {
 
     /// Every list that reads as text has its terminal, showing the list's bus (made when first wanted, kept with
     /// its filter and its hex or text while the list is a table again, gone with the list).
-    fn sync_list_terminals(&mut self) {
+    pub(crate) fn sync_list_terminals(&mut self) {
         use crate::terminal::{TermId, TermSource, TerminalModel};
         let wants: Vec<(ListId, usize)> = self.lists.iter().filter(|l| l.text).map(|l| (l.id, l.claim)).collect();
         for (list, claim) in wants {
@@ -3897,11 +3908,8 @@ impl Session {
                     .reference
                     .as_mut()
                     .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
-                let h = &mut r.layout.hidden_claims;
-                h.retain(|&c| c != claim);
-                if hidden {
-                    h.push(claim);
-                }
+                let a = r.doc.analysis.as_ref().ok_or("no such bus")?;
+                r.layout.hide_bus(&a.claims, claim, hidden).ok_or("no such bus")?;
             }
             C::NextNg => self.jump_ng(true)?,
             C::PrevNg => self.jump_ng(false)?,
@@ -4874,10 +4882,12 @@ impl Session {
                 self.layout.add_group(&name, members);
             }
             C::HideClaim { claim, hidden } => {
-                self.layout.hidden_claims.retain(|&c| c != claim);
-                if hidden {
-                    self.layout.hidden_claims.push(claim);
-                }
+                let a = self
+                    .doc
+                    .as_ref()
+                    .and_then(|d| d.analysis.as_ref())
+                    .ok_or("no such bus")?;
+                self.layout.hide_bus(&a.claims, claim, hidden).ok_or("no such bus")?;
             }
             C::HideRow { claim, row, hidden } => {
                 let c = self.analysis().and_then(|a| a.claims.get(claim)).ok_or("no such bus")?;
@@ -4935,6 +4945,7 @@ impl Session {
                 let l = self.list_mut(list)?;
                 l.claim = claim;
                 l.layer = layer;
+                l.away = None;
                 l.hidden.clear();
                 l.invalidate();
                 self.sync_list_terminals();
@@ -5022,6 +5033,9 @@ impl Session {
             }
             C::SetLayout(l) => {
                 self.layout = l;
+                if let Some(a) = self.doc.as_ref().and_then(|d| d.analysis.as_ref()) {
+                    self.layout.find_hidden(&a.claims);
+                }
                 // its math and derived lines made (before it is fitted: their channels kept)
                 self.rederive();
             }
@@ -5122,7 +5136,7 @@ impl Session {
 
     /// The math and derived lines made again as the layout has them (`derive`): their channels added or let go,
     /// their summaries built, what was read of the lines before let go, the reading done again.
-    fn rederive(&mut self) {
+    pub(crate) fn rederive(&mut self) {
         let Some(d) = self.doc.as_mut() else { return };
         let (math, digital) = derive(&self.layout, d);
         self.layout = fit_layout(std::mem::take(&mut self.layout), d);

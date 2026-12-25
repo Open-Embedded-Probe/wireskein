@@ -98,6 +98,48 @@ pub struct HiddenRows {
     pub rows: Vec<String>,
 }
 
+/// A bus in any reading of its lines, whatever its place there (`view/layout.json`'s `hidden_buses`,
+/// docs/wireskein-format.md §5.5; `follow`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusId {
+    pub protocol: String,
+    /// the bus's lines by name, sorted
+    pub lines: Vec<String>,
+    /// which of the buses of this protocol on these lines it is (0: the first, left out of a file)
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub nth: usize,
+}
+
+/// Which bus a place of a reading is, as a file keeps it beside what names a bus by its place
+/// (`view/measures.json`'s `claims`, docs/wireskein-format.md §5.7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusAt {
+    pub claim: usize,
+    #[serde(flatten)]
+    pub bus: BusId,
+}
+
+fn is_first(nth: &usize) -> bool {
+    *nth == 0
+}
+
+/// The buses of a reading, by their places.
+pub fn ids_of(claims: &[Claim]) -> Vec<BusId> {
+    let mut out: Vec<BusId> = vec![];
+    for c in claims {
+        let mut b = BusId {
+            protocol: c.protocol.clone(),
+            lines: lines_of(c),
+            nth: 0,
+        };
+        b.nth = (out.iter())
+            .filter(|o| o.protocol == b.protocol && o.lines == b.lines)
+            .count();
+        out.push(b);
+    }
+    out
+}
+
 /// A bus's lines by name, sorted: with its protocol, what its hidden rows are kept by.
 pub fn lines_of(c: &Claim) -> Vec<String> {
     let mut v: Vec<String> = c.roles.iter().map(|(_, l)| l.clone()).collect();
@@ -107,6 +149,37 @@ pub fn lines_of(c: &Claim) -> Vec<String> {
 }
 
 impl Layout {
+    /// The bus at a place of a reading hidden, or shown again.
+    pub fn hide_bus(&mut self, claims: &[Claim], claim: usize, hidden: bool) -> Option<()> {
+        let b = ids_of(claims).into_iter().nth(claim)?;
+        self.find_hidden(claims);
+        self.hidden_buses.retain(|x| *x != b);
+        if hidden {
+            self.hidden_buses.push(b);
+        }
+        // (the places are the names' now: with no bus hidden, none is taken for an older file's)
+        self.hidden_claims.clear();
+        self.find_hidden(claims);
+        Some(())
+    }
+
+    /// Where the buses hidden are in this reading (`hidden_claims`).
+    pub fn find_hidden(&mut self, claims: &[Claim]) {
+        if claims.is_empty() {
+            return;
+        }
+        let all = ids_of(claims);
+        if self.hidden_buses.is_empty() {
+            // (as a file written before the buses were named has them: by their places alone)
+            self.hidden_buses = (self.hidden_claims.iter())
+                .filter_map(|&i| all.get(i).cloned())
+                .collect();
+        }
+        self.hidden_claims = (0..all.len())
+            .filter(|&i| self.hidden_buses.contains(&all[i]))
+            .collect();
+    }
+
     /// The rows of bus `c` the user hid, by key.
     pub fn hidden_rows_of(&self, c: &Claim) -> &[String] {
         let lines = lines_of(c);

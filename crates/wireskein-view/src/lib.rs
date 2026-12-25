@@ -63,6 +63,7 @@ pub mod events;
 pub mod export;
 pub mod ext;
 pub mod fields;
+mod follow;
 pub mod frame_text;
 pub mod hints;
 pub mod job;

@@ -341,7 +341,10 @@ impl Session {
                         Some(p) => format!("{} {} {p} {f}", c.title(), l.name),
                         None => format!("{} {} {f}", c.title(), l.name),
                     },
-                    _ => format!("claim {claim} layer {layer} {f}"),
+                    _ => match self.away_label(*claim, *layer) {
+                        Some(l) => format!("{l} {f}").trim_end().to_string(),
+                        None => format!("claim {claim} layer {layer} {f}"),
+                    },
                 }
             }
         }

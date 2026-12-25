@@ -309,6 +309,10 @@ pub struct MeasureSetup {
     /// the buses whose value is measured too (`busval`; their rows named as the screen names them)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<crate::busval::BusSource>,
+    /// which bus each place (`BusSource::Words`) of `buses` is, as a file keeps it; none in a session, whose buses
+    /// go with the readings (`follow`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<crate::rows::BusAt>,
     /// the analog levels of every line without its own (None: the defaults, 10 % and 90 % of the range)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub levels: Option<crate::stats::Levels>,

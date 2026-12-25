@@ -2221,7 +2221,7 @@ impl Session {
     /// The measurements' setup changed: kept with the recording (written with its markers, `view/measures.json`).
     fn measure_setup_changed(&mut self) {
         self.measures.setup.tidy();
-        let entry = serde_json::to_value(&self.measures.setup).ok();
+        let entry = self.setup_kept();
         if let Some(d) = self.doc.as_mut()
             && (d.view_measures.is_some() || !self.measures.setup.is_empty())
         {
@@ -2236,7 +2236,10 @@ impl Session {
             return;
         }
         match kept.and_then(|v| serde_json::from_value::<MeasureSetup>(v.clone()).ok()) {
-            Some(s) => self.measures.setup = s,
+            Some(s) => {
+                self.measures.setup = s;
+                self.setup_is_new();
+            }
             None if same_lines => {}
             None => self.measures.setup = MeasureSetup::default(),
         }
@@ -2405,6 +2408,7 @@ impl Session {
                     x.check()?;
                 }
                 self.measures.setup = s;
+                self.find_measured();
                 self.measure_setup_changed();
             }
             MeasureCmd::Bus { source, on } => {

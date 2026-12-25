@@ -889,3 +889,193 @@ fn a_reading_asked_for_takes_the_place_of_the_one_before() {
     run_jobs(&mut s);
     assert_eq!(items_on(&s, "TX").len(), 6);
 }
+
+/// The same with a second bus on a line of its own, "A", that speaks first and stops: TX is the second bus of the
+/// whole, the first of a range A is silent in.
+fn two_buses() -> Document {
+    let mut cap = capture();
+    let early: Vec<(Tick, &[u8])> = vec![(100_000, b"Early bird\n"), (130_000, b"Sleeps now\n")];
+    cap.parts[0].lines.insert(0, uart("A", &early));
+    Document::from_capture(cap.clone(), "two", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap()
+}
+
+/// A file says which bus each one measured is, not its place alone: written while a range is narrowed to, where TX is
+/// the first bus or not there, it is TX that is measured when the whole is opened again.
+#[test]
+fn a_file_says_which_bus_is_measured() {
+    use wireskein_view::busval::BusSource;
+    use wireskein_view::stats::MeasureCmd;
+    let open = |setup: Option<serde_json::Value>| {
+        let mut d = two_buses();
+        d.view_measures = setup;
+        let mut s = Session::new();
+        s.open(d);
+        ready(s)
+    };
+    let of = |s: &Session| match &s.measures.setup.buses[0] {
+        BusSource::Words { claim, .. } => *claim,
+        b => panic!("{b:?}"),
+    };
+    let mut s = open(None);
+    let source = (s.bus_sources().into_iter().map(|(b, _)| b))
+        .find(|b| matches!(b, BusSource::Words { claim: 1, .. }))
+        .unwrap();
+    s.apply(Command::Measure(MeasureCmd::Bus { source, on: true })).unwrap();
+    let label = s.measured_buses();
+    assert!(label[0].contains("TX"), "{label:?}");
+    for (from, to, at) in [(95_000, 150_000, 1), (FIRST - 5000, SECOND + 10_000, 0)] {
+        s.apply(Command::Narrow(RangeFrom::Ticks(from, to))).unwrap();
+        run_jobs(&mut s);
+        let kept = s.doc.as_ref().unwrap().view_measures.clone().unwrap();
+        assert_eq!(
+            kept["claims"],
+            serde_json::json!([{"claim": at, "protocol": "uart", "lines": ["TX"]}])
+        );
+        assert_eq!(kept["buses"][0]["Words"]["claim"], at);
+        let again = open(Some(kept));
+        assert_eq!((of(&again), again.measured_buses()), (1, label.clone()));
+        assert!(again.measures.setup.claims.is_empty());
+    }
+    // one written before files said it: by its place in the reading
+    let mut kept = s.doc.as_ref().unwrap().view_measures.clone().unwrap();
+    kept.as_object_mut().unwrap().remove("claims");
+    assert_eq!(of(&open(Some(kept))), 0);
+}
+
+/// What names a bus by its place in the reading goes with the bus into the next: the list, the terminal, the bus
+/// measured, the one chosen, those hidden. A range the first bus is silent in makes the second one the first.
+#[test]
+fn a_bus_is_the_same_bus_in_the_next_reading() {
+    use wireskein_view::busval::BusSource;
+    use wireskein_view::detail::Subject;
+    use wireskein_view::list::ListId;
+    use wireskein_view::stats::MeasureCmd;
+    use wireskein_view::terminal::TermSource;
+    let mut s = Session::new();
+    s.open(two_buses());
+    let mut s = ready(s);
+    let place = |s: &Session, line: &str| {
+        let c = &s.analysis().unwrap().claims;
+        c.iter().position(|c| c.roles.iter().any(|(_, l)| l == line))
+    };
+    let list = ListId(1);
+    let bus = |s: &Session| {
+        let a = s.analysis().unwrap();
+        a.claims.get(s.list(list).unwrap().claim).map(|c| c.roles[0].1.clone())
+    };
+    let (a, tx) = (place(&s, "A").unwrap(), place(&s, "TX").unwrap());
+    assert_eq!((a, tx), (0, 1), "two buses");
+    let words = (s.bus_sources().into_iter().map(|(b, _)| b))
+        .find(|b| matches!(b, BusSource::Words { claim, .. } if *claim == tx))
+        .unwrap();
+    let of = |s: &Session| match &s.measures.setup.buses[0] {
+        BusSource::Words { claim, .. } => *claim,
+        b => panic!("{b:?}"),
+    };
+    s.apply(Command::ListShow {
+        list,
+        claim: tx,
+        layer: 0,
+    })
+    .unwrap();
+    s.apply(Command::HideClaim { claim: a, hidden: true }).unwrap();
+    s.apply(Command::AddTerminal {
+        source: Some(TermSource::Claim(tx)),
+    })
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::Bus {
+        source: words,
+        on: true,
+    }))
+    .unwrap();
+    let label = s.measured_buses();
+
+    // where only TX speaks
+    s.apply(Command::Narrow(RangeFrom::Ticks(FIRST - 5000, SECOND + 10_000)))
+        .unwrap();
+    run_jobs(&mut s);
+    assert_eq!((place(&s, "A"), place(&s, "TX")), (None, Some(0)));
+    assert_eq!(bus(&s).as_deref(), Some("TX"));
+    assert!(!s.layout.hidden_claims.contains(&0), "A was hidden, not TX");
+    assert_eq!(s.terminals[0].source, Some(TermSource::Claim(0)));
+    assert_eq!((of(&s), s.measured_buses()), (0, label.clone()));
+
+    // where only A does: the list shows it meanwhile, and nothing else is taken for TX
+    s.apply(Command::Narrow(RangeFrom::Ticks(95_000, 150_000))).unwrap();
+    run_jobs(&mut s);
+    assert_eq!((place(&s, "A"), place(&s, "TX")), (Some(0), None));
+    assert_eq!(bus(&s).as_deref(), Some("A"));
+    assert!(s.layout.hidden_claims.contains(&0), "A is hidden here too");
+    assert_ne!(s.terminals[0].source, Some(TermSource::Claim(0)));
+    assert_ne!(of(&s), 0);
+    assert!(s.measured_buses()[0].contains("TX"), "{:?}", s.measured_buses());
+
+    // and all of it again
+    s.apply(Command::ShowWhole).unwrap();
+    run_jobs(&mut s);
+    assert_eq!((place(&s, "A"), place(&s, "TX")), (Some(0), Some(1)));
+    assert_eq!(bus(&s).as_deref(), Some("TX"));
+    assert_eq!(s.layout.hidden_claims, [0]);
+    assert_eq!(s.terminals[0].source, Some(TermSource::Claim(1)));
+    assert_eq!((of(&s), s.measured_buses()), (1, label));
+
+    // a layout kept says which bus is hidden, not its place alone; one written before did
+    let kept = serde_json::to_value(&s.layout).unwrap();
+    assert_eq!(
+        kept["hidden_buses"],
+        serde_json::json!([{"protocol": "uart", "lines": ["A"]}])
+    );
+    let mut wrong = s.layout.clone();
+    wrong.hidden_claims = vec![1];
+    s.apply(Command::SetLayout(wrong.clone())).unwrap();
+    assert_eq!(s.layout.hidden_claims, [0]);
+    wrong.hidden_buses.clear();
+    s.apply(Command::SetLayout(wrong)).unwrap();
+    assert_eq!(
+        (s.layout.hidden_claims.len(), s.layout.hidden_buses[0].lines[0].as_str()),
+        (1, "TX")
+    );
+    // shown again, one of two and then the last: shown in the next reading too
+    s.apply(Command::HideClaim { claim: 0, hidden: true }).unwrap();
+    assert_eq!(s.layout.hidden_claims, [0, 1]);
+    for (claim, left) in [(1, vec![0]), (0, vec![])] {
+        s.apply(Command::HideClaim { claim, hidden: false }).unwrap();
+        assert_eq!(s.layout.hidden_claims, left);
+        assert_eq!(s.layout.hidden_buses.len(), left.len());
+    }
+    s.apply(Command::Analyze {
+        hints: serde_json::json!({}),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert!(s.layout.hidden_claims.is_empty());
+
+    // the bus chosen (its card) too
+    s.apply(Command::Choose(Subject::Bus(1))).unwrap();
+    s.apply(Command::Narrow(RangeFrom::Ticks(FIRST - 5000, SECOND + 10_000)))
+        .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.subject(), Subject::Bus(0));
+}
+
+/// An edit of the lines undone takes back that edit alone: the radix, the buses and their rows hidden since stay.
+#[test]
+fn undo_leaves_what_was_chosen_of_the_view() {
+    use wireskein_view::layout::Radix;
+    let mut s = taken();
+    s.apply(Command::RenameChannel {
+        key: "TX".into(),
+        name: Some("console".into()),
+    })
+    .unwrap();
+    s.apply(Command::SetRadix(Radix::Dec)).unwrap();
+    s.apply(Command::HideClaim { claim: 0, hidden: true }).unwrap();
+    let label = |s: &Session| s.layout.style("TX").unwrap().label.clone();
+    assert_eq!(label(&s).as_deref(), Some("console"));
+    for (cmd, want) in [(Command::Undo, None), (Command::Redo, Some("console"))] {
+        s.apply(cmd).unwrap();
+        assert_eq!(label(&s).as_deref(), want);
+        assert_eq!(s.layout.radix, Radix::Dec);
+        assert_eq!(s.layout.hidden_claims, [0]);
+    }
+}

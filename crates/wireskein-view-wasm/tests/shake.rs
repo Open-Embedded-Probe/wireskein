@@ -3,7 +3,9 @@
 //! (a panic is the page stopped, or the desktop app gone) and no shape may be drawn at a place that is no number.
 //!
 //! And what is shown in the end is what is there: each tool asked again for the same, and the recording read again,
-//! say the same (a table kept from the lines as they were before is found so).
+//! say the same (a table kept from the lines as they were before is found so). An edit undone leaves everything as it
+//! was before it, and done again as it was after; a bus a results list shows, or one hidden, is the same bus in the
+//! next reading, whatever its place there.
 //!
 //! What to press is drawn at random from a seed, so a run is the same every time. A failure is cut down to the few
 //! steps that make it, printed as JSON; put into `FOUND` they stay checked. To look further than a test run does:
@@ -35,7 +37,7 @@ use wireskein_view::summary::Target;
 use wireskein_view::terminal::{TermId, TermSource};
 use wireskein_view::time::TimeBase;
 use wireskein_view::xy::XyCmd;
-use wireskein_view_wasm::core::{Core, Engine};
+use wireskein_view_wasm::core::{Core, Engine, EngineChange};
 
 /// Steps that once ended the core or left it showing something else than it should: the recording's name, then the
 /// steps.
@@ -49,6 +51,11 @@ const FOUND: &[(&str, &str)] = &[
     (
         "uart",
         r#"[{"cmd": {"Narrow": {"Ticks": [536519, 944645]}}}, {"step": 50}]"#,
+    ),
+    // a recording cut in place: read by the engine as it was before the cut
+    (
+        "mixed",
+        r#"[{"step": 0}, {"cmd": {"SelectRange": {"t0": 100000, "t1": 300000}}}, {"cmd": "CropToRange"}]"#,
     ),
 ];
 
@@ -630,6 +637,8 @@ fn next(r: &mut Rng, c: &Core, out: usize) -> Value {
         37 => json!({"ref": r.of(&RECORDINGS)}),
         38 if r.one_in(3) => json!({"open": r.of(&RECORDINGS)}),
         _ => match command(r, c) {
+            // ("back": undone and done again at once)
+            Some(cmd) if r.one_in(3) => json!({"cmd": cmd, "back": true}),
             Some(cmd) => json!({"cmd": cmd}),
             None => json!({"step": 1}),
         },
@@ -640,6 +649,8 @@ fn next(r: &mut Rng, c: &Core, out: usize) -> Value {
 struct Run {
     core: Core,
     engine: Engine,
+    /// everything is done in the core, nothing apart
+    here: bool,
     out: Vec<Value>,
     size: (f32, f32),
     /// an analysis was cancelled, or one asked for with hints or a spec of its own: read again it may differ
@@ -651,6 +662,7 @@ impl Run {
         let mut run = Run {
             core: Core::new(),
             engine: Engine::new(),
+            here: false,
             out: vec![],
             size: (900.0, 560.0),
             read_apart: false,
@@ -661,7 +673,7 @@ impl Run {
 
     fn open(&mut self, name: &str) {
         let b = recording(name);
-        let o = self.core.open_bytes(&format!("{name}.wireskein"), b.clone(), 0);
+        let o = self.core.open_bytes(&format!("{name}.wireskein"), b, 0);
         // (what is open may be unsaved: asked about, and let go)
         if self.core.s.confirm().is_some() {
             self.core
@@ -669,8 +681,21 @@ impl Run {
         } else {
             assert_eq!(o["ok"], true, "{name}: {o}");
         }
-        // (what was handed out for the one before is given back late: it is for a recording no longer there)
-        self.engine.set_bytes(name, b);
+    }
+
+    /// A job handed out, as the page's worker does: its engine given the recording open when that is another.
+    /// (What was handed out for the one before is given back late: it is for a recording no longer there.)
+    fn take(&mut self) -> bool {
+        if self.here {
+            return false;
+        }
+        if let EngineChange::Bytes(n, b) = self.core.engine_change() {
+            self.engine.set_bytes(&n, b.to_vec());
+        }
+        let j = self.core.take_remote();
+        let there = j.is_some();
+        self.out.extend(j);
+        there
     }
 
     fn give(&mut self, k: usize) {
@@ -688,7 +713,25 @@ impl Run {
             }
             (false, None) => json!({"error": "gone"}).to_string(),
         };
+        let was = Buses::of(&self.core);
         self.core.finish_remote(j["id"].as_u64().unwrap(), &doc);
+        was.followed(&self.core);
+    }
+
+    /// The edit just made undone (`before`: what was kept before it) and done again.
+    fn back(&mut self, before: &[(&'static str, String)]) {
+        let after = kept(&self.core);
+        for (cmd, want, how) in [
+            (Command::Undo, before, "undone"),
+            (Command::Redo, &after[..], "done again"),
+        ] {
+            let what = self.core.s.edits.undo.last().map(|e| e.what);
+            let o = self.core.apply(cmd);
+            assert_eq!(o["ok"], true, "{what:?} not {how}: {o}");
+            for ((k, a), (_, b)) in want.iter().zip(kept(&self.core)) {
+                assert!(*a == b, "{how}, another {k}: {a} then {b}");
+            }
+        }
     }
 
     fn step(&mut self, v: &Value) {
@@ -699,13 +742,30 @@ impl Run {
                 c,
                 Command::Analyze { .. } | Command::Decode { .. } | Command::CancelAllJobs | Command::CancelJob(_)
             );
+            let was = v.get("back").map(|_| (kept(&self.core), edits(&self.core)));
+            let hide = match &c {
+                Command::HideClaim { claim, hidden } => Some((*claim, *hidden)),
+                _ => None,
+            };
             self.core.apply(c);
-        } else if let Some(n) = v["step"].as_u64() {
-            self.core.step(n as usize);
-        } else if v.get("take").is_some() {
-            if let Some(j) = self.core.take_remote() {
-                self.out.push(j);
+            // (a bus hidden is hidden, one shown again is shown)
+            let s = &self.core.s;
+            if let Some((claim, hidden)) = hide
+                && (s.doc.as_ref().and_then(|d| d.analysis.as_ref())).is_some_and(|a| claim < a.claims.len())
+            {
+                assert_eq!(s.layout.hidden_claims.contains(&claim), hidden, "bus {claim}");
             }
+            if let Some((before, n)) = was
+                && edits(&self.core) > n
+            {
+                self.back(&before);
+            }
+        } else if let Some(n) = v["step"].as_u64() {
+            let was = Buses::of(&self.core);
+            self.core.step(n as usize);
+            was.followed(&self.core);
+        } else if v.get("take").is_some() {
+            self.take();
         } else if let Some(k) = v["give"].as_u64() {
             self.give(k as usize);
         } else if let Some(e) = v.get("pointer") {
@@ -760,9 +820,7 @@ impl Run {
     /// The work left run to its end.
     fn finish(&mut self) {
         for _ in 0..10_000 {
-            while let Some(j) = self.core.take_remote() {
-                self.out.push(j);
-            }
+            while self.take() {}
             while !self.out.is_empty() {
                 self.give(0);
             }
@@ -772,6 +830,98 @@ impl Run {
             }
         }
         panic!("the work never ended");
+    }
+}
+
+/// How many edits there are to undo.
+fn edits(c: &Core) -> usize {
+    c.s.edits.undo.len()
+}
+
+/// What the edits change, each part in words.
+fn kept(c: &Core) -> Vec<(&'static str, String)> {
+    let s = &c.s;
+    let mut layout = s.layout.clone();
+    layout.fit_scale = 0.0;
+    let d = s.doc.as_ref();
+    vec![
+        ("mask", format!("{:?}", s.mask_file())),
+        (
+            "markers",
+            format!("{:?}", d.map(|d| d.markers.iter().collect::<Vec<_>>())),
+        ),
+        (
+            "callouts",
+            format!("{:?}", d.map(|d| d.callouts.iter().collect::<Vec<_>>())),
+        ),
+        ("layout", json!(layout).to_string()),
+        ("measures", format!("{:?} {:?}", s.measures.lines, s.measures.setup)),
+        ("hints", format!("{:?}", s.hints)),
+        (
+            "pattern",
+            format!("{:?} {:?} {:?}", s.pattern.pattern, s.pattern.stages, s.pattern.scope),
+        ),
+        ("rules", format!("{:?}", s.auto.rules)),
+        (
+            "decoding",
+            format!("{:?} {:?}", s.manual, d.map(|d| (d.analysis_range, d.shown))),
+        ),
+        ("keys", format!("{:?}", s.keymap)),
+        ("length", format!("{:?}", d.map(|d| d.n_ticks))),
+    ]
+}
+
+/// A bus in any reading: its protocol, its lines, which of those alike.
+type Bus = (String, Vec<String>, usize);
+
+/// The buses of a reading, those hidden, and the one each results list shows.
+struct Buses {
+    generation: Option<u64>,
+    all: Vec<Bus>,
+    hidden: Vec<bool>,
+    lists: Vec<Option<Bus>>,
+}
+
+impl Buses {
+    fn of(c: &Core) -> Buses {
+        let s = &c.s;
+        let mut all: Vec<Bus> = vec![];
+        for x in s.analysis().iter().flat_map(|a| &a.claims) {
+            let mut lines: Vec<String> = x.roles.iter().map(|r| r.1.clone()).collect();
+            lines.sort();
+            lines.dedup();
+            let nth = all.iter().filter(|b| b.0 == x.protocol && b.1 == lines).count();
+            all.push((x.protocol.clone(), lines, nth));
+        }
+        Buses {
+            generation: s.doc.as_ref().map(|d| d.generation),
+            hidden: (0..all.len()).map(|i| s.layout.hidden_claims.contains(&i)).collect(),
+            lists: s.lists.iter().map(|l| all.get(l.claim).cloned()).collect(),
+            all,
+        }
+    }
+
+    /// Nothing but the reading changed since: the same buses hidden, the same shown.
+    fn followed(&self, c: &Core) {
+        let now = Buses::of(c);
+        if now.generation != self.generation {
+            return;
+        }
+        for (b, hidden) in self.all.iter().zip(&self.hidden) {
+            if let Some(j) = now.all.iter().position(|x| x == b) {
+                assert!(now.hidden[j] == *hidden, "another bus hidden: {b:?} {hidden} before");
+            }
+        }
+        // (a list may go back to a bus this reading has again)
+        for (was, is) in self.lists.iter().zip(&now.lists) {
+            if let Some(b) = was
+                && now.all.contains(b)
+                && is.as_ref() != Some(b)
+                && is.as_ref().is_none_or(|x| self.all.contains(x))
+            {
+                panic!("another bus in a list: {b:?} then {is:?}");
+            }
+        }
     }
 }
 
@@ -850,8 +1000,11 @@ impl Run {
         }
         let was = wireskein_view::remote::claims(&self.core.s);
         let range = self.core.s.doc.as_ref().and_then(|d| d.analysis_range);
+        // (in the core itself this time: what the engine apart said is of this recording)
+        self.here = true;
         self.core.apply(Command::AnalyzeRange { range });
         self.finish();
+        self.here = false;
         if let Some(x) = difference(&was, &wireskein_view::remote::claims(&self.core.s), "analysis") {
             panic!("read again, another reading: {x}");
         }

@@ -26,6 +26,9 @@
 //! on the same one are one edit until the frontend says the drag ended (`Command::EndDrag`) or another edit comes.
 //! Putting a whole part in place as the app restores it (`SetLayout`, the rules' `SetRules`) is not an edit.
 //!
+//! What of the layout is chosen as a view is (the radix, the layers and the buses and rows of buses shown) is not an
+//! edit either: a layout put back leaves it as it is now.
+//!
 //! The view's way back (`ViewBack`) is not an edit (it changes nothing kept) and stays apart. Another recording
 //! opened lets the journal go (what it holds is the recording before's).
 
@@ -492,8 +495,13 @@ impl Session {
                     self.time_base = TimeBase::Start;
                 }
             }
-            Kept::Layout(l) => {
-                self.apply_inner(Command::SetLayout(*l))?;
+            Kept::Layout(mut l) => {
+                // (what is chosen of the view and is no edit stays as it is now)
+                let is = std::mem::take(&mut self.layout);
+                (l.radix, l.ann_layers, l.fit_scale) = (is.radix, is.ann_layers, is.fit_scale);
+                (l.hidden_claims, l.hidden_buses, l.hidden_rows) = (is.hidden_claims, is.hidden_buses, is.hidden_rows);
+                self.layout = *l;
+                self.rederive();
             }
             Kept::Measures { lines, setup } => {
                 self.measures.lines = lines;

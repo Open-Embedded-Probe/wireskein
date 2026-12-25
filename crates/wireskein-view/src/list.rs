@@ -52,6 +52,10 @@ pub struct ListModel {
     /// the row a frontend should bring into view (an index of the rows shown), taken by it
     #[serde(skip)]
     pub scroll_to: Option<usize>,
+    /// the bus chosen for it that the reading in place has not (its place, its layer's and the columns not shown,
+    /// `follow`): shown again once a reading has it, another meanwhile
+    #[serde(skip)]
+    pub(crate) away: Option<(usize, usize, Vec<String>)>,
     /// the rows shown (shared: a clone of the model does not copy them), and their generation
     #[serde(skip)]
     rows: Option<Arc<Vec<usize>>>,
@@ -75,6 +79,7 @@ impl ListModel {
             radix: None,
             text: false,
             scroll_to: None,
+            away: None,
             rows: None,
             rows_gen: 0,
             cells: CellCache::default(),

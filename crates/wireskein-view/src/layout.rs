@@ -238,8 +238,11 @@ pub struct Layout {
     pub order: Vec<RowKey>,
     pub groups: Vec<Group>,
     pub buses: Vec<Bus>,
-    /// claims whose annotations are not shown
+    /// the claims whose annotations are not shown: where the buses hidden (`hidden_buses`) are in the reading in place
     pub hidden_claims: Vec<usize>,
+    /// the buses the user hid (`Layout::hide_bus`), those the reading in place has not among them
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_buses: Vec<crate::rows::BusId>,
     /// how many layers of each claim are shown (coarse first)
     pub ann_layers: usize,
     /// the rows of buses the user hid, by the kind of bus (`rows::HiddenRows`: its protocol and its lines); left
