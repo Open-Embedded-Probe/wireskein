@@ -427,9 +427,9 @@ fn a_results_list_is_chosen_by_chips_and_layer_buttons() {
         assert_eq!(shows(&h), (other.claim, l.layer));
         keep(&mut h, "45-list-pick-layer", lang);
         // the switch: the candidates' side, then back (the demo's four buses are all confirmed at this length, and
-        // the switch is not there; in two scenes of it, 10 ms, the second UART is a candidate)
+        // the switch is not there; in one scene of it, 5 ms, its one SPI transfer and the second UART are candidates)
         assert!(p.sides.is_empty(), "{:?}", p.sides);
-        let mut h = captured_for(lang, W, H, "demo:buses?type=memory&pace=fast", 0.01);
+        let mut h = captured_for(lang, W, H, "demo:buses?type=memory&pace=fast", 0.005);
         let list = h.state().s.lists[0].id;
         let pick = |h: &Harness<'static, App>| h.state().s.list_pick(list).expect("buses read");
         let p = pick(&h);
@@ -437,7 +437,7 @@ fn a_results_list_is_chosen_by_chips_and_layer_buttons() {
             .sides
             .iter()
             .find(|x| !x.sure)
-            .expect("two scenes of the demo have a candidate")
+            .expect("one scene of the demo has candidates")
             .clone();
         h.get_by_label(cand.label.as_str()).click();
         h.run_steps(3);
