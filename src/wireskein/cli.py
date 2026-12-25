@@ -269,11 +269,29 @@ def _thresholds(items: list[str] | None) -> dict:
     return out
 
 
+def _decode_thresholds(items: list[str]) -> dict:
+    """decode's --threshold as its spec's `thresholds`: {"RX": 1.65, "SDA": [1.0, 2.3]}. Only the channels the spec
+    names are read, so there is none to leave out."""
+    out = {}
+    for name, v in _thresholds(items).items():
+        if v is None:
+            raise ValueError("--threshold off: decode reads only the channels its spec names; give NAME=V or "
+                             "NAME=LOW,HIGH")
+        if isinstance(v, tuple):
+            if len(v) != 2:
+                raise ValueError(f"thresholds: {name}: give V or [LOW, HIGH] in volts")
+            v = v[0] if v[0] == v[1] else list(v)
+        out[name] = v
+    return out
+
+
 def decode_cmd(args) -> None:
     from .decode import decode_file
     src = args.spec[1:] if args.spec.startswith("@") else args.spec
     try:
         spec = json.loads(Path(src).read_text() if not src.lstrip().startswith("{") else src)
+        if args.threshold:
+            spec = {**spec, "thresholds": {**(spec.get("thresholds") or {}), **_decode_thresholds(args.threshold)}}
         doc = decode_file(args.capture, spec, args.split, _pins(args.pins), args.items)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
         sys.exit(f"wireskein decode: {e}")
@@ -374,8 +392,9 @@ def _warn(doc: dict, key: str) -> None:
         split = "split" in p
         prefix = f"part {p.get('part')}: " if many or split else ""
         for name, th in p.get("thresholds_found", {}).items():
+            off = f", {name}=off leaves it out" if key == "claims" else ""     # (decode reads only what its spec names)
             print(f"{prefix}{name}: an analog channel, read as logic at {'..'.join(f'{x:g}' for x in th)} V (found from "
-                  f"its samples; --threshold {name}=LOW,HIGH sets it, {name}=off leaves it out)", file=sys.stderr)
+                  f"its samples; --threshold {name}=LOW,HIGH sets it{off})", file=sys.stderr)
         for x in p.get(key, []):
             _warn_one(x, prefix, "window" in p, split)
 
@@ -1251,6 +1270,9 @@ def main() -> None:
                     help="write the decoded items to this file as they are read (one JSON object a line: bus, layer, "
                          "the item), the document giving their counts: a capture whose items are more than memory")
     dc.add_argument("--pins", default=None, help=PINS_HELP)
+    dc.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH",
+                    help="read this analog channel as logic at V (repeatable; the spec's `thresholds`; one the spec "
+                         "names is read at a threshold found from its samples otherwise)")
     sg = sub.add_parser("segments", help="the marker segment tree with per-segment activity and decoded items")
     sg.add_argument("capture", type=Path)
     sg.add_argument("--hint", default=None, help=HINT_HELP)

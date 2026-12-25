@@ -1389,7 +1389,9 @@ TOOLS: dict[str, dict] = {
     "decode_file": _tool(
         "Decode a file with a spec (no app)",
         "Decodes the buses a spec names with exactly those roles (`wireskein decode`): spec {\"buses\": "
-        "[{\"protocol\", \"pins\": {role: line}, \"params\"}], \"lines\": [...]}. Summary or full as analyze_file.",
+        "[{\"protocol\", \"pins\": {role: line}, \"params\"}], \"lines\": [...], \"thresholds\": {line: V or "
+        "[LOW, HIGH]}}. An analog line named is read as logic, at `thresholds` or at one found from its samples. Summary or full as "
+        "analyze_file.",
         _obj({"path": {"type": "string"}, "spec": {"type": "object"},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},

@@ -886,6 +886,29 @@ def test_decode_errors(env):
 
 
 @engine
+def test_decode_of_analog_channels(env, tmp_path):
+    """A spec that names analog channels, at a threshold found, given in the spec or on the command line: alike."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = (DATA / "analog" / "i2c_voltages.wireskein").relative_to(ROOT)
+    spec = {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]}
+    s = json.dumps(spec)
+    out, err, code = same("decode", f, "--spec", s, stdout_json=True)
+    part = json.loads(out)["parts"][0]
+    assert code == 0 and set(part["thresholds_found"]) == {"SCL", "SDA"}
+    assert [t["bytes"] for t in part["buses"][0]["result"]["transactions"]] == ["00", "1980"]
+    assert "SCL: an analog channel, read as logic at " in err and "=off" not in err
+    out, err, _ = same("decode", f, "--spec", s, "--threshold", "SCL=1.2,1.8", "--threshold", "SDA=1.5",
+                       stdout_json=True)
+    assert json.loads(out)["spec"]["thresholds"] == {"SCL": [1.2, 1.8], "SDA": 1.5} and "found" not in err
+    same("decode", f, "--spec", json.dumps({**spec, "thresholds": {"SCL": 1.5}}), "--threshold", "SDA=1.5,1.5",
+         stdout_json=True)
+    same("decode", f, "--spec", json.dumps({**spec, "split": {"max_edges": 60, "min_edges": 20}}), stdout_json=True)
+    same("decode", f, "--spec", s, "--items", tmp_path / "items.ndjson", stdout_json=True)
+    for bad in (["--threshold", "SCL=off"], ["--threshold", "off"], ["--threshold", "NO=1"], ["--threshold", "1.5"]):
+        assert same("decode", f, "--spec", s, *bad)[2] == 1
+
+
+@engine
 @pytest.mark.parametrize("f", EXAMPLES, ids=lambda f: f.name)
 def test_annotate(env, tmp_path, f):
     env.setenv(_engines.ENGINE_ENV, "rust")

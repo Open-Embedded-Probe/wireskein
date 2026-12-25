@@ -116,3 +116,80 @@ def test_analyze_is_the_same_family_of_document(tmp_path):
         analyze_file(tmp_path / "c.wireskein", window_s=(0, 0.0005))
     one = analyze_file(tmp_path / "c.wireskein", window_s=(0, 0.0005), part=1)
     assert [p["part"] for p in one["parts"]] == [1] and one["parts"][0]["window"] == [0, 500]
+
+
+# ---------------- the analog channels a spec names ----------------
+
+def _volts(path, texts, swing=1.8, gap=5000):
+    """RX, a UART at 9600 written as an ADC of 200 kS/s sees it (0 V and `swing`, 40 mV of noise), a part a text (b"":
+    the line at rest), beside a sine on S and a logic line D0 with RX's own levels."""
+    rate, per = 200_000, 200_000 / 9600
+    rng = np.random.default_rng(1)
+    parts, tick0 = [], 0
+    for text in texts:
+        bits = [1] * 20 + [b for x in text for b in (0, *((x >> k) & 1 for k in range(8)), 1)] + [1] * 20
+        n = int(len(bits) * per)
+        lv = np.array(bits, np.uint8)[np.minimum((np.arange(n) / per).astype(int), len(bits) - 1)]
+        sine = 1.65 + 1.6 * np.sin(np.arange(n) / 70)
+        parts.append(fileformat.Part([
+            fileformat.Channel("D0", fileformat.pack(lv.tobytes()), n),
+            fileformat.analog_volts("RX", (lv * swing + rng.normal(0, 0.04, n)).tolist(), rate),
+            fileformat.analog_volts("S", sine.tolist(), rate)], {}, tick0))
+        tick0 += n + gap
+    return fileformat.write(path, rate, parts=parts, layout="timeline")
+
+
+def _uart_on(pin, **more):
+    return {"buses": [{"protocol": "uart", "pins": {"data": pin}}], **more}
+
+
+def _texts(doc):
+    return [p["buses"][0]["result"].get("lines", []) for p in doc["parts"]]
+
+
+@pytest.fixture(params=["none", None], ids=["python", "default"])
+def either(request, monkeypatch):
+    """Python's engine alone, and whatever runs by default (the Rust core where it is built)."""
+    monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+    if request.param:
+        monkeypatch.setenv("WIRESKEIN_RUST", request.param)
+
+
+def test_an_analog_channel_the_spec_names_is_read(either, tmp_path):
+    f = _volts(tmp_path / "v.wireskein", [b"hello volts\n", b"", b"and again\n"])
+    doc = decode_file(f, _uart_on("RX"))
+    assert _texts(doc) == [["hello volts"], [], ["and again"]]
+    at = [p["thresholds_found"]["RX"] for p in doc["parts"]]
+    assert all(0.2 < lo < hi < 1.6 for lo, hi in at) and at[1] == at[0]      # at rest: read at the first part's
+    assert "thresholds" not in doc["spec"]
+    # the levels a logic line beside it has are no reason to leave it out: it was asked for
+    assert "thresholds_found" not in decode_file(f, _uart_on("D0"))["parts"][0]
+
+
+def test_an_analog_channel_at_the_volts_given(either, tmp_path):
+    f = _volts(tmp_path / "v.wireskein", [b"hello volts\n"])
+    for th in (0.9, [0.6, 1.2]):
+        doc = decode_file(f, _uart_on("RX", thresholds={"RX": th}))
+        assert _texts(doc) == [["hello volts"]] and doc["spec"]["thresholds"] == {"RX": th}
+        assert "thresholds_found" not in doc["parts"][0]
+    # over the signal: never crossed, nothing read
+    assert _texts(decode_file(f, _uart_on("RX", thresholds={"RX": 2.5}))) == [[]]
+    for th, why in (({"RX": "high"}, "give V or"), ({"RX": [1.2, 0.6]}, "low must be <= high"), ({"NO": 1.0}, "not an analog channel"),
+                    ({"D0": 1.0}, "not an analog channel")):
+        with pytest.raises(ValueError, match=why):
+            decode_file(f, _uart_on("RX", thresholds=th))
+
+
+def test_an_analog_channel_with_no_two_levels_asks_for_volts(either, tmp_path):
+    f = _volts(tmp_path / "v.wireskein", [b"hello volts\n"])
+    with pytest.raises(ValueError, match="S: an analog channel, no two levels.*--threshold S=V"):
+        decode_file(f, _uart_on("S"))
+
+
+def test_the_spec_s_split_is_used(either, tmp_path):
+    f = _volts(tmp_path / "v.wireskein", [b"one line of many\n" * 40])
+    spec = _uart_on("D0", split={"max_edges": 1000, "min_edges": 200})
+    doc = decode_file(f, spec)
+    assert doc["parts"][0]["split"]["pieces"] and doc["spec"]["split"] == spec["split"]
+    assert "split" not in decode_file(f, spec, split="off")["parts"][0]
+    assert "split" not in decode_file(f, _uart_on("D0"))["parts"][0]

@@ -206,6 +206,56 @@ def _spec(spec: dict) -> dict:
                              **({"layers": list(b["layers"])} if b.get("layers") else {})})
     if out["depth"] not in _exp.DEPTHS:
         raise ValueError(f"depth: one of {', '.join(_exp.DEPTHS)}")
+    if spec.get("thresholds"):
+        out["thresholds"] = {k: _spec_threshold(k, v) for k, v in sorted(dict(spec["thresholds"]).items())}
+    if spec.get("split") is not None:
+        out["split"] = spec["split"]
+    return out
+
+
+def _spec_threshold(name: str, v):
+    """A spec's threshold for an analog channel, as given: volts, or [LOW, HIGH]."""
+    def num(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+    if num(v):
+        return v
+    if isinstance(v, (list, tuple)) and len(v) == 2 and all(num(x) for x in v):
+        return list(v)
+    raise ValueError(f"thresholds: {name}: give V or [LOW, HIGH] in volts")
+
+
+def _analog_of_spec(views: list, spec: dict) -> list[tuple]:
+    """Each part's view with the analog channels its spec names read as logic, and the thresholds found: [(view,
+    {name: [low, high]})]. At the spec's `thresholds` where it gives one, else at one found from the part's samples
+    (analog.auto_logic, as analyze finds it); a part whose samples have no two levels (the line at rest all along)
+    at the one found in the first part that has. No part has: an error, a threshold must be given."""
+    from ._engine import analog
+    given = {k: tuple(v) if isinstance(v, list) else v for k, v in (spec.get("thresholds") or {}).items()}
+    named = {p for b in spec["buses"] for p in b["pins"].values()} | set(spec["lines"])
+    views = [as_logic(cap, given) if given else cap for cap in views]
+    made, first = [], {}
+    for cap in views:
+        have = {c.name for c in cap.channels}
+        hz = cap.meta.get("tick_hz", cap.rate)
+        m = {a.name: analog.auto_logic(a, hz, []) for a in cap.analog if a.name in named and a.name not in have}
+        for name, c in m.items():
+            if c is not None:
+                first.setdefault(name, c.acquisition["threshold_v"])
+        made.append(m)
+    out = []
+    for cap, m in zip(views, made):
+        for a in cap.analog:
+            if a.name not in m or m[a.name] is not None:
+                continue
+            if a.name not in first:
+                raise ValueError(f"{a.name}: an analog channel, no two levels in its samples to find a threshold "
+                                 f"from: give one (--threshold {a.name}=V or {a.name}=LOW,HIGH)")
+            c = analog.to_logic(a, cap.meta.get("tick_hz", cap.rate), tuple(first[a.name]))
+            c.acquisition["threshold_found"] = True
+            m[a.name] = c
+        extra = list(m.values())
+        out.append((Capture(cap.rate, cap.n_samples, cap.channels + extra, cap.meta, cap.analog, cap.events)
+                    if extra else cap, analog.found(extra)))
     return out
 
 
@@ -1071,7 +1121,8 @@ def decode_file(path: str | Path, spec: dict, split=None, pins: list[str] | None
     overrides spec["split"]: a dict, "key=value,...", or "off"); a WireSkein file of one part is then read from the
     file a block at a time, only the piece being read held. pins: only these channels are read. items: a file the
     decoded items are written to as they are read (ndjson; the document gives their counts), for a capture whose
-    items are more than memory holds."""
+    items are more than memory holds. An analog channel the spec names is read as logic: at its volts in the spec's
+    `thresholds`, else at a threshold found from its samples (thresholds_found in the part)."""
     from . import _rust, split as _split
     path = Path(path)
     if _rust.decodes(path, spec, split):                # WIRESKEIN_RUST=decode (wireskein._rust)
@@ -1079,7 +1130,7 @@ def decode_file(path: str | Path, spec: dict, split=None, pins: list[str] | None
     spec = _spec(spec)
     opts = _split.options(spec.get("split") if split is None else split)
     srcs = None
-    if opts:
+    if opts and not spec.get("thresholds"):         # (analog channels are read whole)
         kind = fileformat.sniff(path) if path.is_file() else None
         srcs = _file_sources(path, pins) if kind == "wireskein" else (
             [s] if (s := _file_source(path, pins)) is not None else None)
@@ -1093,10 +1144,11 @@ def decode_file(path: str | Path, spec: dict, split=None, pins: list[str] | None
     doc = {"format": FORMAT, "wireskein": __version__, "spec": spec, "capture": _capture_of(path, raw), "parts": []}
     if items is not None:
         Path(items).write_text("")                    # written part after part
-    for head, cap, span in zip(heads, views, spans):
-        cap = only(cap, pins)
+    for head, (cap, at), span in zip(heads, _analog_of_spec([only(cap, pins) for cap in views], spec), spans):
         out = (_part_split(_split.CaptureSource(cap), spec, head, opts, items) if opts or items
                else _part(cap, spec, head))
+        if at:
+            out["thresholds_found"] = at
         if span:
             out["parts"] = span
         doc["parts"].append(out)

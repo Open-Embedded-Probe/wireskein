@@ -212,6 +212,8 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 
 文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら主張したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いたチャンネルは区画の `undeclared` に並ぶので、信号線の上の何かが黙って抜け落ちることはありません。
 
+アナログチャンネルも、ほかの線と同じように名前で指定できます（`"pins": {"data": "TX V"}`）。サンプルから見つけたしきい値でロジックとして読み、その値を標準エラー出力に知らせます。電圧を自分で決めるときは、スペックに `"thresholds": {"TX V": [0.7, 1.1]}` と書くか、`--threshold "TX V=0.7,1.1"` を付けます。
+
 ### 4.4 分割して読む
 
 変化が `max_edges`（1 000 000）より多い区画は、信号線が静かな所で切って 1 片ずつ読みます。`--split off` で丸ごと読み、`--split KEY=VALUE,...` で切り方を決めます（[長時間の取り込み](long-captures.ja.md) §3.1: `max_edges`、`workers`、`watch=A;B`、`cuts=T1;T2` など）。区画の `split` に、どう切ったか、どの片がうまく読めなかったか（`doubtful`）が入ります。

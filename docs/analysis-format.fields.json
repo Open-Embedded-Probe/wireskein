@@ -10,7 +10,7 @@
     },
     "spec": {
       "required": {"buses": "[spec.bus]", "lines": "[str]", "devices": "list|null", "depth": "str"},
-      "optional": {"split": "any"}
+      "optional": {"split": "any", "thresholds": "dict"}
     },
     "spec.bus": {
       "required": {"protocol": "str", "pins": "{str}", "params": "dict"},
@@ -24,7 +24,7 @@
     "decode.part": {
       "required": {"part": "int", "ticks": "int", "buses": "[bus]", "lines": "[line]", "undeclared": "[undeclared]"},
       "optional": {"parts": "[int]", "tick0": "int", "start_ns": "int", "start_uncertainty_ns": "num", "boot_id": "str",
-                   "claims": "[claim]", "split": "dict"}
+                   "claims": "[claim]", "split": "dict", "thresholds_found": "dict"}
     },
     "analyze.part": {
       "required": {"part": "int", "ticks": "int", "claims": "[claim]"},

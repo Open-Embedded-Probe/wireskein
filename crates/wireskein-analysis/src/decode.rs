@@ -58,11 +58,16 @@ pub struct Spec {
     /// The protocol tables run on each bus read (a definitions directory's `protocols/*.toml`, given by its caller
     /// as "protocol_tables": `wireskein_core::declared::HINTS_KEY`); not in the document.
     pub tables: Vec<Value>,
+    /// The analog channels read as logic at these volts: {name: V | [LOW, HIGH]}, as given (empty: none given; one
+    /// the spec names besides is read at a threshold found from its samples).
+    pub thresholds: Map<String, Value>,
+    /// How a long part is read in pieces, as given (null: not told; `split_options`).
+    pub split: Value,
 }
 
 impl Spec {
     /// From the spec as given ({"buses": [{"protocol", "pins", "params", "idle_s", "layers"}], "lines", "devices",
-    /// "depth"}).
+    /// "depth", "thresholds", "split"}).
     pub fn parse(text: &str) -> Result<Spec, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| format!("spec: {e}"))?;
         let mut s = Spec::of(&v)?;
@@ -103,8 +108,23 @@ impl Spec {
         if !DEPTHS.contains(&depth.as_str()) {
             return Err(format!("depth: one of {}", DEPTHS.join(", ")));
         }
+        let thresholds = v
+            .get("thresholds")
+            .and_then(|x| x.as_object())
+            .cloned()
+            .unwrap_or_default();
+        for (name, x) in &thresholds {
+            let volts = x.is_number()
+                || x.as_array()
+                    .is_some_and(|a| a.len() == 2 && a.iter().all(|x| x.is_number()));
+            if !volts {
+                return Err(format!("thresholds: {name}: give V or [LOW, HIGH] in volts"));
+            }
+        }
         Ok(Spec {
             buses,
+            thresholds,
+            split: v.get("split").cloned().unwrap_or(Value::Null),
             lines: v
                 .get("lines")
                 .and_then(|x| x.as_array())
@@ -126,6 +146,28 @@ impl Spec {
                 _ => vec![],
             },
         })
+    }
+
+    /// The split its `split` asks for (Python's `split.options`): a dict, "key=value,...", "off" or false (None: read
+    /// whole), or the defaults when it does not tell.
+    pub fn split_options(&self) -> Result<Option<Options>, String> {
+        match &self.split {
+            Value::Null | Value::Bool(true) => Ok(Some(Options::default())),
+            Value::Bool(false) => Ok(None),
+            Value::String(s) => Options::parse(s),
+            Value::Object(o) => {
+                let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+                let kv: Vec<String> = o
+                    .iter()
+                    .map(|(k, v)| match v.as_array() {
+                        Some(a) => format!("{k}={}", a.iter().map(text).collect::<Vec<_>>().join(";")),
+                        None => format!("{k}={}", text(v)),
+                    })
+                    .collect();
+                Options::parse(&kv.join(","))
+            }
+            _ => Err("split: a dict, \"key=value,...\" or \"off\"".into()),
+        }
     }
 
     /// The device packs the spec picks (Python's `_upper._device_packs` of `decode._hints`): its `devices`
@@ -163,7 +205,23 @@ impl Spec {
                 d
             })
             .collect();
-        json!({"buses": buses, "lines": self.lines, "devices": self.devices, "depth": self.depth})
+        let mut d = json!({"buses": buses, "lines": self.lines, "devices": self.devices, "depth": self.depth});
+        for (k, v) in self.given() {
+            d[k] = v;
+        }
+        d
+    }
+
+    /// The keys the document's spec has only where they were given.
+    fn given(&self) -> Vec<(&'static str, Value)> {
+        let mut out = vec![];
+        if !self.thresholds.is_empty() {
+            out.push(("thresholds", Value::Object(self.thresholds.clone())));
+        }
+        if !self.split.is_null() {
+            out.push(("split", self.split.clone()));
+        }
+        out
     }
 
     /// As the document gives it, its keys in Python's order (`decode._spec`) and each bus's pins in the spec's.
@@ -189,7 +247,7 @@ impl Spec {
                 d
             })
             .collect();
-        J::Dict(vec![
+        let mut d = J::Dict(vec![
             ("buses".into(), J::List(buses)),
             (
                 "lines".into(),
@@ -197,7 +255,11 @@ impl Spec {
             ),
             ("devices".into(), j_of(&self.devices)),
             ("depth".into(), J::from(self.depth.as_str())),
-        ])
+        ]);
+        for (k, v) in self.given() {
+            d.set(k, j_of(&v));
+        }
+        d
     }
 
     /// Each bus's roles in the spec's order.
@@ -2047,6 +2109,84 @@ fn only(p: &wireskein_io::Part, pins: Option<&[String]>) -> Result<Vec<Line>, St
     Ok(p.lines.iter().filter(|l| pins.contains(&l.name)).cloned().collect())
 }
 
+/// Each part's lines as the spec reads them, and the thresholds found (Python's `decode._analog_of_spec`): its own
+/// (of `pins`), and the analog channels the spec names as logic - at its `thresholds` where it gives one, else at one
+/// found from the part's samples (`analog::auto_logic`), or, in a part whose samples have no two levels (the line at
+/// rest all along), at the one found in the first part that has.
+#[allow(clippy::type_complexity)]
+fn lines_of_spec(
+    cap: &wireskein_io::Capture,
+    spec: &Spec,
+    pins: Option<&[String]>,
+) -> Result<Vec<(Vec<Line>, Map<String, Value>)>, String> {
+    use crate::analog;
+    let given = analog::thresholds_of(&Value::Object(spec.thresholds.clone()))?;
+    let named: BTreeSet<&str> = spec
+        .buses
+        .iter()
+        .flat_map(|b| b.pin_set())
+        .chain(spec.lines.iter().map(|l| l.as_str()))
+        .collect();
+    let pins_asked = pins.filter(|p| !p.is_empty());
+    let mut first: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    let mut parts = vec![];
+    for p in &cap.parts {
+        let mut lines = only(p, pins)?;
+        let kept = || {
+            p.analog
+                .iter()
+                .filter(|a| pins_asked.is_none_or(|x| x.contains(&a.name)))
+        };
+        for (name, lo, hi) in &given.at {
+            let a = kept()
+                .find(|a| &a.name == name)
+                .ok_or_else(|| format!("{name}: not an analog channel in this capture"))?;
+            if lines.iter().any(|l| &l.name == name) {
+                return Err(format!("{name}: already a logic channel"));
+            }
+            lines.push(analog::to_logic(a, cap.tick_hz, *lo, *hi)?);
+        }
+        let mut made = vec![];
+        for a in kept().filter(|a| named.contains(a.name.as_str())) {
+            if lines.iter().any(|l| l.name == a.name) {
+                continue;
+            }
+            let l = analog::auto_logic(a, cap.tick_hz, &[]);
+            if let Some(th) = l.as_ref().and_then(|l| l.acquisition["threshold_v"].as_array()) {
+                let v = |k: usize| th.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
+                first.entry(a.name.as_str()).or_insert((v(0), v(1)));
+            }
+            made.push((a, l));
+        }
+        parts.push((lines, made));
+    }
+    let mut out = vec![];
+    for (mut lines, made) in parts {
+        let mut extra = vec![];
+        for (a, l) in made {
+            extra.push(match l {
+                Some(l) => l,
+                None => {
+                    let name = &a.name;
+                    let (lo, hi) = first.get(name.as_str()).ok_or_else(|| {
+                        format!(
+                            "{name}: an analog channel, no two levels in its samples to find a threshold from: give one \
+                             (--threshold {name}=V or {name}=LOW,HIGH)"
+                        )
+                    })?;
+                    let mut l = analog::to_logic(a, cap.tick_hz, *lo, *hi)?;
+                    l.acquisition.insert("threshold_found".into(), json!(true));
+                    l
+                }
+            });
+        }
+        let found = analog::found(&extra);
+        lines.extend(extra);
+        out.push((lines, found));
+    }
+    Ok(out)
+}
+
 /// The decode document of a capture file (Python's `decode.decode_file`): every part decoded with the spec's roles;
 /// a part read in pieces (split: None reads it whole), a WireSkein file's parts straight from the file a block at a
 /// time when they can be. pins: only these lines read. items: (the file the items are written to, its name in the
@@ -2065,7 +2205,12 @@ pub fn decode_file(
     }
     let mut parts = vec![];
     // a WireSkein file whose parts are each read a block at a time
-    if split_opts.is_some() && kind == Some(wireskein_io::Kind::WireSkein) && !cfg!(target_family = "wasm") {
+    // (analog channels are read whole)
+    if split_opts.is_some()
+        && spec.thresholds.is_empty()
+        && kind == Some(wireskein_io::Kind::WireSkein)
+        && !cfg!(target_family = "wasm")
+    {
         let f = std::fs::File::open(path).map_err(|e| at(e.to_string()))?;
         let (cap, _) = wireskein_io::wsk::head_from(f).map_err(at)?;
         let follow = cap.layout == "timeline"
@@ -2104,8 +2249,7 @@ pub fn decode_file(
     }
     let cap = wireskein_io::read(path)?;
     let rate = cap.rate();
-    for p in &cap.parts {
-        let lines = only(p, pins)?;
+    for (p, (lines, found)) in cap.parts.iter().zip(lines_of_spec(&cap, spec, pins)?) {
         let head = head_of(&cap, p);
         let gf = glitch_filter(&p.meta);
         let mut out = if split_opts.is_some() || items.is_some() {
@@ -2114,6 +2258,9 @@ pub fn decode_file(
         } else {
             part(&lines, rate, p.ticks, spec, &head, false, gf.as_ref())?
         };
+        if !found.is_empty() {
+            out.insert("thresholds_found".into(), Value::Object(found));
+        }
         if let Some((a, b)) = p.parts {
             out.insert("parts".into(), json!([a, b]));
         }

@@ -22,7 +22,7 @@
 | サブコマンド | 動作 | オプション | 状態 |
 | --- | --- | --- | --- |
 | `analyze CAPTURE` | バスを検出してデコードし、解析結果の文書（`wireskein-analysis/1`）を出力する | `--mode final\|all\|select`、`--select PATH...`、`--hint NAMES\|JSON\|@FILE`、`--alternatives`、`--depth transport\|frames\|protocol\|device`、`--devices PATTERN...`、`--out FILE`、`--threshold NAME=V\|NAME=LOW,HIGH`（複数指定可）、`--window FROM TO`（秒）、`--segment PATH`、`--markers JSON`、`--events`、`--split SPEC\|off`、`--items FILE`、`--pins A,B`、`--part K`、`--require PROTOCOL[(ROLE=LINE,...)]`（複数指定可: 読んだどの区画にも確定か有力で無ければならないバス。役割を書けばその線で。無ければ標準エラー出力に `PROG analyze: required bus not found: NAME in part K` と出し、文書は書いたうえで終了コード 1） | S（コマンド、`--mode`、`--select`、`--hint`、`--out`、`--threshold`、`--window`、`--segment`、`--pins`、`--part`）。P（`--alternatives`、`--depth`、`--devices`、`--split`、`--items`、`--events`、`--markers`、`--require`） |
-| `decode CAPTURE --spec JSON\|@FILE\|FILE` | 指定（spec）に挙げたバスを、指定どおりの役割でデコードする（`wireskein-analysis/1`） | `--out`、`--split`、`--items`、`--pins` | S（コマンド、`--spec`、`--out`、`--pins`）。P（`--split`、`--items`） |
+| `decode CAPTURE --spec JSON\|@FILE\|FILE` | 指定（spec）に挙げたバスを、指定どおりの役割でデコードする（`wireskein-analysis/1`） | `--out`、`--split`、`--items`、`--pins`、`--threshold` | S（コマンド、`--spec`、`--out`、`--pins`）。P（`--split`、`--items`、`--threshold`） |
 | `segments CAPTURE` | マーカーの区間のツリーと、区間ごとの信号の動き | `--hint`、`--threshold`、`--markers JSON`、`--results`、`--events`、`--out` | P |
 | `verify RUN_DIR` | 記録したテスト実行を検証する（[テスト実行の形式](run-format.ja.md)） | `--json FILE`、`--junit FILE`、`--log`、`--allow-unchecked`、`-v`/`--verbose`、`--mark`、`-q`/`--quiet`（OK 以外の結果と要約の行だけ）、`--suite NAME`（JUnit の testsuite の名前。既定は `wireskein verify` と実行の名前。渡したパスではない） | S。P（`--quiet`、`--suite`） |
 | `verify CAPTURE --checks JSON\|@FILE` | 取り込みデータのファイル 1 つをチェックの並びで検証する: テスト実行の形式のチェック（§2.3。省いたキーは組み立て関数の既定値）の配列か `{"checks": [...]}`。取り込みデータは、ファイル名から拡張子を除いた名前の区間 1 つとする。区画が複数あれば区画ごとに検証する（結果の capture は `FILE#partK`）。レポートの `run` と各結果の capture は渡したパス | `verify RUN_DIR` と同じ | P |
@@ -48,7 +48,7 @@
 | `--version` | `PROG VERSION`（`wireskein 0.1.1`、`wireskein-rs 0.1.1`）を出力し、終了コード 0 | S |
 | `--definitions DIR` | 定義ディレクトリ（プロトコル、`devices/`、`markers/`。[独自の解析を追加する](extending.ja.md)）。複数指定可。`WIRESKEIN_DEFINITIONS` に追加される | S |
 
-値の共通の書き方（S）: `--pins A,B`（チャンネル名をコンマで区切る。空の要素は無視）。`--threshold NAME=V` または `NAME=LOW,HIGH`（ボルト。後者はヒステリシス付き。アナログチャンネルをそこでロジックとして読む。指定しなければ、デジタルの信号であるものは、サンプルから見つけたしきい値で読み、標準エラー出力に知らせる）、`NAME=off`（そのチャンネルは読まない）、`off`（指定したもの以外は読まない）。時刻は取り込みデータ（または区画）の始まりからの秒数（`--window`、`--from`、`--to`）。`--part K` は 0 から数える。`--hint` はプロトコル名（`uart,spi`）、JSON、`@file.json`、または `saved`（`analyze`、`annotate`、`segments`、`summary`: GUI が記録に保存したヒント `view/hints.json`。無ければ標準エラー出力に `note: no saved hints in FILE` と出し、絞らずに読む）。オプションは `--opt value` と `--opt=value` のどちらでも書けます。
+値の共通の書き方（S）: `--pins A,B`（チャンネル名をコンマで区切る。空の要素は無視）。`--threshold NAME=V` または `NAME=LOW,HIGH`（ボルト。後者はヒステリシス付き。アナログチャンネルをそこでロジックとして読む。指定しなければ、デジタルの信号であるものは、サンプルから見つけたしきい値で読み、標準エラー出力に知らせる）、`NAME=off`（そのチャンネルは読まない）、`off`（指定したもの以外は読まない）。この 2 つは `decode` にはない（もともと指定（spec）に名前のあるアナログチャンネルだけを読む）。時刻は取り込みデータ（または区画）の始まりからの秒数（`--window`、`--from`、`--to`）。`--part K` は 0 から数える。`--hint` はプロトコル名（`uart,spi`）、JSON、`@file.json`、または `saved`（`analyze`、`annotate`、`segments`、`summary`: GUI が記録に保存したヒント `view/hints.json`。無ければ標準エラー出力に `note: no saved hints in FILE` と出し、絞らずに読む）。オプションは `--opt value` と `--opt=value` のどちらでも書けます。
 
 ## 3. 規約
 

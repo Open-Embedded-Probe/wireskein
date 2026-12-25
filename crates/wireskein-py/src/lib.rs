@@ -769,8 +769,8 @@ fn mark(py: Python<'_>, run_dir: std::path::PathBuf, report_json: &str) -> PyRes
 
 /// decode_file(path, spec_json, split=None, pins=None, items=None, items_name=None) -> the decode document as JSON
 /// (Python's `decode.decode_file`: every part decoded with the spec's roles by the Rust core). split: "key=value,..."
-/// or "off" (None: the defaults); items: the file the decoded items are written to (ndjson), named in the document
-/// as items_name.
+/// or "off" (None: the spec's `split`, else the defaults); items: the file the decoded items are written to (ndjson),
+/// named in the document as items_name.
 #[pyfunction]
 #[pyo3(signature = (path, spec_json, split=None, pins=None, items=None, items_name=None))]
 fn decode_file(
@@ -784,7 +784,7 @@ fn decode_file(
 ) -> PyResult<String> {
     let spec = wireskein_analysis::decode::Spec::parse(spec_json).map_err(PyValueError::new_err)?;
     let opts = match split {
-        None => Some(wireskein_analysis::split::Options::default()),
+        None => spec.split_options().map_err(PyValueError::new_err)?,
         Some(s) => wireskein_analysis::split::Options::parse(s).map_err(PyValueError::new_err)?,
     };
     let name = items_name

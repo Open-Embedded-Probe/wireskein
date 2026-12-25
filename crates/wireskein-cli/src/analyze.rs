@@ -130,9 +130,15 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
                 .iter()
                 .map(|x| wireskein_io::pyfmt::g(x.f().unwrap_or(0.0), 6))
                 .collect();
+            // (decode reads only what its spec names: nothing to leave out)
+            let off = if key == "claims" {
+                format!(", {name}=off leaves it out")
+            } else {
+                String::new()
+            };
             eprintln!(
                 "{prefix}{name}: an analog channel, read as logic at {} V (found from its samples; --threshold \
-                 {name}=LOW,HIGH sets it, {name}=off leaves it out)",
+                 {name}=LOW,HIGH sets it{off})",
                 v.join("..")
             );
         }
@@ -511,7 +517,7 @@ pub fn analyze(args: &[String]) -> ExitCode {
 /// `wireskein decode`: the buses a spec names read with exactly those roles.
 pub fn decode(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--spec", "--out", "--split", "--items", "--pins"],
+        values: &["--spec", "--out", "--split", "--items", "--pins", "--threshold"],
         flags: &[],
         lists: &[],
     };
@@ -540,9 +546,35 @@ pub fn decode(args: &[String]) -> ExitCode {
     };
     spec.device_dirs = crate::device_dirs().to_vec();
     spec.tables = crate::defs().tables.clone();
-    let split_opts = match split_of("decode", a.get("--split")) {
-        Ok(o) => o,
-        Err(c) => return c,
+    // (Python's `cli._decode_thresholds`: the spec's `thresholds`, those given here over them)
+    match thresholds(&a.all("--threshold")) {
+        Ok(t) if t.only || !t.off.is_empty() => {
+            return fail(
+                "decode",
+                "--threshold off: decode reads only the channels its spec names; give NAME=V or NAME=LOW,HIGH",
+            );
+        }
+        Ok(t) => {
+            for (name, lo, hi) in t.at {
+                let v = if lo == hi {
+                    serde_json::json!(lo)
+                } else {
+                    serde_json::json!([lo, hi])
+                };
+                spec.thresholds.insert(name, v);
+            }
+        }
+        Err(e) => return fail("decode", &e),
+    }
+    let split_opts = match a.get("--split") {
+        Some(s) => match split_of("decode", Some(s)) {
+            Ok(o) => o,
+            Err(c) => return c,
+        },
+        None => match spec.split_options() {
+            Ok(o) => o,
+            Err(e) => return fail("decode", &e),
+        },
     };
     let pins = names(a.get("--pins"));
     let items = a.get("--items").map(|f| (Path::new(f), f));

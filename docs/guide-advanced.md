@@ -212,6 +212,8 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 
 Each bus in the document has `decoded`, `fit` (`score`, `claimed`, `verdict`: would analyze have claimed it), `result` and `uninterpreted` (the stretches with activity that did not decode). Lines the spec does not name but that moved are listed in the part's `undeclared`, so nothing on the wire goes unmentioned.
 
+An analog channel can be named like any other line (`"pins": {"data": "TX V"}`): it is read as logic at a threshold found from its samples, told on stderr. `"thresholds": {"TX V": [0.7, 1.1]}` in the spec, or `--threshold "TX V=0.7,1.1"`, sets the volts.
+
 ### 4.4 Read in pieces
 
 A part of more than `max_edges` changes (1 000 000) is cut where the lines are quiet and read piece by piece; `--split off` reads it whole, `--split KEY=VALUE,...` sets how ([long captures](long-captures.md) §3.1: `max_edges`, `workers`, `watch=A;B`, `cuts=T1;T2`, ...). The part's `split` says how it was cut and which pieces read badly (`doubtful`).

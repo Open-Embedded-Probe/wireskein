@@ -23,7 +23,8 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 | Key | Meaning |
 | --- | --- |
 | `buses[].protocol` | An analyzer's name (`i2c`, `spi`, `uart`, ...) |
-| `buses[].pins` | Role → channel name. Every pin must be in the capture (else an error). The decode used is the one on exactly these pins |
+| `buses[].pins` | Role → channel name. Every pin must be in the capture (else an error). The decode used is the one on exactly these pins. An analog channel is read as logic (`thresholds`) |
+| `thresholds` | Optional. `{NAME: V or [LOW, HIGH]}`: the volts an analog channel is read as logic at (two: a hysteresis); `--threshold NAME=V` on the command line gives the same, over the spec's. Without it, a channel the spec names is read at a threshold found from its samples (`thresholds_found`, §2.1), and one whose samples have no two levels is an error. Only the analog channels named are read |
 | `buses[].params` | Optional. Passed as hints (`baud` for `uart`, ...). For `spi`, `mode` (0–3) picks the sampling edge; without it the mode is read from the lines (capture-test-guide §4.5), `cs_active` for an active-high CS, `bit_order` (`msb`, the default, or `lsb`: random data does not tell it), `freq_hz` (the clock expected: a clock too fast for the rate is said as `undersampled` with `given_hz`, §3.1). Its data lines are `mosi` / `miso`; `data0` / `data1` are taken too, in either order. Buses may share lines: one SPI bus with a target on each CS is one bus each, CLK, MOSI and MISO in all (§3.3). For `i2c`, `freq_hz` (SCL's rate) sets how far one slow edge's crossings may spread (a third of its half period, at most 1000 ns, t_r; measured from the clock around each edge without it; none below 5 MS/s). I2C is always read as an I2C input sees it: pulses shorter than 50 ns (t_SP) left out (but an SCL high where a clock is due, with a whole low on either side: a clock a slow rise clipped short, which the devices took as one), a slow edge crossing the threshold more than once read as one at its last change (`params.deglitch`: `i2c_input` when that changed anything) |
 | `split` | Optional. How a long part is read in pieces ([long captures](long-captures.md) §3): a dict, `"key=value,..."` or `"off"` |
 | `buses[].layers` | Optional. Lower layers to give in `result` beside the final one, by name (`bits`: every sampling edge `t` and its value; `frames`; SWIO's `pulses`: each pulse's start, width and short/long; `*`: all) |
@@ -48,7 +49,7 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 | --- | --- |
 | `format` | `"wireskein-analysis/1"` |
 | `wireskein` | The version that wrote it. A later version may decode the same capture better: keep the capture to remake it |
-| `spec` | The spec as used, defaults filled in: `lines` (`[]`), `devices` (null when none), `depth`, each bus's `params` (`{}`) |
+| `spec` | The spec as used, defaults filled in: `lines` (`[]`), `devices` (null when none), `depth`, each bus's `params` (`{}`); `thresholds` and `split` where they were given |
 | `capture.file`, `sha256`, `id` | Which capture (its file name, its bytes, its capture id) |
 | `capture.tick_hz` | Ticks a second, as numerator and denominator |
 | `capture.complete`, `lost` | As in the capture (wireskein-format §3.4). A capture that lost data is a failure: the results of the parts taken are kept for reference |
@@ -73,6 +74,7 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
 | `lines[]` | `{"pin", "initial", "edges"}`: the level before the part, and each change's tick |
 | `undeclared[]` | Pins the spec does not name that changed: `{"pin", "edges", "s", "e", "bursts"}` (bursts apart by over 1 ms; in a part read in pieces `s` and `e` may be null) |
 | `split` | A part read in pieces: how it was cut ([long captures](long-captures.md) §3.2) |
+| `thresholds_found` | The analog channels read as logic with no volts given: `{NAME: [LOW, HIGH]}`, the threshold found from the part's samples (a part where the line is at rest all along: the one found in the first part that has it) |
 | `claims` | analyze's claims on pins the spec does not name, for reference (as `analyze`'s export). Left out when none |
 
 ## 3. A bus
