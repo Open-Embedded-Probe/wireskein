@@ -218,11 +218,15 @@ pub fn xy_of(x: &Samples, y: &Samples, k0: usize, k1: usize) -> XyView {
         let t = x.t0 + k as f64 * x.dt;
         let j = ((t - y.t0) / y.dt).round();
         if j >= 0.0 && (j as usize) < y.len {
-            points.push(((x.value)(k), (y.value)(j as usize)));
-            if points.len() == 1 {
-                t_range[0] = t;
+            let at = ((x.value)(k), (y.value)(j as usize));
+            // (a sample without a value makes no point)
+            if at.0.is_finite() && at.1.is_finite() {
+                points.push(at);
+                if points.len() == 1 {
+                    t_range[0] = t;
+                }
+                t_range[1] = t;
             }
-            t_range[1] = t;
         }
         k += step;
     }

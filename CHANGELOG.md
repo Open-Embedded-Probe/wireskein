@@ -39,6 +39,8 @@
 - (JA) 修正、両方のアプリ: チャンネルの変更（名前、色、並び）を「元に戻す」と、その後で選んだ値の表し方（16 進など）や、隠したバスと行まで一緒に戻っていました。その変更だけを戻します。
 - (EN) Fix, both apps: writing a results list to a file when nothing was read ended the desktop app and stopped the page of the web app; it says that nothing was read.
 - (JA) 修正、両方のアプリ: 何も読めていないときに「読んだ結果」をファイルに書き出すと、デスクトップ版が落ち、web 版の画面が止まっていました。読んだものがないと言うようにしました。
+- (EN) Fix, both apps: a voltage sample with no value (`nan` or an empty place in a file, a math line where it cannot be worked out) breaks the line there. One of them moved the drawn mean of all the samples around it, or left the line out, when zoomed out.
+- (JA) 修正、両方のアプリ: 値のない電圧のサンプル（ファイルの `nan` や空欄、計算の線で計算できない所）では、波形がそこで途切れます。前は、引いて見たときに、そういうサンプルが 1 つあるだけで周りの平均の線が消えたり、ずれたりしました。
 - (EN) Fix, the browser version: a script's request to a tab that was closed meanwhile was never answered; it is refused, saying so.
 - (JA) 修正（ブラウザ版）: スクリプトが操作を頼んだタブが途中で閉じられると、返事がいつまでも来ませんでした。閉じられたことを示して断ります。
 - (EN) The browser version: the ribbon left open is open the next time, and in a new tab (as in the desktop app). *Reset* of the arrangement folds it, as it is at first; it unfolded it.

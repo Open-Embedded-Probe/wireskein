@@ -10,6 +10,51 @@ pub struct Band {
     pub mean: f32,
 }
 
+impl Band {
+    /// No value at all: what a sample that is not a finite number is ("no value there", as a recording writes it).
+    pub const NONE: Band = Band {
+        min: f32::INFINITY,
+        max: f32::NEG_INFINITY,
+        mean: f32::NAN,
+    };
+    /// One sample's.
+    fn of(v: f32) -> Band {
+        if !v.is_finite() {
+            return Band::NONE;
+        }
+        Band {
+            min: v,
+            max: v,
+            mean: v,
+        }
+    }
+    /// Bands side by side as one: the least, the most and the mean of those with a value.
+    fn over(bands: &[Band]) -> Band {
+        let (mut sum, mut n) = (0.0f64, 0u32);
+        let mut out = Band::NONE;
+        for b in bands.iter().filter(|b| b.has_value()) {
+            out.min = out.min.min(b.min);
+            out.max = out.max.max(b.max);
+            sum += b.mean as f64;
+            n += 1;
+        }
+        if n > 0 {
+            out.mean = (sum / n as f64) as f32;
+        }
+        out
+    }
+    /// Whether a sample in it has a value.
+    pub fn has_value(&self) -> bool {
+        self.mean.is_finite()
+    }
+}
+
+/// Where a value is in a lane showing `lo` to `hi`: 0 at its foot, 1 at its top (below and above it outside them).
+pub fn place(v: f32, lo: f32, hi: f32) -> f32 {
+    let at = (v as f64 - lo as f64) / (hi as f64 - lo as f64);
+    if at.is_nan() { 0.0 } else { at.clamp(-10.0, 10.0) as f32 }
+}
+
 /// The samples each side of a tick `AnalogLine::period_near` reads, and the most gaps between crossings it takes
 /// the median of.
 pub const PERIOD_SAMPLES: usize = 1 << 20;
@@ -95,23 +140,22 @@ impl Exact {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnalogView {
-    /// few samples in view: (x, value) each
+    /// few samples in view: (x, value) each (a value that is not a finite number: none there, the line broken;
+    /// `runs`)
     Points(Vec<(f32, f32)>),
-    /// a band a pixel (None where no sample is)
+    /// a band a pixel (None where no sample is, or none with a value)
     Bands(Vec<Option<Band>>),
+}
+
+/// The points in runs to join: broken where a sample has no value.
+pub fn runs(points: &[(f32, f32)]) -> impl Iterator<Item = &[(f32, f32)]> {
+    points.split(|p| !p.1.is_finite()).filter(|r| !r.is_empty())
 }
 
 impl AnalogLine {
     pub fn new(name: &str, unit: &str, t0: f64, dt: f64, values: Vec<f32>) -> Self {
         let mut levels: Vec<Vec<Band>> = vec![];
-        let mut below: Vec<Band> = values
-            .iter()
-            .map(|&v| Band {
-                min: v,
-                max: v,
-                mean: v,
-            })
-            .collect();
+        let mut below: Vec<Band> = values.iter().map(|&v| Band::of(v)).collect();
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
         for &v in &values {
             if v.is_finite() {
@@ -120,14 +164,7 @@ impl AnalogLine {
             }
         }
         while below.len() > 1 {
-            let up: Vec<Band> = below
-                .chunks(4)
-                .map(|c| Band {
-                    min: c.iter().map(|b| b.min).fold(f32::INFINITY, f32::min),
-                    max: c.iter().map(|b| b.max).fold(f32::NEG_INFINITY, f32::max),
-                    mean: c.iter().map(|b| b.mean).sum::<f32>() / c.len() as f32,
-                })
-                .collect();
+            let up: Vec<Band> = below.chunks(4).map(Band::over).collect();
             levels.push(up.clone());
             below = up;
         }
@@ -394,7 +431,7 @@ impl AnalogLine {
             None => (&[], 1),
         };
         let mut put = |x: f64, b: Band| {
-            if x < 0.0 || x >= w as f64 {
+            if x < 0.0 || x >= w as f64 || !b.has_value() {
                 return;
             }
             let o = &mut out[x as usize];
@@ -403,20 +440,15 @@ impl AnalogLine {
                 Some(a) => Band {
                     min: a.min.min(b.min),
                     max: a.max.max(b.max),
-                    mean: (a.mean + b.mean) * 0.5,
+                    mean: a.mean * 0.5 + b.mean * 0.5,
                 },
             });
         };
         if per == 1 {
             for i in s0..s1 {
-                let v = self.values[i];
                 put(
                     ((self.t0 + i as f64 * self.dt - vp.t0) / vp.tpp).floor(),
-                    Band {
-                        min: v,
-                        max: v,
-                        mean: v,
-                    },
+                    Band::of(self.values[i]),
                 );
             }
         } else {
@@ -514,4 +546,49 @@ pub fn tidy(r: [f64; 2]) -> [f64; 2] {
     let d = (-(span / 10000.0).log10().floor()).clamp(0.0, 15.0) as usize;
     let f = |v: f64| format!("{v:.d$}").parse().unwrap_or(v);
     [f(r[0]), f(r[1])]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sample of no value (NaN: how a recording writes it) breaks the line, and spoils no mean beside it.
+    #[test]
+    fn a_sample_without_a_value() {
+        let n = 4096;
+        let mut v = vec![2.0f32; n];
+        v[10] = f32::NAN;
+        v[12] = f32::INFINITY;
+        v[1024..3072].fill(f32::NAN);
+        let a = AnalogLine::new("A0", "V", 0.0, 1.0, v);
+        assert_eq!((a.min, a.max), (2.0, 2.0));
+        assert!(
+            a.levels()
+                .iter()
+                .flatten()
+                .all(|b| !b.has_value() || (b.min, b.max, b.mean) == (2.0, 2.0, 2.0))
+        );
+        let view = |t0: f64, tpp: f64| a.read_view(&Viewport::new(t0, tpp, 64.0));
+        // each sample: 0 to 9, 11 alone, 13 on
+        let AnalogView::Points(p) = view(0.0, 0.5) else {
+            panic!("few samples: points")
+        };
+        let r: Vec<usize> = runs(&p).map(|r| r.len()).collect();
+        assert_eq!(r, [10, 1, p.len() - 13]);
+        // the whole of it, 64 samples a pixel: nothing where there is none, the one value elsewhere
+        let AnalogView::Bands(b) = view(0.0, 64.0) else {
+            panic!("many samples: bands")
+        };
+        for (x, b) in b.iter().enumerate() {
+            assert_eq!(b.map(|b| b.mean), (!(16..48).contains(&x)).then_some(2.0), "pixel {x}");
+        }
+    }
+
+    #[test]
+    fn a_place_in_a_lane_is_always_one() {
+        assert_eq!(place(1.0, 0.0, 4.0), 0.25);
+        assert_eq!(place(5.0, 5.0, 5.0), 0.0);
+        assert_eq!(place(f32::NAN, 0.0, 1.0), 0.0);
+        assert_eq!(place(f32::MAX, f32::MIN, f32::MAX), 1.0);
+    }
 }

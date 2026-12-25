@@ -1450,7 +1450,7 @@ fn draw_lanes(
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
                 // (values beyond a scale set are drawn at the lane's edge)
                 let ymap = |v: f32| {
-                    (pr.bottom() - 4.0 - (v - lo) / (hi - lo) * (pr.height() - 8.0))
+                    (pr.bottom() - 4.0 - wireskein_view::analog::place(v, lo, hi) * (pr.height() - 8.0))
                         .clamp(pr.top() + 1.0, pr.bottom() - 1.0)
                 };
                 // its grid: a line a division, the division's size at the lane's top left
@@ -1487,9 +1487,15 @@ fn draw_lanes(
                 }
                 match view {
                     AnalogView::Points(pts) => {
-                        let ps: Vec<Pos2> = pts.iter().map(|&(x, v)| pos2(plot_l + x, ymap(v))).collect();
-                        n_shapes += ps.len();
-                        plot_painter.add(Shape::line(ps, Stroke::new(1.5, c)));
+                        for run in wireskein_view::analog::runs(pts) {
+                            let ps: Vec<Pos2> = run.iter().map(|&(x, v)| pos2(plot_l + x, ymap(v))).collect();
+                            n_shapes += ps.len();
+                            match ps[..] {
+                                // one alone between samples of no value: a dot
+                                [at] => plot_painter.circle_filled(at, 1.5, c),
+                                _ => plot_painter.add(Shape::line(ps, Stroke::new(1.5, c))),
+                            };
+                        }
                     }
                     AnalogView::Bands(bs) => {
                         let mut mean = vec![];
@@ -1505,10 +1511,13 @@ fn draw_lanes(
                                     c.gamma_multiply(0.45),
                                 );
                                 mean.push(pos2(x + 0.5, ymap(b.mean)));
+                            } else if !mean.is_empty() {
+                                // no sample there, or none with a value: the line broken
+                                plot_painter.add(Shape::line(std::mem::take(&mut mean), Stroke::new(1.0, c)));
                             }
                         }
                         n_shapes += bs.len();
-                        plot_painter.add(Shape::line(mean, Stroke::new(1.0, c)));
+                        plot_painter.add(Shape::line(std::mem::take(&mut mean), Stroke::new(1.0, c)));
                     }
                 }
                 label_painter.text(

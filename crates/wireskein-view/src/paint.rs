@@ -1257,7 +1257,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
             } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
                 // (values beyond a scale set are drawn at the lane's edge)
-                let ymap = |v: f32| (bot - 4.0 - (v - lo) / (hi - lo) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
+                let ymap =
+                    |v: f32| (bot - 4.0 - crate::analog::place(v, lo, hi) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
                 // its grid: a line a division, the division's size at the lane's top left
                 let (step, lines) = crate::analog::grid(lo as f64, hi as f64, h - 8.0);
                 for v in lines {
@@ -1289,9 +1290,16 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 }
                 match view {
                     AnalogView::Points(pts) => {
-                        for k in pts.windows(2) {
-                            let (a0, b0) = (k[0], k[1]);
-                            p.seg(plot_l + a0.0, ymap(a0.1), plot_l + b0.0, ymap(b0.1), c, ca, 1.5);
+                        for run in crate::analog::runs(pts) {
+                            for k in run.windows(2) {
+                                let (a0, b0) = (k[0], k[1]);
+                                p.seg(plot_l + a0.0, ymap(a0.1), plot_l + b0.0, ymap(b0.1), c, ca, 1.5);
+                            }
+                            // one alone between samples of no value: a dot
+                            if let [(x, v)] = run {
+                                let (x, y) = (plot_l + x, ymap(*v));
+                                p.rect(x - 1.5, y - 1.5, x + 1.5, y + 1.5, c, ca);
+                            }
                         }
                     }
                     AnalogView::Bands(bs) => {
