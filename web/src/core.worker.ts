@@ -26,20 +26,47 @@ let engineBytes: { name: string; bytes: ArrayBuffer } | null = null;
 // the question about the recording open is answered)
 let pendingOpen: { name: string; bytes: ArrayBuffer } | null = null;
 let lastGen = -1;
-const out = new Map<number, unknown>(); // job id -> what was sent for it (the main recording's jobs)
+// the main recording's jobs taken for the engine, in turn: job id -> what is sent for it. One at a time goes, so a job
+// that waits is let go without a word to the engine
+const out = new Map<number, unknown>();
+let engineUp = false; // it has its wasm (it says so once)
+let running: number | null = null; // the job it runs
 
 // the compared recording's analysis: an engine of its own, opened on its bytes (the reference's generation it holds)
 let refEngine: Worker | null = null;
 let refGen = -1;
 const refOut = new Set<number>();
 
+/** The next job waiting sent to the engine, once it is up and has none. */
+function feed() {
+  if (!engineUp || running !== null) return;
+  const next = out.entries().next().value;
+  if (!next) return;
+  running = next[0];
+  engine!.postMessage(next[1]);
+}
+
+/** An engine with the recording open, and nothing run in it (one still starting is that already). */
 function newEngine() {
+  if (!engine || engineUp) startEngine();
+  if (engineBytes) engine!.postMessage({ t: 'bytes', name: engineBytes.name, bytes: engineBytes.bytes.slice(0) });
+}
+function startEngine() {
   engine?.terminate();
+  engineUp = false;
+  running = null;
   engine = sendWasm(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' }), wasmMod);
   engine.onmessage = (e: MessageEvent) => {
+    if (e.data.up) {
+      engineUp = true;
+      feed();
+      return;
+    }
     const m = e.data as { id: number; result: string; ms: number; mem: number };
-    if (!out.has(m.id)) return;
-    out.delete(m.id);
+    running = null;
+    const wanted = out.delete(m.id);
+    feed();
+    if (!wanted) return;
     timings.engineMem = m.mem;
     const t0 = performance.now();
     core.finish_remote(m.id, m.result);
@@ -48,7 +75,6 @@ function newEngine() {
     timings.analysisMs = m.ms;
     schedule();
   };
-  if (engineBytes) engine.postMessage({ t: 'bytes', name: engineBytes.name, bytes: engineBytes.bytes.slice(0) });
 }
 
 /** The reference's engine for its recording of generation `gen` (a new one when the reference changed). */
@@ -300,7 +326,7 @@ function pump() {
     }
     if (!engine) newEngine();
     out.set(j.id, run);
-    engine!.postMessage(run);
+    feed();
   }
   // frames first: while the screen asks for frames, the steps go only where they end before the next request is
   // due (the last request's time + the requests' period, less the longest step lately), so a request is answered
@@ -367,13 +393,12 @@ function checkApi() {
 function cancelled() {
   const ids = Array.from(core.take_cancelled_remote());
   cancelSummaries(ids);
-  // the engine that ran a cancelled job is made again (its work let go); the other one's go on. What it had besides
-  // (an export asked for) is sent to the new one
-  if (ids.some((id) => out.has(id))) {
-    for (const id of ids) out.delete(id);
-    newEngine();
-    for (const run of out.values()) engine!.postMessage(run);
+  // the engine that runs a cancelled job is made again (its work let go), for the jobs that wait (an export asked
+  // for); the other one's go on
+  for (const id of ids) {
+    if (out.delete(id) && id === running) newEngine();
   }
+  feed();
   // (and once the reference is closed, its engine with its bytes let go)
   if (ids.some((id) => refOut.has(id)) || (refEngine && !core.reference_name())) {
     refEngine?.terminate();

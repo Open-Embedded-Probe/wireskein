@@ -10,6 +10,8 @@ let memory: WebAssembly.Memory | null = null;
 // (from the module the core worker sends first)
 const ready = startWasm(init).then((w) => {
   memory = w.memory;
+  // (the core worker sends the jobs from now on)
+  post({ up: true });
   return new WebEngine();
 });
 
