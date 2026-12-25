@@ -190,3 +190,36 @@ fn a_vcd() {
     assert_eq!(cap.meta["vcd_x_or_z"], 1);
     assert_eq!(p.skipped[0]["name"], "v");
 }
+
+#[test]
+fn a_simulators_vcd() {
+    // one name in two scopes; a vector's range as written, both ways; bits declared alone; steps of no time
+    let text = "$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! clk $end\n$scope module dut $end\n\
+                $var wire 1 \" clk $end\n$var reg 2 # bus [9:8] $end\n$var reg 2 % le [0:1] $end\n\
+                $var wire 1 & d [3] $end\n$var wire 1 ' ! $end\n$var wire 1 ( ! $end\n$upscope $end\n$upscope $end\n\
+                $enddefinitions $end\n#0\n$dumpvars\nx!\n0\"\nb00 #\nb01 %\n0&\n0'\n0(\n$end\n1!\n#5\n1\"\nb10 #\n\
+                1&\n0&\n#10\n0!\n0\"\n1!\n#15\n0!\n";
+    let cap = read_bytes(text.as_bytes()).unwrap();
+    assert_eq!(cap.tick_hz, (200_000_000, 1));
+    let p = &cap.parts[0];
+    let lines: Vec<(&str, u8, &[i64])> = (p.lines.iter())
+        .map(|l| (l.name.as_str(), l.initial, &l.edges[..]))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("clk", 1, &[3][..]),
+            ("dut.clk", 0, &[1, 2]),
+            ("bus[8]", 0, &[]),
+            ("bus[9]", 0, &[1]),
+            ("le[1]", 1, &[]),
+            ("le[0]", 0, &[]),
+            ("d[3]", 0, &[]),
+            ("!", 0, &[]),
+            ("! (2)", 0, &[]),
+        ]
+    );
+    // a time before the one before it
+    let back = text.replace("#10", "#3");
+    assert!(read_bytes(back.as_bytes()).is_err_and(|e| e.contains("from 5 to 3")));
+}

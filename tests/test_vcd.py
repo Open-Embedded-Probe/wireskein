@@ -105,6 +105,26 @@ def test_evenly_spaced_reals_are_analog(tmp_path):
     assert v.rate_hz == 100_000 and list(v.volts()) == [1.0, 2.0, 3.0]
 
 
+def test_a_simulators_vcd(tmp_path):
+    """One name in two scopes, a vector's range as written (both ways), a bit declared alone, steps of no time; a
+    time before the one before it refused."""
+    p = tmp_path / "sim.vcd"
+    text = ("$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! clk $end\n$scope module dut $end\n"
+            '$var wire 1 " clk $end\n$var reg 2 # bus [9:8] $end\n$var reg 2 % le [0:1] $end\n'
+            "$var wire 1 & d [3] $end\n$var wire 1 ' ! $end\n$var wire 1 ( ! $end\n$upscope $end\n$upscope $end\n"
+            '$enddefinitions $end\n#0\n$dumpvars\nx!\n0"\nb00 #\nb01 %\n0&\n0\'\n0(\n$end\n1!\n#5\n1"\nb10 #\n'
+            '1&\n0&\n#10\n0!\n0"\n1!\n#15\n0!\n')
+    p.write_text(text)
+    cap = load(p)
+    assert cap.rate == 2e8
+    assert [(c.name, c.initial, list(c.edges)) for c in cap.channels] == [
+        ("clk", 1, [3]), ("dut.clk", 0, [1, 2]), ("bus[8]", 0, []), ("bus[9]", 0, [1]), ("le[1]", 1, []),
+        ("le[0]", 0, []), ("d[3]", 0, []), ("!", 0, []), ("! (2)", 0, [])]
+    p.write_text(text.replace("#10", "#3"))
+    with pytest.raises(ValueError, match="sim.vcd: its time goes from 5 to 3"):
+        load(p)
+
+
 def test_not_a_vcd(tmp_path):
     (tmp_path / "x.vcd").write_text("hello\n")
     with pytest.raises(ValueError, match="not a WireSkein file, a sigrok session"):

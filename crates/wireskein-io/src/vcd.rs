@@ -4,10 +4,13 @@
 //! where the block gives their rate or their changes are evenly spaced (a sampled signal), else left out (named in
 //! meta's `vcd_not_read`); every one is also named among the channels not read as logic.
 
+use crate::sound::{pair, whole};
 use crate::{Analog, Capture, Kind, Line, Part, fraction};
 use serde_json::{Map, Value, json};
 
 const MARK: &str = "wireskein ";
+/// The widest vector read as lines, a line a bit (a wider one - a memory dumped whole - is named as not read).
+const WIDTH_MAX: usize = 4096;
 
 /// Femtoseconds a timescale unit.
 fn unit_fs(u: &str) -> Option<i128> {
@@ -44,6 +47,99 @@ fn blocks<'a>(head: &'a str, kw: &str) -> Vec<&'a str> {
     out
 }
 
+/// A variable a VCD declares.
+struct Var<'a> {
+    id: &'a str,
+    kind: &'a str,
+    width: usize,
+    name: String,
+    /// the scopes it is in, the outermost first
+    scope: Vec<&'a str>,
+    /// a vector's range as written, [first, last] (`[7:0]`: (7, 0); none: `width - 1` down to 0)
+    range: (i64, i64),
+}
+
+impl Var<'_> {
+    /// The name of a vector's bit `b` from the right.
+    fn bit(&self, b: usize) -> String {
+        let (first, last) = self.range;
+        let k = if first >= last {
+            last + b as i64
+        } else {
+            last - b as i64
+        };
+        format!("{}[{k}]", self.name)
+    }
+}
+
+/// The variables in order (the same id under another name: the first kept). Those of one name in several scopes are
+/// told apart by their scopes, from where these part (`clk` and `dut.clk`).
+fn variables(head: &str) -> Result<Vec<Var<'_>>, String> {
+    let mut vars: Vec<Var> = vec![];
+    let mut ids = std::collections::HashSet::new();
+    let mut scope: Vec<&str> = vec![];
+    let mut rest = head;
+    while let Some(i) = rest.find('$') {
+        rest = &rest[i + 1..];
+        let k = rest
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        let kw = &rest[..k];
+        if !matches!(kw, "scope" | "upscope" | "var" | "comment") {
+            continue;
+        }
+        let Some(j) = rest[k..].find("$end") else { break };
+        let w: Vec<&str> = rest[k..k + j].split_whitespace().collect();
+        rest = &rest[k + j + 4..];
+        match kw {
+            "scope" => scope.push(w.get(1).copied().unwrap_or("")),
+            "upscope" => _ = scope.pop(),
+            "var" if w.len() >= 4 && ids.insert(w[2]) => {
+                let width = match w[1].bytes().all(|c| c.is_ascii_digit()) {
+                    true => w[1].parse().unwrap_or(usize::MAX), // (past any: named as not read)
+                    false => return Err(format!("{}: a width of {:?}", w[3], w[1])),
+                };
+                // NAME[7:0] or NAME [7:0]; a bit of a vector declared alone: NAME[3], NAME [3]
+                let whole = w[3..].concat();
+                let at = whole.find('[').filter(|_| whole.ends_with(']')).unwrap_or(whole.len());
+                let range = (whole[at..].trim_matches(['[', ']']).split_once(':'))
+                    .and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)))
+                    .filter(|&(a, b)| a.abs_diff(b).checked_add(1) == Some(width as u64));
+                vars.push(Var {
+                    id: w[2],
+                    kind: w[0],
+                    width,
+                    name: match (width, range) {
+                        (1, Some((k, _))) => format!("{}[{k}]", &whole[..at]),
+                        (1, None) => whole,
+                        _ if w[0] == "real" => whole,
+                        _ => whole[..at].to_string(),
+                    },
+                    scope: scope.clone(),
+                    range: range.unwrap_or((width as i64 - 1, 0)),
+                });
+            }
+            _ => {}
+        }
+    }
+    let mut of: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for (i, v) in vars.iter().enumerate() {
+        of.entry(v.name.clone()).or_default().push(i);
+    }
+    for same in of.values().filter(|v| v.len() > 1) {
+        let first = vars[same[0]].scope.clone();
+        let shared = (0..first.len())
+            .take_while(|&k| same.iter().all(|&i| vars[i].scope.get(k) == Some(&first[k])))
+            .count();
+        for &i in same {
+            let v = &mut vars[i];
+            v.name = [&v.scope[shared..], &[v.name.as_str()]].concat().join(".");
+        }
+    }
+    crate::distinct(vars.iter_mut().map(|v| &mut v.name));
+    Ok(vars)
+}
+
 /// A VCD read.
 pub fn read(text: &str) -> Result<Capture, String> {
     let Some(at) = text.find("$enddefinitions") else {
@@ -64,36 +160,14 @@ pub fn read(text: &str) -> Result<Capture, String> {
         let t: String = ts.split_whitespace().collect();
         let k = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
         let (n, u) = t.split_at(k);
-        unit = n.parse::<i128>().map_err(|_| format!("timescale {ts:?}"))?
-            * unit_fs(u).ok_or_else(|| format!("timescale {ts:?}"))?;
+        // (the standard's are 1, 10 and 100)
+        unit = (n.parse::<i128>().ok().filter(|n| (1..=1_000_000).contains(n)))
+            .zip(unit_fs(u))
+            .map(|(n, u)| n * u)
+            .ok_or_else(|| format!("timescale {ts:?}"))?;
     }
-    // the variables in order (the same id under another name: the first kept), scopes not named
-    let mut vars: Vec<(String, String, usize, String)> = vec![]; // (id, type, width, name)
-    let mut order_text: Vec<(usize, &str)> = vec![];
-    for kw in ["var"] {
-        let mut rest = head;
-        let mut pos = 0;
-        let key = format!("${kw}");
-        while let Some(i) = rest.find(&key) {
-            let after = &rest[i + key.len()..];
-            let Some(j) = after.find("$end") else { break };
-            order_text.push((pos + i, &after[..j]));
-            pos += i + key.len() + j + 4;
-            rest = &after[j + 4..];
-        }
-    }
-    for (_, t) in order_text {
-        let w: Vec<&str> = t.split_whitespace().collect();
-        if w.len() < 4 {
-            continue;
-        }
-        if vars.iter().any(|v| v.0 == w[2]) {
-            continue;
-        }
-        vars.push((w[2].into(), w[0].into(), w[1].parse().unwrap_or(1), w[3].into()));
-    }
-    let index: std::collections::HashMap<&str, usize> =
-        vars.iter().enumerate().map(|(i, v)| (v.0.as_str(), i)).collect();
+    let vars = variables(head)?;
+    let index: std::collections::HashMap<&str, usize> = vars.iter().enumerate().map(|(i, v)| (v.id, i)).collect();
     let mut changes: Vec<Vec<(i128, String)>> = vec![vec![]; vars.len()];
     let mut t: i128 = 0;
     let words: Vec<&str> = body.split_whitespace().collect();
@@ -103,7 +177,9 @@ pub fn read(text: &str) -> Result<Capture, String> {
         i += 1;
         let c = w.chars().next().unwrap();
         if c == '#' {
-            t = w[1..].parse().unwrap_or(t);
+            t = (w[1..].parse().ok())
+                .filter(|&to| to >= t && to <= i64::MAX as i128)
+                .ok_or_else(|| format!("its time goes from {t} to {}", &w[1..]))?;
         } else if "01xXzZ".contains(c) && w.len() > 1 {
             if let Some(&k) = index.get(&w[1..]) {
                 changes[k].push((t, c.to_string()));
@@ -116,23 +192,32 @@ pub fn read(text: &str) -> Result<Capture, String> {
             }
         }
     }
+    let past = || "its times are past any a recording can have".to_string();
     // the tick: the extra's, else the gcd of the change times
-    let (tick_hz, per_tick_num, per_tick_den): ((i64, i64), i128, i128) = match extra["tick_hz"].as_array() {
-        Some(a) if a.len() == 2 => {
-            let (n, d) = (a[0].as_i64().unwrap_or(1) as i128, a[1].as_i64().unwrap_or(1) as i128);
+    let (tick_hz, per_tick_num, per_tick_den): ((i64, i64), i128, i128) = match pair(&extra["tick_hz"], "tick_hz")? {
+        Some(hz) => {
+            crate::sound::rate(hz, "the tick rate")?;
+            let (n, d) = (hz.0 as i128, hz.1 as i128);
             // per tick (in units) = (1 / tick) / unit = d * 1e15 / (n * unit_fs)
-            let (pn, pd) = (d * 1_000_000_000_000_000, n * unit);
+            let (pn, pd) = (d * 1_000_000_000_000_000, n.checked_mul(unit).ok_or_else(past)?);
             let g = gcd(pn, pd).max(1);
-            (fraction(n as i64, d as i64), pn / g, pd / g)
+            (hz, pn / g, pd / g)
         }
-        _ => {
+        None => {
             let g = changes.iter().flatten().fold(0i128, |a, &(x, _)| gcd(a, x)).max(1);
             // tick = 1 / (g * unit fs)
-            let (n, d) = (1_000_000_000_000_000i128, g * unit);
+            let (n, d) = (1_000_000_000_000_000i128, g.checked_mul(unit).ok_or_else(past)?);
             let gg = gcd(n, d).max(1);
-            (fraction((n / gg) as i64, (d / gg) as i64), g, 1)
+            let d = i64::try_from(d / gg).map_err(|_| past())?;
+            (fraction((n / gg) as i64, d), g, 1)
         }
     };
+    // (every time is at most the last: in reach, so are they)
+    let t_end = changes.iter().flatten().map(|x| x.0).max().unwrap_or(0);
+    let end = (t_end.checked_mul(per_tick_den))
+        .map(|x| x.div_euclid(per_tick_num) + (x.rem_euclid(per_tick_num) != 0) as i128)
+        .filter(|&x| x < crate::sound::TICKS_MAX as i128)
+        .ok_or_else(past)? as i64;
     let to_tick = |x: i128| -> i64 {
         // x / per_tick, rounded (ties to even, as Python's round of a Fraction) where not whole
         let (num, den) = (x * per_tick_den, per_tick_num);
@@ -143,42 +228,37 @@ pub fn read(text: &str) -> Result<Capture, String> {
             q
         }) as i64
     };
-    let t_end = changes.iter().flatten().map(|x| x.0).max().unwrap_or(0);
-    let ticks = extra["ticks"]
-        .as_i64()
-        .filter(|&x| x > 0)
-        .unwrap_or_else(|| ((t_end * per_tick_den) as f64 / per_tick_num as f64).ceil() as i64 + 1);
+    let ticks = whole(&extra["ticks"], "ticks")?.unwrap_or(end + 1);
     let mut traces = vec![];
     let mut not_read = vec![];
     let mut xz = 0usize;
     let mut lines = vec![];
     let mut skipped = vec![];
-    let mut logic = |name: String, seq: Vec<(i128, char)>, lines: &mut Vec<Line>| {
+    let mut logic = |name: String, seq: Vec<(i128, char)>, lines: &mut Vec<Line>| -> Result<(), String> {
         let lv: Vec<(i128, u8)> = seq
             .into_iter()
             .map(|(x, v)| {
-                if "xXzZ".contains(v) {
-                    xz += 1;
-                    (x, 0)
-                } else {
-                    (x, (v == '1') as u8)
-                }
+                xz += !matches!(v, '0' | '1') as usize; // x, z (and VHDL's u, w, -)
+                (x, (v == '1') as u8)
             })
             .collect();
-        let initial = match lv.first() {
-            Some(&(0, v)) => v,
-            _ => 0,
-        };
+        // (the last of those at time 0: what is dumped first, then what the first step makes of it)
+        let initial = lv.iter().take_while(|x| x.0 == 0).last().map_or(0, |x| x.1);
         let (mut e, mut cur) = (vec![], initial);
-        for (x, v) in lv {
+        for (x, v) in lv.into_iter().skip_while(|x| x.0 == 0) {
             if v != cur {
-                e.push(to_tick(x));
+                let t = to_tick(x);
+                // (there and back at one time, as a simulator's steps of no time leave it: no change)
+                match e.last() == Some(&t) {
+                    true => _ = e.pop(),
+                    false => e.push(t),
+                }
                 cur = v;
             }
         }
         let own = &extra["channels"][&name];
-        let step = own["step"].as_i64().unwrap_or(1);
-        let phase = own["phase"].as_i64().unwrap_or(0);
+        let step = whole(&own["step"], &format!("{name}: its step"))?.unwrap_or(1);
+        let phase = whole(&own["phase"], &format!("{name}: its phase"))?.unwrap_or(0);
         let acquisition = own["acquisition"].as_object().cloned().unwrap_or_default();
         lines.push(Line {
             name,
@@ -189,33 +269,37 @@ pub fn read(text: &str) -> Result<Capture, String> {
             reduction: None,
             acquisition,
         });
+        Ok(())
     };
-    for (k, (_, vtype, width, name)) in vars.iter().enumerate() {
+    for (k, var) in vars.iter().enumerate() {
+        let (width, name) = (var.width, &var.name);
         let seq = &changes[k];
-        if vtype == "real" {
+        if var.kind == "real" {
             let info = &extra["analog"][name];
             let ts: Vec<i128> = seq.iter().map(|x| x.0).collect();
-            let vals: Vec<f64> = seq.iter().map(|x| x.1.parse::<f64>().unwrap_or(f64::NAN)).collect();
-            let spaced = ts.len() >= 2 && ts.windows(2).all(|w| w[1] - w[0] == ts[1] - ts[0]);
-            let terms = |v: &Value| match v.as_array() {
-                Some(a) if a.len() == 2 => Some(fraction(a[0].as_i64()?, a[1].as_i64()?)),
-                _ => None,
+            let value = |x: &str| x.parse::<f64>().map_err(|_| format!("{name}: a value of {x:?}"));
+            let vals = seq.iter().map(|x| value(&x.1)).collect::<Result<Vec<f64>, _>>()?;
+            let spaced = ts.len() >= 2 && ts[1] > ts[0] && ts.windows(2).all(|w| w[1] - w[0] == ts[1] - ts[0]);
+            // rate = 1 / (dt * unit), t0 = ts[0] / per_tick
+            let even = || {
+                let small = |n: i128, d: i128| {
+                    let g = gcd(n, d).max(1);
+                    Some(fraction(i64::try_from(n / g).ok()?, i64::try_from(d / g).ok()?))
+                };
+                let dt = (ts[1] - ts[0]).checked_mul(unit)?;
+                Some((
+                    small(1_000_000_000_000_000, dt)?,
+                    small(ts[0] * per_tick_den, per_tick_num)?,
+                ))
             };
+            let terms = |k: &str| pair(&info[k], &format!("{name}: its {k}"));
             let (rate_hz, t0_ticks) = if info.is_object() {
                 (
-                    terms(&info["rate_hz"]).unwrap_or((1, 1)),
-                    terms(&info["t0_ticks"]).unwrap_or((0, 1)),
+                    terms("rate_hz")?.ok_or_else(|| format!("{name}: no rate_hz"))?,
+                    terms("t0_ticks")?.unwrap_or((0, 1)),
                 )
-            } else if spaced {
-                // rate = 1 / (dt * unit), t0 = ts[0] / per_tick
-                let (rn, rd) = (1_000_000_000_000_000i128, (ts[1] - ts[0]) * unit);
-                let g = gcd(rn, rd).max(1);
-                let (tn, td) = (ts[0] * per_tick_den, per_tick_num);
-                let gt = gcd(tn, td).max(1);
-                (
-                    fraction((rn / g) as i64, (rd / g) as i64),
-                    fraction((tn / gt) as i64, (td / gt) as i64),
-                )
+            } else if let Some(e) = spaced.then(even).flatten() {
+                e
             } else {
                 not_read.push(json!({"name": name, "encoding": "vcd real, not evenly spaced"}));
                 skipped.push(json!({"name": name, "encoding": "vcd real", "analog": true}));
@@ -246,34 +330,34 @@ pub fn read(text: &str) -> Result<Capture, String> {
                 acquisition: info["acquisition"].as_object().cloned().unwrap_or_default(),
             });
             skipped.push(json!({"name": name, "encoding": "vcd real", "analog": true}));
-        } else if *width == 1 {
+        } else if width == 1 {
             logic(
                 name.clone(),
                 seq.iter().map(|(x, v)| (*x, v.chars().next().unwrap_or('0'))).collect(),
                 &mut lines,
-            );
+            )?;
         } else {
-            // NAME[...] at the end dropped (Python's re.sub(r"\[.*\]$", "", name))
-            let base = match name.find('[') {
-                Some(i) if name.ends_with(']') => name[..i].to_string(),
-                _ => name.clone(),
-            };
-            for b in 0..*width {
-                let bits = seq
-                    .iter()
+            if width > WIDTH_MAX {
+                let encoding = format!("vcd vector of {width} bits");
+                not_read.push(json!({"name": name, "encoding": encoding}));
+                skipped.push(json!({"name": name, "encoding": encoding}));
+                continue;
+            }
+            for b in 0..width {
+                // bit b from the right; a value shorter than the vector goes on to the left as its first letter says
+                // (0 or 1: with 0)
+                let bits = (seq.iter())
                     .map(|(x, v)| {
-                        let pad = if v.starts_with(['0', '1']) {
-                            '0'
-                        } else {
-                            v.chars().next().unwrap_or('0')
+                        let v = v.as_bytes();
+                        let c = match (v.len().checked_sub(b + 1), v.first()) {
+                            (Some(k), _) => v[k],
+                            (None, None | Some(b'0' | b'1')) => b'0',
+                            (None, Some(&c)) => c,
                         };
-                        let s: String = std::iter::repeat_n(pad, width.saturating_sub(v.len()))
-                            .chain(v.chars())
-                            .collect();
-                        (*x, s.chars().nth(width - 1 - b).unwrap_or('0'))
+                        (*x, c as char)
                     })
                     .collect();
-                logic(format!("{base}[{b}]"), bits, &mut lines);
+                logic(var.bit(b), bits, &mut lines)?;
             }
         }
     }
@@ -284,7 +368,7 @@ pub fn read(text: &str) -> Result<Capture, String> {
     if !not_read.is_empty() {
         meta.insert("vcd_not_read".into(), Value::Array(not_read));
     }
-    Ok(Capture {
+    crate::sound::sound(Capture {
         kind: Kind::Vcd,
         tick_hz,
         id: extra["id"].as_str().map(String::from),

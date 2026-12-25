@@ -26,10 +26,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import _rust
+from .. import _fileformat as fileformat, _rust
+from .fileio import sound
 from .model import AnalogTrace, Capture, Channel
 
 MARK = "wireskein "
+WIDTH_MAX = 4096        # the widest vector read as lines, a line a bit (a memory dumped whole is named as not read)
 UNITS = [("s", Fraction(1)), ("ms", Fraction(1, 10**3)), ("us", Fraction(1, 10**6)), ("ns", Fraction(1, 10**9)),
          ("ps", Fraction(1, 10**12)), ("fs", Fraction(1, 10**15))]
 
@@ -138,9 +140,60 @@ def write_vcd(path: Path, cap: Capture, **meta) -> Path:
 _TS = re.compile(r"\s*(\d+)\s*(s|ms|us|ns|ps|fs)\s*")
 
 
+_RANGE = re.compile(r"(.*?)\[(-?\d+):(-?\d+)\]")
+
+
+def _variables(head: str) -> dict:
+    """The variables in order (the same id under another name: the first kept): id -> (kind, width, name, a vector's
+    range as written, [first:last], else width - 1 down to 0). Those of one name in several scopes are told apart by
+    their scopes, from where these part (clk and dut.clk)."""
+    out, scopes, scope = {}, {}, []
+    for tok in re.finditer(r"\$(scope|upscope|var|comment)\b(.*?)\$end", head, re.S):
+        kind, rest = tok.group(1), tok.group(2).split()
+        if kind == "scope":
+            scope = [*scope, rest[1] if len(rest) > 1 else ""]
+        elif kind == "upscope":
+            scope = scope[:-1]
+        elif kind == "var" and len(rest) >= 4 and rest[2] not in out:
+            if not (rest[1].isascii() and rest[1].isdigit()):
+                raise ValueError(f"{rest[3]}: a width of {rest[1]!r}")
+            vtype, width, vid = rest[0], int(rest[1]), rest[2]
+            # NAME[7:0] or NAME [7:0]; a bit of a vector declared alone: NAME[3], NAME [3]
+            name = "".join(rest[3:])
+            m = _RANGE.fullmatch(name)
+            a, b = (int(m.group(2)), int(m.group(3))) if m else (width - 1, 0)
+            if m and abs(a - b) + 1 != width:
+                m, a, b = None, width - 1, 0
+            if width == 1:
+                name = f"{m.group(1)}[{a}]" if m else name
+            elif vtype != "real" and name.endswith("]") and "[" in name:
+                name = name[:name.index("[")]
+            out[vid] = (vtype, width, name, (a, b))
+            scopes[vid] = scope
+    of = {}
+    for vid, v in out.items():
+        of.setdefault(v[2], []).append(vid)
+    for name, same in of.items():
+        if len(same) > 1:
+            shared = 0
+            for level in zip(*(scopes[v] for v in same)):
+                if len(set(level)) > 1:
+                    break
+                shared += 1
+            for v in same:
+                out[v] = (*out[v][:2], ".".join([*scopes[v][shared:], name]), out[v][3])
+    names = fileformat.distinct([v[2] for v in out.values()])
+    return {vid: (*v[:2], n, v[3]) for (vid, v), n in zip(out.items(), names)}
+
+
 def read_vcd(path: Path) -> Capture:
     if _rust.on("io"):                          # WIRESKEIN_RUST=io (wireskein._rust)
         return _rust.read_vcd(path)
+    with fileformat.readable(path):
+        return sound(_read_vcd(path), path)
+
+
+def _read_vcd(path: Path) -> Capture:
     text = Path(path).read_text(errors="replace")
     head, sep, body = text.partition("$enddefinitions")
     if not sep:
@@ -161,22 +214,10 @@ def read_vcd(path: Path) -> Capture:
         m = _TS.fullmatch(ts.group(1).replace("\n", " "))
         if not m:
             raise ValueError(f"{path}: timescale {ts.group(1).strip()!r}")
+        if not 1 <= int(m.group(1)) <= 1_000_000:        # (the standard's are 1, 10 and 100)
+            raise ValueError(f"{path}: timescale {ts.group(1).strip()!r}")
         unit = int(m.group(1)) * dict(UNITS)[m.group(2)]
-    vars_ = {}                                           # id -> (kind, width, name)
-    order = []
-    scope = []
-    for tok in re.finditer(r"\$(scope|upscope|var)\b(.*?)\$end", head, re.S):
-        kind, rest = tok.group(1), tok.group(2).split()
-        if kind == "scope":
-            scope.append(rest[1] if len(rest) > 1 else "")
-        elif kind == "upscope":
-            scope and scope.pop()
-        else:
-            vtype, width, vid, name = rest[0], int(rest[1]), rest[2], rest[3]
-            if vid in vars_:
-                continue                                 # the same signal under another name: keep the first
-            vars_[vid] = (vtype, width, name)
-            order.append(vid)
+    vars_ = _variables(head)                             # id -> (kind, width, name, (first, last))
     changes = {vid: [] for vid in vars_}                 # id -> [(time, value text)]
     t = 0
     xz = 0
@@ -187,6 +228,8 @@ def read_vcd(path: Path) -> Capture:
         i += 1
         c = w[0]
         if c == "#":
+            if not w[1:].isdecimal() or not t <= int(w[1:]) < 1 << 63:
+                raise ValueError(f"{path}: its time goes from {t} to {w[1:]}")
             t = int(w[1:])
         elif c in "01xXzZ" and len(w) > 1:
             if w[1:] in changes:
@@ -214,8 +257,8 @@ def read_vcd(path: Path) -> Capture:
         tick = 1 / (per_tick * unit)
     t_end = max(all_t, default=0)
     n_ticks = int(extra.get("ticks") or math.ceil(t_end / per_tick) + 1)
-    if n_ticks > 1 << 40:
-        raise ValueError(f"{path}: {n_ticks} ticks at {float(tick):g} Hz: too many")
+    if math.ceil(t_end / per_tick) >= fileformat.TICKS_MAX:
+        raise ValueError(f"{path}: its times are past any a recording can have")
     channels, analog, skipped = [], [], []
 
     def to_ticks(times):
@@ -226,22 +269,28 @@ def read_vcd(path: Path) -> Capture:
         nonlocal xz
         lv = []
         for x, v in seq:
-            if v in "xXzZ":
+            if v not in ("0", "1"):                      # x, z (and VHDL's u, w, -)
                 xz += 1
                 v = "0"
             lv.append((x, int(v)))
-        initial = lv[0][1] if lv and lv[0][0] == 0 else 0
+        # (the last of those at time 0: what is dumped first, then what the first step makes of it)
+        initial = next((v for x, v in reversed(lv) if x == 0), 0)
         e, cur = [], initial
         for x, v in lv:
-            if v != cur:
+            if x and v != cur:
                 e.append(x)
                 cur = v
         own = extra.get("channels", {}).get(name, {})
-        channels.append(Channel(name, initial, to_ticks(e), int(own.get("step", 1)), int(own.get("phase", 0)),
+        at = []
+        for x in to_ticks(e).tolist():
+            if at and at[-1] == x:                       # there and back at one time (a simulator's steps of no time)
+                at.pop()
+            else:
+                at.append(x)
+        channels.append(Channel(name, initial, np.array(at, np.int64), int(own.get("step", 1)), int(own.get("phase", 0)),
                                 own.get("acquisition", {})))
 
-    for vid in order:
-        vtype, width, name = vars_[vid]
+    for vid, (vtype, width, name, (first, last)) in vars_.items():
         seq = changes[vid]
         if vtype == "real":
             info = extra.get("analog", {}).get(name)
@@ -264,14 +313,15 @@ def read_vcd(path: Path) -> Capture:
                                           acquisition=(info or {}).get("acquisition", {})))
         elif width == 1:
             logic(name, seq)
+        elif width > WIDTH_MAX:
+            skipped.append({"name": name, "encoding": f"vcd vector of {width} bits"})
         else:
-            base = re.sub(r"\[.*\]$", "", name)
             for k in range(width):
                 bits = []
-                for x, v in seq:
-                    v = v.rjust(width, "0" if v[:1] in "01" else v[:1])
-                    bits.append((x, v[width - 1 - k]))
-                logic(f"{base}[{k}]", bits)
+                for x, v in seq:                         # (a value shorter than the vector goes on to the left)
+                    v = v.rjust(k + 1, "0" if v[:1] in ("0", "1", "") else v[:1])
+                    bits.append((x, v[len(v) - 1 - k]))
+                logic(f"{name}[{last + k if first >= last else last - k}]", bits)
     meta = {"vcd_file": str(path), "tick_hz": tick, **extra.get("meta", {})}
     if extra.get("id"):
         meta["capture_id"] = extra["id"]
