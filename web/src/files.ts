@@ -66,25 +66,37 @@ export function keepEtag(url: string, r: Response) {
   if (o && tag) etags.set(o, tag);
 }
 
+/** What a URL gives, or null with the reason said: a page that is not there is no recording (its own text would be
+ * read as one). */
+export async function fetched(url: string): Promise<Response | null> {
+  const say = (key: string, status = '') => {
+    const host = new URL(url, location.href).host;
+    setLastError(t(key).replace('{name}', nameOf(url)).replace('{host}', host).replace('{status}', status));
+    return null;
+  };
+  let r: Response;
+  try {
+    r = await fetch(url);
+  } catch {
+    return say('file.no_answer');
+  }
+  if (r.ok) return r;
+  return say(r.status === 404 ? 'file.not_there' : 'file.refused', String(r.status));
+}
+
 /** A recording fetched from a URL, opened in a tab of its own (`inPlace`: in the one in front, through its
  * question about what is unsaved). */
 export async function openUrl(url: string, part = 0, inPlace = false) {
-  const r = await fetch(url);
-  if (!r.ok) {
-    setLastError(`${url}: ${r.status}`);
-    return;
-  }
+  const r = await fetched(url);
+  if (!r) return;
   keepEtag(url, r);
   return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url), inPlace);
 }
 
 /** A recording fetched from a URL opened as the reference beside the one open (`?ref=`, the list's compare). */
 export async function openReferenceUrl(url: string) {
-  const r = await fetch(url);
-  if (!r.ok) {
-    setLastError(`${url}: ${r.status}`);
-    return;
-  }
+  const r = await fetched(url);
+  if (!r) return;
   return openReference(nameOf(url), await r.arrayBuffer());
 }
 

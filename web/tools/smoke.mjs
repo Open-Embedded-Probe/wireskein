@@ -119,6 +119,7 @@ async function open(url, name, full = null, ready = true) {
   page.on('console', (m) => {
     const line = `[${name}] ${m.type()}: ${m.text()}`;
     if (m.type() === 'error' && /status of 412/.test(m.text())) refused.push(line);
+    else if (m.type() === 'error' && name === 'missing' && /status of 404/.test(m.text())) console.log(line);
     else if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) problems.push(line);
     else if (m.type() === 'warning') console.log(line);
   });
@@ -3023,6 +3024,22 @@ await section('3z', async () => {
   check((await S(() => window.__wsk.state().doc.n_ticks)) === n, 'ranges: saving a range leaves the recording as it is');
   fs.rmSync(dir, { recursive: true, force: true });
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-ranges.png') });
+  await page.close();
+});
+
+// 3y. a link to a recording that is not there: said with its name, on the start screen, the server's page not opened; a
+// new tab's language
+await section('3y', async () => {
+  const page = await open('?file=files/examples/not-there.wireskein&gpu=webgl2&lang=en', 'missing', null, false);
+  const said = await until(() => page.evaluate(() => document.querySelector('[data-start-error]')?.textContent));
+  check(/^not-there\.wireskein is not there \(.* answered 404\)$/.test(said ?? ''), `missing: a link to no recording says so (${said})`);
+  check(await page.evaluate(() => !window.__wsk.state()?.doc), 'missing: nothing opened');
+  // the language of a new tab: the browser's where none was chosen, the one chosen since then
+  for (const [cmd, lang] of [[{ SetLocale: ['ja-JP', 'en'] }, 'ja'], [{ SetLang: 'en' }, 'en']]) {
+    await page.evaluate((c) => window.__wsk.cmd(c).then(() => window.__wsk.newTab()), cmd);
+    const got = await until(() => page.evaluate((l) => window.__wsk.state()?.lang === l && l, lang));
+    check(got === lang, `tabs: a new tab in the page's language (${Object.keys(cmd)[0]}: ${got || (await page.evaluate(() => window.__wsk.state()?.lang))})`);
+  }
   await page.close();
 });
 

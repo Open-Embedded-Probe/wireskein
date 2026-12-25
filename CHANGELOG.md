@@ -11,6 +11,10 @@
 - (JA) **読んだ内容を、そのバスで普通に書く形で表示します**。波形の行と保存した画像で、CAN のフレームは `0x120 19 80`、誰も応答しないものは `0x123 01 02 no ACK`、MDIO は `W phy 26 reg 27 0x5699`、USB は `OUT 82.12 12 ab ACK` のように出ます。前は内部の項目名の羅列（`ack=true data=1980 dlc=2 id=288 ...`）で、TDM のフレームは中身が出ませんでした。LIN・DMX512・PS/2・USB PD・I2S・S/PDIF・JTAG・1-Wire・CEC・SWIM・DALI・DCC・SENT・J1850・Wiegand・SD・DHT も同じです。検索に `0x120` と入れるとフレームが見つかります。表と書き出しには、これまでどおり全部の項目が名前付きで残ります。
 - (EN) **A bus nobody answers on says so**: *no answer from 0x48* on an I2C bus's chip where an address never acknowledged, *nobody acknowledges* on a CAN's where no frame has an ACK.
 - (JA) **応答のないバスは、そう言います**。1 度も応答のない I2C のアドレスは「0x48 の応答がありません」、どのフレームにも ACK のない CAN は「応答する相手がいません」と、バスの札に出ます。
+- (EN) The browser version: a link to a recording (`?file=`) that is not there, or whose site does not answer or allow it, says so with the file's and the site's names. The site's error page was opened as if it were the recording.
+- (JA) ブラウザ版: 記録へのリンク（`?file=`）の先にファイルがないとき、つながらないとき、読み込みが許されていないときは、ファイル名とサイトの名前を添えてそう言います。前は、サイトのエラーページを記録として開こうとしていました。
+- (EN) The browser version: a new tab opens in the page's language. It opened in English where the language had not been chosen in the settings but taken from the browser.
+- (JA) ブラウザ版: 新しいタブも、ページと同じ言語で開きます。設定で言語を選ばず、ブラウザの言語で表示しているとき、新しいタブだけ英語になっていました。
 - (EN) A picture for print (`--theme mono`): the markers' names are white on their dark ground (they were black on it).
 - (JA) 印刷用の画像（`--theme mono`）で、目印の名前を暗い地に白で書きます（前は黒で、読めませんでした）。
 - (EN) Fix: `wireskein-rs --definitions DIR`: a score raised by a table of one's own could be 0.0001 off `wireskein`'s (it went on from the rounded score). The two command lines are compared on every CI run now.

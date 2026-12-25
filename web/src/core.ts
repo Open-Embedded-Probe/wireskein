@@ -118,11 +118,11 @@ export function moveTab(key: number, to: number) {
 }
 /** The tab whose name is being typed in the bar (`UiAction::RenameTab`, a double click). */
 export const [renaming, setRenaming] = createSignal<number | null>(null);
-/** The commands every tab takes (the language, the keys, the definitions, reading again by itself), the last of each
+/** The commands every tab takes (the language, the keys, snapping, the definitions, reading again by itself), the last of each
  * kind: a new tab is given them too. */
 const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
-const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles', 'SetDrafts', 'SetAutoReload']);
+const SHARED = new Set(['SetLang', 'SetLocale', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles', 'SetDrafts', 'SetAutoReload', 'SetSnap']);
 
 const STRETCH = Math.min(300, Math.max(0, Math.round(Number(new URLSearchParams(location.search).get('stretch') ?? 0) || 0)));
 
@@ -390,7 +390,8 @@ export const cmd = (c: Cmd) => {
   const kind = sharedKind(c);
   if (SHARED.has(kind)) {
     if (kind === 'BindKey' || kind === 'UnbindKey' || kind === 'SetKeymap') keyLog.push(c);
-    else shared.set(kind, c);
+    // (the browser's languages and the one chosen are one setting: the last of the two)
+    else shared.set(kind === 'SetLocale' ? 'SetLang' : kind, c);
     for (const x of tabList) if (x.worker !== worker) x.worker.postMessage({ t: 'cmd', cmd: c });
   }
   return request<Outcome>({ t: 'cmd', cmd: c }).then(took);

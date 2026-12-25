@@ -441,6 +441,11 @@ table.mk-table td.mk-act button {
   min-height: 64px;
   font-size: 1.25em;
 }
+.start-error {
+  max-width: 60em;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
 .start-said {
   max-width: 34em;
   text-align: center;

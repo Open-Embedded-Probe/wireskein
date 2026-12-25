@@ -18,7 +18,7 @@ import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTer
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
+import { acceptDrops, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
 import { restoreDrafts } from './drafts';
@@ -475,19 +475,21 @@ async function start() {
     await openRun(run);
   } else if (file) {
     opening.t0 = performance.now();
-    const r = await fetch(file);
-    keepEtag(file, r);
-    const bytes = await r.arrayBuffer();
-    opening.readMs = performance.now() - opening.t0;
-    const name = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || 'recording');
-    await openBytes(name, bytes, Number(params.get('part') ?? 0), originOf(file));
-    // a tab opened from another window keeps the name it had there
-    const tabName = params.get('name');
-    if (tabName) renameTab(activeKey(), tabName);
-    const ref = params.get('ref');
-    if (ref) {
-      showPanel('compare');
-      await openReferenceUrl(ref);
+    const r = await fetched(file);
+    if (r) {
+      keepEtag(file, r);
+      const bytes = await r.arrayBuffer();
+      opening.readMs = performance.now() - opening.t0;
+      const name = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || 'recording');
+      await openBytes(name, bytes, Number(params.get('part') ?? 0), originOf(file));
+      // a tab opened from another window keeps the name it had there
+      const tabName = params.get('name');
+      if (tabName) renameTab(activeKey(), tabName);
+      const ref = params.get('ref');
+      if (ref) {
+        showPanel('compare');
+        await openReferenceUrl(ref);
+      }
     }
   } else if (synth) {
     opening.t0 = performance.now();
