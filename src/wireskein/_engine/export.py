@@ -281,7 +281,7 @@ def _mdio_addresses(rows: list) -> None:
                 at[key] = (at[key] + 1) & 0xFFFF
 
 
-FINAL = {"i2c": "transactions", "spi": ("sd", "transfers"), "uart": ("nmea", "modbus_rtu", "lines", "bytes"),
+FINAL = {"i2c": "transactions", "spi": ("sd", "commands", "transfers"), "uart": ("nmea", "modbus_rtu", "lines", "bytes"),
          "lin": "frames", "dmx512": "packets", "rvswd": ("dm", "dmi"), "swio": ("dm", "dmi"), "sync_unknown": "summary",
          "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dht": "readings", "can": "frames", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": ("transactions", "packets")}

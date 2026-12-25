@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import synth_flash
 from wireskein._engine import gen
 from wireskein._engine.model import Capture, Channel
 
@@ -1218,13 +1219,13 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
              "swd": ["swd"], "can": ["can"], "swdcan": ["swd", "can", "spi", "uart"],
              "pulse": ["onewire", "rgb", "uart"], "ir": ["nec"],
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
-             "spixtalk": [], "spishort": [], "canshort": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
+             "spixtalk": [], "spishort": [], "spiflash": [], "canshort": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
              # one protocol of "protocols" a case, every seed (its shapes eighteen times as often)
              "audio": ["i2s"], "canfd": ["can_fd"], "jtag": ["jtag"], "spicsx": [],
              "divclk": ["spi", "i2c", "uart", "swd", "jtag", "i2s"]}[profile]
     n_bus = (int(rng.integers(1, 4)) if profile in ("mixed", "swdcan", "spimultimix", "pulse")
              else int(rng.integers(2, 4)) if profile == "protomix"
-             else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx", "spishort", "canshort")
+             else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx", "spishort", "spiflash", "canshort")
              else int(seed % 3 == 2) if profile == "divclk"
              else 1)
     for i in range(n_bus):
@@ -1233,6 +1234,10 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
         b.add_spi_variant(1, SPI_VARIANTS[seed % len(SPI_VARIANTS)])
     if profile == "canshort":                   # the kinds in turn; every third seed beside another bus
         b.add_can_short(1, CAN_SHORT_KINDS[seed % len(CAN_SHORT_KINDS)])
+        if seed % 3 == 2:
+            getattr(b, "add_" + str(rng.choice(["uart", "i2c"])))(2)
+    if profile == "spiflash":                   # the kinds in turn; every third seed beside another bus
+        synth_flash.add(b, 1, synth_flash.KINDS[seed % len(synth_flash.KINDS)])
         if seed % 3 == 2:
             getattr(b, "add_" + str(rng.choice(["uart", "i2c"])))(2)
     if profile == "spishort":                   # the exchanges in turn; every third seed beside another bus
@@ -1262,7 +1267,7 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     for i in range(int(rng.integers(0, 4))):
         b.add_decoy(i)
     t_end = b.t_end + rng.uniform(0.2e-3, 2e-3)
-    if profile in ("spishort", "canshort") and seed % 2 == 0:  # (every other seed cut close, as a triggered capture is)
+    if profile in ("spishort", "spiflash", "canshort") and seed % 2 == 0:  # (every other seed cut close, as a triggered capture is)
         t_end = b.t_end + rng.uniform(1, 20) / b.fastest
     for f in b._deferred:
         f(t_end)

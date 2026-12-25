@@ -129,6 +129,14 @@
       "optional": {"period_ns": "num", "high_ns": "num"},
       "rest": "str"
     },
+    "spi.command": {
+      "required": {"s": "int", "e": "int", "ok": "bool"},
+      "optional": {"command": "str", "name": "str", "lines": "str", "address": "str", "mode": "str", "data": "str"}
+    },
+    "spi.phase": {
+      "required": {"s": "int", "e": "int", "kind": "str"},
+      "optional": {"value": "str", "clocks": "int"}
+    },
     "spi.mode": {
       "required": {"mode": "int", "readable": "bool", "bytes": "{str}"}
     },
@@ -150,9 +158,9 @@
       "optional": {"devices": "[device]"}
     },
     "spi": {
-      "required": {"bits": "sampled.bits", "frames": "[sampled.frame]", "words": "[sampled.word]",
-                   "transfers": "[spi.transfer]"},
-      "optional": {"modes": "[spi.mode]", "modes_ok": "[int]", "sd": "list", "devices": "[device]"}
+      "required": {"bits": "sampled.bits", "frames": "[sampled.frame]", "transfers": "[spi.transfer]"},
+      "optional": {"words": "[sampled.word]", "commands": "[spi.command]", "phases": "[spi.phase]",
+                   "modes": "[spi.mode]", "modes_ok": "[int]", "sd": "list", "devices": "[device]"}
     },
     "uart": {
       "required": {"bytes": "uart.bytes", "chars": "[uart.char]", "blocks": "[uart.block]"},

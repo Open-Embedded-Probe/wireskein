@@ -202,6 +202,24 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.push(format!("{} \u{b0}C", of("t")?));
             p.push(format!("{} %", of("rh")?));
         }
+        // a serial flash's selection, and each part of it where it lies (a plain SPI's transfer has neither)
+        "spi" if it.get("lines").is_some() => {
+            p.push(word(it, "name")?.into());
+            short = Some(word(it, "command").unwrap_or("...").to_uppercase());
+            p.extend(word(it, "address").map(|a| format!("0x{a}")));
+            p.extend(bytes(it, "data"));
+        }
+        "spi" => match (word(it, "kind")?, word(it, "value")) {
+            ("command", Some(v)) => p.push(v.to_uppercase()),
+            ("address", Some(v)) => p.push(format!("0x{v}")),
+            ("mode", Some(v)) => p.push(format!("M {v}")),
+            ("dummy", _) => {
+                p.push(format!("dummy {}", num(it, "clocks")?));
+                short = Some("\u{b7}".into());
+            }
+            (_, Some(v)) => p.push(v.into()),
+            _ => return None,
+        },
         _ => return None,
     }
     // (in words as well: a colour alone says nothing in print, nor to everyone)
@@ -284,6 +302,14 @@ mod tests {
                 "4 \u{2192} 0 no ACK",
             ),
             (
+                "spi",
+                json!({"command": "eb", "name": "QUAD_IO_READ", "lines": "1-4-4", "address": "123450", "mode": "ff",
+                       "data": "4b12"}),
+                "QUAD_IO_READ 0x123450 4b 12",
+            ),
+            ("spi", json!({"kind": "address", "value": "123450"}), "0x123450"),
+            ("spi", json!({"kind": "dummy", "clocks": 4}), "dummy 4"),
+            (
                 "dht",
                 json!({"t": 21.5, "rh": 48.2, "checksum_ok": true}),
                 "21.5 \u{b0}C 48.2 %",
@@ -299,5 +325,6 @@ mod tests {
         // (not one of these: as any item)
         assert!(frame_text(&json!({"s": 1, "e": 2, "bits": 8}), "can").is_none());
         assert!(frame_text(&json!({"value": 72, "ok": true}), "uart").is_none());
+        assert!(frame_text(&json!({"s": 1, "e": 2, "D3": "9f00"}), "spi").is_none());
     }
 }

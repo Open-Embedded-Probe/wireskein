@@ -7,7 +7,7 @@
 WireSkein は、ロジックアナライザの取り込みデータを**テストと解析**に使うためのツールです（MIT ライセンス）。人が波形を眺めて終わりにするのではなく、信号線が期待どおりに動いたかをコードでチェックし、信号線上に何があったかを、スクリプトや AI が読める形で渡します。
 
 - **記録した実機のテスト実行をチェックする。** テストは、送ったコマンド、取り込みデータ、各ステップで信号線がどうなっているべきか（1 kHz の方形波、0x42 への I2C 書き込み、F_CPU / BRR の UART、3.3 V ± 0.1 V の電源など）を記録します。`wireskein verify` はすべての取り込みデータをこれらの期待値と照合し、測定値付きの OK / NG をテキスト、JSON、JUnit XML で報告します。pytest からは [pytest-embedded-wireskein](https://github.com/Open-Embedded-Probe/pytest-embedded-wireskein) を使います。
-- **中身の分からない取り込みデータをデコードする。** `wireskein analyze` は、どのピンが I2C、SPI、UART、RVSWD / SWIO、SWD、JTAG（と cJTAG）、MDIO、I2S（と TDM）、CAN（と CAN FD）、LIN、DMX512、USB（Low / Full Speed）、USB Power Delivery、PS/2、Wiegand、SWIM（STM8）、HDMI CEC、S/PDIF、DALI、DCC、SENT、SAE J1850 VPW、SD（SD モードの CMD 線）、RGB LED（WS2812）、1-Wire、DHT11 / DHT22、IR（NEC、実験的）を運んでいるかを見つけ、デコードします。その上の層（NMEA、Modbus、既知の I2C / SPI デバイス、SPI モードの SD カード）も試します。
+- **中身の分からない取り込みデータをデコードする。** `wireskein analyze` は、どのピンが I2C、SPI（とシリアルフラッシュの dual・quad のコマンド）、UART、RVSWD / SWIO、SWD、JTAG（と cJTAG）、MDIO、I2S（と TDM）、CAN（と CAN FD）、LIN、DMX512、USB（Low / Full Speed）、USB Power Delivery、PS/2、Wiegand、SWIM（STM8）、HDMI CEC、S/PDIF、DALI、DCC、SENT、SAE J1850 VPW、SD（SD モードの CMD 線）、RGB LED（WS2812）、1-Wire、DHT11 / DHT22、IR（NEC、実験的）を運んでいるかを見つけ、デコードします。その上の層（NMEA、Modbus、既知の I2C / SPI デバイス、SPI モードの SD カード）も試します。
 - **取り込み、保存、表示。** `wireskein capture` でプローブから取り込み、`.wireskein` として保存し、`wireskein gui` でブラウザに表示します。
 
 ステータス: **ベータ版**です。バージョン 1 までは互換性のない変更が入ります。[安定性](#安定性)を参照してください。

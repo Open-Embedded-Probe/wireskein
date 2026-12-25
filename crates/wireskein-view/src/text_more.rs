@@ -43,6 +43,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("layer.frames", "frames", "フレーム"),
     ("layer.conditions", "START/STOP", "START/STOP"),
     ("layer.words", "words", "ワード"),
+    ("layer.commands", "commands", "コマンド"),
+    ("layer.phases", "parts of a command", "コマンドの各部"),
     ("layer.bits", "bits", "ビット"),
     ("layer.blocks", "bit time", "ビット幅"),
     ("layer.lines", "text lines", "テキスト行"),
@@ -60,6 +62,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "layer_about.transfers",
         "Each transfer while CS is active: every data line's bits in hex",
         "CS が有効な間の 1 回の転送。データ線ごとのビットを 16 進で",
+    ),
+    (
+        "layer_about.commands",
+        "Each command of a serial flash: its name, the address and the data put together from all the data lines",
+        "シリアルフラッシュのコマンドを 1 つずつ。名前、アドレス、全部のデータ線からまとめたデータ",
+    ),
+    (
+        "layer_about.phases",
+        "Where each part of a flash's command lies: the command, the address, the mode bits (M), the dummy clocks, each byte of the data",
+        "フラッシュのコマンドの各部の位置。コマンド、アドレス、モードのビット（M）、ダミークロック、データの 1 バイトずつ",
     ),
     (
         "layer_about.frames",

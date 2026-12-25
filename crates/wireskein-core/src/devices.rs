@@ -621,7 +621,8 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
 const SPI_TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance at most this for "consistent"
 
 /// The packs on an SPI bus's transfers ({pin: bytes of each transfer}), each pin tried as the command line.
-pub fn match_spi(lines: &BTreeMap<String, Vec<Vec<u8>>>, packs: &PackSet) -> Vec<Match> {
+/// `flash`: a bus read as a serial flash's (`flash`), whose commands that a pack does not name are known all the same.
+pub fn match_spi(lines: &BTreeMap<String, Vec<Vec<u8>>>, packs: &PackSet, flash: bool) -> Vec<Match> {
     let mut out = vec![];
     for p in packs.bus("spi") {
         let d = device(&p);
@@ -658,7 +659,7 @@ pub fn match_spi(lines: &BTreeMap<String, Vec<Vec<u8>>>, packs: &PackSet) -> Vec
                     continue;
                 }
                 let Some(c) = lookup(f[0]) else {
-                    unknown += 1;
+                    unknown += usize::from(!(flash && crate::flash::command(f[0]).is_some()));
                     continue;
                 };
                 known += 1;

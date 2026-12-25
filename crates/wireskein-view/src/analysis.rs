@@ -846,6 +846,13 @@ fn claim_of(
             }
         }
     }
+    // (a flash's transfers, each line's bits by themselves, say less than its commands and their parts: after them)
+    if layers.iter().any(|(_, l)| l.name == "commands") {
+        layers
+            .iter_mut()
+            .filter(|(_, l)| l.name == "transfers")
+            .for_each(|(rank, _)| *rank = 3);
+    }
     // what was read first (a device's messages, the final reading), the reading's own framing last; of a rank,
     // coarse first: fewer items
     // the reading's framing in `FRAMING_LAYERS`' order
@@ -1153,6 +1160,28 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert_eq!(l.track.text(1), "OK");
         assert_eq!((l.track.item(1).s, l.track.item(1).e), (1000, 1400));
+    }
+
+    /// A flash's rows: its commands, their parts, and only then each line's bits by themselves.
+    #[test]
+    fn a_flash_s_commands_and_their_parts_stand_before_its_transfers() {
+        let part = |s: i64, kind: &str, v: &str| json!({"s": s, "e": s + 10, "kind": kind, "value": v});
+        let doc = json!({"parts": [{"part": 0, "claims": [{
+            "protocol": "spi", "verdict": "confirmed", "score": 1.0,
+            "roles": {"clk": "C", "cs": "S", "data0": "IO0", "data1": "IO1"},
+            "layers": {
+                "commands": [{"s": 0, "e": 40, "command": "eb", "name": "QUAD_IO_READ", "lines": "1-4-4",
+                              "address": "001000", "data": "4865", "ok": true}],
+                "phases": [part(0, "command", "eb"), part(10, "address", "001000"), part(20, "data", "48"),
+                           part(30, "data", "65")],
+                "transfers": [{"s": 0, "e": 40, "IO0": "eb", "IO1": "ff"}]
+            }
+        }]}]});
+        let a = from_document(&doc, 0, &["C".into(), "S".into(), "IO0".into(), "IO1".into()]);
+        let names: Vec<&str> = a.claims[0].layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["commands", "phases", "transfers"]);
+        assert_eq!(a.claims[0].layers[0].track.text(0), "QUAD_IO_READ 0x001000 48 65");
+        assert_eq!(a.claims[0].layers[1].track.text(2), "48");
     }
 
     fn line_spans(a: &Analysis) -> Vec<(String, Tick, Tick)> {

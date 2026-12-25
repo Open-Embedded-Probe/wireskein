@@ -361,6 +361,18 @@ about = "the same, other seeds"
 sources = ["gen:spishort[1000:1210]"]
 transforms = [""]
 
+[suite.spi-flash]
+role = "tune"
+about = "a serial flash over two and four data lines (eval/synth_flash.py: output reads 0x3B / 0x6B, I/O reads 0xBB / 0xEB, their 4-byte-address forms, a boot's identity and status before them, an MCU running from it - continuous reads, the command sent once -, a page programmed), 1 to 12 reads of 4 to 32 bytes; every sixth case no flash: a register's burst read whose number is one of those commands (an IMU's 0xBB); every third seed beside a UART or an I2C, every other capture cut close to the traffic"
+sources = ["gen:spiflash[0:300]"]
+transforms = [""]
+
+[suite.spi-flash-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:spiflash[1000:1150]"]
+transforms = [""]
+
 [suite.can-short]
 role = "tune"
 about = "a CAN bus as its first try on a bench shows it (eval/synth.py's canshort: one frame alone, one message sent again and again, a node alone on the bus whose frames its own error flags cut at the ACK delimiter 16 times and that then sends on error passive, two messages in turn), every third seed beside a UART or an I2C, every other capture cut close to the traffic: read as a UART, or not at all"

@@ -30,6 +30,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{addr} の応答がありません",
     ),
     (
+        "results.unordered",
+        "the order of {lines} is assumed",
+        "{lines} の順は仮定です",
+    ),
+    (
         "results.lost",
         "Data was lost: this recording is not complete",
         "データ欠落があります。この記録は不完全です",

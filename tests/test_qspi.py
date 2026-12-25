@@ -175,3 +175,59 @@ def test_analyze_reads_all_four_lines_alike_in_both_engines(tmp_path, monkeypatc
     assert len(transfers) == len(datas) and all(set(t) == set(IO) for t in transfers)
     bits = "".join(f"{int(h, 16):04b}" for h in datas[0])
     assert transfers[0]["IO3"] == f"{int(bits[0::4], 2):04x}" and transfers[0]["IO0"] == f"{int(bits[3::4], 2):04x}"
+
+
+# ---- analyze: a serial flash's commands over two and four lines (the Rust engine) ----
+
+def flash_claim(cap, tmp_path, monkeypatch, name="flash", **kw):
+    from wireskein import _engines, _fileformat as fileformat, _rust, decode
+    from wireskein._engine import fileio
+    if not _rust.built():
+        pytest.skip("the Rust core (wireskein._core) not built")
+    monkeypatch.delenv(_engines.ENGINE_ENV, raising=False)
+    monkeypatch.delenv(_rust.RUST_ENV, raising=False)
+    path = tmp_path / f"{name}.wireskein"
+    fileformat.write(path, int(cap.rate), parts=[fileformat.Part([fileio.to_channel(c, cap.n_samples)
+                                                                    for c in cap.channels], {"start_ns": 0}, 0)])
+    return [c for p in decode.analyze_file(path, **kw)["parts"] for c in p["claims"]]
+
+
+@pytest.mark.parametrize("name, lines", [("qspi_A_EB_1-4-4", "1-4-4"), ("qspi_B_6B_1-1-4", "1-1-4"),
+                                         ("qspi_C_3B_1-1-2", "1-1-2")])
+def test_analyze_reads_a_flash_command_from_hardware(name, lines, tmp_path, monkeypatch):
+    # nothing given: the lines, the command, the address and the data of one read, as the probe sent them
+    import json
+    from pathlib import Path
+    from wireskein._engine import fileio
+    d = Path(__file__).parent / "data" / "qspi_truth"
+    (cap,) = fileio.load_runs(d / f"{name}.wireskein")
+    sent = {p["phase"]: p for p in json.loads((d / f"{name}.truth.json").read_text())["transaction"]["phases"]}
+    (c,) = flash_claim(cap, tmp_path, monkeypatch)
+    assert (c["protocol"], c["params"]["commands"], c["roles"]["clk"], c["roles"]["cs"]) == ("spi", "flash", "sck", "cs")
+    n = int(lines[-1])
+    want = [f"io{j}" for j in range(n)]
+    assert [c["roles"][r] for r in (["mosi", "miso"] if n == 2 else [f"data{j}" for j in range(n)])] == want
+    (x,) = c["result"]["commands"]
+    address = sent["address"]["value"][2:]
+    assert (x["command"], x["lines"], x["address"], x["data"], x["ok"]) == (
+        sent["command"]["value"][2:], lines, address[:6], sent["data"]["bytes"], True)
+    assert x.get("mode", "") == address[6:]
+
+
+def test_analyze_reads_a_flash_and_says_what_it_does_not_know(tmp_path, monkeypatch):
+    rng = np.random.default_rng(11)
+    reads = [(f"{0x1000 * k + 0x240:06x}", "".join(f"{b:02x}" for b in rng.integers(0, 256, 16))) for k in range(10)]
+    cap = bus([eb(a, d) for a, d in reads])
+    got = lambda c: [(x["command"], x["name"], x["address"], x["data"], x["ok"]) for x in c["layers"]["commands"]]
+    want = [("eb", "QUAD_IO_READ", a, d, True) for a, d in reads]
+    (c,) = [c for c in flash_claim(cap, tmp_path, monkeypatch, mode="all") if c["protocol"] == "spi"]
+    # the channels are named IO0 to IO3: their names tell the order
+    assert c["verdict"] == "confirmed" and got(c) == want and "unordered" not in c["params"]
+    assert [c["roles"][f"data{j}"] for j in range(4)] == IO
+    kinds = [p["kind"] for p in c["layers"]["phases"] if p["s"] < c["layers"]["commands"][0]["e"]]
+    assert kinds == ["command", "address", "mode", "dummy"] + ["data"] * 16
+    # named otherwise, nothing tells which of the three is which: the reading says so
+    for ch, name in zip(cap.channels, ["A", "B", "C", "D", "E", "F"]):
+        ch.name = name
+    (c,) = [c for c in flash_claim(cap, tmp_path, monkeypatch, "unnamed", mode="all") if c["protocol"] == "spi"]
+    assert c["roles"]["data0"] == "C" and c["params"]["unordered"] and got(c)[0][:2] == ("eb", "QUAD_IO_READ")

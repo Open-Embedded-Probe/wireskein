@@ -29,7 +29,7 @@ pub const FORMAT: &str = "wireskein-analysis/1";
 pub fn final_layers(protocol: &str) -> &'static [&'static str] {
     match protocol {
         "i2c" => &["transactions"],
-        "spi" => &["sd", "transfers"],
+        "spi" => &["sd", "commands", "transfers"],
         "uart" => &["nmea", "modbus_rtu", "lines", "bytes"],
         "lin" => &["frames"],
         "dmx512" => &["packets"],

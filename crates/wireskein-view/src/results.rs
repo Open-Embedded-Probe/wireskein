@@ -345,11 +345,22 @@ pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow 
             fill(tr("results.unanswered", lang), &[("addr", a.join(" "))])
         }
     }));
+    // (a flash's lines whose order nothing in the recording tells: its bytes are read in the order assumed)
+    let unordered: Vec<&str> = c.params["unordered"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| c.roles.iter().find(|(x, _)| Some(x.as_str()) == r.as_str()))
+        .map(|(_, l)| l.as_str())
+        .collect();
+    if !unordered.is_empty() {
+        warn.push(fill(tr("results.unordered", lang), &[("lines", unordered.join(", "))]));
+    }
     BusRow {
         claim: i,
         level: if k.errors > 0 {
             Level::Fail
-        } else if sure(c) && c.unanswered.is_none() {
+        } else if sure(c) && c.unanswered.is_none() && unordered.is_empty() {
             Level::Ok
         } else {
             Level::Warn

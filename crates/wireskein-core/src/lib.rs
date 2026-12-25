@@ -17,6 +17,7 @@ pub mod devices;
 pub mod dht;
 pub mod duplex;
 pub mod features;
+pub mod flash;
 pub mod i2c;
 pub mod i2cin;
 pub mod i2s;
@@ -346,8 +347,10 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             (clock, lines(c))
         })
         .collect();
+    // (an SPI read as a serial flash's commands has a framing of its own: no reading of any lines' bits)
+    let generic = |c: &Candidate| GENERIC.contains(&c.protocol.as_str()) && !flash::read_so(c);
     cands.retain(|c| {
-        !GENERIC.contains(&c.protocol.as_str())
+        !generic(c)
             || !sure.iter().any(|(clock, ls)| {
                 lines(c).is_subset(ls) && (c.protocol != "spi" || c.roles.get("clk").map(|s| s.as_str()) == *clock)
             })
@@ -378,7 +381,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         .filter(|c| c.score >= SPECIFIC)
         .flat_map(|c| c.roles.values().cloned())
         .collect();
-    cands.retain(|c| !(GENERIC.contains(&c.protocol.as_str()) && c.roles.values().any(|l| taken.contains(l))));
+    cands.retain(|c| !(generic(c) && c.roles.values().any(|l| taken.contains(l))));
     cands.extend(own);
     cands.extend(rgbled::candidates(view));
     cands.extend(ps2::candidates(view));

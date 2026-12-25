@@ -230,6 +230,8 @@ fn devices_upper(c: &Claim, packs: &crate::devices::PackSet, up: &mut Upper) {
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
+        // (a serial flash's reading, `flash`: its own commands, those over more lines among them)
+        let said = lay.get("commands").and_then(|v| v.as_array());
         let pins: Vec<String> = tr
             .first()
             .and_then(|x| x.as_object())
@@ -240,12 +242,17 @@ fn devices_upper(c: &Claim, packs: &crate::devices::PackSet, up: &mut Upper) {
             .map(|p| {
                 let v = tr
                     .iter()
-                    .map(|x| hex(x.get(p).and_then(|v| v.as_str()).unwrap_or("")))
+                    .enumerate()
+                    // (a flash's continuous read has no command: its first byte is none)
+                    .map(|(i, x)| match said.and_then(|c| c.get(i)) {
+                        Some(c) if c.get("command").is_none() => vec![],
+                        _ => hex(x.get(p).and_then(|v| v.as_str()).unwrap_or("")),
+                    })
                     .collect();
                 (p.clone(), v)
             })
             .collect();
-        crate::devices::match_spi(&lines, packs)
+        crate::devices::match_spi(&lines, packs, said.is_some())
     };
     if ms.is_empty() {
         return;

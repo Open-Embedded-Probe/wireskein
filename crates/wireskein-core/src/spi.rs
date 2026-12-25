@@ -128,10 +128,10 @@ pub(crate) fn clock_of(ch: &Channel, clean: Clean, how: usize) -> Option<Clock> 
 
 /// The windows of the transfers: a select's level holding most of the clock's changes, or the clock's bursts.
 /// The windows (start, end), and the select's active level where there is one.
-type Windows = (Vec<(i64, i64)>, Option<u8>);
+pub(crate) type Windows = (Vec<(i64, i64)>, Option<u8>);
 
 /// `active`: the select's active level the hints give (`cs_active`), taken as it is.
-fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u8>) -> Option<Windows> {
+pub(crate) fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u8>) -> Option<Windows> {
     let ce = &ck.edges;
     if let Some(cs) = cs {
         let ke = deglitch(cs.edges, (2.0 * ck.half) as i64);
@@ -1856,6 +1856,15 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         .unzip();
     let (mut out, windows) = whole_readings(out, windows);
     out.extend(shared(view, &out, &windows));
+    // (a bus read as a serial flash's, its commands over two and four lines: told surely, no plain reading of its clock
+    // beside it - each line's bits by themselves, or some of its lines: its select holds all the clock does)
+    let flash = crate::flash::candidates(view, given);
+    out.retain(|c| {
+        !flash
+            .iter()
+            .any(|f| crate::flash::read_so(f) && c.roles.get("clk") == f.roles.get("clk"))
+    });
+    out.extend(flash);
     out
 }
 

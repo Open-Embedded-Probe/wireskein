@@ -230,6 +230,22 @@ def match(bus: dict, claim: dict) -> dict:
         want += [(i, bool(e), d, True) for i, e, d in bus["expect"]["frames"]]
         got = [(f["id"], bool(f["ide"]), f["data"], bool(f["ok"])) for f in lay["frames"]]   # data: hex, the DLC's bytes
         r["decode"] = _ratio(want, got)
+    elif bus["protocol"] == "spi" and "flash" in bus["expect"]:
+        # a serial flash over two or four data lines: its lines in their numbers (IO0 may be called MOSI, IO1 MISO;
+        # lines whose order nothing tells are said so, `unordered`, and may stand either way), and each selection's
+        # command, lines, address and data
+        def numbered(x: dict) -> dict:
+            return {{"mosi": "data0", "miso": "data1"}.get(k, k): v for k, v in x.items()}
+        got_r, want_r = numbered(nr), numbered(tr)
+        free = set(pm.get("unordered", []))
+        r["roles"] = all(got_r.get(k) == want_r.get(k) for k in set(got_r) | set(want_r) if k not in free) \
+            and sorted(got_r.get(k, "") for k in free) == sorted(want_r.get(k, "") for k in free)
+        r["params"] = claim["evidence"].get("mode") == bus["params"]["mode"]
+        got = [(t.get("command"), t.get("lines"), t.get("address"), t.get("data", "")) for t in lay.get("commands", [])]
+        want = [tuple(x) for x in bus["expect"]["flash"]]
+        if free:                                   # (the data's bits then stand either way: compared without them)
+            got, want = ([x[:2] for x in y] for y in (got, want))
+        r["decode"] = _ratio(want, got)
     elif bus["protocol"] == "spi":
         lines_true = {tr[x] for x in ("mosi", "miso") if x in tr}
         lines_got = {v for k, v in nr.items() if k.startswith("data") or k in ("mosi", "miso")}
