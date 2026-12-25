@@ -4342,6 +4342,7 @@ name = "wireskein-gui"
 version = "0.1.5"
 dependencies = [
  "eframe",
+ "egui",
  "egui_dock",
  "egui_extras",
  "egui_kittest",

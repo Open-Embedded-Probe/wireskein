@@ -232,9 +232,9 @@ pub fn px(size: f32) -> f32 {
     (size * TEXT_BODY / 12.5).max(TEXT_SMALL)
 }
 
-/// egui's fonts with a Japanese one after them (the system's when found, else the one carried here). `system`:
-/// look for the system's (false in tests, for the same glyphs everywhere). The text at its sizes (`TEXT_*`), with
-/// room between the rows (5 px) and widgets a little taller (22 px).
+/// egui's fonts with a Japanese one after them (the system's when found, else the one carried here), then its emoji.
+/// `system`: look for the system's (false in tests, for the same glyphs everywhere). The text at its sizes (`TEXT_*`),
+/// with room between the rows (5 px) and widgets a little taller (22 px).
 pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
     let mut fonts = egui::FontDefinitions::default();
     let mut found = JpFont::Carried;
@@ -250,7 +250,12 @@ pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
     }
     fonts.font_data.insert("jp".into(), std::sync::Arc::new(data));
     for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        fonts.families.entry(fam).or_default().push("jp".into());
+        // the emoji's last: the marks both have (▶ ● ✓) are drawn as text
+        let all = fonts.families.entry(fam).or_default();
+        let (emoji, mut text): (Vec<_>, Vec<_>) = all.drain(..).partition(|f| f.to_lowercase().contains("emoji"));
+        text.push("jp".into());
+        text.extend(emoji);
+        *all = text;
     }
     ctx.set_fonts(fonts);
     ctx.set_visuals_of(egui::Theme::Dark, visuals(true));

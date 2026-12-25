@@ -35,6 +35,8 @@
 - (JA) 修正、両方のアプリ: 何も読めていないときに「読んだ結果」をファイルに書き出すと、デスクトップ版が落ち、web 版の画面が止まっていました。読んだものがないと言うようにしました。
 - (EN) Analysis: a recording of many lines that never rest (a 16-bit counter, an address bus) is analyzed in about half the time, with the same results.
 - (JA) 解析: 変化し続ける線が多い記録（16 ビットのカウンタ、アドレスバスなど）の解析時間が、およそ半分になりました。結果は同じです。
+- (EN) Fix, desktop app: characters like 📋 are drawn (the copy button of a channel's color chooser, a file's name, what a device says); they were empty boxes.
+- (JA) 修正、デスクトップ版: 📋 のような絵文字が出るようになりました（チャンネルの色を選ぶ小窓のコピーボタン、ファイル名、機器が送った文字）。前は空の四角でした。
 - (EN) Fix: a command whose output is closed part way (`wireskein analyze FILE | head`) ends quietly, exit 141. `wireskein-rs` printed a panic, `wireskein` a *BrokenPipeError*.
 - (JA) 修正: 出力を途中で閉じられたコマンド（`wireskein analyze FILE | head` など）は、何も言わずに終わります（終了コード 141）。前は、`wireskein-rs` がパニックの文を、`wireskein` が *BrokenPipeError* を出していました。
 - (EN) Fix: `wireskein-rs --definitions DIR`: a score raised by a table of one's own could be 0.0001 off `wireskein`'s (it went on from the rounded score). The two command lines are compared on every CI run now.

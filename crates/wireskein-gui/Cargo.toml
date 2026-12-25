@@ -22,6 +22,9 @@ wireskein-view = { path = "../wireskein-view" }
 wireskein-sources = { path = "../wireskein-sources" }
 wireskein-capture = { path = "../wireskein-capture" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "wgpu", "default_fonts", "x11", "wayland", "clipboard"] }
+# (for its emoji fonts only, which eframe has no feature for: a text of a device or a file may have some, and egui's own
+# color picker draws one)
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 egui_extras = { version = "0.38", default-features = false }
 egui_dock = { version = "0.23", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

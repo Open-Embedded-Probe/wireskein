@@ -427,9 +427,10 @@ fn files(ui: &mut egui::Ui, cx: &mut Ctx, q: &str) {
             if now == Opens::Ours {
                 ui.label(RichText::new(t("settings.set")).color(pal.dim));
             } else if assoc::CAN_SET && ui.button(t("settings.open_ours")).clicked() {
-                cx.u.prefs.opens_error = match assoc::set_ours(kind) {
-                    Ok(()) => None,
-                    Err(e) => Some(tr(&e, lang).to_string()),
+                // (never set by a test: it would be the system's of whoever runs it)
+                cx.u.prefs.opens_error = match cx.u.dialogs.then(|| assoc::set_ours(kind)) {
+                    Some(Err(e)) => Some(tr(&e, lang).to_string()),
+                    _ => None,
                 };
                 cx.u.prefs.opens = None;
             }

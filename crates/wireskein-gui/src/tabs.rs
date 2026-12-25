@@ -336,6 +336,7 @@ impl App {
         s.ask_unsaved = true;
         s.capture_in_tab = true;
         s.capture.owner = self.s.capture.owner.clone();
+        s.capture.room = self.s.capture.room.clone();
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(
             self.config.capture_presets.clone(),
         )));
