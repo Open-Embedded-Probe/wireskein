@@ -765,7 +765,7 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
         },
     )
     .unwrap();
-    // a trigger on it needs its volts
+    // a trigger on it is a voltage crossed: the middle of a 3.3 V signal until one is given; with none, said
     cap(
         &mut s,
         K::SetTrigger(Some(Trigger {
@@ -774,6 +774,9 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
         })),
     )
     .unwrap();
+    assert_eq!(s.capture.settings.trigger_volts, Some(1.65));
+    assert_eq!(s.capture.form(Lang::En).problem, None);
+    cap(&mut s, K::SetTriggerVolts(None)).unwrap();
     let p = s.capture.form(Lang::En).problem.unwrap();
     assert_eq!(p.field, Field::Trigger);
     assert!(p.text.contains("volts"), "{}", p.text);
@@ -894,9 +897,7 @@ fn the_demo_s_voltages_are_captured_and_read() {
     s.step_capture_tasks();
     let d = s.doc.as_ref().expect("the capture opened");
     assert_eq!(d.analog.len(), 4);
-    while s.pending_jobs() > 0 {
-        s.step_jobs(1 << 20);
-    }
+    while s.step_jobs(1 << 12) {}
     let r = wireskein_view::results::Results::of(&s);
     let got: Vec<(&str, &str)> = r.buses.iter().map(|b| (b.name.as_str(), b.lines.as_str())).collect();
     assert_eq!(got.len(), 2, "{got:?}");
@@ -993,7 +994,8 @@ fn the_devices_names_in_the_session_s_language() {
         ja,
         [
             "デモデバイス（カウンタ、実機なし）",
-            "デモデバイス（UART・I2C・SPI、実機なし）"
+            "デモデバイス（UART・I2C・SPI、実機なし）",
+            "デモデバイス（電圧: UART・I2C・正弦波、実機なし）"
         ]
     );
     let f = |source: &str, label: &str, facts: serde_json::Value| wireskein_capture::Found {
