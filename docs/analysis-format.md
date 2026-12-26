@@ -258,6 +258,7 @@ tried, `--hint` / `--devices`) in place of `spec`, and in each part, in place of
 | `claims[]` | What the evidence carries: `protocol`, `roles` (role → channel), `verdict` (`confirmed` / `likely` / `ambiguous` / `unknown-sync`), `score`, `margin`, `params`, and `result` (`--mode final`, at `--depth`), `layers` and `evidence` (`--mode all`; `evidence` holds the engine's own measures, its keys differ between the engines and are not the format's) or the layers `--select` names, `reading`, `clock_speeds`, `undersampled` (§3.1, on a claim with a `clk` role), `devices` (`--depth device`), `runner_up` (`--alternatives`). On one SPI bus with a target on each CS, a claim per target, all with the same `bus` (the shared CLK and data lines in each). Ticks from the part's tick 0 |
 | `relations[]` | Pairs of claims read together (a command line and its answers): `scpi` with its `exchanges`, and protocols of others on a UART pair (`uart_pair`, [protocols](protocols.md) §3.1) with their `messages`, `checks_passed`, `checks_failed` |
 | `thresholds_found` | The analog channels read as logic without being asked, being digital signals: `{NAME: [LOW, HIGH]}` in volts, the threshold found from the samples (`--threshold` sets one, or leaves the channel out) |
+| `findings` | What is worth a look (§4.2); left out when there is nothing |
 | `analysis_seconds` | At the top: how long the analysis took (differs every run) |
 | `window`, `segment`, `events` | With `--window` / `--segment` (a range inside one part: `--part` names it when there are several) |
 
@@ -291,6 +292,39 @@ claimed only on its evidence, as any reading (a parity that does not hold leaves
 | `can` | `bitrate`: the line read at that nominal bit rate (as a UART's `baud`; an FD frame's data phase at its ratios to it), readings within 3 % of it only |
 
 A viewer keeps the hints it was given in the recording (`view/hints.json`, [file format](wireskein-format.md) §5.6).
+
+### 4.2 What is worth a look (findings)
+
+What analyze found by itself, from what it read and from the lines: each with its kind, how much it matters, the bus and the lines it is on, and from where to where. They are not markers (which people place), and are not kept in the recording.
+
+```json
+{"kind": "clock_stretch", "level": "note", "claim": 0, "lines": ["SCL"], "s": 7100, "e": 19255,
+ "addr": 64, "after": 0, "bit": 0, "rw": "read"}
+```
+
+- `kind`: what it is (the table below). `level`: `note` (as it is meant to be, and good to know), `warn` (it works, or may, with little room), `error` (something did not work).
+- `claim`: which of the part's `claims`; `lines`: the lines it is on; `s`, `e`: ticks.
+- In time order, at most 200 of a kind on a bus (a noisy line makes thousands, and the first tell as much).
+- A bus whose verdict is `ambiguous` is not looked at; thin pulses and bouncing edges are not looked for on a line with fewer than ten samples in a bit.
+- Not given in `--mode select`, by `decode`, for a part read in pieces (`split`), or by the Python engine (`WIRESKEIN_RUST=none`).
+
+| `kind` | Level | What it is | Its figures |
+| --- | --- | --- | --- |
+| `clock_stretch` | note | I2C's SCL was low for more than four times the transaction's usual low: the target made the controller wait, or the controller paused (the lines do not tell which) | `addr`, `rw`, `after` (the byte it came after: 0 the address, -1 inside it), `bit` |
+| `no_answer` | error | Nobody answered at that address, here or anywhere in the recording | `addr`, `rw` |
+| `address_busy` | note | No answer here, but one elsewhere in the recording (it was busy, say) | `addr`, `rw` |
+| `address_scan` | note | Eight silent addresses or more: a scan for devices, told once | `silent` (how many), `answered` (the addresses that did) |
+| `data_nak` | warn | The target did not take a byte written to it | `addr`, `byte` (which) |
+| `sda_held`, `scl_held` | error | SDA (SCL) low for more than about ten clocks with nothing being sent | |
+| `spike` | warn | A pulse thinner than a fifth of a bit (I2C: of SCL's low), the line back where it was after it | `changes` |
+| `bounce` | warn | One edge crossed the threshold more than once | `changes` |
+| `speed_off` | warn | A UART 2 to 7.5 % off a usual speed (told from eight characters on) | `baud`, `usual`, `percent` |
+| `inverted` | note | A UART that rests low | |
+| `bad_character` | warn | A character whose stop bit or parity is wrong | `value`, `parity` (it is the parity) |
+| `error_frame` | error | A CAN frame cut short by an error flag | `id`, `error` |
+| `no_ack` | error | A CAN frame nobody acknowledged | `id` |
+| `bad_frame` | error | Another fault of a CAN frame | `id`, `error` |
+| `led_changed` | error | The input and the output of an RGB LED are both recorded, and a colour passed on is not the one sent | `led` (which), `sent`, `got` |
 
 ## 5. The field set, and the two engines
 

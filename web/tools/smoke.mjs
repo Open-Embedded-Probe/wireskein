@@ -3560,7 +3560,7 @@ else if (python) await section('5', async () => {
         const r = window.__wsk.state()?.reference;
         const s = document.querySelector('select[data-pair]');
         if (!r || !s || r.lines.length < 2) return null;
-        const other = r.lines.find((l) => l !== s.dataset.pair);
+        const other = r.lines.map((l) => l.key).find((l) => l !== s.dataset.pair);
         s.value = other;
         s.dispatchEvent(new Event('change', { bubbles: true }));
         return { main: s.dataset.pair, other };

@@ -196,6 +196,9 @@ def test_verify_reports_as_python(clean, run):
 def _doc(f, **env):
     d = _with(env, lambda: json.loads(dumps(decode.analyze_file(f))))
     assert isinstance(d.pop("analysis_seconds"), float)
+    # (what is worth a look is the Rust document's alone: docs/analysis-format.md §4.2)
+    for p in d["parts"]:
+        p.pop("findings", None)
     return d
 
 

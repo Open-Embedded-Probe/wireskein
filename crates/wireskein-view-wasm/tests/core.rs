@@ -622,10 +622,11 @@ fn the_reference_analysed_apart_and_its_lines_paired() {
     let lines: Vec<String> = c.s.doc.as_ref().unwrap().lines.iter().map(|l| l.name.clone()).collect();
     assert!(lines.len() >= 2);
     let st = state(&c);
-    assert_eq!(st["reference"]["lines"], json!(lines));
+    let shown: Vec<_> = lines.iter().map(|l| json!({"key": l, "name": l})).collect();
+    assert_eq!(st["reference"]["lines"], json!(shown));
     assert_eq!(
         st["reference"]["pairs"][0],
-        json!({"main": lines[0], "reference": lines[0], "by_name": true})
+        json!({"main": lines[0], "name": lines[0], "reference": lines[0], "by_name": true})
     );
     // the main one's first line against the reference's second: differences between them
     let r = c.apply_json(&json!({"SetDiffPair": {"main": lines[0], "reference": lines[1]}}).to_string());
@@ -634,7 +635,7 @@ fn the_reference_analysed_apart_and_its_lines_paired() {
     let st = state(&c);
     assert_eq!(
         st["reference"]["pairs"][0],
-        json!({"main": lines[0], "reference": lines[1], "by_name": false})
+        json!({"main": lines[0], "name": lines[0], "reference": lines[1], "by_name": false})
     );
     let d = &st["reference"]["differences"];
     assert!(d["count"].as_u64().unwrap() > 0, "{d}");
@@ -645,6 +646,8 @@ fn the_reference_analysed_apart_and_its_lines_paired() {
         .find(|x| x["name"] == json!(lines[0]))
         .expect("the pair's differences");
     assert_eq!(first["ref_name"], json!(lines[1]));
+    let both = [&lines[0], &lines[1]].map(|l| json!(l).as_str().unwrap().to_string());
+    assert_eq!(first["shown"], json!(both.join(" – ")));
     assert_eq!(c.apply_json("\"ResetDiffPairs\"")["ok"], json!(true));
     settle(&mut c, None);
     // the same recording, by name: nothing differs

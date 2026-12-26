@@ -167,6 +167,7 @@ RVSWD には `bits` と `frames` だけがあります。
 | `claims[]` | 証拠が裏付けるもの: `protocol`、`roles`（役割 → チャンネル）、`verdict`（`confirmed` / `likely` / `ambiguous` / `unknown-sync`）、`score`、`margin`、`params`、それに `result`（`--mode final`、`--depth` まで）、`layers` と `evidence`（`--mode all`。`evidence` はエンジン独自の測定値で、キーはエンジンによって異なり、形式で定めたものではない）または `--select` で指定した層、`reading`、`clock_speeds`、`undersampled`（§3.1。`clk` の役割を持つ主張に付く）、`devices`（`--depth device`）、`runner_up`（`--alternatives`）。CS ごとにターゲットがつながった 1 本の SPI バスでは、ターゲットごとに主張を出し、すべて同じ `bus` を持つ（共有の CLK とデータ線はどれにも入る）。tick は区画の tick 0 から |
 | `relations[]` | 組にして読んだ主張（コマンドの信号線とその応答）: `scpi` とその `exchanges`、UART の組の上のユーザー定義のプロトコル（`uart_pair`、[プロトコルの追加](protocols.ja.md) §3.1）とその `messages`、`checks_passed`、`checks_failed` |
 | `thresholds_found` | 指定がなくてもロジックとして読んだアナログチャンネル（デジタルの信号であるもの）: `{NAME: [LOW, HIGH]}`。サンプルから見つけたしきい値（ボルト）。`--threshold` で変えるか、読まないようにできる |
+| `findings` | 気を付けて見たい所（§4.2）。なければキーごとない |
 | `analysis_seconds` | 最上位: 解析にかかった時間（実行ごとに変わる） |
 | `window`、`segment`、`events` | `--window` / `--segment` を指定したとき（1 つの区画の中の範囲。区画が複数あれば `--part` で選ぶ） |
 
@@ -196,6 +197,39 @@ RVSWD には `bits` と `frames` だけがあります。
 | `can` | `bitrate`: その公称ビットレートで信号線を読む（UART の `baud` と同じ。FD のフレームのデータフェーズはそれとの比で）。その 3 % 以内の読みだけ |
 
 ビューアは与えられたヒントを記録に保存します（`view/hints.json`、[ファイル形式](wireskein-format.ja.md) §5.6）。
+
+### 4.2 気づいた点（findings）
+
+analyze が、読めた内容と線の変化から自分で見つけた、見る価値のある所です。1 件ずつに、種類、重さ、どのバスのどの線か、どこからどこまでかがあります。マーカー（人が置くもの）とは別で、記録には保存しません。
+
+```json
+{"kind": "clock_stretch", "level": "note", "claim": 0, "lines": ["SCL"], "s": 7100, "e": 19255,
+ "addr": 64, "after": 0, "bit": 0, "rw": "read"}
+```
+
+- `kind`: 種類（下の表）。`level`: `note`（正しい動きだが、知っておくとよい）、`warn`（動いている、または動くかもしれないが、余裕がない）、`error`（何かがうまくいかなかった）。
+- `claim`: 同じ区画の `claims` の何番目か。`lines`: どの線の話か。`s`、`e`: tick。
+- 時刻の順。1 つのバスの同じ種類は、多くても 200 件（雑音の多い線では何千件にもなり、最初の分だけで分かるため）。
+- 判定が `ambiguous` のバスは調べません。1 ビットに 10 サンプルない線では、細いパルスとばたつきを調べません。
+- `--mode select`、`decode`、分割して読んだ区画（`split`）、Python のエンジン（`WIRESKEIN_RUST=none`）では出ません。
+
+| `kind` | 重さ | 何か | ほかの値 |
+| --- | --- | --- | --- |
+| `clock_stretch` | note | I2C の SCL が、その転送のふだんの Low の 4 倍より長く Low だった。相手が待たせているか、マスターが休んでいるか（線からは区別できない） | `addr`、`rw`、`after`（何バイト目の後か。0 はアドレス、-1 はその途中）、`bit` |
+| `no_answer` | error | そのアドレスに誰も応えず、記録のどこでも応えていない | `addr`、`rw` |
+| `address_busy` | note | 応えなかったが、記録のほかの所では応えている（処理中など） | `addr`、`rw` |
+| `address_scan` | note | 応えないアドレスが 8 個以上: 部品探し。1 件にまとめる | `silent`（応えなかった数）、`answered`（応えたアドレス） |
+| `data_nak` | warn | 書き込みのバイトを相手が受け取らなかった | `addr`、`byte`（何バイト目か） |
+| `sda_held`、`scl_held` | error | 通信していないのに、SDA（SCL）が約 10 クロック分より長く Low | |
+| `spike` | warn | 1 ビット（I2C は SCL の Low）の 5 分の 1 より細いパルス。線は元のレベルに戻る | `changes` |
+| `bounce` | warn | 1 つのエッジが、しきい値を何度もまたいだ | `changes` |
+| `speed_off` | warn | UART の速度が、よく使う速度から 2〜7.5 % ずれている（8 文字以上読めたとき） | `baud`、`usual`、`percent` |
+| `inverted` | note | UART の休みのレベルが Low | |
+| `bad_character` | warn | ストップビットかパリティの合わない文字 | `value`、`parity`（パリティが合わない） |
+| `error_frame` | error | CAN のフレームがエラーフラグで切られた | `id`、`error` |
+| `no_ack` | error | CAN のフレームに誰も ACK を返さなかった | `id` |
+| `bad_frame` | error | CAN のフレームのほかの誤り | `id`、`error` |
+| `led_changed` | error | RGB LED の入力と、その LED の出力の両方が記録にあって、送られた色と違う色が次へ渡った | `led`（何個目か）、`sent`、`got` |
 
 ## 5. フィールドセットと 2 つのエンジン
 

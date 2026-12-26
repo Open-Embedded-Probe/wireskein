@@ -10,6 +10,7 @@ pub mod align;
 pub mod analog;
 pub mod annotate;
 pub mod decode;
+pub mod findings;
 pub mod order;
 pub mod report;
 pub mod segments;
@@ -523,6 +524,18 @@ pub fn analyze_lines(
     hints: &Value,
     shape: &Shape,
 ) -> Result<(Vec<Value>, Vec<Value>), String> {
+    analyze_found(lines, rate, n, hints, shape).map(|(c, r, _)| (c, r))
+}
+
+/// `analyze_lines` with what is worth a look beside the claims and the relations (`findings::of`).
+#[allow(clippy::type_complexity)]
+pub fn analyze_found(
+    lines: &[wireskein_io::Line],
+    rate: f64,
+    n: i64,
+    hints: &Value,
+    shape: &Shape,
+) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), String> {
     let chans: Vec<Channel> = lines
         .iter()
         .map(|l| Channel::new(&l.name, l.initial, &l.edges))
@@ -532,6 +545,7 @@ pub fn analyze_lines(
     Ok((
         claims_shaped(&claims, shape, lines, rate, n, None),
         relations_shaped(relations, shape),
+        findings::of(&claims, lines, rate, n, None),
     ))
 }
 
@@ -1076,6 +1090,13 @@ pub fn analyze_file_asked(
             items_of_whole(&mut shaped, f, name, p.part)?;
         }
         d.insert("claims".into(), Value::Array(shaped));
+        // (select mode gives the layers asked for, and nothing beside them)
+        if mode != "select" {
+            let found = findings::of(&claims, lines, rate, p.ticks, window);
+            if !found.is_empty() {
+                d.insert("findings".into(), Value::Array(found));
+            }
+        }
         if let Some((a, b)) = window {
             d.insert("window".into(), json!([a, b]));
         }

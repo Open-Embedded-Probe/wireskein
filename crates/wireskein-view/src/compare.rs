@@ -105,6 +105,22 @@ impl Reference {
             derived_own: false,
         }
     }
+    /// What its threshold lines are made by (`derived_own`): its own file's definitions, else the main one's.
+    pub fn derived<'a>(&'a self, main: &'a Layout) -> &'a [crate::derived::Derived] {
+        if self.derived_own {
+            &self.own_derived
+        } else {
+            &main.derived
+        }
+    }
+    /// One of its lines' name where it stands alone (`Layout::full_name`): a digital line made of a voltage says what
+    /// it is ("CS digital").
+    pub fn full_name(&self, key: &str, main: &Layout, lang: crate::text::Lang) -> String {
+        match self.layout.made_by(key, self.derived(main)) {
+            Some(from) => crate::layout::digital_of(self.layout.shown_name(from), lang),
+            None => key.to_string(),
+        }
+    }
     /// The main recording's tick of reference tick t.
     pub fn to_main(&self, t: f64) -> f64 {
         self.offset + self.scale * t

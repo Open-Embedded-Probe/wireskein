@@ -728,10 +728,10 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
             ui.label(RichText::new(t("ref.pairs_hint")).color(pal.dim).small());
             egui::Grid::new("ref-pairs-grid").num_columns(2).show(ui, |ui| {
                 for p in &pairs {
-                    ui.label(&p.main);
+                    ui.label(cx.s.compared_name(&p.main, false));
                     let shown = match (&p.reference, p.by_name) {
-                        (Some(x), true) => format!("{x} ({})", t("ref.pair_by_name")),
-                        (Some(x), false) => x.clone(),
+                        (Some(x), true) => format!("{} ({})", cx.s.compared_name(x, true), t("ref.pair_by_name")),
+                        (Some(x), false) => cx.s.compared_name(x, true),
                         (None, _) => t("ref.pair_none").to_string(),
                     };
                     egui::ComboBox::from_id_salt(("ref-pair", &p.main))
@@ -744,7 +744,8 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
                                 });
                             }
                             for x in &ref_lines {
-                                if ui.selectable_label(p.reference.as_ref() == Some(x), x).clicked() {
+                                let on = p.reference.as_ref() == Some(x);
+                                if ui.selectable_label(on, cx.s.compared_name(x, true)).clicked() {
                                     cmds.push(Command::SetDiffPair {
                                         main: p.main.clone(),
                                         reference: Some(x.clone()),
@@ -806,15 +807,9 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
         .show_rows(ui, row_h, d.items.len(), |ui, rows| {
             for i in rows {
                 let x = &d.items[i];
-                // a pair of other names named both
-                let name = if x.ref_name.is_empty() || x.ref_name == x.name {
-                    x.name.clone()
-                } else {
-                    format!("{} – {}", x.name, x.ref_name)
-                };
                 let text = format!(
                     "{}  {}  ({})",
-                    name,
+                    cx.s.difference_name(x),
                     axis.label(x.t0 as f64),
                     axis.duration((x.t1 - x.t0) as f64)
                 );

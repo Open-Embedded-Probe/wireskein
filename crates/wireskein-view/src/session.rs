@@ -910,6 +910,23 @@ impl Session {
         })
     }
 
+    /// A line of the main recording, or of the reference, as the lists of the comparison write it: by its own name (the
+    /// one the two are paired by), a digital line made of a voltage by what it is ("CS digital").
+    pub fn compared_name(&self, key: &str, reference: bool) -> String {
+        match self.reference.as_ref().filter(|_| reference) {
+            Some(r) => r.full_name(key, &self.layout, self.lang),
+            None if self.layout.made_of(key).is_some() => self.layout.full_name(key, self.lang),
+            None => key.to_string(),
+        }
+    }
+    /// What a difference is on: the line, or both where they have other names.
+    pub fn difference_name(&self, x: &crate::compare::Difference) -> String {
+        let main = self.compared_name(&x.name, false);
+        if x.ref_name.is_empty() || x.ref_name == x.name {
+            return main;
+        }
+        format!("{main} – {}", self.compared_name(&x.ref_name, true))
+    }
     /// Each digital line of the main recording and the reference's line its differences are found against: the one
     /// the user paired with it (`Command::SetDiffPair`), else the one of the same name (empty without both).
     pub fn diff_pairs(&self) -> Vec<crate::compare::DiffPair> {
@@ -5605,8 +5622,8 @@ fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) -> bool 
     };
     let math = r.doc.set_math(math, &unit_of);
     analog_maps(layout, &mut r.doc);
-    let defs = if r.derived_own { &r.own_derived } else { &layout.derived };
-    let raw = defs
+    let raw = r
+        .derived(layout)
         .iter()
         .map(|d| {
             let (g, o) = map_of(layout, &d.from);
@@ -5615,7 +5632,10 @@ fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) -> bool 
         .collect();
     let digital = r.doc.set_derived(raw);
     if math || digital {
-        r.layout = fit_layout(std::mem::take(&mut r.layout), &r.doc);
+        // (each threshold line's row under its voltage's, as the main recording's are)
+        let mut l = std::mem::take(&mut r.layout);
+        l.sync_made(&r.doc, r.derived(layout));
+        r.layout = fit_layout(l, &r.doc);
     }
     digital
 }

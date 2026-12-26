@@ -324,10 +324,13 @@ fn reference(s: &Session) -> Value {
         // its analysis (null until it is done) and whether it runs
         "claims": s.reference_analysis().map(|a| claims_of(s, a, &r.layout.hidden_claims)),
         "analysing": s.reference_analysing(),
-        // its digital lines, and each of the main one's with the one it is compared with
-        "lines": r.doc.lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+        // its digital lines (their names, and as the lists write them), and each of the main one's with the one it is
+        // compared with
+        "lines": r.doc.lines.iter().map(|l| json!({
+            "key": l.name, "name": s.compared_name(&l.name, true),
+        })).collect::<Vec<_>>(),
         "pairs": s.diff_pairs().iter().map(|p| json!({
-            "main": p.main, "reference": p.reference, "by_name": p.by_name,
+            "main": p.main, "name": s.compared_name(&p.main, false), "reference": p.reference, "by_name": p.by_name,
         })).collect::<Vec<_>>(),
     })
 }
@@ -377,7 +380,7 @@ fn differences(s: &Session, r: &wireskein_view::compare::Reference) -> Value {
             .skip(from)
             .take(DIFF_ROWS)
             .map(|(i, x)| {
-                json!({"i": i, "name": x.name, "ref_name": x.ref_name, "at": axis.label(x.t0 as f64),
+                json!({"i": i, "name": x.name, "ref_name": x.ref_name, "shown": s.difference_name(x), "at": axis.label(x.t0 as f64),
                        "len": axis.duration((x.t1 - x.t0) as f64)})
             })
             .collect::<Vec<_>>()

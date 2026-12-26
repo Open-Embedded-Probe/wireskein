@@ -168,6 +168,7 @@ const PART: &[&str] = &[
     "lines",
     "undeclared",
     "claims",
+    "findings",
     "split",
     "window",
     "relations",
@@ -234,6 +235,8 @@ const BUS_JOINED: &[&str] = &[
     "reading",
     "uninterpreted_summary",
 ];
+/// what is worth a look (`findings`): its own figures after these, sorted
+const FINDING: &[&str] = &["kind", "level", "claim", "lines", "s", "e"];
 const FIT: &[&str] = &["score", "claimed", "verdict", "pieces"];
 /// a device pack's match beside a claim or bus at depth device (`export.devices_of`)
 const DEVICE: &[&str] = &["device", "level", "evidence", "messages"];
@@ -463,6 +466,7 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         (_, "parts") if parent == DOC => K::Own(PART),
         (_, "hints" | "spec") if parent == DOC => K::Core,
         (_, "claims") if parent == PART => K::Own(CLAIM),
+        (_, "findings") if parent == PART => K::Own(FINDING),
         (_, "buses") if parent == PART => K::Own(if cx.joined { BUS_JOINED } else { BUS }),
         (_, "lines") if parent == PART => K::Own(LINE),
         (_, "undeclared") if parent == PART => K::Own(UNDECLARED),

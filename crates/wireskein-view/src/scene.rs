@@ -864,6 +864,9 @@ impl Session {
             v.push(h);
             v.extend(crate::compare::lanes(r));
         }
+        if let Some(r) = &self.reference {
+            crate::lane_info::label_made_ref(&mut v, r, &self.layout, self.lang);
+        }
         let r = self.reference.as_ref().map(|r| &r.doc);
         let hz = (Some(doc.tick_hz), r.map(|d| d.tick_hz));
         let r = r.and_then(|d| d.analysis.as_ref());
@@ -893,6 +896,7 @@ impl Session {
             &self.layout,
             self.lang,
         );
+        crate::lane_info::label_made_ref(&mut lanes, r, &self.layout, self.lang);
         for lane in lanes {
             let h = lane.height;
             let content = match lane.kind {

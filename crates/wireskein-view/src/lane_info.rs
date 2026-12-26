@@ -12,6 +12,7 @@ use crate::analysis::{Analysis, Claim, Verdict};
 use crate::layout::{Lane, LaneKind};
 use crate::text::{Lang, tr};
 use serde_json::Value;
+use wireskein_analysis::findings;
 
 /// A reading of a line: a claim's protocol and the role the line plays in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -221,27 +222,46 @@ pub fn label_lanes(
 /// The lanes of the digital lines made of voltages: right under the voltage as a part of it ("└ digital"), elsewhere
 /// with its name ("CS digital"); one given a name keeps it.
 pub fn label_made(lanes: &mut [Lane], doc: &crate::Document, layout: &crate::layout::Layout, lang: Lang) {
+    label_made_by(lanes, false, doc, layout, &layout.derived, lang);
+}
+
+/// The same of the reference's lanes, whose digital lines are made by `Reference::derived_own`'s choice of `main`'s
+/// definitions or its own.
+pub fn label_made_ref(lanes: &mut [Lane], r: &crate::compare::Reference, main: &crate::layout::Layout, lang: Lang) {
+    label_made_by(lanes, true, &r.doc, &r.layout, r.derived(main), lang);
+}
+
+fn label_made_by(
+    lanes: &mut [Lane],
+    reference: bool,
+    doc: &crate::Document,
+    layout: &crate::layout::Layout,
+    defs: &[crate::derived::Derived],
+    lang: Lang,
+) {
     // (the voltage whose lane, or whose digital line's, is the last above)
     let mut above: Option<&str> = None;
     for l in lanes {
-        match l.kind {
-            LaneKind::Analog(i) => above = doc.analog.get(i).map(|a| a.name.as_str()),
-            LaneKind::Digital(i) => {
+        match (&l.kind, reference) {
+            (&LaneKind::Analog(i), false) | (&LaneKind::RefAnalog(i), true) => {
+                above = doc.analog.get(i).map(|a| a.name.as_str());
+            }
+            (&LaneKind::Digital(i), false) | (&LaneKind::RefDigital(i), true) => {
                 let Some(key) = doc.lines.get(i).map(|x| x.name.as_str()) else {
                     continue;
                 };
-                let from = layout.made_of(key);
-                if from.is_some() {
-                    l.label = if from == above {
+                let from = layout.made_by(key, defs);
+                if let Some(from) = from {
+                    l.label = if Some(from) == above {
                         tr("lane.digital_sub", lang).to_string()
                     } else {
-                        layout.full_name(key, lang)
+                        crate::layout::digital_of(layout.shown_name(from), lang)
                     };
                 }
                 above = from;
             }
             // (a bus's rows are under the line it is read from)
-            LaneKind::Ann { .. } | LaneKind::Bits { .. } => {}
+            (LaneKind::Ann { .. } | LaneKind::Bits { .. } | LaneKind::RefAnn { .. }, _) => {}
             _ => above = None,
         }
     }
@@ -258,7 +278,10 @@ fn four_digits(f: f64) -> f64 {
 /// alone made 9600 "9599"), else to four digits.
 fn baud(f: f64) -> f64 {
     let near = |u: &u32| (f / f64::from(*u) - 1.0).abs() <= 1e-3;
-    let known = USUAL_BAUDS.iter().chain(&OWN_BAUDS).find(|u| near(u));
+    let known = findings::USUAL_BAUDS
+        .iter()
+        .chain(&findings::OWN_BAUDS)
+        .find(|u| near(u));
     known.map_or_else(|| four_digits(f), |&u| f64::from(u))
 }
 
@@ -391,20 +414,6 @@ pub(crate) fn speed_and_format(c: &Claim, tick_hz: Option<f64>, lang: Lang) -> S
         .collect()
 }
 
-/// The rates most UARTs are set to: what one a little off was meant to be.
-const USUAL_BAUDS: [u32; 16] = [
-    1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000, 1500000, 2000000,
-    3000000,
-];
-/// Rates some use on purpose (MIDI's, SBUS's, a bootloader's 74880, those a round clock divides to): not off a usual one.
-const OWN_BAUDS: [u32; 20] = [
-    300, 600, 1800, 7200, 10400, 14400, 28800, 31250, 56000, 62500, 74880, 76800, 100000, 125000, 128000, 153600,
-    250000, 256000, 420000, 576000,
-];
-/// Off by this much, in %, from the usual rate nearest: less is what clocks differ by and receivers take; more is a rate
-/// of its own.
-const OFF: (f64, f64) = (2.0, 7.5);
-
 /// A UART's rate near a usual one but off it: that one, and by how many % (negative: slower). A sender on a clock that
 /// is not what its firmware thinks reads well here, at the rate measured, and wrong or not at all where it is sent.
 /// None where the rate is not measured finely enough to say so: a character of nine bits, each end a sample or so off.
@@ -417,17 +426,7 @@ pub fn off_usual_of(protocol: &str, params: &Value, tick_hz: f64) -> Option<(u32
     if protocol != "uart" {
         return None;
     }
-    let b = params["baud"].as_f64().filter(|b| b.is_finite() && *b > 0.0)?;
-    let off = |u: u32| (b / f64::from(u) - 1.0) * 100.0;
-    let fine = 100.0 * 2.0 / (9.0 * tick_hz / b);
-    let least = OFF.0.max(fine);
-    if OWN_BAUDS.into_iter().any(|u| off(u).abs() < least) {
-        return None;
-    }
-    let near = USUAL_BAUDS
-        .into_iter()
-        .min_by(|&x, &y| off(x).abs().total_cmp(&off(y).abs()))?;
-    (off(near).abs() >= least && off(near).abs() <= OFF.1).then_some((near, off(near)))
+    wireskein_analysis::findings::off_usual(params["baud"].as_f64()?, tick_hz)
 }
 
 /// `off_usual` in words: "6.0 % slower than 115200".

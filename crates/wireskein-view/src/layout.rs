@@ -145,6 +145,11 @@ impl ChannelStyle {
     }
 }
 
+/// What the digital line made of the voltage shown as `name` is called where it stands alone ("CS digital").
+pub fn digital_of(name: &str, lang: crate::text::Lang) -> String {
+    crate::plan::fill(crate::text::tr("lane.digital_of", lang), &[("name", name.to_string())])
+}
+
 /// A group's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GroupId(pub u32);
@@ -290,6 +295,12 @@ impl Layout {
     }
     /// Channels the document has and the layout does not added at the end (a layout kept from another recording).
     pub fn sync(&mut self, doc: &Document) {
+        let defs = std::mem::take(&mut self.derived);
+        self.sync_made(doc, &defs);
+        self.derived = defs;
+    }
+    /// The same where the digital lines are made by `defs` (the reference's: `Reference::derived`).
+    pub fn sync_made(&mut self, doc: &Document, defs: &[crate::derived::Derived]) {
         let names = doc
             .lines
             .iter()
@@ -298,7 +309,7 @@ impl Layout {
         for (name, analog) in names {
             if self.style(&name).is_none() {
                 // (a line made of an analog one has its colour: the two read as a pair)
-                let from = self.derived.iter().find(|x| x.name == name).map(|x| &x.from);
+                let from = defs.iter().find(|x| x.name == name).map(|x| &x.from);
                 let color = match from.and_then(|f| self.style(f)) {
                     Some(c) => c.color,
                     None => PALETTE[self.channels.len() % PALETTE.len()],
@@ -318,7 +329,7 @@ impl Layout {
                     unit: None,
                 });
                 // (a line made of an analog one: right under it, after those made of it before)
-                let from_of = |n: &str| self.derived.iter().find(|x| x.name == n).map(|x| x.from.as_str());
+                let from_of = |n: &str| defs.iter().find(|x| x.name == n).map(|x| x.from.as_str());
                 let from = from_of(&name);
                 let under = from.and_then(|f| {
                     let i = self
@@ -355,17 +366,21 @@ impl Layout {
     /// The voltage a digital line was made of, where the line has no name of its own (`Derived::default_name`, which
     /// files and commands know it by).
     pub fn made_of(&self, key: &str) -> Option<&str> {
-        let d = self.derived.iter().find(|d| d.name == key && d.default_named())?;
+        self.made_by(key, &self.derived)
+    }
+    /// The same where the lines are made by `defs` (the reference's: `Reference::derived`).
+    pub fn made_by<'a>(&self, key: &str, defs: &'a [crate::derived::Derived]) -> Option<&'a str> {
+        let d = defs.iter().find(|d| d.name == key && d.default_named())?;
         let named = self.style(key).is_some_and(|s| s.label.is_some());
         (!named).then_some(d.from.as_str())
     }
     /// A channel's name where it stands alone (its card, a choice of lines): that of a digital line made of a voltage
     /// says what it is ("CS digital").
     pub fn full_name(&self, key: &str, lang: crate::text::Lang) -> String {
-        let name = self.shown_name(key).to_string();
+        let name = self.shown_name(key);
         match self.made_of(key) {
-            Some(_) => crate::plan::fill(crate::text::tr("lane.digital_of", lang), &[("name", name)]),
-            None => name,
+            Some(_) => digital_of(name, lang),
+            None => name.to_string(),
         }
     }
     /// A row moved to place `to` of the order (clamped).

@@ -1119,11 +1119,10 @@ fn a_references_threshold_lines_the_main_ones_or_its_own() {
     assert_eq!((first[0].0.as_str(), first[0].1, first[0].2.len()), ("vbus_d", 0, 1));
     let step = first[0].2[0];
     assert!(step > 0, "{first:?}");
-    assert!(
-        lanes(&mut s).iter().any(|l| l.contains("vbus_d")),
-        "{:?}",
-        lanes(&mut s)
-    );
+    assert!(lanes(&mut s).iter().any(|l| l == "└ digital"), "{:?}", lanes(&mut s));
+    // (under its voltage; the lists of the comparison name it by itself, as the main one's)
+    assert_eq!(s.compared_name("vbus_d", true), "vbus digital");
+    assert_eq!(s.compared_name("vbus_d", false), "vbus digital");
     // the main one's threshold changed above both: made again, low throughout
     s.apply(Command::SetDerived {
         name: Some("vbus_d".into()),
@@ -1148,7 +1147,7 @@ fn a_references_threshold_lines_the_main_ones_or_its_own() {
     assert_eq!(made(&s), [("E_d".to_string(), 1, vec![])]);
     let l = lanes(&mut s);
     assert!(
-        l.iter().any(|x| x.contains("E_d")) && !l.iter().any(|x| x.contains("vbus_d")),
+        l.iter().any(|x| x.contains("E_d")) && !l.iter().any(|x| x.contains("digital")),
         "{l:?}"
     );
     // a threshold of the main one's changed leaves its own as they are; back to the main one's

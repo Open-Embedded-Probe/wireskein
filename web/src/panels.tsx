@@ -1802,6 +1802,8 @@ interface DiffRow {
   i: number;
   name: string;
   ref_name: string;
+  /** the line as it is shown, or both where they have other names */
+  shown: string;
   at: string;
   len: string;
 }
@@ -1809,6 +1811,8 @@ interface DiffRow {
 /** A line of the main recording and the reference's it is compared with (null: not compared). */
 interface DiffPair {
   main: string;
+  /** the main one's line as it is shown */
+  name: string;
   reference: string | null;
   by_name: boolean;
 }
@@ -1824,7 +1828,7 @@ function Pairs(p: { r: any }) {
           <For each={p.r.pairs}>
             {(x: DiffPair) => (
               <tr>
-                <td>{x.main}</td>
+                <td>{x.name}</td>
                 <td>
                   <select
                     data-pair={x.main}
@@ -1835,9 +1839,9 @@ function Pairs(p: { r: any }) {
                   >
                     <option value="" selected={x.reference === null}>{t('ref.pair_none')}</option>
                     <For each={p.r.lines}>
-                      {(l: string) => (
-                        <option value={l} selected={x.reference === l}>
-                          {l}{x.by_name && x.reference === l ? ` (${t('ref.pair_by_name')})` : ''}
+                      {(l: { key: string; name: string }) => (
+                        <option value={l.key} selected={x.reference === l.key}>
+                          {l.name}{x.by_name && x.reference === l.key ? ` (${t('ref.pair_by_name')})` : ''}
                         </option>
                       )}
                     </For>
@@ -1895,7 +1899,7 @@ function Differences(p: { d: any; r: any }) {
               <For each={d().items}>
                 {(x: DiffRow) => (
                   <tr class={['link', { on: d().shown === x.i }]} onClick={() => cmd({ ShowDifference: x.i })}>
-                    <td>{x.ref_name && x.ref_name !== x.name ? `${x.name} – ${x.ref_name}` : x.name}</td><td>{x.at}</td><td>{x.len}</td>
+                    <td>{x.shown}</td><td>{x.at}</td><td>{x.len}</td>
                   </tr>
                 )}
               </For>

@@ -29,7 +29,14 @@
     "analyze.part": {
       "required": {"part": "int", "ticks": "int", "claims": "[claim]"},
       "optional": {"parts": "[int]", "tick0": "int", "start_ns": "int", "start_uncertainty_ns": "num", "boot_id": "str",
-                   "relations": "[dict]", "window": "[int]", "segment": "dict", "events": "list", "split": "dict"}
+                   "relations": "[dict]", "window": "[int]", "segment": "dict", "events": "list", "split": "dict",
+                   "findings": "[finding]"}
+    },
+    "finding": {
+      "required": {"kind": "str", "level": "str", "claim": "int", "lines": "[str]", "s": "int", "e": "int"},
+      "optional": {"addr": "int", "rw": "str", "after": "int", "bit": "int", "silent": "int", "answered": "[int]",
+                   "byte": "int", "changes": "int", "baud": "num", "usual": "int", "percent": "num", "value": "int",
+                   "parity": "bool", "id": "int", "error": "str|null", "led": "int", "sent": "str", "got": "str"}
     },
     "line": {
       "required": {"pin": "str", "initial": "int", "edges": "[int]"}
