@@ -198,6 +198,7 @@ async function start(open, size) {
   });
   page.on('pageerror', (e) => wrong.push(`page error: ${e.message}\n${String(e.stack ?? '').split('\n').slice(0, 5).join('\n')}`));
   page.on('dialog', (d) => d.accept().catch(() => {}));
+  page.on('error', (e) => wrong.push(`the page ended: ${e.message}`));
   // (a file asked for: no chooser of the system's, as if it were let go)
   const cdp = await page.createCDPSession();
   await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
@@ -208,7 +209,8 @@ async function start(open, size) {
   });
   await page.evaluateOnNewDocument(() => ['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker'].forEach((k) => (window[k] = undefined)));
   await page.goto(`${base}?${open}${open && '&'}gpu=webgl2&lang=en`, { waitUntil: 'load' });
-  await page.waitForFunction(open ? 'window.__ready === true' : '!!window.__wsk?.state()?.screen', { timeout: 120000, polling: 100 });
+  // (window.wireskein: what the page kept is read back before it is there, the start screen drawn meanwhile)
+  await page.waitForFunction(open ? 'window.__ready === true' : '!!window.wireskein && !!window.__wsk?.state()?.screen', { timeout: 120000, polling: 100 });
   ready = true;
   return { context, page, wrong, size, others: 0 };
 }
