@@ -852,6 +852,19 @@ impl Session {
                 };
                 self.select_item(item, None)?;
             }
+            Target::Findings { claim } => {
+                let a = self.analysis().ok_or("no analysis")?;
+                let c = a.claims.get(claim).ok_or("no such bus")?;
+                let layer = c
+                    .layers
+                    .iter()
+                    .position(|l| l.name == crate::findings::LAYER)
+                    .ok_or("nothing found on the bus")?;
+                if let Some(list) = self.lists.first().map(|l| l.id) {
+                    self.apply(Command::ListShow { list, claim, layer })?;
+                }
+                self.select_item(crate::search::ItemRef { claim, layer, row: 0 }, None)?;
+            }
             Target::Section { path, capture } => {
                 let r = self.run.as_ref().ok_or("no test run open")?;
                 let i = r
@@ -1290,6 +1303,7 @@ impl Session {
             "view.lanes_fit" => Command::SetLaneScale { scale: None },
             "view.hidden_out" => Command::OmitHidden(!self.layout.omit_hidden),
             "view.read_marks" => Command::ReadMarks(self.layout.read_marks_off),
+            "view.findings" => Command::Findings(self.layout.findings_off),
             "view.show_hidden" => Command::EditChannels {
                 keys: self.layout.hidden_keys(),
                 edit: crate::chantable::ChanEdit::Shown(true),
@@ -2577,8 +2591,9 @@ impl Session {
         }
     }
 
-    fn set_analysis(&mut self, a: Analysis) {
+    fn set_analysis(&mut self, mut a: Analysis) {
         let Some(d) = self.doc.as_mut() else { return };
+        a.word_findings(d.tick_hz, &self.layout, self.lang);
         d.analysis = Some(a);
         self.analysis_gen += 1;
         self.item = None;
@@ -2591,6 +2606,19 @@ impl Session {
         }
         let q = self.search.query.clone();
         self.search = Search::run(&q, self.analysis());
+    }
+
+    /// The language of what the session says, the words of what was found among it (`Analysis::word_findings`).
+    fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+        if let Some(d) = self.doc.as_mut()
+            && let Some(a) = d.analysis.as_mut().filter(|a| !a.findings.is_empty())
+        {
+            a.word_findings(d.tick_hz, &self.layout, lang);
+            for l in &mut self.lists {
+                l.invalidate();
+            }
+        }
     }
 
     fn cancel_all(&mut self) {
@@ -4649,6 +4677,7 @@ impl Session {
             }
             C::OmitHidden(on) => self.layout.omit_hidden = on,
             C::ReadMarks(on) => self.layout.read_marks_off = !on,
+            C::Findings(on) => self.layout.findings_off = !on,
             C::SetGlitchFilter { key, width } => {
                 let w = width.trim();
                 let s = if w.is_empty() || w == "0" {
@@ -5062,8 +5091,8 @@ impl Session {
                 }
             }
 
-            C::SetLang(l) => self.lang = l,
-            C::SetLocale(wanted) => self.lang = Lang::of_locales(&wanted),
+            C::SetLang(l) => self.set_lang(l),
+            C::SetLocale(wanted) => self.set_lang(Lang::of_locales(&wanted)),
             C::ShowSummaryTarget(t) => self.show_summary_target(t)?,
             C::CaptureAtRate { rate_hz } => {
                 if rate_hz == 0 {

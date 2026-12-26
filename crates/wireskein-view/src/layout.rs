@@ -277,6 +277,9 @@ pub struct Layout {
     /// room)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_marks_off: bool,
+    /// the frames around what the analysis found worth a look (`findings`) not drawn (false, the default: drawn)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub findings_off: bool,
     /// the scale that fits the lanes to the view's height as last drawn (`Session::fit_lanes`; 0: none yet, 1)
     #[serde(skip)]
     pub fit_scale: f32,

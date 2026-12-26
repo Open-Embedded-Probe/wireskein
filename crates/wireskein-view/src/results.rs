@@ -247,6 +247,23 @@ impl Session {
                     rate_hz: None,
                 });
             }
+            // what the analysis found on it, unless its warning says it already
+            if let (Some(a), Some(d)) = (self.analysis(), &self.doc)
+                && let Some((level, said)) = a.findings_said(b.claim, d.tick_hz, &self.layout, lang)
+            {
+                use crate::ann::Status;
+                problems.push(Row {
+                    section: Section::Buses,
+                    level: match level {
+                        Status::Error => Level::Fail,
+                        Status::Warn => Level::Warn,
+                        _ => Level::Note,
+                    },
+                    text: format!("{} {said}", b.name),
+                    go: Some(crate::summary::Target::Findings { claim: b.claim }),
+                    rate_hz: None,
+                });
+            }
         }
         let facts = match &self.doc {
             Some(d) => {

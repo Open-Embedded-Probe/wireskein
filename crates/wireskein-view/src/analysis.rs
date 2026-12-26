@@ -270,6 +270,8 @@ pub struct Analysis {
     /// pairs of claims read together (a command line and its answers: SCPI, a protocol of one's own on a UART
     /// pair), as the document gives them (docs/analysis-format.md §4)
     pub relations: Vec<Value>,
+    /// what was found worth a look, in time order (docs/analysis-format.md §4.2; `findings`)
+    pub findings: Vec<crate::findings::Finding>,
     /// the outcomes of the protocol tables written in the app, run on this part (`crate::drafts::run_on`)
     pub tables: Vec<crate::drafts::TableRun>,
     /// what the marker dialects in use did on this part (`crate::drafts::markers_on`; None: none given)
@@ -301,6 +303,7 @@ impl Analysis {
             origin,
             error: Some(e),
             relations: vec![],
+            findings: vec![],
             tables: vec![],
             segments: None,
             segment: None,
@@ -1076,6 +1079,7 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         origin: Origin::Analyze,
         error: None,
         relations: p.and_then(|p| p["relations"].as_array()).cloned().unwrap_or_default(),
+        findings: p.map(crate::findings::of_part).unwrap_or_default(),
         tables: p
             .and_then(|p| p.get("tables"))
             .and_then(|t| serde_json::from_value(t.clone()).ok())
@@ -1123,6 +1127,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         origin: Origin::Decode,
         error: None,
         relations: vec![],
+        findings: vec![],
         tables: vec![],
         segments: None,
         segment: None,

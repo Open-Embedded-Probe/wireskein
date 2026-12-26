@@ -83,7 +83,8 @@ impl Bus {
 }
 
 fn found(lines: Vec<Line>, n: i64) -> Vec<Value> {
-    let (claims, _, found) = analyze_found(&lines, HZ, n, &json!({}), &Shape::of("final")).unwrap();
+    let (claims, _, found) =
+        analyze_found(&lines, &Default::default(), HZ, n, &json!({}), &Shape::of("final")).unwrap();
     assert_eq!(claims.len(), 1, "{claims:?}");
     found
 }

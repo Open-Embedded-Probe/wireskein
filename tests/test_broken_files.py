@@ -8,7 +8,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from wireskein import _fileformat as fileformat, capture, decode
+from wireskein import _fileformat as fileformat, capture, cli, decode
 
 
 def _made(tmp_path):
@@ -90,6 +90,26 @@ def test_a_session_with_something_wrong(tmp_path):
     for meta in ("samplerate=0 Hz\n", "samplerate=fast\n", "samplerate=1 MHz\nunitsize=99\n"):
         with pytest.raises(ValueError, match="c.sr"):
             decode._load(sr(meta))
+
+
+def test_a_session_without_its_sample_rate(tmp_path, monkeypatch):
+    """Said in words by either engine, whether read whole or in pieces, and by convert."""
+    p = tmp_path / "c.sr"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("version", "2")
+        z.writestr("metadata", "[global]\nsigrok version=0.5\n[device 1]\ncapturefile=logic-1\ntotal probes=2\n"
+                               "unitsize=1\nprobe1=A\nprobe2=B\n")
+        z.writestr("logic-1-1", bytes([0, 1, 3, 2, 0]))
+    for args in (["analyze", str(p)], ["convert", str(p), str(tmp_path / "o.wireskein")]):
+        for engine in ("rust", "none"):
+            if engine == "none":
+                monkeypatch.setenv("WIRESKEIN_RUST", "none")
+            else:
+                monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+            monkeypatch.setattr("sys.argv", ["wireskein", *args])
+            with pytest.raises(SystemExit) as e:
+                cli.main()
+            assert "gives no samplerate" in str(e.value), (args, engine)
 
 
 def test_a_csv_of_analog_lines_each_at_its_own_times(tmp_path):

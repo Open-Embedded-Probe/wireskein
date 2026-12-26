@@ -640,6 +640,8 @@ pub enum Command {
     /// the marks where the readings took their bits drawn on the clocks' lanes (`reads`; false: not drawn,
     /// `Layout::read_marks_off`)
     ReadMarks(bool),
+    /// the frames around what the analysis found worth a look (`findings`; false: not drawn, `Layout::findings_off`)
+    Findings(bool),
     /// a line's pulses shorter than `width` (a time: "50ns", "2us"; empty: none) left out of the waveform drawn,
     /// the data as it is (`ChannelStyle::glitch_s`)
     SetGlitchFilter {
@@ -1259,6 +1261,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "view.read_marks",
         "Marks where the bits were read, on or off",
         "ビットを読んだ位置の印を出す／出さない",
+        None,
+    ),
+    c(
+        "view.findings",
+        "Frames around what the analysis found, on or off",
+        "分析が気づいた点の枠を出す／出さない",
         None,
     ),
     c(

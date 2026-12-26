@@ -813,6 +813,41 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         Stroke::new(1.0, pal.grid),
     );
 
+    // what the analysis found worth a look: a frame around the lanes and the stretch it is on, its words beside it
+    {
+        let lp = painter.with_clip_rect(Rect::from_min_max(pos2(plot_l, lanes_top), rect.max));
+        let oy = lanes_top - st.scroll_y;
+        let color = |l: Status| match l {
+            Status::Error => pal.fail,
+            Status::Warn => pal.accent,
+            _ => pal.analog,
+        };
+        for f in &scene.findings {
+            let c = color(f.level);
+            // (one as wide as the view: its frame alone, the waveform's ground left as it is)
+            let fill = f.x1.min(vp.width) - f.x0.max(0.0) < 0.9 * vp.width;
+            for &(y0, y1) in &f.spans {
+                let r = Rect::from_min_max(pos2(plot_l + f.x0, oy + y0 + 1.0), pos2(plot_l + f.x1, oy + y1 - 1.0));
+                if fill {
+                    lp.rect_filled(r, 0.0, c.gamma_multiply(if f.current { 0.2 } else { 0.1 }));
+                }
+                let w = if f.current { 2.5 } else { 1.5 };
+                lp.rect_stroke(r, 0.0, Stroke::new(w, c), egui::StrokeKind::Inside);
+            }
+        }
+        for f in scene.findings.iter().filter(|f| !f.label.is_empty()) {
+            let font = FontId::proportional(crate::theme::px(wireskein_view::findings::TEXT_PX));
+            let g = lp.layout_no_wrap(f.label.clone(), font, color(f.level));
+            let at = pos2(plot_l + f.at.0, oy + f.at.1 - g.size().y / 2.0);
+            lp.rect_filled(
+                Rect::from_min_size(at, g.size()).expand2(egui::vec2(2.0, 0.0)),
+                0.0,
+                pal.bg,
+            );
+            lp.galley(at, g, pal.text);
+        }
+    }
+
     // ---------------------------------------------------------------- selection, markers, cursors, trigger, pointer
     let full = Rect::from_min_max(pos2(plot_l, ruler.top()), rect.max);
     let fp = painter.with_clip_rect(full);
@@ -2020,6 +2055,13 @@ fn pointer_tip(
         text = Some(match text {
             Some(t) => format!("{}\n{t}", m.said),
             None => m.said.clone(),
+        });
+    }
+    // in the frame of what was found worth a look: its words first
+    if let Some(f) = wireskein_view::findings::at(&scene.findings, p.x - plot_l, p.y - lanes_y0) {
+        text = Some(match text {
+            Some(t) => format!("{}\n{t}", f.said),
+            None => f.said.clone(),
         });
     }
     let Some(t) = text else { return };

@@ -59,7 +59,7 @@ pub(crate) fn chosen_by(c: &Command) -> Option<Subject> {
     Some(match c {
         C::Choose(s) => s.clone(),
         C::PickChannels { keys } => keys.last().map(|k| Subject::Channel(k.clone())).unwrap_or_default(),
-        C::ShowSummaryTarget(Target::Bus { claim }) => Subject::Bus(*claim),
+        C::ShowSummaryTarget(Target::Bus { claim } | Target::Findings { claim }) => Subject::Bus(*claim),
         C::JumpMarker(id)
         | C::MoveMarker { id, .. }
         | C::SnapMarker { id, .. }

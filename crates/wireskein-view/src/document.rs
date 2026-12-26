@@ -790,6 +790,17 @@ impl Document {
             ls.extend(self.made_lines(derived, extra).into_iter().map(|(_, l)| l));
             Arc::new(ls)
         };
+        // (of the whole part: a range's lines keep their levels)
+        let own = lines.len().saturating_sub(derived.len());
+        let volts = derived
+            .iter()
+            .zip(&lines[own..])
+            .filter_map(|(d, l)| {
+                let mut all = extra.iter().chain(&self.analog);
+                let a = all.find(|a| a.name == d.from).filter(|a| a.unit == "V")?;
+                Some((d.name.clone(), crate::derived::volts_of(a, l)?))
+            })
+            .collect();
         if let Some((a, b)) = range {
             lines = Arc::new(cut_lines(&lines, a, b));
         }
@@ -800,6 +811,7 @@ impl Document {
             part: self.part_number(),
             meta: self.meta.clone(),
             derived: derived.to_vec(),
+            volts: Arc::new(volts),
             math: self.math.clone(),
             range,
         }

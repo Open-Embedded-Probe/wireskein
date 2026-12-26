@@ -619,7 +619,7 @@ const results = (): Results | null => st()?.results ?? null;
 /** Where a row leads: its place (a bus: chosen, the waveform and the results list on its first item). */
 async function goTo(go: unknown) {
   const o = await cmd({ ShowSummaryTarget: go });
-  if (o.ok && go && typeof go === 'object' && 'Bus' in go) showPanel('list');
+  if (o.ok && go && typeof go === 'object' && ('Bus' in go || 'Findings' in go)) showPanel('list');
 }
 
 /** Rows with a dot each, a click leading where they do; a rate too low offers to capture again at the one needed. */

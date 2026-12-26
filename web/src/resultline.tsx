@@ -196,6 +196,11 @@ function Found(p: { l: Line }) {
     const o = await cmd({ ShowSummaryTarget: { Bus: { claim: b.claim } } });
     if (o.ok) showPanel('list');
   };
+  // (a bus, or what was found on it: its list shown beside the waveform)
+  const goProblem = async (go: unknown) => {
+    const o = await cmd({ ShowSummaryTarget: go } as never);
+    if (o.ok && go && typeof go === 'object' && ('Bus' in go || 'Findings' in go)) showPanel('list');
+  };
   const quiet = () => ['ok', 'dim', 'note'].includes(p.l.level);
   const Head = () => (
     <span class={['rl-head', { loud: !quiet() }]} data-level={p.l.level}>
@@ -225,8 +230,8 @@ function Found(p: { l: Line }) {
           </For>
           <For each={shownProblems()} keyed={false}>
             {(x) => (
-              <button type="button" class="chip rl-problem" data-line-problem data-level={x().level} onClick={() => x().go && void cmd({ ShowSummaryTarget: x().go } as never)}>
-                ⚠ {x().text}
+              <button type="button" class="chip rl-problem" data-line-problem data-level={x().level} onClick={() => x().go && void goProblem(x().go)}>
+                {x().level === 'note' ? '' : '⚠ '}{x().text}
               </button>
             )}
           </For>

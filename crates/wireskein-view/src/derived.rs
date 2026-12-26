@@ -142,6 +142,18 @@ pub fn threshold_line(a: &AnalogLine, d: &Derived, n_ticks: Tick) -> wireskein_i
     }
 }
 
+/// What the voltage of `a` tells beside the bits of `l`, the digital line made of it.
+pub fn volts_of(a: &AnalogLine, l: &wireskein_io::Line) -> Option<wireskein_analysis::volts::Facts> {
+    let (gain, offset) = a.map64;
+    let x = wireskein_analysis::volts::Samples {
+        n: a.values.len(),
+        at: &|i| a.values[i] as f64 * gain + offset,
+        t0: a.t0,
+        per: a.dt,
+    };
+    wireskein_analysis::volts::facts(&x, l.initial, &l.edges)
+}
+
 /// The derived lines a job's request carries (`"derived"`: the definitions on the samples as they are), none when
 /// it has none.
 pub fn of_request(request: &serde_json::Value) -> Vec<Derived> {

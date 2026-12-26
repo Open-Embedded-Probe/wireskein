@@ -409,6 +409,35 @@ def _warn(doc: dict, key: str) -> None:
         _say_found(p, prefix, key == "claims")      # (decode reads only what its spec names: nothing to leave out)
         for x in p.get(key, []):
             _warn_one(x, prefix, "window" in p, split)
+        _say_findings(p, prefix, (doc.get("capture") or {}).get("tick_hz"))
+
+
+# what analyze finds worth a look (docs/analysis-format.md §4.2), in words
+FOUND = {
+    "clock_stretch": "clock stretch", "no_answer": "no answer", "address_busy": "no answer this time",
+    "address_scan": "address scan", "data_nak": "byte not taken", "sda_held": "SDA held low",
+    "scl_held": "SCL held low", "spike": "thin pulse", "bounce": "bouncing edge", "speed_off": "speed off",
+    "inverted": "rests low (inverted)", "bad_character": "bad stop bit or parity", "error_frame": "error frame",
+    "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
+    "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise", "ringing": "ringing",
+}
+
+
+def _say_findings(part: dict, prefix: str, tick_hz) -> None:
+    """What is worth a look in a part, a line for each kind on each bus on stderr: how many, on which lines, where the
+    first is and how long."""
+    groups: dict = {}
+    for f in part.get("findings", []):
+        groups.setdefault((f["claim"], f["kind"]), []).append(f)
+    for (_, kind), fs in groups.items():
+        f = fs[0]
+        what = FOUND.get(kind, kind)
+        many = f" x{len(fs)}, the first" if len(fs) > 1 else ""
+        if "addr" in f:
+            what += f" (0x{f['addr']:02x})"
+        us = 1e6 * tick_hz[1] / tick_hz[0]
+        print(f"{prefix}worth a look: {what}{many} on {' '.join(f['lines'])} at {f['s'] * us:g} us, "
+              f"{(f['e'] - f['s']) * us:g} us long", file=sys.stderr)
 
 
 def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
@@ -1087,7 +1116,7 @@ def convert(args) -> None:
         import zipfile
         with zipfile.ZipFile(args.input) as z:
             cfg = srio.metadata(z)
-            rate = srio._parse_rate(cfg["device 1"]["samplerate"])
+            rate = srio.rate_of(cfg["device 1"], args.input)
         s0 = int(round((t0 or 0) * rate))
         s1 = int(round(t1 * rate)) if t1 is not None else None
         if Path(args.output).suffix.lower() not in (".sr", ".vcd", ".csv"):

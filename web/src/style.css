@@ -18,6 +18,7 @@
   --pass: #3fb950;
   --likely: #e3b341;
   --doubt: #f07a3a;
+  --note: #6cb4ff;
   --cur-a: #ff6bd6;
   --cur-b: #5fe3ff;
   --s-note: #8a6d1f;
@@ -43,6 +44,7 @@
   --pass: #1e8e3e;
   --likely: #b8860b;
   --doubt: #d0602a;
+  --note: #1d6fd6;
   --cur-a: #d02fa8;
   --cur-b: #008eb0;
   --s-note: #f3e1a6;
@@ -1984,6 +1986,10 @@ button.link {
 .rline-bar .rl-problem {
   color: var(--warn);
   border-color: var(--warn);
+}
+.rline-bar .rl-problem[data-level='note'] {
+  color: var(--note);
+  border-color: var(--note);
 }
 .rline-bar .rl-problem[data-level='fail'] {
   color: var(--err);

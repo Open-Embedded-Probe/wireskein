@@ -79,7 +79,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     }
     for c in cmds {
-        let to_list = matches!(&c, Command::ShowSummaryTarget(Target::Bus { .. }));
+        let to_list = matches!(
+            &c,
+            Command::ShowSummaryTarget(Target::Bus { .. } | Target::Findings { .. })
+        );
         let rate = match &c {
             Command::CaptureAtRate { rate_hz } => Some(*rate_hz),
             _ => None,

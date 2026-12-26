@@ -310,6 +310,9 @@ pub struct Scene {
     /// where the readings took their bits, as marks on their clocks' lanes (`reads`): only where each has room, and
     /// none when they are turned off (`Layout::read_marks_off`)
     pub reads: Vec<crate::reads::ReadMarks>,
+    /// what the analysis found worth a look, each a frame around its lanes (`findings`); none when they are turned off
+    /// (`Layout::findings_off`)
+    pub findings: Vec<crate::findings::FindingShape>,
     /// a ring capture running: the stretch it would keep if stopped now (x0, x1; `Session::ring_kept`), drawn over
     /// the growing waveform so the part before it shows as what goes
     pub ring_kept: Option<(f32, f32)>,
@@ -786,7 +789,15 @@ impl Session {
             Some(a) if !self.layout.read_marks_off => crate::reads::marks_in(doc, &a.claims, &out, &vp, self.lang),
             _ => vec![],
         };
-        let chosen = self.chosen_shape(doc, &vp, &out);
+        let findings = if self.layout.findings_off {
+            vec![]
+        } else {
+            crate::findings::shapes_in(doc, &self.layout, &out, &vp, self.lang, self.item)
+        };
+        // (a finding chosen is its own frame, on its lanes alone)
+        let chosen = self
+            .chosen_shape(doc, &vp, &out)
+            .filter(|_| !findings.iter().any(|f| f.current));
         let mut ruler = ruler(&vp, &axis, 90.0);
         clear_under_names(&mut ruler, &markers, char_px);
         Some(Scene {
@@ -794,6 +805,7 @@ impl Session {
             chosen,
             viewport: vp,
             reads,
+            findings,
             height: y,
             lanes: out,
             ruler,

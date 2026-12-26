@@ -315,8 +315,10 @@ pub fn rows_of(c: &Claim) -> Vec<Row> {
         kind: RowKind::Layer(li),
     };
     let merges = merges_of(c);
+    // (what was found worth a look is framed where it is, `findings`: no row of its own)
+    let found = |li: usize| c.layers[li].name == crate::findings::LAYER;
     if merges.is_empty() {
-        return (0..c.layers.len()).map(layer).collect();
+        return (0..c.layers.len()).filter(|&li| !found(li)).map(layer).collect();
     }
     // what was read of the bus above (a device's messages, an SD card's), then its rows of several layers; the layers
     // in them, its frames and its stretches of one bit time (in its details) have none of their own
@@ -335,6 +337,7 @@ pub fn rows_of(c: &Claim) -> Vec<Row> {
             }
         } else if !merges.iter().any(|m| m.over == li || m.has(li))
             && !["frames", "conditions", "blocks"].contains(&c.layers[li].name.as_str())
+            && !found(li)
         {
             out.push(layer(li));
         }

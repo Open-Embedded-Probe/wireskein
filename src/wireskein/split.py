@@ -584,7 +584,7 @@ class SrSource(Source):
                     raise ValueError(f"pins not in the capture: {', '.join(miss)}")
                 self.bits = {p: self.bits[p] for p in pins}
             self.n = sum(z.getinfo(c).file_size for c in self.chunks) // self.unitsize
-            self.rate = srio._parse_rate(dev["samplerate"])
+            self.rate = srio.rate_of(dev, path)
             dtype = self._dtype()
             first = next(srio._blocks(z, self.chunks, self.unitsize, dtype, 0, 1), (0, np.zeros(1, dtype)))[1]
         self.path = path

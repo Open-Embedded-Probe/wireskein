@@ -152,6 +152,69 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
         for x in p.get(key).list() {
             warn_one(x, &prefix, window, split, order);
         }
+        say_findings(p, &prefix, doc.get("capture").get("tick_hz"));
+    }
+}
+
+/// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `cli.FOUND`).
+const FOUND: [(&str, &str); 20] = [
+    ("clock_stretch", "clock stretch"),
+    ("no_answer", "no answer"),
+    ("address_busy", "no answer this time"),
+    ("address_scan", "address scan"),
+    ("data_nak", "byte not taken"),
+    ("sda_held", "SDA held low"),
+    ("scl_held", "SCL held low"),
+    ("spike", "thin pulse"),
+    ("bounce", "bouncing edge"),
+    ("speed_off", "speed off"),
+    ("inverted", "rests low (inverted)"),
+    ("bad_character", "bad stop bit or parity"),
+    ("error_frame", "error frame"),
+    ("no_ack", "not acknowledged"),
+    ("bad_frame", "broken frame"),
+    ("led_changed", "LED colour changed"),
+    ("low_high", "high level low"),
+    ("high_low", "low level high"),
+    ("slow_rise", "slow rise"),
+    ("ringing", "ringing"),
+];
+
+/// What is worth a look in a part, a line for each kind on each bus on stderr: how many, on which lines, where the first
+/// is and how long (Python's `cli._say_findings`).
+fn say_findings(part: &J, prefix: &str, tick_hz: &J) {
+    let mut groups: Vec<((i64, String), Vec<&J>)> = vec![];
+    for f in part.get("findings").list() {
+        let key = (f.get("claim").i().unwrap_or(0), py_str(f.get("kind")));
+        match groups.iter_mut().find(|g| g.0 == key) {
+            Some(g) => g.1.push(f),
+            None => groups.push((key, vec![f])),
+        }
+    }
+    let hz = |i: usize| tick_hz.list().get(i).and_then(|x| x.f()).unwrap_or(1.0);
+    let us = 1e6 * hz(1) / hz(0);
+    let at = |ticks: i64| wireskein_io::pyfmt::g(ticks as f64 * us, 6);
+    for ((_, kind), fs) in groups {
+        let f = fs[0];
+        let mut what = FOUND
+            .iter()
+            .find(|x| x.0 == kind)
+            .map_or(kind.clone(), |x| x.1.to_string());
+        if let Some(a) = f.get("addr").i() {
+            what += &format!(" (0x{a:02x})");
+        }
+        let many = match fs.len() {
+            1 => String::new(),
+            n => format!(" x{n}, the first"),
+        };
+        let lines: Vec<String> = f.get("lines").list().iter().map(py_str).collect();
+        let (s, e) = (f.get("s").i().unwrap_or(0), f.get("e").i().unwrap_or(0));
+        eprintln!(
+            "{prefix}worth a look: {what}{many} on {} at {} us, {} us long",
+            lines.join(" "),
+            at(s),
+            at(e - s)
+        );
     }
 }
 

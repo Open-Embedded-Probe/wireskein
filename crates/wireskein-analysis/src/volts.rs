@@ -1,0 +1,341 @@
+//! What a digital line's voltage tells beside its bits: the levels it rests at, how long it takes to rise, how far it
+//! swings past its levels. From the samples the line was made of, once for a line; `findings` says which of it is worth
+//! a look, with the bus the line is on.
+
+use std::collections::BTreeMap;
+use wireskein_io::{Analog, Line};
+
+/// The facts of each line that has a voltage, by the line's name.
+pub type Volts = BTreeMap<String, Facts>;
+
+/// A line's samples: sample i at `t0 + i * per` ticks.
+pub struct Samples<'a> {
+    pub n: usize,
+    pub at: &'a dyn Fn(usize) -> f64,
+    pub t0: f64,
+    pub per: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facts {
+    /// the levels it rests at when low and when high: the middle one of its runs' last halves
+    pub low: f64,
+    pub high: f64,
+    /// where its longest whole run low and high is, in ticks
+    pub low_at: (i64, i64),
+    pub high_at: (i64, i64),
+    /// its rises, from 30 to 70 % of the way between the levels (None: too few samples in one to tell)
+    pub rise: Option<Rise>,
+    /// it rings: after an edge it swings past its level and back (None: by less than `RINGS` in all)
+    pub ringing: Option<Ringing>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rise {
+    /// the middle one, in ticks
+    pub ticks: f64,
+    /// where the slowest is, in ticks
+    pub at: (i64, i64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ringing {
+    /// after how many of its edges
+    pub edges: usize,
+    /// the widest swing, in volts: from the furthest past the level to the furthest back
+    pub volts: f64,
+    /// where that is: from the edge to where it stays near its level
+    pub at: (i64, i64),
+}
+
+/// Ringing counts from this share of the way between the levels, past one and back together: a good line on a scope's
+/// probe swings by a fifth. (An input's protection holds the swing past a level to 0.7 V; the way back it does not.)
+pub const RINGS: f64 = 0.4;
+/// The least of it past the level: a dip alone is something else.
+const PAST: f64 = 0.1;
+/// Changes at one edge at most: more are not its ringing.
+const CROSSINGS: usize = 24;
+/// Settled: within this share of its level.
+const SETTLED: f64 = 0.15;
+/// Runs looked at in a line at most, spread over it; samples of one at most.
+const RUNS: usize = 4000;
+const SAMPLES: usize = 4096;
+/// Samples a run needs to tell its level; samples a rise needs to tell its time.
+const LEAST_RUN: usize = 4;
+const LEAST_RISE: f64 = 3.0;
+
+fn median(v: &mut [f64]) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    let k = v.len() / 2;
+    Some(*v.select_nth_unstable_by(k, f64::total_cmp).1)
+}
+
+/// The middle of `v` ((value, weight)) by weight.
+fn weighted(v: &mut [(f64, f64)]) -> Option<f64> {
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = v.iter().map(|x| x.1).sum::<f64>() / 2.0;
+    let mut sum = 0.0;
+    v.iter()
+        .find(|x| {
+            sum += x.1;
+            sum >= half
+        })
+        .map(|x| x.0)
+}
+
+/// The facts of a line that changes at `edges` (ticks) from `initial`; None where it does not rest at two levels long
+/// enough to tell them.
+pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
+    let index = |t: i64| (((t as f64 - x.t0) / x.per).ceil().max(0.0) as usize).min(x.n);
+    let tick = |i: f64| x.t0 + i * x.per;
+    // the runs between the edges: (its first sample, one past its last, its level)
+    let runs = edges.len() + 1;
+    let run = |k: usize| {
+        let a = if k == 0 { 0 } else { index(edges[k - 1]) };
+        let b = edges.get(k).map_or(x.n, |&e| index(e));
+        (a, b.max(a), (initial as usize + k) % 2)
+    };
+    let step = runs.div_ceil(RUNS).max(1);
+    // (an odd step, so highs and lows are both met)
+    let step = step + usize::from(step > 1 && step % 2 == 0);
+    let looked = || (0..runs).step_by(step);
+
+    // where it rests, by how long it does: a run too short to get there says little
+    let mut rests: [Vec<(f64, f64)>; 2] = [vec![], vec![]];
+    let mut longest = [(0i64, 0i64); 2];
+    for k in looked() {
+        let (a, b, l) = run(k);
+        if b - a < LEAST_RUN {
+            continue;
+        }
+        // (its last half, 64 samples spread over it: its very end may be on the way to the next level already)
+        let half = a + (b - a) / 2;
+        let mut v: Vec<f64> = (half..b)
+            .step_by((b - half).div_ceil(64))
+            .map(x.at)
+            .filter(|v| v.is_finite())
+            .collect();
+        rests[l].extend(median(&mut v).map(|v| (v, (b - a) as f64)));
+        if k > 0 && k < edges.len() && edges[k] - edges[k - 1] > longest[l].1 - longest[l].0 {
+            longest[l] = (edges[k - 1], edges[k]);
+        }
+    }
+    let [lows, highs] = &mut rests;
+    let (low, high) = (weighted(lows)?, weighted(highs)?);
+    let swing = high - low;
+    if swing <= 0.0 {
+        return None;
+    }
+
+    // a run that settles: most of it near its level (one of ringing passes through)
+    let settles = |k: usize| {
+        let (a, b, l) = run(k);
+        let level = [low, high][l];
+        let n = (b - a).min(SAMPLES);
+        let near = (b - n..b).filter(|&i| ((x.at)(i) - level).abs() <= SETTLED * swing);
+        n >= 2 * LEAST_RUN && 2 * near.count() >= n
+    };
+
+    let mut rises = vec![];
+    let mut slowest: Option<(f64, (i64, i64))> = None;
+    let mut ringing: Option<Ringing> = None;
+    for k in looked() {
+        let (a, b, l) = run(k);
+        if k == 0 || b <= a {
+            continue;
+        }
+        if l == 1 {
+            let from = run(k - 1).0;
+            let (l30, l70) = (low + 0.3 * swing, low + 0.7 * swing);
+            // back from the edge to the last sample under 30 %, on to the first over 70 %; each crossing between two
+            let under = (from..a).rev().take(SAMPLES).find(|&i| (x.at)(i) <= l30);
+            let over = (a..b).take(SAMPLES).find(|&i| (x.at)(i) >= l70);
+            if let (Some(u), Some(o)) = (under, over)
+                && o > u
+            {
+                let crossing = |i: usize, level: f64| {
+                    let (p, q) = ((x.at)(i - 1), (x.at)(i));
+                    (i - 1) as f64 + ((level - p) / (q - p)).clamp(0.0, 1.0)
+                };
+                let (p, q) = (crossing(u + 1, l30), crossing(o, l70));
+                let ticks = (q - p) * x.per;
+                rises.push(ticks);
+                if slowest.is_none_or(|s| ticks > s.0) {
+                    slowest = Some((ticks, (tick(p).round() as i64, tick(q).round() as i64)));
+                }
+            }
+        }
+        // from a level it rests at to the next it rests at: how far past that one and back it swings on the way (the
+        // changes between are the threshold crossed again)
+        if !settles(k - 1) {
+            continue;
+        }
+        let Some(end) = (k..runs.min(k + CROSSINGS)).find(|&m| settles(m)) else {
+            continue;
+        };
+        let (z, b, l) = run(end);
+        if 2 * (z - a) > b - z {
+            continue;
+        }
+        let (level, sign) = if l == 1 { (high, 1.0) } else { (low, -1.0) };
+        let (mut far, mut back, mut until) = (0.0f64, 0.0f64, a);
+        // (the last samples of the run are on their way to the next level)
+        for i in (a..b - (b - z) / 4).take(SAMPLES) {
+            let off = ((x.at)(i) - level) * sign;
+            far = far.max(off);
+            if far > PAST * swing {
+                back = back.max(-off);
+            }
+            if off.abs() > SETTLED * swing {
+                until = i;
+            }
+        }
+        if far > PAST * swing && far + back > RINGS * swing {
+            let p = ringing.get_or_insert(Ringing {
+                edges: 0,
+                volts: 0.0,
+                at: (0, 0),
+            });
+            p.edges += 1;
+            if far + back > p.volts {
+                p.volts = far + back;
+                p.at = (edges[k - 1], tick(until as f64).round() as i64);
+            }
+        }
+    }
+    let rise = median(&mut rises)
+        .filter(|r| *r >= LEAST_RISE * x.per)
+        .zip(slowest)
+        .map(|(ticks, (_, at))| Rise { ticks, at });
+    Some(Facts {
+        low,
+        high,
+        low_at: longest[0],
+        high_at: longest[1],
+        rise,
+        ringing,
+    })
+}
+
+/// The facts of the lines made of a recording's voltages (`analog::to_logic`: by the channels' names), those in volts.
+pub fn of_lines(lines: &[Line], analog: &[Analog], tick_hz: (i64, i64)) -> Volts {
+    let mut out = Volts::new();
+    for a in analog.iter().filter(|a| a.unit == "V") {
+        let Some(l) = lines
+            .iter()
+            .find(|l| l.name == a.name && l.acquisition.contains_key("threshold_v"))
+        else {
+            continue;
+        };
+        let Some(v) = a.volts() else { continue };
+        let x = Samples {
+            n: v.len(),
+            at: &|i| v[i],
+            t0: a.t0_ticks.0 as f64 / a.t0_ticks.1 as f64,
+            per: crate::analog::ticks_per_sample(tick_hz, a),
+        };
+        if let Some(f) = facts(&x, l.initial, &l.edges) {
+            out.insert(l.name.clone(), f);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A square wave of 100 samples a level, `shape(k)` its way from one level to the other k samples after an edge
+    /// (0: still at the last, 1: at the new).
+    fn wave(low: f64, high: f64, shape: impl Fn(usize) -> f64) -> (Vec<f64>, Vec<i64>) {
+        let v = (0..1000)
+            .map(|i| {
+                let (from, to) = if (i / 100) % 2 == 1 { (low, high) } else { (high, low) };
+                if i < 100 {
+                    low
+                } else {
+                    from + (to - from) * shape(i % 100)
+                }
+            })
+            .collect::<Vec<f64>>();
+        // where it is past the middle
+        let mid = (low + high) / 2.0;
+        let edges = (1..1000)
+            .filter(|&i| (v[i] > mid) != (v[i - 1] > mid))
+            .map(|i| i as i64 * 10);
+        let edges = edges.collect();
+        (v, edges)
+    }
+    fn of(w: &(Vec<f64>, Vec<i64>)) -> Facts {
+        let x = Samples {
+            n: w.0.len(),
+            at: &|i| w.0[i],
+            t0: 0.0,
+            per: 10.0,
+        };
+        facts(&x, 0, &w.1).unwrap()
+    }
+
+    #[test]
+    fn levels_a_slow_rise_and_a_swing_past_them() {
+        // at once from level to level: no rise to tell, nothing past
+        let f = of(&wave(0.0, 3.3, |_| 1.0));
+        assert_eq!((f.low, f.high, f.rise, f.ringing), (0.0, 3.3, None, None));
+        assert_eq!(f.low_at.1 - f.low_at.0, 1000);
+        // a resistor and a capacitor of 10 samples: 30 to 70 % in ln(7/3) of them
+        let f = of(&wave(0.2, 3.3, |k| 1.0 - (-(k as f64) / 10.0).exp()));
+        let r = f.rise.unwrap();
+        assert!((r.ticks / 100.0 - (7.0f64 / 3.0).ln()).abs() < 0.02, "{r:?}");
+        assert!((f.low - 0.2).abs() < 0.05 && (f.high - 3.3).abs() < 0.05 && f.ringing.is_none());
+        // ringing: 60 % past at first, gone in a few turns
+        let ring = |k: usize| 1.0 - (-(k as f64) / 12.0).exp() * (k as f64 / 2.0).cos();
+        let p = of(&wave(0.0, 3.3, ring)).ringing.unwrap();
+        assert!(p.edges == 9 && p.volts > 2.5 && p.volts < 3.5, "{p:?}");
+        assert!(p.at.1 - p.at.0 > 100 && p.at.1 - p.at.0 < 400, "{p:?}");
+        // held to 0.7 V past the levels by the input, and crossing the threshold again on its way back
+        let mut w = wave(0.0, 3.3, |k| 1.0 - (-(k as f64) / 20.0).exp() * (k as f64 / 2.0).cos());
+        w.0.iter_mut().for_each(|v| *v = v.clamp(-0.7, 4.0));
+        assert!(w.1.len() > 9);
+        let f = of(&w);
+        assert!((f.low.abs(), (f.high - 3.3).abs()) < (0.1, 0.1), "{f:?}");
+        assert_eq!(f.ringing.unwrap().edges, 9);
+        // a probe's swing of a fifth is none, nor is a line too slow to get to its high in most of its runs
+        let little = |k: usize| 1.0 - (-(k as f64) / 3.0).exp() * (k as f64 / 2.0).cos();
+        assert_eq!(of(&wave(0.0, 3.3, little)).ringing, None);
+        let (mut v, mut edges, mut at) = (vec![], vec![], 0.0f64);
+        for (i, long) in [400, 60, 30, 60, 30, 60, 30, 60, 30, 400].into_iter().enumerate() {
+            for _ in 0..long {
+                let was = at;
+                at = if i % 2 == 0 { at + (3.3 - at) / 40.0 } else { 0.05 };
+                if (was > 1.65) != (at > 1.65) {
+                    edges.push(v.len() as i64 * 10);
+                }
+                v.push(at);
+            }
+        }
+        let f = of(&(v, edges));
+        assert!(f.low < 0.3 && f.high > 3.0 && f.ringing.is_none(), "{f:?}");
+        // finely sampled, the way up through the threshold as long as 200 samples: its low is where it rests
+        let v: Vec<f64> = (0..9000)
+            .map(|i| match i % 3000 {
+                k if k < 1000 => 3.3 * (1.0 - (-(k as f64) / 300.0).exp()),
+                _ => 0.1,
+            })
+            .collect();
+        let edges = (1..9000)
+            .filter(|&i| (v[i] > 1.65) != (v[i - 1] > 1.65))
+            .map(|i| i as i64 * 10);
+        let edges = edges.collect();
+        assert_eq!(of(&(v, edges)).low, 0.1);
+        // a line that never changes tells nothing
+        let flat = Samples {
+            n: 100,
+            at: &|_| 3.3,
+            t0: 0.0,
+            per: 1.0,
+        };
+        assert_eq!(facts(&flat, 1, &[]), None);
+    }
+}

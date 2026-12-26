@@ -7,6 +7,7 @@
 //! recording cannot tell (too few samples in a bit); a claim that is only ambiguous is not looked at.
 
 use crate::order;
+use crate::volts::Volts;
 use serde_json::{Map, Value, json};
 use wireskein_io::Line;
 
@@ -79,6 +80,7 @@ fn tick(v: &Value, key: &str) -> i64 {
 pub fn of(
     claims: &[wireskein_core::Claim],
     lines: &[Line],
+    volts: &Volts,
     rate: f64,
     n: i64,
     window: Option<(i64, i64)>,
@@ -105,6 +107,7 @@ pub fn of(
         if let Some(unit) = shortest(b, rate) {
             thin(b, lines, unit, &mut out);
         }
+        levels(b, lines, volts, rate, &mut out);
     }
     leds(&buses, rate, &mut out);
     listed(out, window)
@@ -399,6 +402,68 @@ fn can(b: &Bus, out: &mut Vec<Found>) {
             add("no_ack", f, json!({"id": f["id"]}));
         } else if f["ok"] == json!(false) {
             add("bad_frame", f, json!({"id": f["id"], "error": f["error"]}));
+        }
+    }
+}
+
+/// A high under this many volts is not sure to be one at an input of 3.3 V or 5 V logic (their V_IH, 2.0 V); a low over
+/// this many not a low (their V_IL, 0.8 V).
+const HIGH_FROM: f64 = 2.0;
+const LOW_TO: f64 = 0.8;
+/// The rise I2C allows, in ns, by its clock's rate (Hz): standard mode, fast, fast plus. (A clock is seldom exactly at
+/// its mode's rate: a tenth more is still that mode's.)
+const RISE_NS: [(f64, f64); 3] = [(110e3, 1000.0), (440e3, 300.0), (1.1e6, 120.0)];
+
+/// What a bus's voltages tell that its bits do not: levels an input may not take, a rise slower than I2C allows, edges
+/// that ring. One a line, where it is plainest.
+fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found>) {
+    // (a pair whose voltages are not logic levels)
+    if ["can", "usb", "ethernet"].contains(&b.protocol) {
+        return;
+    }
+    // an I2C clock's rate: from one of its changes to the next but one, the middle of them
+    let clock_hz = || {
+        let l = lines.iter().find(|l| Some(&l.name) == b.claim.roles.get("scl"))?;
+        let mut p: Vec<f64> = l.edges.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
+        (!p.is_empty()).then(|| rate / crate::report::median(&mut p))
+    };
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    for name in b.claim.roles.values() {
+        let Some(f) = volts.get(name) else { continue };
+        let mut add = |kind, level, at: (i64, i64), more| {
+            out.push(Found {
+                kind,
+                level,
+                claim: b.i,
+                lines: vec![name.clone()],
+                s: at.0,
+                e: at.1,
+                more,
+            })
+        };
+        if f.high < HIGH_FROM && f.high_at.1 > 0 {
+            add("low_high", NOTE, f.high_at, json!({"volts": round(f.high)}));
+        }
+        if f.low > LOW_TO && f.low_at.1 > 0 {
+            add("high_low", WARN, f.low_at, json!({"volts": round(f.low)}));
+        }
+        if let Some(p) = &f.ringing {
+            let more = json!({"volts": round(p.volts), "edges": p.edges});
+            add("ringing", WARN, p.at, more);
+        }
+        if b.protocol == "i2c"
+            && let Some(r) = &f.rise
+            && let Some((_, limit)) = clock_hz().and_then(|h| RISE_NS.iter().find(|m| h <= m.0))
+        {
+            let ns = r.ticks / rate * 1e9;
+            if ns > *limit {
+                add(
+                    "slow_rise",
+                    WARN,
+                    r.at,
+                    json!({"rise_ns": ns.round(), "limit_ns": limit}),
+                );
+            }
         }
     }
 }

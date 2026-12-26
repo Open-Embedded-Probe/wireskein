@@ -192,8 +192,9 @@ impl ExportWork {
         }
         if !read {
             let lines: &[wireskein_io::Line] = whole.as_deref().unwrap_or(&p.lines);
-            let (claims, relations) = wireskein_analysis::analyze_lines(
+            let (claims, relations, findings) = wireskein_analysis::analyze_found(
                 lines,
+                &p.volts,
                 p.tick_hz,
                 p.n_ticks,
                 &hints_in,
@@ -203,6 +204,7 @@ impl ExportWork {
             if !relations.is_empty() {
                 part.insert("relations".into(), Value::Array(relations));
             }
+            part.insert("findings".into(), Value::Array(findings));
         }
         let hints = self.hints_doc();
         let mut doc = json!({"format": wireskein_analysis::FORMAT, "wireskein": env!("CARGO_PKG_VERSION"),

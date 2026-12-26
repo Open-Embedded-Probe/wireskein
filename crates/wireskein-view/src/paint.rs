@@ -68,6 +68,14 @@ fn alpha_of(c: Rgba) -> f32 {
 fn status(s: Status) -> f32 {
     theme(pal::OK + (s as usize).min(4))
 }
+/// A finding's frame and words by how much it matters (`findings`).
+fn found_color(s: Status) -> f32 {
+    theme(match s {
+        Status::Error => pal::FAIL,
+        Status::Warn => pal::ACCENT,
+        _ => pal::ANALOG,
+    })
+}
 fn verdict(s: Status) -> f32 {
     theme(match s {
         Status::Ok => pal::PASS,
@@ -554,6 +562,37 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
 
     // ---------------------------------------------------------------- lanes
     lanes(&mut p, s, scene, a, ptr);
+
+    // what the analysis found worth a look: a frame around the lanes and the stretch it is on, its words beside it
+    let (ox, oy) = (plot_l, a.lanes_top - ptr.scroll_y);
+    p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
+        for f in &scene.findings {
+            let c = found_color(f.level);
+            let (x0, x1) = (ox + f.x0, ox + f.x1);
+            // (one as wide as the view: its frame alone, the waveform's ground left as it is)
+            let fill = f.x1.min(vp.width) - f.x0.max(0.0) < 0.9 * vp.width;
+            for &(y0, y1) in &f.spans {
+                let (y0, y1) = (oy + y0 + 1.0, oy + y1 - 1.0);
+                if fill {
+                    p.rect(x0, y0, x1, y1, c, if f.current { 0.2 } else { 0.1 });
+                }
+                p.outline(x0, y0, x1, y1, c, 1.0, if f.current { 2.5 } else { 1.5 });
+            }
+        }
+    });
+    for f in scene.findings.iter().filter(|f| !f.label.is_empty()) {
+        p.texts.push(Text(
+            ox + f.at.0,
+            oy + f.at.1,
+            f.label.clone(),
+            found_color(f.level),
+            LEFT + MIDDLE,
+            crate::findings::TEXT_PX,
+            1,
+            0.0,
+            Some(theme(pal::BG)),
+        ));
+    }
 
     // the selection being dragged
     if let (Some(x0), Some((px, _))) = (ptr.select_from, ptr.at) {
@@ -1550,6 +1589,13 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
         text = Some(match text {
             Some(t) => format!("{}\n{t}", m.said),
             None => m.said.clone(),
+        });
+    }
+    // in the frame of what was found worth a look: its words first
+    if let Some(f) = crate::findings::at(&scene.findings, px - a.plot_l, py - lanes_y0) {
+        text = Some(match text {
+            Some(t) => format!("{}\n{t}", f.said),
+            None => f.said.clone(),
         });
     }
     let Some(t) = text else { return };

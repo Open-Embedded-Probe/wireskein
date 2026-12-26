@@ -293,6 +293,8 @@ impl Verdict {
 pub enum Target {
     /// a bus: the waveform and the first results list to its first item
     Bus { claim: usize },
+    /// what was found worth a look on a bus (`findings`): its list, and the waveform to the first
+    Findings { claim: usize },
     /// a loss (an index of `Recording::lost`): the part after it, or the end of the part it ended
     Loss { index: usize },
     /// a tick of the part (a line stopped there: the cursor put there)

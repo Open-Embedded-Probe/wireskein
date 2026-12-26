@@ -36,7 +36,8 @@
       "required": {"kind": "str", "level": "str", "claim": "int", "lines": "[str]", "s": "int", "e": "int"},
       "optional": {"addr": "int", "rw": "str", "after": "int", "bit": "int", "silent": "int", "answered": "[int]",
                    "byte": "int", "changes": "int", "baud": "num", "usual": "int", "percent": "num", "value": "int",
-                   "parity": "bool", "id": "int", "error": "str|null", "led": "int", "sent": "str", "got": "str"}
+                   "parity": "bool", "id": "int", "error": "str|null", "led": "int", "sent": "str", "got": "str",
+                   "volts": "num", "edges": "int", "rise_ns": "num", "limit_ns": "num"}
     },
     "line": {
       "required": {"pin": "str", "initial": "int", "edges": "[int]"}

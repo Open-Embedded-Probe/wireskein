@@ -353,6 +353,8 @@ pub struct PartInput {
     /// the derived lines at the end of `lines`, on the samples as they are (`derived`): a request run elsewhere
     /// makes them again there
     pub derived: Vec<crate::derived::Derived>,
+    /// what their voltages tell beside their bits (`wireskein_analysis::volts`), those in volts
+    pub volts: Arc<wireskein_analysis::volts::Volts>,
     /// the analog lines made by an expression (on the samples as they are) that a derived line may be made from: a
     /// request run elsewhere makes them again there
     pub math: Vec<crate::math::Math>,
@@ -450,14 +452,15 @@ impl AnalysisWork {
                 wireskein_analysis::split::Split::Whole(ls) => lines_owned = Some(ls),
             }
         }
-        let (claims, relations) = match claims {
-            Some(c) => (c, vec![]),
+        let (claims, relations, findings) = match claims {
+            Some(c) => (c, vec![], vec![]),
             None => {
                 // as `wireskein analyze --mode all` gives a part read whole: the claims shaped, the relations (a
                 // UART pair's SCPI) beside them
                 let lines: &[wireskein_io::Line] = lines_owned.as_deref().unwrap_or(&p.lines);
-                wireskein_analysis::analyze_lines(
+                wireskein_analysis::analyze_found(
                     lines,
+                    &p.volts,
                     p.tick_hz,
                     p.n_ticks,
                     &self.hints,
@@ -468,6 +471,18 @@ impl AnalysisWork {
         let mut part = json!({"part": p.part, "claims": claims});
         if !relations.is_empty() {
             part["relations"] = Value::Array(relations);
+        }
+        // what is worth a look, as the document has it (docs/analysis-format.md §4.2)
+        // (of a range: what its lines' voltages tell is of the whole part)
+        let findings: Vec<Value> = findings
+            .into_iter()
+            .filter(|f| {
+                p.range
+                    .is_none_or(|(a, b)| f["e"].as_i64().unwrap_or(0) > a && f["s"].as_i64().unwrap_or(0) < b)
+            })
+            .collect();
+        if !findings.is_empty() {
+            part["findings"] = Value::Array(findings);
         }
         // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
         let mut doc = json!({ "parts": [part], "rate": p.tick_hz });

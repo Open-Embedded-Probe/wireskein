@@ -17,6 +17,7 @@ pub mod segments;
 pub mod split;
 pub mod states;
 pub mod survey;
+pub mod volts;
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -524,13 +525,15 @@ pub fn analyze_lines(
     hints: &Value,
     shape: &Shape,
 ) -> Result<(Vec<Value>, Vec<Value>), String> {
-    analyze_found(lines, rate, n, hints, shape).map(|(c, r, _)| (c, r))
+    analyze_found(lines, &volts::Volts::new(), rate, n, hints, shape).map(|(c, r, _)| (c, r))
 }
 
-/// `analyze_lines` with what is worth a look beside the claims and the relations (`findings::of`).
+/// `analyze_lines` with what is worth a look beside the claims and the relations (`findings::of`; `volts`: what the
+/// voltages of the lines that have one tell).
 #[allow(clippy::type_complexity)]
 pub fn analyze_found(
     lines: &[wireskein_io::Line],
+    volts: &volts::Volts,
     rate: f64,
     n: i64,
     hints: &Value,
@@ -545,7 +548,7 @@ pub fn analyze_found(
     Ok((
         claims_shaped(&claims, shape, lines, rate, n, None),
         relations_shaped(relations, shape),
-        findings::of(&claims, lines, rate, n, None),
+        findings::of(&claims, lines, volts, rate, n, None),
     ))
 }
 
@@ -1092,7 +1095,8 @@ pub fn analyze_file_asked(
         d.insert("claims".into(), Value::Array(shaped));
         // (select mode gives the layers asked for, and nothing beside them)
         if mode != "select" {
-            let found = findings::of(&claims, lines, rate, p.ticks, window);
+            let volts = volts::of_lines(lines, &p.analog, cap.tick_hz);
+            let found = findings::of(&claims, lines, &volts, rate, p.ticks, window);
             if !found.is_empty() {
                 d.insert("findings".into(), Value::Array(found));
             }

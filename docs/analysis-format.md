@@ -325,6 +325,10 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `no_ack` | error | A CAN frame nobody acknowledged | `id` |
 | `bad_frame` | error | Another fault of a CAN frame | `id`, `error` |
 | `led_changed` | error | The input and the output of an RGB LED are both recorded, and a colour passed on is not the one sent | `led` (which), `sent`, `got` |
+| `low_high` | note | A line made of a voltage whose high is under 2.0 V: an input of 3.3 V or 5 V logic may not take it as one | `volts` (its high) |
+| `high_low` | warn | Its low stays over 0.8 V: two outputs on the wire, say | `volts` (its low) |
+| `slow_rise` | warn | An I2C line takes longer from 30 to 70 % than its speed allows (1000 ns up to 100 kHz, 300 ns up to 400 kHz, 120 ns up to 1 MHz): the pull-up is weak | `rise_ns` (the middle one of its rises), `limit_ns` |
+| `ringing` | warn | After an edge the voltage swings past its level and back, by more than 40 % of the way between the levels in all (told once a line, where it is widest) | `volts` (the swing), `edges` (after how many) |
 
 ## 5. The field set, and the two engines
 

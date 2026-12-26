@@ -207,10 +207,20 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
                 }
             }
             for p in problems {
-                let c = pal.level(p.level);
-                let b = egui::Button::new(RichText::new(format!("⚠ {}", p.text)).color(c))
-                    .stroke(Stroke::new(1.0, c))
-                    .corner_radius(10.0);
+                // (good to know: in the colour of its frame on the waveform)
+                let c = match p.level {
+                    Level::Note => pal.analog,
+                    l => pal.level(l),
+                };
+                let b = egui::Button::new(
+                    RichText::new(match p.level {
+                        Level::Note => p.text.clone(),
+                        _ => format!("⚠ {}", p.text),
+                    })
+                    .color(c),
+                )
+                .stroke(Stroke::new(1.0, c))
+                .corner_radius(10.0);
                 if ui.add(b).clicked()
                     && let Some(go) = &p.go
                 {
@@ -235,7 +245,10 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
         });
     });
     for c in cmds {
-        let to_list = matches!(&c, Command::ShowSummaryTarget(Target::Bus { .. }));
+        let to_list = matches!(
+            &c,
+            Command::ShowSummaryTarget(Target::Bus { .. } | Target::Findings { .. })
+        );
         if cx.run(c)
             && to_list
             && let Some(l) = cx.s.lists.first().map(|l| l.id.0)

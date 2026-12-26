@@ -230,6 +230,10 @@ analyze が、読めた内容と線の変化から自分で見つけた、見る
 | `no_ack` | error | CAN のフレームに誰も ACK を返さなかった | `id` |
 | `bad_frame` | error | CAN のフレームのほかの誤り | `id`、`error` |
 | `led_changed` | error | RGB LED の入力と、その LED の出力の両方が記録にあって、送られた色と違う色が次へ渡った | `led`（何個目か）、`sent`、`got` |
+| `low_high` | note | 電圧から作った線で、High が 2.0 V に届かない。3.3 V や 5 V のロジックの入力は High と読まないことがある | `volts`（High の電圧） |
+| `high_low` | warn | Low が 0.8 V より下がらない。1 本の線に出力が 2 つつながっている、など | `volts`（Low の電圧） |
+| `slow_rise` | warn | I2C の線の立ち上がり（30 % から 70 %）が、その速さで許される時間より長い（100 kHz まで 1000 ns、400 kHz まで 300 ns、1 MHz まで 120 ns）。プルアップが弱い | `rise_ns`（立ち上がりの中央値）、`limit_ns` |
+| `ringing` | warn | エッジの後、電圧が行き過ぎて戻る。その振れ幅が、High と Low の差の 40 % を超える（1 本の線に 1 つ、いちばん大きい所） | `volts`（振れ幅）、`edges`（起きたエッジの数） |
 
 ## 5. フィールドセットと 2 つのエンジン
 

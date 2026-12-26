@@ -233,6 +233,7 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
         | C::HideChannel { .. }
         | C::OmitHidden(_)
         | C::ReadMarks(_)
+        | C::Findings(_)
         | C::SetGlitchFilter { .. }
         | C::SetAnalogRange { .. }
         | C::SetAnalogProbe { .. }

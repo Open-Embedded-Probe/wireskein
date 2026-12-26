@@ -33,6 +33,15 @@ def _parse_rate(text: str) -> float:
     return rate
 
 
+def rate_of(dev: dict[str, str], path) -> float:
+    """The session's sample rate, from its metadata's [device 1]."""
+    if "samplerate" not in dev:
+        # (sigrok writes none where the device had none set: times in samples only, which analysis cannot read)
+        raise ValueError(f"{Path(path).name}: the .sr gives no samplerate (its metadata has none); "
+                         f"analysis needs the sample rate")
+    return _parse_rate(dev["samplerate"])
+
+
 def metadata(z: zipfile.ZipFile) -> dict[str, dict[str, str]]:
     """The session's metadata, by section (as wireskein-io's `metadata`). Each line stands alone: sigrok 0.2 wrote a
     probe's trigger on an indented line (" trigger1 = 0") that an ini reader would join to the probe's name."""
@@ -78,11 +87,7 @@ def _read_sr(path: Path) -> Capture:
     with zipfile.ZipFile(path) as z:
         cfg = metadata(z)
         dev = cfg["device 1"]
-        if "samplerate" not in dev:
-            # (sigrok writes none where the device had none set: times in samples only, which analysis cannot read)
-            raise ValueError(f"{Path(path).name}: the .sr gives no samplerate (its metadata has none); "
-                             "analysis needs the sample rate")
-        rate = _parse_rate(dev["samplerate"])
+        rate = rate_of(dev, path)
         unitsize = int(dev.get("unitsize", "1"))
         prefix = dev.get("capturefile", "logic-1")
         extra = _extra(z)
@@ -323,11 +328,7 @@ def read_sr_changes(path: Path, start: int = 0, end: int | None = None) -> Captu
         extra = _extra(z)
         if extra.get("analog") or any(int(c.get("step", 1)) != 1 for c in extra.get("channels", {}).values()):
             return None
-        if "samplerate" not in dev:
-            # (sigrok writes none where the device had none set: times in samples only, which analysis cannot read)
-            raise ValueError(f"{Path(path).name}: the .sr gives no samplerate (its metadata has none); "
-                             "analysis needs the sample rate")
-        rate = _parse_rate(dev["samplerate"])
+        rate = rate_of(dev, path)
         unitsize = int(dev.get("unitsize", "1"))
         prefix = dev.get("capturefile", "logic-1")
         names, _ = _names(dev, extra)
@@ -385,11 +386,7 @@ def convert_sr(path: Path, out: Path, start: int = 0, end: int | None = None, ex
         if any(n not in ("version", "metadata") and n != prefix and not n.startswith(prefix + "-")
                for n in z.namelist()):
             return None
-        if "samplerate" not in dev:
-            # (sigrok writes none where the device had none set: times in samples only, which analysis cannot read)
-            raise ValueError(f"{Path(path).name}: the .sr gives no samplerate (its metadata has none); "
-                             "analysis needs the sample rate")
-        rate = _parse_rate(dev["samplerate"])
+        rate = rate_of(dev, path)
         unitsize = int(dev.get("unitsize", "1"))
         names, _ = _names(dev)
         total = int(dev.get("total probes", unitsize * 8))

@@ -645,6 +645,7 @@ const VIEW_MORE: &[Shape] = &[
         "rb.g.wave",
         &[
             C("view.read_marks"),
+            C("view.findings"),
             F(Field::Bands, ""),
             F(Field::AnnLayers, "ui.ann_layers"),
         ],
@@ -788,6 +789,7 @@ impl Session {
                         .or_else(|| {
                             (cmd == "view.read_marks" && self.layout.read_marks_off).then(|| t("rb.reads_show"))
                         })
+                        .or_else(|| (cmd == "view.findings" && self.layout.findings_off).then(|| t("rb.findings_show")))
                         .or_else(|| short_label(cmd, lang))
                         .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
                     tip: if key.is_empty() || said.is_empty() {
@@ -1129,6 +1131,7 @@ mod tests {
             "view.hidden_out",
             "view.show_hidden",
             "view.read_marks",
+            "view.findings",
             "bands",
             "view.add",
             "list.add",
