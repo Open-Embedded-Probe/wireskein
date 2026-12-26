@@ -728,6 +728,23 @@ def _rests_at(cap, pin: str, level: int, rb) -> bool:
     return int(inner.sum()) >= UART_RESTS
 
 
+UART_START_READ = 8       # characters, this many or more, nearly all with their first bit set: a start bit read as data
+
+
+def _upside_down(cap, pin: str, rb, chars) -> bool:
+    """The characters look like a line's read upside down: text sent without a pause frames at the wrong idle level too
+    (each one's stop bit taken for a start, its top bit, always 0, for a stop), and then the start bit is the first of
+    the data, set in every character. So read where the line is at that level longer than the one it rests at: its
+    sender gone at the end of the capture, before it came up. The line rests at the other level too, once at least, the
+    capture's ends counted (the Rust core's uart::upside_down)."""
+    v = np.concatenate([np.asarray(x.values, np.int64) for x in chars]) if chars else np.zeros(0, np.int64)
+    if len(v) < UART_START_READ or np.count_nonzero(v & 1) < 0.95 * len(v) or len(np.unique(v)) < 3:
+        return False
+    u = float(np.median([b[2] for b in rb.blocks]))
+    _, length, lv = cap.channel(pin).runs(cap.n_samples)
+    return bool(np.any(length[lv == 1 - rb.idle] >= UART_REST_BITS * u))
+
+
 def dmx_idles(cap, pin: str) -> list[int]:
     """The idle levels under which the line has a DMX512 break: a run at the other level DMX_BREAK_S long or more
     (up to a second, the standard's limit), where a bit is DMX_MIN_BITS samples or more at 250 kbaud. Both levels
@@ -1923,8 +1940,17 @@ def equivalent(a: Node, b: Node, twins: set | None = None) -> bool:
     if a.analyzer == "uart":
         return a.params["idle"] == b.params["idle"] and abs(a.params["baud"] / b.params["baud"] - 1) <= 0.03
     if a.analyzer in ("spi", "i2c", "sync_unknown", "rvswd"):
-        return a.params.get("sample_edge") == b.params.get("sample_edge")
+        return a.params.get("sample_edge") == b.params.get("sample_edge") or _same_bits(a, b)
     return True
+
+
+def _same_bits(a: Node, b: Node) -> bool:
+    """Two SPI readings of the same lines on the clock's two edges, the same bits read on both: one reading, not two
+    rivals (data that changes away from both edges of a clock high for a small part of its period)."""
+    if a.analyzer != "spi" or a.roles != b.roles:
+        return False
+    x, y = a.layers.get("bits"), b.layers.get("bits")
+    return x is not None and y is not None and x.data == y.data and np.array_equal(x.bits, y.bits)
 
 
 @dataclass
@@ -2744,8 +2770,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             n0 = len(roots)
             runs += _async_at(c, view_cap, g, k, rb, by_type, roots)
             framing = [float(n.metrics.get("framing_rate", 0.0)) for n in roots[n0:] if n.analyzer == "uart"]
-            if (not baud and "idle" not in ug and max(framing, default=0.0) < UART_OTHER_IDLE
-                    and _rests_at(view_cap, g.pin, 1 - rb.idle, rb)):
+            chars = [x for n in roots[n0:] if n.analyzer == "uart" for _, _, x in n.layers["chars"] if x is not None]
+            if (not baud and "idle" not in ug
+                    and (max(framing, default=0.0) < UART_OTHER_IDLE and _rests_at(view_cap, g.pin, 1 - rb.idle, rb)
+                         or _upside_down(view_cap, g.pin, rb, chars))):
                 # the idle level the survey took is the line's level most of the time: a line undriven between
                 # transmissions (RS-485 floating low, sigrok-dumps' wizmodbus) rests at the other between its
                 # characters; where its characters frame poorly, read under the other too (the checks choose)

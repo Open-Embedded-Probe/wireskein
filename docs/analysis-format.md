@@ -318,19 +318,22 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `data_nak` | warn | The target did not take a byte written to it | `addr`, `byte` (which) |
 | `sda_held`, `scl_held` | error | SDA (SCL) low for more than about ten clocks with nothing being sent | |
 | `clock_stopped` | error | SCL stops changing for good while SDA goes on: the bus is read up to there only | `others_after`: SDA's changes after it |
-| `spike` | warn | A pulse thinner than a fifth of a bit (I2C: of SCL's low), the line back where it was after it | `changes` |
+| `spike` | warn | A pulse thinner than a fifth of a bit (I2C: of SCL's low), the line back where it was after it. On an SPI, the clock's line only: thinner than a third of the shorter of that transfer's usual high and low | `changes` |
 | `bounce` | warn | One edge crossed the threshold more than once | `changes` |
 | `speed_off` | warn | A UART 2 to 7.5 % off a usual speed (told from eight characters on) | `baud`, `usual`, `percent` |
 | `inverted` | note | A UART that rests low | |
+| `break` | note, warn | A UART's line away from its rest for longer than a character (a break); warn where it does not come back before the recording ends (its sender without power, a wire come off). One the recording starts in is not told | |
 | `bad_character` | warn | A character whose stop bit or parity is wrong | `value`, `parity` (it is the parity) |
 | `error_frame` | error | A CAN frame cut short by an error flag | `id`, `error` |
 | `no_ack` | error | A CAN frame nobody acknowledged | `id` |
 | `bad_frame` | error | Another fault of a CAN frame | `id`, `error` |
 | `id_no_answer` | warn, note | An SPI bus asks a chip who it is (`9F`, the identity read of flash memories) and nothing comes back: the answer's line stays at one level (warn), or no line of the recording carries an answer (note: it may not have been recorded) | `command` |
 | `cs_each_byte` | warn | The select is let go after `9F` and after each of the bytes that should clock its answer out: the chip takes each for a command of its own | `command` |
+| `odd_clocks` | warn | The clocks of an SPI's selection are no whole number of bytes (words), where nearly all the others' are (three quarters or more of the selections seen whole, and three at least): a pulse on the clock or a clock lost, every bit after it read one place off | `clocks` (how many), `word` (the bits of a word) |
 | `led_changed` | error | The input and the output of an RGB LED are both recorded, and a colour passed on is not the one sent | `led` (which), `sent`, `got` |
 | `low_high` | note | A line made of a voltage whose high is under 2.0 V: an input of 3.3 V or 5 V logic may not take it as one | `volts` (its high) |
 | `high_low` | warn | Its low stays over 0.8 V: two outputs on the wire, say | `volts` (its low) |
+| `short_setup` | warn | An I2C's SDA changes just before SCL rises: less than the data setup time its speed asks (250 ns to 100 kHz, 100 ns to 400 kHz, 50 ns to 1 MHz). One a bus, at the shortest; not looked for where that time is under five samples | `setup_ns`, `limit_ns`, `bits` (how many bits are under it) |
 | `slow_rise` | warn | An I2C line takes longer from 30 to 70 % than its speed allows (1000 ns up to 100 kHz, 300 ns up to 400 kHz, 120 ns up to 1 MHz): the pull-up is weak | `rise_ns` (the middle one of its rises), `limit_ns` |
 | `ringing` | warn | After an edge the voltage swings past its level and back, by more than 40 % of the way between the levels in all (told once a line, where it is widest) | `volts` (the swing), `edges` (after how many) |
 | `not_read` | warn | A stretch of a part read in pieces that the bus was read badly in, or not at all (`split.doubtful` says why): the bus changed its speed there, say, or something else took the lines | |

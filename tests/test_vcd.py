@@ -125,6 +125,16 @@ def test_a_simulators_vcd(tmp_path):
         load(p)
 
 
+@pytest.mark.parametrize("end, ticks", [("", 4), ("#30\n", 4), ("#120\n", 12), ("#125\n", 13)])
+def test_the_last_time_written_is_the_recordings_end(tmp_path, end, ticks):
+    """A time with no change after it (sigrok's end, a simulator's) is how long the lines stayed as they were: the last
+    character of a UART has its stop bit there."""
+    p = tmp_path / "end.vcd"
+    p.write_text("$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n#30\n0!\n" + end)
+    cap = load(p)
+    assert (cap.rate, cap.n_samples, list(cap.channels[0].edges)) == (1e8, ticks, [1, 3])
+
+
 def test_not_a_vcd(tmp_path):
     (tmp_path / "x.vcd").write_text("hello\n")
     with pytest.raises(ValueError, match="not a WireSkein file, a sigrok session"):

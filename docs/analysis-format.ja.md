@@ -223,19 +223,22 @@ analyze が、読めた内容と線の変化から自分で見つけた、見る
 | `data_nak` | warn | 書き込みのバイトを相手が受け取らなかった | `addr`、`byte`（何バイト目か） |
 | `sda_held`、`scl_held` | error | 通信していないのに、SDA（SCL）が約 10 クロック分より長く Low | |
 | `clock_stopped` | error | SCL の変化が途中で止まり、SDA だけが続いている。バスはそこまでしか読めない | `others_after`: その後の SDA の変化の数 |
-| `spike` | warn | 1 ビット（I2C は SCL の Low）の 5 分の 1 より細いパルス。線は元のレベルに戻る | `changes` |
+| `spike` | warn | 1 ビット（I2C は SCL の Low）の 5 分の 1 より細いパルス。SPI ではクロックの線だけを見て、その転送のクロックのふだんの High と Low の、短い方の 3 分の 1 より細いもの。線は元のレベルに戻る | `changes` |
 | `bounce` | warn | 1 つのエッジが、しきい値を何度もまたいだ | `changes` |
 | `speed_off` | warn | UART の速度が、よく使う速度から 2〜7.5 % ずれている（8 文字以上読めたとき） | `baud`、`usual`、`percent` |
 | `inverted` | note | UART の休みのレベルが Low | |
+| `break` | note、warn | UART の線が、1 文字より長く待機と逆のレベルにあった（ブレーク）。そのまま記録の終わりまで戻らなければ warn（送り側の電源か配線が切れている、など）。記録の始まりから続いているものは出さない | |
 | `bad_character` | warn | ストップビットかパリティの合わない文字 | `value`、`parity`（パリティが合わない） |
 | `error_frame` | error | CAN のフレームがエラーフラグで切られた | `id`、`error` |
 | `no_ack` | error | CAN のフレームに誰も ACK を返さなかった | `id` |
 | `bad_frame` | error | CAN のフレームのほかの誤り | `id`、`error` |
 | `id_no_answer` | warn、note | SPI で識別番号を読み出したのに（`9F`。フラッシュメモリの命令）、何も返ってこない。応答の線が同じレベルのまま（warn）か、記録したどの線にも応答がない（note。記録していないだけかもしれない） | `command` |
 | `cs_each_byte` | warn | `9F` の後と、その応答を読むための各バイトの後で、チップセレクトが戻っている。部品は 1 バイトずつを別の命令と受け取る | `command` |
+| `odd_clocks` | warn | SPI のチップセレクトの間のクロックの数が、1 バイト（1 ワード）の倍数でない。ほかの転送はほとんどが倍数のとき（全体が見えている転送の 4 分の 3 以上、かつ 3 件以上）。クロックに乗ったパルスか、失われたクロックで、その後のビットがずれて読まれる | `clocks`（クロックの数）、`word`（1 ワードのビット数） |
 | `led_changed` | error | RGB LED の入力と、その LED の出力の両方が記録にあって、送られた色と違う色が次へ渡った | `led`（何個目か）、`sent`、`got` |
 | `low_high` | note | 電圧から作った線で、High が 2.0 V に届かない。3.3 V や 5 V のロジックの入力は High と読まないことがある | `volts`（High の電圧） |
 | `high_low` | warn | Low が 0.8 V より下がらない。1 本の線に出力が 2 つつながっている、など | `volts`（Low の電圧） |
+| `short_setup` | warn | I2C の SDA が、SCL の立ち上がりの直前に変わっている。準備時間が、その速さの規格の下限（100 kHz まで 250 ns、400 kHz まで 100 ns、1 MHz まで 50 ns）より短い。バスごとに 1 件、いちばん短い所。下限が 5 サンプルに満たない記録では調べない | `setup_ns`、`limit_ns`、`bits`（下限を割ったビットの数） |
 | `slow_rise` | warn | I2C の線の立ち上がり（30 % から 70 %）が、その速さで許される時間より長い（100 kHz まで 1000 ns、400 kHz まで 300 ns、1 MHz まで 120 ns）。プルアップが弱い | `rise_ns`（立ち上がりの中央値）、`limit_ns` |
 | `ringing` | warn | エッジの後、電圧が行き過ぎて戻る。その振れ幅が、High と Low の差の 40 % を超える（1 本の線に 1 つ、いちばん大きい所） | `volts`（振れ幅）、`edges`（起きたエッジの数） |
 | `not_read` | warn | 分割して読んだ区画のうち、そのバスとしてほとんど、またはまったく読めなかった所（理由は `split.doubtful`）。途中で速度が変わった、別のものが同じ線を使った、など | |

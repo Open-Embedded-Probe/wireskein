@@ -183,7 +183,7 @@ pub(crate) fn clock_of(ch: &Channel, clean: Clean, how: usize) -> Option<Clock> 
         return None;
     }
     let d: Vec<f64> = c.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
-    let half = median(&d);
+    let half = crate::sync::half_period(&c, median(&d));
     let cc = Channel::new(ch.name, ch.initial, &c);
     let (rises, falls) = (edges_to(&cc, 1), edges_to(&cc, 0));
     Some(Clock {

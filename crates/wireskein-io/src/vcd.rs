@@ -214,12 +214,17 @@ pub fn read(text: &str) -> Result<Capture, String> {
             (fraction((n / gg) as i64, d), g, 1)
         }
     };
+    let up = |x: i128| -> Result<i64, String> {
+        (x.checked_mul(per_tick_den))
+            .map(|x| x.div_euclid(per_tick_num) + (x.rem_euclid(per_tick_num) != 0) as i128)
+            .filter(|&x| x < crate::sound::TICKS_MAX as i128)
+            .map(|x| x as i64)
+            .ok_or_else(past)
+    };
+    // the recording lasts past its last change, and to the last time written: one with no change after it says how long
+    // the lines stayed so (sigrok's, a simulator's) - the stop bit of a last character
     // (every time is at most the last: in reach, so are they)
-    let t_end = changes.iter().flatten().map(|x| x.0).max().unwrap_or(0);
-    let end = (t_end.checked_mul(per_tick_den))
-        .map(|x| x.div_euclid(per_tick_num) + (x.rem_euclid(per_tick_num) != 0) as i128)
-        .filter(|&x| x < crate::sound::TICKS_MAX as i128)
-        .ok_or_else(past)? as i64;
+    let end = (up(changes.iter().flatten().map(|x| x.0).max().unwrap_or(0))? + 1).max(up(t)?);
     let to_tick = |x: i128| -> i64 {
         // x / per_tick, rounded (ties to even, as Python's round of a Fraction) where not whole
         let (num, den) = (x * per_tick_den, per_tick_num);
@@ -230,7 +235,7 @@ pub fn read(text: &str) -> Result<Capture, String> {
             q
         }) as i64
     };
-    let ticks = whole(&extra["ticks"], "ticks")?.unwrap_or(end + 1);
+    let ticks = whole(&extra["ticks"], "ticks")?.unwrap_or(end);
     let mut traces = vec![];
     let mut not_read = vec![];
     let mut xz = 0usize;

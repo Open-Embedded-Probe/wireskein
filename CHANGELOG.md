@@ -17,6 +17,18 @@
 - (JA) 電圧から作ったデジタルの線が、元の線の一部とわかる表示になりました。元の名前のすぐ下に「└ デジタル」、行が隣にない所（一覧・読んだ結果・吹き出し）では「CS デジタル」と出します。バスのピンも電圧の線の名前（`CS_d` ではなく `CS`）で出ます。自分で付けた名前はそのままです。コマンド・`--ch`・ファイルでの名前は `CS_d` のままです。比べるために重ねた記録の線も、同じ名前で、元の電圧のすぐ下に出ます。
 - (EN) What analyze finds by itself tells two faults of SPI: a chip asked who it is (`9F`) that does not answer, and a select let go after every byte, which cuts the command short.
 - (JA) 「気づいた点」が SPI の故障を 2 つ教えるようになりました。識別番号の読み出し（`9F`）に部品が答えないときと、チップセレクトが 1 バイトごとに戻って命令が途中で切れているときです。
+- (EN) And two faults of an SPI's clock: a selection whose clocks are no whole number of bytes where the others' are (`95 clocks, not a multiple of 8`: every bit after the slip is read one place off), and thin pulses or bouncing edges on the clock's line.
+- (JA) SPI のクロックの故障も 2 つ教えます。ほかの転送と違ってクロックの数がバイトの倍数でない転送（「クロックが 95 回（8 の倍数でない）」。ずれた所から後のビットは 1 つずつずれて読まれます）と、クロックの線の細いパルスやエッジのばたつきです。
+- (EN) And a break on a UART's line (`Break 1.13 ms`): low for longer than a character, which was passed over without a word.
+- (JA) UART のブレーク（1 文字より長い Low。「ブレーク 1.13 ms」）も教えます。前は何も言わずに読み飛ばしていました。
+- (EN) And I2C data that settles too late: SDA changing less than the setup time of the bus's speed before SCL rises (`Data settles 120 ns before the clock (I2C: 250 ns)`), the first thing to go with weak pull-ups.
+- (JA) I2C のデータの確定が遅いことも教えます。SDA の変化が、SCL の立ち上がりに対して規格の準備時間より近いときです（「データの確定がクロックの 120 ns 前（I2C の下限 250 ns）」）。プルアップが弱いと、まずここが足りなくなります。
+- (EN) Fix: one line of text on a UART whose line then stays low (its sender switched off), or was low before it came up, could be read upside down, as other bytes: the line was taken to rest at the level it was at the longest, and text sent without a pause frames both ways. Where the characters look like that, both ways are read and the better one is kept, in both engines.
+- (JA) 修正: UART で 1 行だけ送った後に線が Low のままになる（送り側の電源が切れた）記録や、起動前に長く Low だった記録で、上下を逆に、別のバイトとして読むことがありました。いちばん長くいたレベルを待機と見ていて、詰めて送った文字は逆向きでも形が合うためです。そう見える文字のときは両方の向きで読み、合う方を採るようにしました（両方のエンジン）。
+- (EN) Fix: an SPI whose clock is high for a small part of its period (under about a fifth, as a program that sets the pin makes it) was not read by the Rust engine, and its clock was taken for an RGB LED string all dark, *confirmed*; the Python engine called the bus ambiguous. Both read it, and are sure of it.
+- (JA) 修正: クロックの High が周期の 5 分の 1 ほどより短い SPI（ソフトウェアでピンを動かす SPI に多い形）を、Rust のエンジンが読めず、クロックを「全部消灯の RGB LED」の「確定」と出していました。Python のエンジンは「あいまい」止まりでした。どちらも確定で読めるようにしました。
+- (EN) Fix: a VCD lasts to the last time written in it, also with no change there (sigrok's and simulators' files end so). It ended at the last change, and the last character of a UART could be left out for want of its stop bit.
+- (JA) 修正: VCD の長さを、変化のない最後の時刻（sigrok やシミュレーターが終わりに書くもの）までにしました。前は最後の変化で終わりとしていて、UART の最後の 1 文字が、ストップビットが足りずに抜けることがありました。
 - (EN) Fix: an I2C bus whose clock stops part way through the recording (a probe's glitch filter locked up, a wire come off) while SDA goes on was not read, or SDA was taken for a UART, once *confirmed*. It is read up to where the clock stopped, in both engines, and what analyze finds says so there: "Clock stopped, the data line goes on 0.8 s".
 - (JA) 修正: 記録の途中で I2C のクロックが止まり（プローブのグリッチフィルターの固着、配線の外れなど）、SDA だけが続いていると、バスとして読めないか、SDA を UART と取り違えて「確定」と出すことがありました。クロックが止まった所までを I2C として読むようにし（両方のエンジン）、止まった所を「気づいた点」が「クロックが停止、データ線は 0.8 s 続く」と知らせます。
 - (EN) Fix: with two SPI buses of different speeds at once, the select of the faster could be taken for a data line of the slower (each of its few changes fell between two of the slower's clock edges), and both were read wrong, the slower *confirmed*. A line that selects another clock's whole bytes is no data line now, in both engines.

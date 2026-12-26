@@ -57,11 +57,16 @@ class PairRelation:
                                              # numerous than its own, its own may be there: taxonomy._select_set)
 
     @property
+    def keeps(self) -> float:
+        """How the line's changes keep to the clock, however few they are."""
+        return self.co_activity * max(self.phase_rise, self.phase_fall)
+
+    @property
     def data_score(self) -> float:
         # a phase concentration from a handful of edges is weak evidence
         n_inside = self.other_edges_per_burst * max(1, self.n_bursts)
         quantity = 1.0 - np.exp(-n_inside / 8.0)
-        return self.co_activity * max(self.phase_rise, self.phase_fall) * quantity
+        return self.keeps * quantity
 
     @property
     def select_score(self) -> float:

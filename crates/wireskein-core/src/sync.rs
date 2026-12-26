@@ -178,13 +178,29 @@ pub fn busier_line(line: &[i64], clock: &Channel) -> bool {
     busier(&per, &per_len, med)
 }
 
-/// A clock's bursts: its edges split where a gap is over 4 times the median one; (first edge, last edge).
+/// Half a clock's period, `run` the middle one of its runs: that, but for a clock high (or low) for a small part of its
+/// period, as a program that sets the pin makes it - its runs are of two lengths and the middle one is either - where it
+/// is half the middle time from one change to the next but one.
+pub fn half_period(clock: &[i64], run: f64) -> f64 {
+    let two: Vec<f64> = clock.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
+    if two.is_empty() {
+        return run;
+    }
+    let half = crate::kernels::median(&two) / 2.0;
+    if (0.5 * half..=1.5 * half).contains(&run) {
+        run
+    } else {
+        half
+    }
+}
+
+/// A clock's bursts: its edges split where a gap is over 4 times half its period; (first edge, last edge).
 pub fn bursts(clock: &[i64]) -> Vec<(i64, i64)> {
     if clock.len() < 2 {
         return vec![];
     }
     let gaps: Vec<f64> = clock.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
-    let m = crate::kernels::median(&gaps);
+    let m = half_period(clock, crate::kernels::median(&gaps));
     let mut out = vec![];
     let mut a = clock[0];
     for i in 0..gaps.len() {

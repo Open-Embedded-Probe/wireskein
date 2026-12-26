@@ -6,6 +6,7 @@ use crate::Candidate;
 use crate::kernels::median;
 use crate::pulse::{best_of_line_views, candidate, hex, obj};
 use crate::pulsecode::{pulses, q, split, ticks_k, to_bytes, views};
+use crate::uart::CLOCKS_A_BUS;
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
@@ -227,6 +228,20 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
         .iter()
         .filter(|ch| ch.edges.len() >= 16)
         .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.rate, k, ch.edges)))
+        // a string all dark is pulses all alike, as a clock's: no string where another line keeps to it as data (an
+        // SPI clock high for a tenth of its period, its transfers of 96 bits; Python's staged._clocks_a_bus)
+        .filter(|c| {
+            let dark = c.evidence["rarer_bits"] == json!(0.0);
+            let of = view
+                .channels
+                .iter()
+                .find(|ch| c.roles.get("data").is_some_and(|x| x == ch.name));
+            !dark
+                || of.is_none_or(|ch| {
+                    let kept = |o: &&Channel| o.name != ch.name && crate::sync::keeping(o.edges, ch) >= CLOCKS_A_BUS;
+                    !view.channels.iter().any(|o| kept(&o))
+                })
+        })
         .collect()
 }
 

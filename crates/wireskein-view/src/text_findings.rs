@@ -57,6 +57,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("finding.speed_off.n", "{off}", "{off}"),
     ("finding.inverted", "Rests low (inverted)", "極性が逆（待機が Low）"),
     ("finding.bad_character", "Bad stop bit", "ストップビットの誤り"),
+    ("finding.break", "Break", "ブレーク"),
+    ("finding.break.n", "Break {time}", "ブレーク {time}"),
     ("finding.bad_parity", "Parity error", "パリティの誤り"),
     ("finding.error_frame", "Error frame", "エラーフレーム"),
     ("finding.no_ack", "Not acknowledged", "ACK なし"),
@@ -70,6 +72,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "finding.cs_each_byte",
         "CS let go after every byte",
         "CS が 1 バイトごとに戻っている",
+    ),
+    ("finding.odd_clocks", "Clocks not in whole words", "クロック数が半端"),
+    (
+        "finding.odd_clocks.n",
+        "{clocks} clocks, not a multiple of {word}",
+        "クロックが {clocks} 回（{word} の倍数でない）",
     ),
     ("finding.led_changed", "LED colour changed", "LED の色が変化"),
     (
@@ -94,6 +102,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "finding.slow_rise.n",
         "Slow rise {rise} (I2C: {limit})",
         "立ち上がりが遅い {rise}（I2C の上限 {limit}）",
+    ),
+    (
+        "finding.short_setup",
+        "Data late before the clock",
+        "データの確定が遅い",
+    ),
+    (
+        "finding.short_setup.n",
+        "Data settles {setup} before the clock (I2C: {limit})",
+        "データの確定がクロックの {setup} 前（I2C の下限 {limit}）",
     ),
     ("finding.ringing", "Ringing", "鳴り（リンギング）"),
     ("finding.ringing.n", "Ringing {volts} V", "鳴り（リンギング）{volts} V"),

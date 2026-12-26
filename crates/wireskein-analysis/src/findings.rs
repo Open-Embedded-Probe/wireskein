@@ -92,7 +92,13 @@ pub fn of(
         .enumerate()
         .filter(|(_, c)| c.verdict != "ambiguous")
         .map(|(i, c)| {
-            let lay = order::layers_without(&c.layers, order::sampled_layers(&c.protocol));
+            // (an SPI's frames tell their clocks)
+            let skip: Vec<&str> = order::sampled_layers(&c.protocol)
+                .iter()
+                .copied()
+                .filter(|l| (c.protocol.as_str(), *l) != ("spi", "frames"))
+                .collect();
+            let lay = order::layers_without(&c.layers, &skip);
             (i, c, lay)
         })
         .collect();
@@ -131,10 +137,16 @@ impl Pieces {
     /// What one bus tells by itself, of `lines` of `n` ticks.
     pub fn read(&mut self, b: &Bus, lines: &[Line], rate: f64, n: i64) {
         match b.protocol {
-            "i2c" => i2c(b, lines, n, self),
-            "uart" => uart(b, rate, n, &mut self.out),
+            "i2c" => {
+                i2c(b, lines, n, self);
+                setup(b, lines, rate, &mut self.out);
+            }
+            "uart" => uart(b, lines, rate, n, &mut self.out),
             "can" => can(b, &mut self.out),
-            "spi" => spi(b, &mut self.out),
+            "spi" => {
+                spi(b, &mut self.out);
+                clocks(b, lines, n, &mut self.out);
+            }
             _ => {}
         }
         if let Some(unit) = shortest(b, rate) {
@@ -316,6 +328,125 @@ fn spi(b: &Bus, out: &mut Vec<Found>) {
     }
 }
 
+/// So many of an SPI's selections hold whole words, or more: one that does not is a slip, no word of another length.
+const WHOLE: f64 = 0.75;
+
+/// An SPI's clocks, selection by selection: a number of them that is no whole number of words where the others' are (a
+/// clock too many or too few: every bit after it is read one place off; `odd_clocks`), and levels of the clock too short
+/// for it (`thin`, against the selection's own pace: a flash asked who it is slowly and read fast).
+fn clocks(b: &Bus, lines: &[Line], n: i64, out: &mut Vec<Found>) {
+    let of = |r: &str| b.roles.get(r).and_then(|x| lines.iter().find(|l| &l.name == x));
+    let Some(clk) = of("clk") else { return };
+    let frames: Vec<(i64, i64, u64)> = items(b.lay, "frames")
+        .iter()
+        .map(|f| (tick(f, "s"), tick(f, "e"), f["bits"].as_u64().unwrap_or(0)))
+        .collect();
+    // (a flash's commands on two or four lines take the clocks they take: `commands` tells the ones cut short)
+    if let Some(cs) = of("cs").filter(|_| b.params.get("commands").is_none()) {
+        let word = b.params.get("word_bits").and_then(|x| x.as_u64()).unwrap_or(8).max(1);
+        // (a selection the recording starts or ends in is not held whole)
+        let held = |f: &&(i64, i64, u64)| {
+            cs.edges.first().is_some_and(|&a| a <= f.0) && cs.edges.last().is_some_and(|&z| z >= f.1 && z < n)
+        };
+        let held: Vec<_> = frames.iter().filter(held).collect();
+        let whole = held.iter().filter(|f| f.2.is_multiple_of(word)).count();
+        if whole >= 3 && whole as f64 >= WHOLE * held.len() as f64 {
+            for f in held.iter().filter(|f| !f.2.is_multiple_of(word)) {
+                out.push(Found {
+                    kind: "odd_clocks",
+                    level: WARN,
+                    claim: b.i,
+                    lines: vec![clk.name.clone()],
+                    s: f.0,
+                    e: f.1,
+                    more: json!({"clocks": f.2, "word": word}),
+                });
+            }
+        }
+    }
+    for &(s, e, _) in &frames {
+        let at = |t: i64| clk.edges.partition_point(|&x| x < t);
+        let from = at(s);
+        let edges = &clk.edges[from..at(e + 1)];
+        if edges.len() < 8 {
+            continue;
+        }
+        // (its usual high and its usual low, the shorter of them: a clock made by a program is high for a moment only)
+        let usual = [0, 1].map(|k| {
+            let mut v: Vec<f64> = edges
+                .windows(2)
+                .skip(k)
+                .step_by(2)
+                .map(|w| (w[1] - w[0]) as f64)
+                .collect();
+            crate::report::median(&mut v)
+        });
+        let usual = usual[0].min(usual[1]);
+        if usual < 10.0 * clk.step.max(1) as f64 {
+            continue;
+        }
+        let short = |k: usize| (edges[k + 1] - edges[k]) as f64 * 3.0 < usual;
+        thin_on(b.i, clk, edges, short, out);
+    }
+}
+
+/// I2C's data setup time, SDA settled before SCL rises, by the bus's speed: (up to this clock, the least, ns).
+/// UM10204's table 10: 250 ns to 100 kHz, 100 ns to 400 kHz, 50 ns to 1 MHz (each with a tenth to spare).
+const SETUP_NS: [(f64, f64); 3] = [(110e3, 250.0), (440e3, 100.0), (1.1e6, 50.0)];
+
+/// The least an I2C bit has of it where that is under its limit (`short_setup`, once a bus: how short, in how many
+/// bits), of lines sampled finely enough to tell. Pulled up too weakly, a bit's rise comes late: here is where it is
+/// read wrong first.
+fn setup(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
+    let of = |r: &str| b.roles.get(r).and_then(|x| lines.iter().find(|l| &l.name == x));
+    let (Some(scl), Some(sda)) = (of("scl"), of("sda")) else {
+        return;
+    };
+    let Some((_, limit)) = clock_ticks(scl).and_then(|t| SETUP_NS.iter().find(|m| rate / t <= m.0)) else {
+        return;
+    };
+    let least = limit * 1e-9 * rate;
+    if least < 5.0 * scl.step.max(sda.step).max(1) as f64 {
+        return;
+    }
+    let mut short: Vec<(i64, i64)> = vec![];
+    let mut k = 0;
+    for (i, w) in scl.edges.windows(3).enumerate() {
+        // SCL low from w[0], high from w[1] to w[2]
+        if scl.initial ^ (i % 2 == 0) as u8 != 0 {
+            continue;
+        }
+        let at = |k: usize, t: i64| k + sda.edges[k..].partition_point(|&x| x < t);
+        let (a, z) = (at(k, w[0]), at(k, w[1]));
+        k = z;
+        // (a line moving while SCL is high makes a START or a STOP: no bit; one back where it was, a pulse)
+        if (z - a) % 2 == 1 && at(z, w[2]) == z && ((w[1] - sda.edges[z - 1]) as f64) < least {
+            short.push((sda.edges[z - 1], w[1]));
+        }
+    }
+    if let Some(&(s, e)) = short.iter().min_by_key(|x| x.1 - x.0) {
+        out.push(Found {
+            kind: "short_setup",
+            level: WARN,
+            claim: b.i,
+            lines: vec![sda.name.clone()],
+            s,
+            e,
+            more: json!({
+                "setup_ns": ((e - s) as f64 / rate * 1e9).round(),
+                "limit_ns": limit,
+                "bits": short.len(),
+            }),
+        });
+    }
+}
+
+/// The ticks of a clock line's period: from one of its changes to the next but one, the middle of them.
+fn clock_ticks(l: &Line) -> Option<f64> {
+    let mut p: Vec<f64> = l.edges.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
+    (!p.is_empty()).then(|| crate::report::median(&mut p))
+}
+
 /// The ticks of the shortest level the bus means: half a clock, a bit. None: not told.
 fn shortest(b: &Bus, rate: f64) -> Option<f64> {
     let median = |mut v: Vec<f64>| (!v.is_empty()).then(|| crate::report::median(&mut v));
@@ -344,32 +475,36 @@ fn thin(b: &Bus, lines: &[Line], unit: f64, out: &mut Vec<Found>) {
         if unit < 10.0 * l.step.max(1) as f64 {
             continue;
         }
-        let e = &l.edges;
-        let short = |k: usize| (e[k + 1] - e[k]) as f64 * 5.0 < unit;
-        let mut k = 0;
-        while k + 1 < e.len() {
-            if !short(k) {
-                k += 1;
-                continue;
-            }
-            let from = k;
-            while k + 1 < e.len() && short(k) {
-                k += 1;
-            }
-            // edges from..=k are one burst
-            let changes = k - from + 1;
-            let kind = if changes.is_multiple_of(2) { "spike" } else { "bounce" };
-            out.push(Found {
-                kind,
-                level: WARN,
-                claim: b.i,
-                lines: vec![name.clone()],
-                s: e[from],
-                e: e[k],
-                more: json!({"changes": changes}),
-            });
+        let short = |k: usize| (l.edges[k + 1] - l.edges[k]) as f64 * 5.0 < unit;
+        thin_on(b.i, l, &l.edges, short, out);
+    }
+}
+
+/// The runs of `short` levels among a line's changes `e` (`short(k)`: the one from `e[k]` to the next).
+fn thin_on(claim: usize, l: &Line, e: &[i64], short: impl Fn(usize) -> bool, out: &mut Vec<Found>) {
+    let mut k = 0;
+    while k + 1 < e.len() {
+        if !short(k) {
+            k += 1;
+            continue;
+        }
+        let from = k;
+        while k + 1 < e.len() && short(k) {
             k += 1;
         }
+        // edges from..=k are one burst
+        let changes = k - from + 1;
+        let kind = if changes.is_multiple_of(2) { "spike" } else { "bounce" };
+        out.push(Found {
+            kind,
+            level: WARN,
+            claim,
+            lines: vec![l.name.clone()],
+            s: e[from],
+            e: e[k],
+            more: json!({"changes": changes}),
+        });
+        k += 1;
     }
 }
 
@@ -504,7 +639,7 @@ fn i2c(b: &Bus, lines: &[Line], n: i64, to: &mut Pieces) {
     }
 }
 
-fn uart(b: &Bus, rate: f64, n: i64, out: &mut Vec<Found>) {
+fn uart(b: &Bus, lines: &[Line], rate: f64, n: i64, out: &mut Vec<Found>) {
     let Some(baud) = b.params.get("baud").and_then(|x| x.as_f64()) else {
         return;
     };
@@ -539,7 +674,40 @@ fn uart(b: &Bus, rate: f64, n: i64, out: &mut Vec<Found>) {
     if b.params.get("idle").and_then(|x| x.as_i64()) == Some(0) {
         whole("inverted", NOTE, json!({}));
     }
-    for c in chars.iter().filter(|c| c["ok"] == json!(false)) {
+    // the line away from its rest for longer than a character: no character can be that (one the recording starts in is
+    // a line not driven yet, as often as not)
+    let idle = b.params.get("idle").and_then(|x| x.as_i64()).unwrap_or(1) as u8;
+    let mut breaks: Vec<(i64, i64)> = vec![];
+    if let Some(l) = b
+        .roles
+        .values()
+        .next()
+        .and_then(|x| lines.iter().find(|l| &l.name == x))
+    {
+        for (k, &s) in l.edges.iter().enumerate() {
+            let e = l.edges.get(k + 1).copied().unwrap_or(n);
+            if l.initial ^ (k % 2 == 0) as u8 != idle && (e - s) as f64 > (bits + 0.5) * rate / baud {
+                breaks.push((s, e));
+            }
+        }
+    }
+    for &(s, e) in &breaks {
+        out.push(Found {
+            kind: "break",
+            // (a line that never comes back: its sender gone, or its wire)
+            level: if e < n { NOTE } else { WARN },
+            claim: b.i,
+            lines: line.clone(),
+            s,
+            e,
+            more: json!({}),
+        });
+    }
+    let in_break = |c: &&Value| {
+        let s = tick(c, "s");
+        breaks.iter().any(|&(a, z)| a <= s + (rate / baud) as i64 && s < z)
+    };
+    for c in chars.iter().filter(|c| c["ok"] == json!(false) && !in_break(c)) {
         out.push(Found {
             kind: "bad_character",
             level: WARN,
@@ -592,11 +760,9 @@ fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found
     if ["can", "usb", "ethernet"].contains(&b.protocol) {
         return;
     }
-    // an I2C clock's rate: from one of its changes to the next but one, the middle of them
     let clock_hz = || {
         let l = lines.iter().find(|l| Some(&l.name) == b.roles.get("scl"))?;
-        let mut p: Vec<f64> = l.edges.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
-        (!p.is_empty()).then(|| rate / crate::report::median(&mut p))
+        clock_ticks(l).map(|t| rate / t)
     };
     let round = |v: f64| (v * 100.0).round() / 100.0;
     for name in b.roles.values() {
@@ -689,7 +855,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 24] = [
+pub const NAMES: [(&str, &str); 27] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -703,15 +869,18 @@ pub const NAMES: [(&str, &str); 24] = [
     ("speed_off", "speed off"),
     ("inverted", "rests low (inverted)"),
     ("bad_character", "bad stop bit or parity"),
+    ("break", "break"),
     ("error_frame", "error frame"),
     ("no_ack", "not acknowledged"),
     ("bad_frame", "broken frame"),
     ("led_changed", "LED colour changed"),
     ("id_no_answer", "no answer to 9F"),
     ("cs_each_byte", "CS let go after every byte"),
+    ("odd_clocks", "clocks not in whole bytes"),
     ("low_high", "high level low"),
     ("high_low", "low level high"),
     ("slow_rise", "slow rise"),
+    ("short_setup", "data late before the clock"),
     ("ringing", "ringing"),
     ("not_read", "read badly or not at all"),
 ];

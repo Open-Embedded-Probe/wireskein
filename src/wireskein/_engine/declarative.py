@@ -878,7 +878,11 @@ class DeclarativePlugin:
         cw = float(sc.get("check_weight", 0.2))
         clk = c.sv.clocks[sb.clock].clock_score
         # a bus claim is only as strong as its weakest assigned data pin
-        pair = float(np.min([c.sv.pairs[(sb.clock, d)].data_score for d in sb.data]))
+        # (quiet_data: with a select framing the transfers, how few times a line changes is what was sent, no doubt of
+        # its being data - a register read is mostly zeros - and how much was read is counted by its words)
+        rels = [c.sv.pairs[(sb.clock, d)] for d in sb.data]
+        quiet = bool(sc.get("quiet_data")) and sb.select
+        pair = float(np.min([r.keeps if quiet else r.data_score for r in rels]))
         clk, pair = view_clk_pair(c, sb, clk, pair)
         from . import methods
         evidence = {"protocol": self.name, "fit": fit, "fit_evidence": fit_evidence, "rule": rule,
@@ -932,14 +936,16 @@ class DeclarativePlugin:
         if "degenerate" in terms:
             # a bus is suspicious only if every data pin is dominated by one value
             # (a flash MISO idles at 0xFF most of the time; that is normal)
-            best = 0.0
-            for vals, _ in per_pin.values():
-                if len(vals) >= 4:
-                    top = np.bincount(vals.astype(np.int64)).max() / len(vals)
-                    best = max(best, 1.0 if top <= 0.5 else max(0.05, 1 - (top - 0.5) / 0.5))
-                else:
-                    best = max(best, 1.0)
-            score *= best
+            def varied(vals):
+                top = np.bincount(vals.astype(np.int64)).max() / len(vals) if len(vals) >= 4 else 0.0
+                return 1.0 if top <= 0.5 else max(0.05, 1 - (top - 0.5) / 0.5)
+            pins = [vals for vals, _ in per_pin.values()]
+            if sc.get("degenerate") == "pooled":
+                # (the pins' words together, and half the score at most: a short exchange is mostly one value - a
+                # register read's dummies, a write of zeros - on a bus its frames tell; the Rust core's spi)
+                score *= 0.5 + 0.5 * varied(np.concatenate(pins)) if pins else 0.5
+            else:
+                score *= max((varied(v) for v in pins), default=0.0)
         if "divided" in terms:
             # a data pin whose runs are of one length for each level is the clock divided (a counter's bit, a pulse
             # train in step with the clock: 0x33 in every byte), no data: the reading as sure as its least pin

@@ -187,10 +187,13 @@ FOUND = {
     "address_scan": "address scan", "data_nak": "byte not taken", "sda_held": "SDA held low",
     "scl_held": "SCL held low", "clock_stopped": "clock stopped", "spike": "thin pulse",
     "bounce": "bouncing edge", "speed_off": "speed off",
-    "inverted": "rests low (inverted)", "bad_character": "bad stop bit or parity", "error_frame": "error frame",
+    "inverted": "rests low (inverted)", "bad_character": "bad stop bit or parity", "break": "break",
+    "error_frame": "error frame",
     "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
     "id_no_answer": "no answer to 9F", "cs_each_byte": "CS let go after every byte",
-    "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise", "ringing": "ringing",
+    "odd_clocks": "clocks not in whole bytes",
+    "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise",
+    "short_setup": "data late before the clock", "ringing": "ringing",
     "not_read": "read badly or not at all",
 }
 # (kinds the summary's text says by a key of the bus's, where it has it)

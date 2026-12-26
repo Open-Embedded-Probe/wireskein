@@ -269,9 +269,10 @@ def _read_vcd(path: Path) -> Capture:
             g = math.gcd(g, x)
         per_tick = Fraction(max(g, 1))
         tick = 1 / (per_tick * unit)
-    t_end = max(all_t, default=0)
-    n_ticks = int(extra.get("ticks") or math.ceil(t_end / per_tick) + 1)
-    if math.ceil(t_end / per_tick) >= fileformat.TICKS_MAX:
+    # the recording lasts past its last change, and to the last time written: one with no change after it says how long
+    # the lines stayed so (sigrok's, a simulator's) - the stop bit of a last character
+    n_ticks = int(extra.get("ticks") or max(math.ceil(max(all_t, default=0) / per_tick) + 1, math.ceil(t / per_tick)))
+    if math.ceil(t / per_tick) >= fileformat.TICKS_MAX:
         raise ValueError(f"{path}: its times are past any a recording can have")
     channels, analog, skipped = [], [], []
 

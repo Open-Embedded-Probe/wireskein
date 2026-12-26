@@ -123,8 +123,11 @@ impl Finding {
                 ("byte", int("byte")),
                 ("n", int("silent")),
                 ("led", int("led")),
+                ("clocks", int("clocks")),
+                ("word", int("word")),
                 ("volts", m["volts"].as_f64().map(|v| v.to_string()).unwrap_or_default()),
                 ("rise", ns("rise_ns")),
+                ("setup", ns("setup_ns")),
                 ("limit", ns("limit_ns")),
                 ("sent", hue("sent")),
                 ("got", hue("got")),
@@ -170,12 +173,15 @@ impl Finding {
                 | "scl_held"
                 | "clock_stopped"
                 | "cs_each_byte"
+                | "break"
+                | "odd_clocks"
                 | "id_no_answer"
                 | "spike"
                 | "bounce"
                 | "low_high"
                 | "high_low"
                 | "slow_rise"
+                | "short_setup"
                 | "ringing"
         )
     }

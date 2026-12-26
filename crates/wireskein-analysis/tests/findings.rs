@@ -196,6 +196,73 @@ fn a_uart_off_the_usual_speed() {
     assert_eq!((&f[0]["usual"], &f[0]["percent"]), (&json!(115200), &json!(-6.0)));
 }
 
+#[test]
+fn i2c_data_settling_too_late() {
+    // (100 kHz: 250 ns, twenty-five samples of these)
+    let with = |late: i64| {
+        let mut b = Bus::new();
+        (0..4).for_each(|k| b.write(0x40, &[0x12, k, 0x5a], 0));
+        for e in [&mut b.scl, &mut b.sda] {
+            e.iter_mut().for_each(|t| *t *= 10);
+        }
+        // the third bit of the first byte that moves SDA, `late` samples before its clock
+        let k = b.sda.iter().position(|&t| t > b.scl[3]).unwrap();
+        let rise = b.scl[b.scl.partition_point(|&t| t < b.sda[k])];
+        b.sda[k] = rise - late;
+        let n = (b.t + 600) * 10;
+        let all = vec![line("SCL", 1, b.scl), line("SDA", 1, b.sda)];
+        analyze_found(&all, &Default::default(), HZ * 10.0, n, &json!({}), &Shape::of("final"))
+            .unwrap()
+            .2
+    };
+    assert_eq!(with(40), Vec::<Value>::new());
+    let f = with(12);
+    assert_eq!(kinds(&f), ["short_setup"], "{f:?}");
+    assert_eq!(
+        (&f[0]["setup_ns"], &f[0]["limit_ns"], &f[0]["bits"], &f[0]["lines"]),
+        (&json!(120.0), &json!(250.0), &json!(1), &json!(["SDA"]))
+    );
+}
+
+#[test]
+fn a_uarts_break() {
+    // a line of text, the line low for `low` bits, the text again; the recording ends `rest` bits after that
+    let sent = |low: i64, again: bool| {
+        let (bit, mut t, mut e, mut was) = (87i64, 2000i64, vec![], 1u8);
+        let mut put = |v: u8, bits: i64| {
+            if v != was {
+                e.push(t);
+                was = v;
+            }
+            t += bits * bit;
+        };
+        for k in 0..2 {
+            for c in b"boot v1.2 ready\r\n" {
+                put(0, 1);
+                (0..8).for_each(|k| put(c >> k & 1, 1));
+                put(1, 1);
+            }
+            put(1, 30);
+            if k == 0 {
+                put(0, low);
+                if !again {
+                    break;
+                }
+                put(1, 30);
+            }
+        }
+        found(vec![line("TX", 1, e)], t)
+    };
+    let f = sent(13, true);
+    assert_eq!(kinds(&f), ["break"], "{f:?}");
+    assert_eq!((&f[0]["level"], &f[0]["lines"]), (&json!("note"), &json!(["TX"])));
+    assert_eq!(f[0]["e"].as_i64().unwrap() - f[0]["s"].as_i64().unwrap(), 13 * 87);
+    let f = sent(400, true);
+    assert_eq!(kinds(&f), ["break"], "{f:?}");
+    let f = sent(400, false);
+    assert_eq!((kinds(&f), &f[0]["level"]), (vec!["break"], &json!("warn")), "{f:?}");
+}
+
 /// A long part read in pieces says what the same part read whole says.
 #[test]
 fn a_part_read_in_pieces_says_the_same() {
@@ -321,6 +388,11 @@ fn a_stretch_not_read_is_said() {
 
 /// Transfers of (what is sent, what comes back) in mode 0 at 1 MHz, the select low around each.
 fn spi(ts: &[(&[u8], &[u8])]) -> Vec<Value> {
+    let (all, n) = spi_lines(ts);
+    found(all, n)
+}
+
+fn spi_lines(ts: &[(&[u8], &[u8])]) -> (Vec<Line>, i64) {
     let (mut clk, mut cs, mut t) = (vec![], vec![], 400i64);
     let mut data = [(0u8, vec![]), (1u8, vec![])];
     for (sent, back) in ts {
@@ -348,7 +420,7 @@ fn spi(ts: &[(&[u8], &[u8])]) -> Vec<Value> {
         line("MOSI", 0, mosi),
         line("MISO", 1, miso),
     ];
-    found(all, t + 400)
+    (all, t + 400)
 }
 
 #[test]
@@ -376,4 +448,49 @@ fn a_chip_that_does_not_say_who_it_is_and_a_select_let_go_too_soon() {
     let f = spi(&cut);
     assert_eq!(kinds(&f), ["cs_each_byte"], "{f:?}");
     assert_eq!((&f[0]["level"], &f[0]["lines"]), (&json!("warn"), &json!(["CS"])));
+}
+
+#[test]
+fn an_spi_clock_with_a_pulse_too_many_or_too_few() {
+    let read = |k: u8| -> (Vec<u8>, Vec<u8>) {
+        let data = (0..8u8).map(|i| (k * 37).wrapping_add(i.wrapping_mul(91)) ^ 0x35);
+        (
+            [3, 0, k, 0].into_iter().chain([0; 8]).collect(),
+            [255; 4].into_iter().chain(data).collect(),
+        )
+    };
+    let ts: Vec<(Vec<u8>, Vec<u8>)> = (1..7).map(read).collect();
+    let ts: Vec<(&[u8], &[u8])> = ts.iter().map(|(a, b)| (&a[..], &b[..])).collect();
+    // each tick ten samples: a pulse of the clock far thinner than its half has room
+    let with = |change: &dyn Fn(&mut Vec<i64>)| {
+        let (mut all, n) = spi_lines(&ts);
+        for l in &mut all {
+            l.edges.iter_mut().for_each(|e| *e *= 10);
+        }
+        change(&mut all[0].edges);
+        all[0].edges.sort();
+        found(all, n * 10)
+    };
+    assert_eq!(with(&|_| ()), Vec::<Value>::new());
+
+    // a program's clock, high for a tenth of the time: none of it is a thin pulse
+    let f = with(&|e| (0..e.len() / 2).for_each(|k| e[2 * k + 1] = e[2 * k] + 11));
+    assert_eq!(f, Vec::<Value>::new());
+
+    // the fourth transfer: 96 clocks, 192 changes, from the 576th
+    let f = with(&|e| {
+        let at = e[3 * 192 + 40] + 20;
+        e.extend([at, at + 4]);
+    });
+    assert_eq!(kinds(&f), ["spike"], "{f:?}");
+    assert_eq!(f[0]["lines"], json!(["CLK"]));
+
+    let f = with(&|e| {
+        e.drain(3 * 192 + 40..3 * 192 + 42);
+    });
+    assert_eq!(kinds(&f), ["odd_clocks"], "{f:?}");
+    assert_eq!(
+        (&f[0]["level"], &f[0]["lines"], &f[0]["clocks"], &f[0]["word"]),
+        (&json!("warn"), &json!(["CLK"]), &json!(95), &json!(8))
+    );
 }
