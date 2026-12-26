@@ -31,6 +31,9 @@
 //! Feature `native` (on by default): paths on a disk (a recording opened by its path, markers and notes kept in the
 //! file, a range written as a file). Without it, recordings come as bytes (the web) and the rest is the same.
 
+// the capture settings' one `json!` (`start::setup_view`) is deeper than serde_json's macro goes by default
+#![recursion_limit = "256"]
+
 pub mod analog;
 pub mod analysis;
 pub mod analysis_export;
