@@ -25,6 +25,18 @@ def test_the_text_is_read_with_its_parity(tmp_path, bits, parity):
         assert c["params"]["data_bits"] == bits
 
 
+@pytest.mark.parametrize("bits,parity,other", [(7, "even", "odd"), (8, "odd", "even")])
+def test_each_character_is_its_data_and_a_parity_that_does_not_hold_is_told(tmp_path, bits, parity, other):
+    tx, t = gen.Wave(1), 50e-6
+    for part, p in ((TEXT[:40], parity), (TEXT[40:41], other), (TEXT[41:], parity)):       # (one character spoiled)
+        t = gen.uart(tx, t, part, 19200, data_bits=bits, parity=p, gap_bits=[1.0] * len(part))
+    doc = analyze_file(write(tmp_path, {"TX": tx}, t + 500e-6), mode="all")
+    (c,) = [c for c in claims(doc) if c["protocol"] == "uart"]
+    chars = c["layers"]["chars"]
+    assert bytes(x["value"] for x in chars) == TEXT and all(x["ok"] for x in chars)
+    assert [i for i, x in enumerate(chars) if x.get("parity_ok") is False] == [40]
+
+
 def test_a_last_bit_that_never_changes_is_no_parity():
     from wireskein._engine.staged import uart_parity
     v = np.frombuffer(TEXT, np.uint8).astype(np.int64)          # 8N1 ASCII: the eighth bit 0

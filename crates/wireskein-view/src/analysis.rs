@@ -307,6 +307,7 @@ pub fn status_of(it: &Value) -> Status {
     if falsy("ok")
         || falsy("checksum_ok")
         || falsy("crc_ok")
+        || falsy("parity_ok")
         || f("error").is_some_and(|e| !e.is_null())
         || level == Some("error")
     {
@@ -431,7 +432,7 @@ pub fn item_text(it: &Value) -> (String, String) {
     };
     if let (Some(v), true) = (
         it.get("value").and_then(|v| v.as_u64()),
-        only(&["value", "ok"]) && it.get("ok").is_some(),
+        only(&["value", "ok", "parity_ok"]) && it.get("ok").is_some(),
     ) {
         // (a line's end and a tab by the names they have in a program)
         if let Some(n) = char::from_u32(v as u32).and_then(control_name) {
@@ -1142,6 +1143,9 @@ mod tests {
     fn a_uart_s_character_and_byte_are_written_as_themselves() {
         let it = serde_json::json!({"s": 1000, "value": 72, "ok": true});
         assert_eq!(item_text(&it), ("'H'".into(), "H".into()));
+        let odd = serde_json::json!({"s": 1000, "value": 72, "ok": true, "parity_ok": false});
+        assert_eq!(item_text(&odd), ("'H'".into(), "H".into()));
+        assert_eq!((status_of(&it), status_of(&odd)), (Status::Ok, Status::Error));
         let it = serde_json::json!({"s": 1000, "value": 10, "ok": true});
         assert_eq!(item_text(&it), ("\\n".into(), "\\n".into()));
         let it = serde_json::json!({"s": 1000, "value": 27, "ok": true});

@@ -21,6 +21,17 @@ def _round(x: float) -> int:
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
 
 
+def _uart_format(p: dict) -> str | None:
+    """A UART's characters, where they are not of 8 data bits without a parity: "7E1" (the view's
+    lane_info::uart_format)."""
+    parity = {"even": "E", "odd": "O"}.get(p.get("parity"), "N")
+    n = p.get("L")
+    if not isinstance(n, int) or isinstance(n, bool):
+        return None
+    data = n - (2 if parity == "N" else 3)        # (a start bit, the data, the parity, a stop bit)
+    return None if (data, parity) == (8, "N") or data < 0 else f"{data}{parity}1"
+
+
 def _count(v) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
@@ -80,7 +91,7 @@ def items_of(v) -> int | None:
 def _error(it: dict) -> bool:
     """An item whose check did not hold (the view's analysis::status_of, its Error)."""
     return (it.get("ok") is False or it.get("checksum_ok") is False or it.get("crc_ok") is False
-            or ("error" in it and it["error"] is not None) or it.get("level") == "error")
+            or it.get("parity_ok") is False or ("error" in it and it["error"] is not None) or it.get("level") == "error")
 
 
 def _sorted(v):
@@ -402,6 +413,8 @@ def text(s: dict) -> list[str]:
             p = b["params"] if isinstance(b["params"], dict) else {}
             if isinstance(p.get("baud"), (int, float)) and not isinstance(p.get("baud"), bool):
                 what += f" {_round(float(p['baud']))} baud"
+            if b["protocol"] == "uart" and (f := _uart_format(p)):
+                what += f" {f}"
             if isinstance(p.get("mode"), int) and not isinstance(p.get("mode"), bool):
                 what += f" mode {p['mode']}"
             items = [f"{n} {k}" for k, n in b["items"].items()] or ["no items"]

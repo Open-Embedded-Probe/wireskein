@@ -217,6 +217,14 @@ fn four_digits(f: f64) -> f64 {
     (f / unit).round() * unit
 }
 
+/// A UART's rate as it is said: one people use where the measured one is a thousandth from it at the most (four digits
+/// alone made 9600 "9599"), else to four digits.
+fn baud(f: f64) -> f64 {
+    let near = |u: &u32| (f / f64::from(*u) - 1.0).abs() <= 1e-3;
+    let known = USUAL_BAUDS.iter().chain(&OWN_BAUDS).find(|u| near(u));
+    known.map_or_else(|| four_digits(f), |&u| f64::from(u))
+}
+
 /// A bit rate as people say a CAN's: "500k", "33.33k", "1M".
 fn bit_rate(f: f64) -> String {
     let s = crate::time::fmt_speed(f);
@@ -260,7 +268,7 @@ fn sample_rate(c: &Claim, tick_hz: Option<f64>) -> Option<f64> {
 /// I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
 pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     if let Some(b) = rate_param(c, "baud") {
-        return Some(format!("{} baud", four_digits(b)));
+        return Some(format!("{} baud", baud(b)));
     }
     if let Some(b) = rate_param(c, "bitrate") {
         let said = |f: f64| crate::time::fmt_speed(f).replace("Hz", "bit/s");
@@ -286,7 +294,7 @@ pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
 pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     match c.protocol.as_str() {
         "uart" | "lin" => {
-            let s = four_digits(rate_param(c, "baud")?).to_string();
+            let s = baud(rate_param(c, "baud")?).to_string();
             Some(match off_usual(c, tick_hz) {
                 Some((usual, off)) => {
                     let sign = if off < 0.0 { "−" } else { "+" };
@@ -307,9 +315,25 @@ pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     }
 }
 
+/// A UART's characters by its parameters, where they are not of 8 data bits without a parity: "7E1", "9N1".
+pub fn uart_format(params: &Value) -> Option<String> {
+    let parity = match params["parity"].as_str() {
+        Some("even") => 'E',
+        Some("odd") => 'O',
+        _ => 'N',
+    };
+    // a character: a start bit, the data, the parity, a stop bit
+    let data = params["L"].as_u64()?.checked_sub(if parity == 'N' { 2 } else { 3 })?;
+    ((data, parity) != (8, 'N')).then(|| format!("{data}{parity}1"))
+}
+
 /// How an I2S bus's samples lie in its frames, where it is not the I2S way (the first bit a clock after WS's change):
-/// "left-justified", "right-justified", "TDM8" (eight slots a frame). Both ends must be set to it alike, as to the speed.
+/// "left-justified", "right-justified", "TDM8" (eight slots a frame); a UART's characters where they are not of 8 data
+/// bits without a parity: "7E1". Both ends must be set to it alike, as to the speed.
 pub fn format_text(c: &Claim, lang: Lang) -> Option<String> {
+    if c.protocol == "uart" {
+        return uart_format(&c.params);
+    }
     if c.protocol != "i2s" {
         return None;
     }
@@ -692,6 +716,8 @@ mod tests {
             (116500.0, "116500"),
             (100300.0, "100300"),
             (105000.0, "105000"),
+            (9598.75, "9600"),
+            (9570.0, "9570"),
         ] {
             assert_eq!(said(&uart(b), 20e6).as_deref(), Some(s));
         }
@@ -742,6 +768,22 @@ mod tests {
         c.params["format"] = "tdm".into();
         c.params["slots_per_frame"] = 8.into();
         assert_eq!(format_text(&c, Lang::Ja).as_deref(), Some("TDM8"));
+        // a UART's characters, where not 8N1
+        for (params, want) in [
+            (serde_json::json!({"baud": 9600.0, "L": 10}), None),
+            (serde_json::json!({"baud": 9600.0}), None),
+            (
+                serde_json::json!({"baud": 9600.0, "L": 10, "parity": "even", "data_bits": 7}),
+                Some("7E1"),
+            ),
+            (
+                serde_json::json!({"baud": 9600.0, "L": 11, "parity": "odd", "data_bits": 8}),
+                Some("8O1"),
+            ),
+            (serde_json::json!({"baud": 9600.0, "L": 11}), Some("9N1")),
+        ] {
+            assert_eq!(format_text(&claim("uart", "data", params), Lang::Ja).as_deref(), want);
+        }
         for (p, params) in [
             ("dmx512", serde_json::json!({"baud": 250e3})),
             ("swd", serde_json::json!({"clock_hz": 1e6})),

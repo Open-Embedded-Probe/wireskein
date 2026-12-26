@@ -228,6 +228,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("field.dlc", "Length (DLC)", "長さ（DLC）"),
     ("field.crc", "CRC", "CRC"),
     ("field.crc_ok", "CRC OK", "CRC の正常"),
+    ("field.parity_ok", "Parity OK", "パリティの正常"),
     ("field.parity", "Parity", "パリティ"),
     ("field.name", "Name", "名前"),
     ("field.error", "Error", "エラー"),

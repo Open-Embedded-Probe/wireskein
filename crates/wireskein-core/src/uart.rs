@@ -767,11 +767,26 @@ fn layers(r: &Reading) -> Box<serde_json::value::RawValue> {
         .map(|&(a, b, u)| json!({"s": a, "e": b, "unit_samples": u}))
         .collect();
     let _ = write!(s, r#"{{"blocks":{},"chars":["#, Value::Array(blocks));
+    // the characters' data bits and which parity follows them, where one does
+    let parity = (r.params.get("data_bits").and_then(|d| d.as_u64())).zip(
+        r.params
+            .get("parity")
+            .and_then(|p| p.as_str())
+            .map(|p| i64::from(p == "odd")),
+    );
     for (i, ((&st, &x), &o)) in c.start.iter().zip(&c.values).zip(&c.ok).enumerate() {
+        let (value, holds) = match parity {
+            Some((d, odd)) => {
+                let data = x & ((1 << d) - 1);
+                (data, (i64::from(data.count_ones()) ^ (x >> d)) & 1 == odd)
+            }
+            None => (x, true),
+        };
         let _ = write!(
             s,
-            r#"{}{{"s":{st},"value":{x},"ok":{o}}}"#,
-            if i > 0 { "," } else { "" }
+            r#"{}{{"s":{st},"value":{value},"ok":{o}{}}}"#,
+            if i > 0 { "," } else { "" },
+            if holds || !o { "" } else { r#","parity_ok":false"# }
         );
     }
     s.push_str(r#"],"breaks":["#);

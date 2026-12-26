@@ -203,10 +203,16 @@ def layers_of(n, up=None) -> dict:
         if "blocks" in lay:
             out["blocks"] = [{"s": s0, "e": s1, "unit_samples": u} for s0, s1, u in lay["blocks"].blocks]
             chars = []
+            # (a parity read: the value without it, and the characters it does not hold for told)
+            d, odd = n.params.get("data_bits"), int(n.params.get("parity") == "odd")
             for (s0, s1, u), cands, ch in lay["chars"]:
                 if ch is None:
                     continue
-                chars += [{"s": int(st), "value": int(v), "ok": bool(ok)} for st, v, ok in zip(ch.start.tolist(), ch.values.tolist(), ch.ok.tolist())]
+                for st, v, ok in zip(ch.start.tolist(), ch.values.tolist(), ch.ok.tolist()):
+                    data = v & ((1 << d) - 1) if d else v
+                    broken = ok and d and (data.bit_count() ^ v >> d) & 1 != odd
+                    chars.append({"s": int(st), "value": int(data), "ok": bool(ok),
+                                  **({"parity_ok": False} if broken else {})})
                 out.setdefault("breaks", []).extend(int(b) for b in ch.breaks.tolist())
             out["chars"] = chars
         if a == "uart":

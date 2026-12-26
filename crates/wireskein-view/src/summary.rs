@@ -1221,6 +1221,9 @@ impl Summary {
                 if let Some(baud) = b.params.get("baud").and_then(|v| v.as_f64()) {
                     what += &format!(" {} baud", baud.round() as i64);
                 }
+                if let Some(f) = crate::lane_info::uart_format(&b.params).filter(|_| b.protocol == "uart") {
+                    what += &format!(" {f}");
+                }
                 if let Some(m) = b.params.get("mode").and_then(|v| v.as_i64()) {
                     what += &format!(" mode {m}");
                 }

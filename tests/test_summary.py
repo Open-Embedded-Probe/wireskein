@@ -86,14 +86,14 @@ def test_a_can_node_with_nobody_to_acknowledge_it_is_said():
     assert "nobody acknowledges" in run("summary", f)[0]
 
 
-def uart_file(path, baud):
+def uart_file(path, baud, **settings):
     """A line of text at `baud`, 20 MS/s, written by the maker of test waveforms."""
     import numpy as np
 
     from wireskein import _fileformat as fileformat
     from wireskein._engine import fileio, gen
     tx = gen.Wave(1)
-    end = gen.uart(tx, 1e-4, b"boot ok, 25.4 C\r\n", baud)
+    end = gen.uart(tx, 1e-4, b"boot ok, 25.4 C\r\n", baud, **settings)
     cap = gen.quantize({"TX": tx}, 20e6, end + 2e-4, np.random.default_rng(0))
     return fileformat.write(path, 20_000_000, parts=[fileformat.Part(
         [fileio.to_channel(c, cap.n_samples) for c in cap.channels], {}, 0)])
@@ -117,6 +117,14 @@ def test_a_uart_off_the_usual_rate_is_said(tmp_path, baud, usual):
         assert f" % {'slower' if usual['percent'] < 0 else 'faster'} than {usual['baud']}" in text, text
     else:
         assert " than " not in text, text
+
+
+@pytest.mark.parametrize("settings,said", [
+    ({}, "9600 baud  "), ({"data_bits": 7, "parity": "even"}, "9600 baud 7E1  "), ({"parity": "odd"}, "9600 baud 8O1  "),
+])
+def test_a_uart_s_characters_are_said_where_not_8n1(tmp_path, settings, said):
+    text = run("summary", uart_file(tmp_path / "tx.wireskein", 9600, **settings))[0]
+    assert said in text, text
 
 
 def test_a_loss_is_said_and_fails(tmp_path):
