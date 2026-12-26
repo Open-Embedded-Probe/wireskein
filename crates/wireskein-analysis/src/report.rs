@@ -4,6 +4,7 @@
 //! its lines, a line stopped or oscillating).
 
 use serde_json::{Map, Value, json};
+use wireskein_core::kernels;
 use wireskein_io::Line;
 
 pub const IDLE_S: f64 = 1e-3; // activity apart by more than this is two bursts (a bus with no bit times of its own)
@@ -93,12 +94,13 @@ pub fn frame_items<'a>(lay: &'a mut Map<String, Value>, protocol: &str) -> Optio
 }
 
 /// Each frame given its clock: `period_ns` (the median of its clock's periods, kept when the reader gave it) and
-/// `high_ns` (the median of its highs), for a frame of 8 clocks or more.
+/// `high_ns` (the median of its highs), for a frame of 8 clocks or more. Where the clock's edges ring
+/// (`kernels::ringing`), each with its ringing is one.
 pub fn frame_clocks(items: &mut [Value], clock: &Line, rate: f64) {
     if clock.step != 1 {
         return;
     }
-    let e = &clock.edges;
+    let e = &kernels::ringing_out(&clock.edges, kernels::ringing(&clock.edges, clock.step, rate));
     let (mut t, mut high) = (vec![], vec![]);
     for i in 0..e.len().saturating_sub(1) {
         if after(clock, i) == 1 {
@@ -616,6 +618,30 @@ mod tests {
             }
         }
         (line("CLK", clk), line("MOSI", mosi))
+    }
+
+    #[test]
+    fn a_ringing_clock_s_speed_is_its_own() {
+        // 1 MHz at 200 MS/s, 3 frames of 16 clocks; each edge rings: back 4 ticks after it, there again 4 later
+        let edge = |e: i64, rung: bool| if rung { vec![e, e + 4, e + 8] } else { vec![e] };
+        let mut items: Vec<Value> = (0..3).map(|f| json!({"s": f * 8000, "e": f * 8000 + 3300})).collect();
+        for rung in [false, true] {
+            let clk = (0..3).flat_map(|f| (0..32).map(move |k| f * 8000 + 100 + k * 100));
+            let clk = line("CLK", clk.flat_map(|e| edge(e, rung)).collect());
+            let mut own = items.clone();
+            frame_clocks(&mut own, &clk, 200e6);
+            let v = clock_speeds(200e6, &own);
+            assert_eq!(
+                (v.len(), &v[0]["period_ns"], &v[0]["high_ns"]),
+                (1, &json!(1000.0), &json!(500.0)),
+                "{rung}"
+            );
+        }
+        // a clock that never stops, its halves shorter than the window: one run of changes, no ringing
+        let fast = line("CLK", (1..400).map(|k| k * 4).collect());
+        items = vec![json!({"s": 0, "e": 1600})];
+        frame_clocks(&mut items, &fast, 200e6);
+        assert_eq!(items[0]["period_ns"], json!(40.0));
     }
 
     #[test]

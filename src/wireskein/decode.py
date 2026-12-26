@@ -38,6 +38,7 @@ from ._engine import export as _exp
 from . import _engines
 from ._engine import fileio, staged, timing
 from ._engine import kernels as K
+from ._engine import views as V
 from ._engine.export import dumps
 from ._engine.model import Capture, Channel
 from ._engine.srio import read_sr, write_sr
@@ -368,13 +369,15 @@ SAME_SPEED = 1.25    # frames whose clock periods are within this of a speed's f
 def frame_clocks(cap: Capture, clock: str, items: list, least: int = 8) -> None:
     """Each frame a clocked bus read (`items`, with s and e) given its clock: `period_ns` (the median of its clock's
     periods; kept when the decoder gave it) and `high_ns` (the median of its highs), so a reflection's glitch does
-    not count. A frame of fewer than `least` clocks is left as it is."""
+    not count; where the clock's edges ring (views.ringing), each with its ringing is one. A frame of fewer than
+    `least` clocks is left as it is."""
     ch = cap.channel(clock)
     its = [x for x in items if isinstance(x, dict) and isinstance(x.get("s"), int) and isinstance(x.get("e"), int)
            and x["e"] > x["s"]]
     if ch.step != 1 or not its:
         return
     e = np.asarray(ch.edges, np.int64)
+    e = V.ringing_out(e, V.ringing(e, ch.step, cap.rate))
     lv = K.edge_levels(e, ch.initial)
     rise = np.flatnonzero(lv == 1)
     rise = rise[rise + 1 < len(e)]

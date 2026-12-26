@@ -45,6 +45,42 @@ pub fn gated(e: &[i64], w: f64) -> Vec<i64> {
     out
 }
 
+/// The window (ticks) a clock's edges ring in, 0 when they do not: many of its groups of close changes (within 5, 8 or
+/// 12 samples, the widest under 60 ns) are of three or more and leave the line at its other level. A fast clock's
+/// burst is close changes too, but whole periods: an even number, the line back where it was; one that never stops is
+/// a single group. (`views.ringing`)
+pub fn ringing(e: &[i64], step: i64, rate: f64) -> i64 {
+    if e.len() < 2 {
+        return 0;
+    }
+    let longest = 60e-9 * rate + 1e-6;
+    let w = [12, 8]
+        .map(|k| k * step)
+        .into_iter()
+        .find(|&k| k as f64 <= longest)
+        .unwrap_or(5 * step);
+    let (mut groups, mut many, mut odd) = (0usize, 0usize, 0usize);
+    for g in e.chunk_by(|a, b| b - a < w) {
+        groups += 1;
+        many += usize::from(g.len() > 1);
+        odd += usize::from(g.len() > 1 && g.len() % 2 == 1);
+    }
+    let rung = many >= 8 && many as f64 >= 0.25 * groups as f64 && odd as f64 >= 0.95 * many as f64;
+    if rung { w } else { 0 }
+}
+
+/// Each edge with its ringing (changes within `w` ticks of the one before) one change, at the first, where the line
+/// first crossed; an even number of them none (a pulse). (`views.ringing_out`)
+pub fn ringing_out(e: &[i64], w: i64) -> Vec<i64> {
+    if w < 2 {
+        return e.to_vec();
+    }
+    e.chunk_by(|a, b| b - a < w)
+        .filter(|g| g.len() % 2 == 1)
+        .map(|g| g[0])
+        .collect()
+}
+
 /// The runs shorter than `k` taken out, the shortest first, each with its own two changes; of touching runs of a
 /// width, every other from the first. (`kernels.shortest_first`, without `middle`)
 pub fn shortest_first(edges: &[i64], k: i64) -> Vec<i64> {
@@ -321,6 +357,20 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(divided(&data, 10.0, None), 1.0);
         assert_eq!(divided(&[0, 10, 20, 30], 10.0, None), 1.0);
+    }
+
+    #[test]
+    fn an_edge_that_rings_is_told_from_a_fast_clock_s_burst() {
+        let rung: Vec<i64> = (0..40).flat_map(|k| [k * 100, k * 100 + 4, k * 100 + 8]).collect();
+        let bursts: Vec<i64> = (0..40).flat_map(|b| (0..16).map(move |k| b * 200 + k * 4)).collect();
+        let plain: Vec<i64> = (0..40).map(|k| k * 100).collect();
+        assert_eq!(ringing(&rung, 1, 200e6), 12);
+        assert_eq!(ringing_out(&rung, 12), plain);
+        for e in [&bursts, &plain, &bursts[..15].to_vec(), &vec![]] {
+            assert_eq!(ringing(e, 1, 200e6), 0);
+        }
+        // slower, only as long as an edge rings (60 ns: 6 ticks of 10 ns, so 5)
+        assert_eq!(ringing(&rung, 1, 100e6), 5);
     }
 
     /// A bounce after one edge in `every`: the line back for a tick, a tick after the edge.

@@ -15,6 +15,8 @@ The kinds of view (each a function of the changes alone: no protocol, no state):
 - gated: changes within w of each other are one, at the last (collapse): a clock's quarter period, for measuring
   how lines keep to it.
 
+- ringing_out: an edge's ringing (ringing: most edges three changes or more, an odd number) one change, at the first.
+
 And what tells the kinds of noise apart on a line (bounces_paired, noise_runs).
 
 Widths in ticks. Two windows merge a bounce today, as the stages had them: BOUNCE_MERGE (5 ticks: the survey's and
@@ -36,6 +38,12 @@ BOUNCE_TICKS = 4            # a bounce: pulses under this many ticks, within as 
 BOUNCE_MERGE = BOUNCE_TICKS + 1      # ticks: an edge's changes and its bounces' are under this apart
 BOUNCE_MERGE_WIDE = 2 * BOUNCE_TICKS  # the same, wider (async views, the sample edge's second look)
 BOUNCE_PAIRED = 0.5         # bounces come as two short runs side by side: this share of the short runs in pairs
+BOUNCE_WINDOWS = (BOUNCE_MERGE, 8, 12)    # ticks: the windows a clock's bounces are merged in, tried in turn
+BOUNCE_MAX_S = 60e-9   # ... the wider ones only as long as a bounce lasts (200 MS/s: 12 ticks); slower, a fast clock's
+                       # half period is as short (a clock that changes speed lost its fast stretch's edges)
+RUNG_SHARE = 0.25           # a clock's edges ring: this share or more of its edges, each one change with its ringing, ...
+RUNG_ODD = 0.95             # ... nearly all of those an odd number of changes: the line is at its other level after them
+RUNG_LEAST = 8              # ... and this many of them (a clock that never stops is one run of close changes)
 RING = 3                    # samples: at a clock slow enough, a data line's pulses this short are a reflection ringing
 GATE = 4                    # a line's changes closer than a quarter of a clock's period are one, when its pairs are measured
 
@@ -71,6 +79,35 @@ def gated(edges: np.ndarray, w: float) -> np.ndarray:
     cid = np.cumsum(first) - 1
     last = np.flatnonzero(np.concatenate((first[1:], [True])))
     return e[last[np.bincount(cid) % 2 == 1]]
+
+
+def bounce_windows(step: int, rate: float) -> list[int]:
+    """BOUNCE_WINDOWS in ticks on a line of `step`: the first, and the wider ones no longer than BOUNCE_MAX_S."""
+    return [k * step for k in BOUNCE_WINDOWS if k == BOUNCE_MERGE or k * step <= BOUNCE_MAX_S * rate + 1e-6]
+
+
+def ringing(edges: np.ndarray, step: int, rate: float) -> int:
+    """The window (ticks) a clock's edges ring in, 0 when they do not: many of its groups of close changes (within the
+    widest of BOUNCE_WINDOWS that BOUNCE_MAX_S allows) are of three or more and leave the line at its other level. A
+    fast clock's burst is close changes too, but whole periods: an even number, the line back where it was."""
+    e = np.asarray(edges, np.int64)
+    if len(e) < 2:
+        return 0
+    w = max(bounce_windows(step, rate))
+    n = np.bincount(np.cumsum(np.concatenate(([True], np.diff(e) >= w))) - 1)
+    many = n[n > 1]
+    rung = len(many) >= max(RUNG_LEAST, RUNG_SHARE * len(n)) and np.count_nonzero(many % 2) >= RUNG_ODD * len(many)
+    return w if rung else 0
+
+
+def ringing_out(edges: np.ndarray, w: int) -> np.ndarray:
+    """Each edge with its ringing (changes within w ticks of the one before) one change, at the first, where the line
+    first crossed; an even number of them none (a pulse)."""
+    e = np.asarray(edges, np.int64)
+    if len(e) < 2 or w < 2:
+        return e
+    first = np.flatnonzero(np.concatenate(([True], np.diff(e) >= w)))
+    return e[first[np.diff(np.append(first, len(e))) % 2 == 1]]
 
 
 def bounces_paired(runs: np.ndarray, short: float) -> bool:

@@ -1033,10 +1033,19 @@ def glitch_views(cap, sv, g, memo: dict | None = None):
     """The capture as is, plus a sibling view with short pulses (reflections)
     removed from the clock and data pins when the clock shows such pulses:
     runs of <= 4 samples that are rare compared with the clock's own half period.
+    A clock whose edges ring (views.ringing) in one view only, each edge with its ringing one: as it is, every bit
+    is read as often as its edge crosses, a reading as regular as the bus's own.
     memo: one analysis' store (a clock's groups share its runs and each pin's filtered edges)."""
     memo = {} if memo is None else memo
-    yield cap, 0
     ch = cap.channel(g.clock)
+    if ("rung", g.clock) not in memo:
+        memo[("rung", g.clock)] = V.ringing(ch.edges, ch.step, cap.rate)
+    if rung := memo[("rung", g.clock)]:
+        pins = {g.clock, *g.data, *([g.select] if g.select else [])}
+        yield replace(cap, channels=[replace(x, edges=V.ringing_out(x.edges, rung)) if x.name in pins else x
+                                     for x in cap.channels]), rung
+        return
+    yield cap, 0
     _, length, _ = ch.runs(cap.n_samples)
     inner = length[1:-1]
     if len(inner) < 16:

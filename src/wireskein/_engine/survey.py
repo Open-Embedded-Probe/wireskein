@@ -385,16 +385,21 @@ def _debounced_clock(cap: Capture, name: str, f: ChannelFeatures):
     not; else (None, None)."""
     ch = cap.channel(name)
     e = np.asarray(ch.edges, np.int64)
-    if len(e) < 32 or f.scores.get("clock", 0) >= BOUNCED_CLOCK:
+    if len(e) < 32:
+        return None, None
+    # each edge rings (views.ringing): a clock with its ringing one change, whatever it is as it is - so evenly rung that
+    # the ringing passes for its period, it is a clear clock already, three times as fast
+    rung = V.ringing(e, ch.step, cap.rate)
+    if f.scores.get("clock", 0) >= BOUNCED_CLOCK and not rung:
         return None, None
     gaps = np.diff(e)
-    tries = []
+    tries = [V.ringing_out(e, rung)] if rung else []
     # a bounce's mark: a share of the line's changes come within BOUNCE_TICKS of the one before; each edge's
     # bounces merged at its first change, where the runs left are twice the window
     # (wider windows too: a fast capture's bounces last more ticks, 200 MS/s sees 60 ns as 12; each window kept only
     # where the runs left are twice it)
     if float(np.mean(gaps < V.BOUNCE_TICKS * ch.step)) >= BOUNCED_SHARE:
-        for k in (w * ch.step for w in BOUNCE_WINDOWS if w == V.BOUNCE_MERGE or w * ch.step <= BOUNCE_MAX_S * cap.rate):
+        for k in V.bounce_windows(ch.step, cap.rate):
             d = V.bounces_merged(e, k)
             if len(d) != len(e) and len(d) >= 16 and float(np.median(np.diff(d))) >= 2 * k:
                 tries.append(d)
@@ -409,14 +414,10 @@ def _debounced_clock(cap: Capture, name: str, f: ChannelFeatures):
         view = replace(cap, channels=[x if x.name != name else replace(x, edges=d) for x in cap.channels])
         fb = channel_features(view, view.channel(name))
         sc = fb.scores.get("clock", 0)
-        if sc >= BOUNCED_CLOCK and sc >= f.scores.get("clock", 0) + DEBOUNCE_GAIN and (best is None or sc > best[0]):
+        if sc >= BOUNCED_CLOCK and (rung or sc >= f.scores.get("clock", 0) + DEBOUNCE_GAIN) \
+                and (best is None or sc > best[0]):
             best = (sc, fb, clock_info(view, fb))
     return (best[1], best[2]) if best else (None, None)
-
-
-BOUNCE_WINDOWS = (V.BOUNCE_MERGE, 8, 12)    # ticks: the windows a clock's bounces are merged in, tried in turn
-BOUNCE_MAX_S = 60e-9   # ... the wider ones only as long as a bounce lasts (200 MS/s: 12 ticks); slower, a fast clock's
-                       # half period is as short (a clock that changes speed lost its fast stretch's edges)
 
 
 def survey(cap: Capture, fs: dict[str, ChannelFeatures] | None = None, asyncs: bool = True) -> Survey:
