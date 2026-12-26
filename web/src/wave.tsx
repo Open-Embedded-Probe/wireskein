@@ -103,10 +103,6 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
     const align = after ? align0 - 9 : align0;
     const x = after ? right + x0in : x0in;
     const f = `${Math.abs(size)}px ${size < 0 ? MONO : FONT}`;
-    if (f !== font) {
-      c.font = f;
-      font = f;
-    }
     if (cl !== clip) {
       if (clip !== -1) c.restore();
       c.save();
@@ -115,6 +111,12 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
       c.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
       c.clip();
       clip = cl;
+      // (the state put back has the font it was saved with)
+      font = '';
+    }
+    if (f !== font) {
+      c.font = f;
+      font = f;
     }
     const many = text.includes('\n');
     const lines = many ? text.split('\n') : null;
