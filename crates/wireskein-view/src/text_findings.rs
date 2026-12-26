@@ -64,7 +64,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "finding.id_no_answer",
         "No answer to 9F (who are you)",
-        "9F（識別番号の読み出し）に応答なし",
+        "9F（ID の読み出し）に応答なし",
     ),
     (
         "finding.cs_each_byte",

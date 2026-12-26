@@ -196,7 +196,7 @@ async function start(open, size) {
   page.on('console', (m) => {
     if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) wrong.push(`console: ${m.text()}`);
   });
-  page.on('pageerror', (e) => wrong.push(`page error: ${e.message}\n${String(e.stack ?? '').split('\n').slice(0, 5).join('\n')}`));
+  page.on('pageerror', (e) => wrong.push(`page error: ${thrown(e)}`));
   page.on('dialog', (d) => d.accept().catch(() => {}));
   page.on('error', (e) => wrong.push(`the page ended: ${e.message}`));
   // (a file asked for: no chooser of the system's, as if it were let go)
@@ -290,6 +290,17 @@ async function step(a, s) {
   return a.wrong[0] ?? null;
 }
 const end = (a) => within(a.context.close(), 10000, '').catch(() => {});
+/** What was thrown, in words: an error's message and where it was, or a bare value as it is. */
+function thrown(e) {
+  if (e?.message !== undefined) return `${e.message}\n${String(e.stack ?? '').split('\n').slice(0, 5).join('\n')}`;
+  let as = String(e);
+  try {
+    as = JSON.stringify(e) ?? as;
+  } catch {
+    // (no JSON of it: as a string)
+  }
+  return `thrown, no error: ${typeof e} ${as.slice(0, 500)}`;
+}
 /** The same failure, whatever numbers it tells of. */
 const kind = (w) => w.split('\n')[0].replace(/\d+/g, '#').slice(0, 160);
 

@@ -366,8 +366,9 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
     Some(out)
 }
 
-/// A CAN's bits: at each one's middle, counted from the last edge as its receivers do; what is stuffed after five
-/// alike told apart. A frame sent at two speeds (CAN FD with BRS) has none.
+/// A CAN's bits: at each one's middle, counted from the last edge as its receivers do; what is stuffed (after five
+/// alike; in a CAN FD's CRC, before every four bits) told apart. Of a frame sent at two speeds (CAN FD with BRS) its
+/// fast bits are left out until they have room too.
 fn can_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
     let unit = doc.tick_hz / c.params["bitrate"].as_f64().filter(|b| *b > 0.0)?;
     if !room(unit, vp) {
@@ -378,30 +379,69 @@ fn can_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewp
     let mut out = vec![];
     for i in frames.track.range(a, b) {
         let (row, it) = (frames.value(i), frames.track.item(i));
-        if row["brs"].as_bool() == Some(true) || row["brs"].as_u64() == Some(1) {
-            continue;
-        }
+        let is = |k: &str| row[k].as_bool() == Some(true) || row[k].as_u64() == Some(1);
+        let sound = row.get("error").is_none();
+        let fast = is("brs").then(|| row["data_ratio"].as_f64().filter(|r| *r > 0.0).map(|r| unit / r));
+        let fast = match fast {
+            // (which speed its data went at is not told)
+            Some(u) if u.is_none() || !sound => continue,
+            Some(u) => u,
+            None => None,
+        };
         let mut edges = vec![];
         line.src.edges_in(it.s + 1, it.e, 4096, &mut edges);
-        // how many bits are stuffed among: up to its CRC's end (not told of a frame broken, or of CAN FD's)
-        let ext = row["ide"].as_bool() == Some(true) || row["ide"].as_u64() == Some(1);
-        let plain = row.get("error").is_none() && row.get("fd").is_none();
+        // how many bits are stuffed among: up to its CRC's end, a CAN FD's up to its data's (not told of a frame broken)
         let bytes = row["data"].as_str().map_or(0, |d| d.len() / 2);
-        let stuffed = plain.then_some(if ext { 54 } else { 34 } + 8 * bytes);
-        out.extend(can_frame(it.s as f64, it.e as f64, unit, &edges, stuffed));
+        let shape = CanShape {
+            stuffed: match (sound, is("fd"), is("ide")) {
+                (false, ..) => None,
+                (_, false, ext) => Some(if ext { 54 } else { 34 } + 8 * bytes),
+                (_, true, ext) => Some(if ext { 41 } else { 22 } + 8 * bytes),
+            },
+            fd: is("fd").then(|| FdShape {
+                brs: if is("ide") { 35 } else { 16 },
+                fast,
+                fast_shown: fast.is_none_or(|u| room(u, vp)),
+                crc: if bytes <= 16 { 17 } else { 21 },
+            }),
+        };
+        out.extend(can_frame(it.s as f64, it.e as f64, unit, &edges, &shape));
     }
     Some(out)
 }
 
-/// The bits of a CAN frame from its start's edge `s` to `e`, a bit `unit` ticks, the line's `edges` after its start;
-/// `stuffed`: its bits, those stuffed not counted, from its start to its CRC's end.
-fn can_frame(s: f64, e: f64, unit: f64, edges: &[Tick], stuffed: Option<usize>) -> Vec<Bit> {
+/// How a CAN frame's bits go on the line.
+#[derive(Clone, Copy, Default)]
+struct CanShape {
+    /// its bits, those stuffed not counted, from its start to where the stuffing after five alike ends (None: not told)
+    stuffed: Option<usize>,
+    fd: Option<FdShape>,
+}
+
+/// What a CAN FD's frame has beside a classic one's.
+#[derive(Clone, Copy)]
+struct FdShape {
+    /// the bits (none stuffed counted) before BRS, at whose sample point the speed changes
+    brs: usize,
+    /// a bit of its data phase, in ticks (None: sent at one speed)
+    fast: Option<f64>,
+    /// whether the bits of that phase are wanted
+    fast_shown: bool,
+    /// its CRC's bits; ahead of them the count of the stuffed ones, four, a bit stuffed before every four
+    crc: usize,
+}
+
+/// The bits of a CAN frame from its start's edge `s` to `e`, a bit `unit` ticks, the line's `edges` after its start.
+fn can_frame(s: f64, e: f64, unit: f64, edges: &[Tick], shape: &CanShape) -> Vec<Bit> {
+    use wireskein_core::can::{SP, SP_DATA};
     let mut out: Vec<Bit> = vec![];
+    // the bits after the data of a CAN FD, up to its CRC's end
+    let tail = shape.fd.map_or(0, |f| 5 + f.crc + f.crc.div_ceil(4));
     // (its start is dominant, a 0)
-    let (mut at, mut k, mut read) = (s, 0, 0);
-    let (mut run, mut last) = (0, 2u8);
+    let (mut at, mut k, mut read, mut after) = (s, 0, 0, 0);
+    let (mut run, mut last, mut now) = (0, 2u8, unit);
     loop {
-        let t = at + unit / 2.0;
+        let t = at + now / 2.0;
         if t > e {
             return out;
         }
@@ -409,20 +449,41 @@ fn can_frame(s: f64, e: f64, unit: f64, edges: &[Tick], stuffed: Option<usize>) 
             k += 1;
         }
         let bit = (k % 2) as u8;
-        let extra = run == 5 && stuffed.is_some_and(|n| read <= n);
-        let what = match stuffed {
-            Some(_) if extra => What::Stuffed,
+        // (where a CAN FD's data ends the fixed bit stands in for one after five alike)
+        let extra = run == 5
+            && shape
+                .stuffed
+                .is_some_and(|n| read < n || read == n && shape.fd.is_none());
+        let past = shape.stuffed.is_some_and(|n| read >= n) && !extra;
+        let what = match past {
+            _ if extra => What::Stuffed,
+            true if after < tail && after % 5 == 0 => What::Stuffed,
             // (the CRC's delimiter, then the acknowledge)
-            Some(n) if read == n + 1 => What::Ack,
+            true if after == tail + 1 => What::Ack,
             _ => What::Data,
         };
-        out.push((t, bit, what));
+        if now == unit || shape.fd.is_none_or(|f| f.fast_shown) {
+            out.push((t, bit, what));
+        }
+        // its length: the one the speed changes in is of the one speed to its sample point, of the other after it
+        let long = match shape.fd.and_then(|f| Some((f.brs, f.fast?))) {
+            Some((brs, fast)) if read == brs && !extra => {
+                now = fast;
+                SP * unit + (1.0 - SP_DATA) * fast
+            }
+            Some((_, fast)) if past && after == tail => {
+                now = unit;
+                SP_DATA * fast + (1.0 - SP) * unit
+            }
+            _ => now,
+        };
+        after += past as usize;
         read += !extra as usize;
         run = if bit == last && !extra { run + 1 } else { 1 };
         last = bit;
         at = match edges.get(k) {
-            Some(&x) if (x as f64) < t + unit => x as f64,
-            _ => at + unit,
+            Some(&x) if (x as f64) < at + long + now / 2.0 => x as f64,
+            _ => at + long,
         };
     }
 }
@@ -547,7 +608,11 @@ mod tests {
             }
         }
         let e = 1000.0 + sent * wire.len() as f64;
-        let got = can_frame(1000.0, e, unit, &edges, Some(n));
+        let shape = CanShape {
+            stuffed: Some(n),
+            fd: None,
+        };
+        let got = can_frame(1000.0, e, unit, &edges, &shape);
         assert_eq!(got.iter().map(|b| b.1).collect::<Vec<_>>(), wire);
         assert_eq!(got.iter().map(|b| b.2).collect::<Vec<_>>(), want);
         assert!(want.contains(&What::Stuffed));
@@ -558,10 +623,79 @@ mod tests {
         }
         // not told how long it is stuffed: its bits, none told apart
         assert!(
-            can_frame(1000.0, e, unit, &edges, None)
+            can_frame(1000.0, e, unit, &edges, &CanShape::default())
                 .iter()
                 .all(|b| b.2 == What::Data)
         );
+    }
+
+    /// A CAN FD frame whose data goes at four times the speed: every bit read back, in its middle, the bits stuffed
+    /// before every four of its CRC told apart as those after five alike.
+    #[test]
+    fn a_can_fd_frame_s_bits_at_its_two_speeds() {
+        // SOF, id 0x000, RRS, IDE, FDF, res, BRS, ESI, DLC 2, 0x00 0xfe
+        let mut plain = vec![0u8; 1 + 11 + 2];
+        plain.extend([1, 0, 1, 0, 0, 0, 1, 0]);
+        plain.extend([0; 8]);
+        plain.extend([1, 1, 1, 1, 1, 1, 1, 0]);
+        assert_eq!(plain.len(), 22 + 16);
+        let (mut wire, mut run, mut last, mut brs) = (vec![], 0, 2, 0);
+        for (i, b) in plain.into_iter().enumerate() {
+            if run == 5 {
+                last = 1 - last;
+                run = 1;
+                wire.push((last, What::Stuffed));
+            }
+            run = if b == last { run + 1 } else { 1 };
+            last = b;
+            if i == 16 {
+                brs = wire.len();
+            }
+            wire.push((b, What::Data));
+        }
+        for j in 0..5 + 17 + 5 {
+            last = if j % 5 == 0 { 1 - last } else { (j % 3 == 1) as u8 };
+            wire.push((last, if j % 5 == 0 { What::Stuffed } else { What::Data }));
+        }
+        let end = wire.len();
+        wire.extend([(1, What::Data), (0, What::Ack)]);
+        wire.extend([(1, What::Data); 8]);
+        let (unit, fast) = (80.0, 20.0);
+        let (mut t, mut edges, mut mids) = (1000.0, vec![], vec![]);
+        for (i, (b, _)) in wire.iter().enumerate() {
+            if i > 0 && wire[i - 1].0 != *b {
+                edges.push(t as Tick);
+            }
+            let long = match i {
+                _ if i == brs || i == end => {
+                    0.75 * if i == brs { unit } else { fast } + 0.25 * if i == brs { fast } else { unit }
+                }
+                _ if brs < i && i < end => fast,
+                _ => unit,
+            };
+            mids.push(t + long / 2.0);
+            t += long;
+        }
+        let shape = CanShape {
+            stuffed: Some(38),
+            fd: Some(FdShape {
+                brs: 16,
+                fast: Some(fast),
+                fast_shown: true,
+                crc: 17,
+            }),
+        };
+        let got = can_frame(1000.0, t, unit, &edges, &shape);
+        assert_eq!(got.iter().map(|b| (b.1, b.2)).collect::<Vec<_>>(), wire);
+        for (i, b) in got.iter().enumerate() {
+            let off = if i == brs || i == end { unit / 4.0 } else { 2.0 };
+            assert!((b.0 - mids[i]).abs() <= off, "bit {i}: {} {}", b.0, mids[i]);
+        }
+        // the fast ones without room: the others alone, where they were
+        let mut slow = shape;
+        slow.fd.as_mut().unwrap().fast_shown = false;
+        let slow = can_frame(1000.0, t, unit, &edges, &slow);
+        assert_eq!(slow, [&got[..=brs], &got[end + 1..]].concat());
     }
 
     #[test]
