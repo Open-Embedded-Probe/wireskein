@@ -280,3 +280,46 @@ pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
     });
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every character of the screen's texts, in both languages, is in the fonts carried here: one that is not shows
+    /// as a box on a machine with no Japanese font (tools/gui_font_subset.py makes the font again).
+    #[test]
+    fn the_fonts_carried_have_every_character_of_the_texts() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, false);
+        let texts = wireskein_view::text::all().flat_map(|&(k, en, ja)| [(k, en), (k, ja)]);
+        let commands = wireskein_view::command::CATALOGUE
+            .iter()
+            .flat_map(|c| [(c.id, c.en), (c.id, c.ja)]);
+        let all: Vec<(&str, &str)> = texts.chain(commands).collect();
+        let mut missing: Vec<String> = vec![];
+        // (a pass: the fonts set are there from its start; asked for in the first only)
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if !missing.is_empty() {
+                return;
+            }
+            ui.ctx().fonts_mut(|f| {
+                for font in [
+                    egui::FontId::proportional(TEXT_BODY),
+                    egui::FontId::monospace(TEXT_MONO),
+                ] {
+                    for (key, text) in &all {
+                        for c in text.chars().filter(|c| !c.is_control()) {
+                            if !f.has_glyph(&font, c) {
+                                missing.push(format!("{key}: {c} (U+{:04X}, {:?})", c as u32, font.family));
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        assert!(
+            missing.is_empty(),
+            "make the font again (tools/gui_font_subset.py): {missing:#?}"
+        );
+    }
+}

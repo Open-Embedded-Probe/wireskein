@@ -11,6 +11,8 @@
 - (JA) ブラウザ版: デバイスのアナログチャンネルを選べ、電圧でトリガをかけられるようになりました（デスクトップアプリと同じ）。上のバーのトリガのボタンにも、両方のアプリでアナログチャンネルが出ます。電圧を指定するまでは 1.65 V です。
 - (EN) Fix, browser version: a long capture of `demo:counter` could take all of the browser's memory and stop the tab without a word. The counter keeps 8 MB now (4 million samples), and a tab that has stopped says so.
 - (JA) 修正、ブラウザ版: `demo:counter` を長く取り込むと、ブラウザのメモリを使い切り、何も言わずにタブが止まることがありました。カウンタのメモリを 8 MB（400 万サンプル）にし、タブが止まったときは画面で知らせます。
+- (EN) Fix, desktop app: on a computer with no Japanese font, some characters of the newer texts (those of the colours' names among them) were shown as boxes. The font carried with the app has them now.
+- (JA) 修正、デスクトップアプリ: 日本語フォントのないコンピュータで、新しい文言の一部の文字（色の名前など）が四角で出ていました。アプリに入っているフォントに足しました。
 - (EN) `decode --spec` reads an analog channel its spec names (`"pins": {"data": "TX V"}`), at a threshold found from its samples or at the spec's `thresholds` (`--threshold`); it failed with *pins not in the capture* on the very name `analyze` had given. A spec's `split`, documented and ignored until now, is used.
 - (JA) `decode --spec` で、アナログチャンネルを名前で指定できるようになりました（`"pins": {"data": "TX V"}`）。しきい値はサンプルから見つけるか、スペックの `thresholds`（`--threshold`）で決めます。前は、`analyze` が答えた名前をそのまま渡しても *pins not in the capture* で失敗しました。スペックの `split` も効くようになりました（文書にはありましたが、無視されていました）。
 - (EN) `survey` and `states` tell of voltages: an analog channel that is a digital signal is a line like the others, and `survey` gives every analog channel's range (`analog`). Of a recording of voltages alone they printed nothing, as if nothing had moved.
