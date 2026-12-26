@@ -25,6 +25,7 @@ pub mod clock;
 pub mod demo;
 pub mod demo_buses;
 pub mod demo_now;
+pub mod demo_volts;
 pub mod driver;
 pub mod error;
 pub mod flow;

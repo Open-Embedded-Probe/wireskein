@@ -36,10 +36,13 @@ The shared flow (modules `flow`, `stream`, `spool`, `packed`):
 
 The demo device (`crates/wireskein-capture/src/demo.rs`) is the example to follow: a device with no hardware that sends a counter (line Dk is bit k of the sample's index) as packed samples, or with `demo:buses` real buses to read - UART 115200 on D0 (`Hello, wireskein!`), I2C 100 kHz on D1 SCL / D2 SDA (a write to 0x50, then a read of 2 bytes), SPI mode 0 50 kHz on D3 SCLK / D4 MOSI / D5 MISO / D6 CS (a flash's JEDEC id) and UART 57600 on D7 (`ok 42`), a scene of 5 ms repeated, laid in time, so the buses keep their speeds at any rate (1 MHz at least: `crates/wireskein-capture/src/demo_buses.rs`). Its options make the shared flow show what it does: `type=stream|memory`, `pace=real|fast`, `drop=K` (drop chunk K: a loss), `stall=MS` (the spool stands still: the budget holds it; `stall=drop` until the device drops a chunk, `stall=backlog:BYTES` until the backlog comes to that - a stall that ends on an event, so a test does not change with the host's pace), `fail=K`, `unplug=K` (the device stops in error, its connection is lost), `budget=MIB`, `disk=MBPS` (the spool's writes paced at that many MB/s: a disk slower than the stream, whose excess the reader drops as a loss on the host), `firmware=FILE`. `stall=drop` ends when the device or the host dropped a chunk.
 
+`demo:analog` (`crates/wireskein-capture/src/demo_volts.rs`) is an oscilloscope with no hardware, the example of a device with no logic line: the same UART on A0 and I2C on A1 SCL / A2 SDA as voltages, SCL and SDA pulled up (a slow rise, a fast fall), and a 1 kHz sine on A3, up to 10 MS/s. A trigger is a voltage crossed. The buses are read from the voltages.
+
 ```
 wireskein-rs capture --source 'demo:counter?lines=16' --channels A=D0,B=D5 --rate 1M --samples 100k -o demo.wireskein
 wireskein-rs capture --source 'demo:buses?lines=8' --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 --rate 1M --samples 100k -o buses.wireskein
 wireskein-rs capture --source 'demo:?lines=8&drop=3' --channels A=D0 --rate 1M --samples 100k --on-loss continue -o lost.wireskein
+wireskein-rs capture --source demo:analog --analog TX=A0,SCL=A1,SDA=A2,SINE=A3 --rate 5M --samples 100k -o volts.wireskein
 wireskein-rs capture --list
 ```
 

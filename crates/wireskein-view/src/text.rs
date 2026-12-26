@@ -1179,6 +1179,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "このブラウザ（このアドレスごと）",
     ),
     (
+        "web.core_stopped",
+        "This tab has stopped (out of memory, or a fault in the app): close it, or load the page again. Captures not \
+         saved in it are lost",
+        "このタブは止まりました（メモリ不足、またはアプリの不具合）。タブを閉じるか、ページを読み込み直してください。このタブの保存していない取り込みは失われます",
+    ),
+    (
         "web.save_failed",
         "Could not write it back, so it was downloaded instead",
         "書き戻せなかったため、代わりにダウンロードしました",

@@ -1406,6 +1406,25 @@ await section('2c', async () => {
   await page.close();
 });
 
+// 2c''. the demo device's voltages, a device with no logic line: its analog channels are the grid's, all taken; one let
+// go and taken again; captured, its buses read from the digital lines made of the voltages, those shown as a part of them
+await section('2c', async () => {
+  const page = await open('?gpu=webgl2&lang=en', 'demo-analog', null, false);
+  const cap = (c) => page.evaluate((x) => window.__wsk.cmd({ Capture: x }), c);
+  await cap({ OpenDevice: 'demo:analog' });
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.setup?.device && window.__wsk.state().setup.analog.length === 4 && window.__wsk.state().setup.can_start), 30000), 'demo voltages: opened, four analog channels');
+  const quick = () => page.evaluate(() => window.__wsk.state().quick.find((q) => q.kind === 'channels').value);
+  check((await quick()) === '4/4', `demo voltages: all taken (${await quick()})`);
+  await cap({ SetAnalog: { id: 'A3', on: false } });
+  check(await until(async () => (await quick()) === '3/4', 5000), 'demo voltages: one let go');
+  await cap({ SetAnalog: { id: 'A3', on: true } });
+  await cap('Start');
+  const names = () => page.evaluate(() => (window.__wsk.state()?.results?.buses ?? []).map((b) => `${b.name} ${b.lines}`).join(', '));
+  check(await until(async () => /UART.*A0/.test(await names()) && /I2C.*A1.*A2|I2C.*A2.*A1/.test(await names()), 60000), `demo voltages: read from the voltages (${await names()})`);
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-demo-analog.png') });
+  await page.close();
+});
+
 // 2d. the panels moved freely ("Fixed arrangement" off): an arrangement kept by the app before this screen opens as it
 // was, the ribbon over it (a panel a group asks for is the dock's), one that cannot be read gives the dock as the
 // screen is, and back to the fixed one; a panel dropped below the band, its item pressed again: gone

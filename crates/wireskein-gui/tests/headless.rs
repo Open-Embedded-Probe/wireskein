@@ -368,8 +368,8 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     h.run_steps(3);
     assert_eq!(
         h.state().s.capture.settings.trigger_volts,
-        Some(0.0),
-        "the form gave the voltage field a value"
+        Some(1.65),
+        "a voltage to cross until one is given"
     );
     cap(&mut h, K::SetTriggerVolts(Some(1.0)));
     cap(

@@ -309,7 +309,7 @@ anything is sent. While it runs: received bytes, the backlog waiting to be writt
 as numbers and bars. The result opens as the recording (a loss shows it as a failure, what came kept), in memory
 until saved as `.wireskein` or written as it ends. Forms are kept as named presets. A device is held only while it
 captures (an OEP probe's lease included). The waveform is drawn while it captures. Try it without hardware:
-`demo:counter`, `demo:buses` (UART, I2C and SPI to read), or `demo:counter?drop=3` for a loss.
+`demo:counter`, `demo:buses` (UART, I2C and SPI to read), `demo:analog` (UART and I2C as voltages, and a sine), or `demo:counter?drop=3` for a loss.
 
 ## The web app (web/, in development)
 

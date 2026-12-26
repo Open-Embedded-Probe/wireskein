@@ -161,7 +161,11 @@ function makeTab(): Tab {
   const whenReady = new Promise<void>((res) => (setReadyTab = res));
   const tab: Tab = { key: nextTab++, worker: w, ready: false, whenReady, setReadyTab, state: null };
   w.onmessage = (e: MessageEvent) => onMessage(tab, e);
-  w.onerror = (e) => console.error('core worker:', e.message);
+  // a stop inside it (its memory all taken, or a fault): nothing in its tab answers from then on, so it is said
+  w.onerror = (e) => {
+    console.error('core worker:', e.message);
+    setLastError(t('web.core_stopped'));
+  };
   w.postMessage({ t: 'kept', kept: sessions() });
   // (stretch=50 in the URL: every text half as long again, to try the screen for a language of longer words)
   if (STRETCH > 0) w.postMessage({ t: 'stretch', percent: STRETCH });

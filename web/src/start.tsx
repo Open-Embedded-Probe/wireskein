@@ -33,6 +33,7 @@ type Setup = {
     short: string | null;
   }[];
   lines: { id: string; name: string; on: boolean; bus: number | null; role: string | null }[];
+  analog: { id: string; name: string; on: boolean }[];
   rate_hz: number;
   how: string;
   hows: { how: string; text: string; detail: string; on: boolean }[];
@@ -49,7 +50,9 @@ type Setup = {
   mode: string;
   length: { Samples?: number; Seconds?: number };
   triggers: string[];
+  analog_triggers: string[];
   trigger: { line: string; kind: string } | null;
+  trigger_volts: number | null;
   thresholds: null | { steps: number[] } | { min: number; max: number; step: number };
   threshold_v: number | null;
   conditions: Record<string, boolean>;
@@ -345,10 +348,12 @@ const setup = (): Setup | undefined => st()?.setup;
 export function ChannelGrid() {
   const s = setup;
   const q = () => (st()?.quick ?? []).find((x: { kind: string }) => x.kind === 'channels') as { note: string | null; choices: { label: string; cmd: unknown }[] } | undefined;
+  // (of a device of voltages alone, those: `Settings::main_lines`)
+  const main = () => (s()?.lines.length ? s()!.lines : (s()?.analog ?? []));
   const taken = () =>
     t('quick.taken')
-      .replace('{on}', String(s()?.lines.filter((l) => l.on).length ?? 0))
-      .replace('{n}', String(s()?.lines.length ?? 0));
+      .replace('{on}', String(main().filter((l) => l.on).length))
+      .replace('{n}', String(main().length));
   return (
     <div data-channel-grid>
       <Hint>{q()?.note ? `${taken()} · ${q()!.note}` : taken()}</Hint>
@@ -371,6 +376,25 @@ export function ChannelGrid() {
           )}
         </For>
       </div>
+      <Show when={s()?.analog.length}>
+        <Hint>{t('cap.analog')}</Hint>
+        <div class="cgrid">
+          <For each={s()?.analog ?? []} keyed={false}>
+            {(l) => (
+              <button
+                type="button"
+                class={['mono', { on: l().on }]}
+                data-analog={l().id}
+                aria-pressed={l().on ? 'true' : 'false'}
+                title={l().name && l().name !== l().id ? l().name : undefined}
+                onClick={() => C({ SetAnalog: { id: l().id, on: !l().on } })}
+              >
+                {l().id}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
     </div>
   );
 }
@@ -578,8 +602,11 @@ function ByHand() {
 /** The trigger, where the device has one: its line and edge. */
 function Trigger() {
   const s = () => setup()!;
+  // on an analog line it is a voltage crossed
+  const isAnalog = (line: string) => s().analog.some((l) => l.id === line);
+  const kindsOf = (line: string) => (isAnalog(line) ? s().analog_triggers : s().triggers);
   return (
-    <Show when={s().triggers.length}>
+    <Show when={s().triggers.length || s().analog_triggers.length}>
       <div class="field">
         <span>{t('cap.trigger')}</span>
         <span class="row">
@@ -590,15 +617,33 @@ function Trigger() {
             value={s().trigger?.line ?? ''}
             onChange={(e) => {
               const line = e.currentTarget.value;
-              C({ SetTrigger: line ? { line, kind: s().trigger?.kind ?? s().triggers[0] } : null });
+              const kinds = kindsOf(line);
+              const kind = s().trigger?.kind;
+              C({ SetTrigger: line ? { line, kind: kind && kinds.includes(kind) ? kind : kinds[0] } : null });
             }}
           >
             <option value="">{t('cap.trigger_none')}</option>
-            <For each={s().lines.filter((l) => l.on)}>{(l) => <option value={l.id}>{l.name === l.id ? l.id : `${l.name} (${l.id})`}</option>}</For>
+            <For each={[...(s().triggers.length ? s().lines : []), ...(s().analog_triggers.length ? s().analog : [])].filter((l) => l.on)}>
+              {(l) => <option value={l.id}>{l.name === l.id ? l.id : `${l.name} (${l.id})`}</option>}
+            </For>
           </select>
+          <Show when={s().trigger && isAnalog(s().trigger!.line)}>
+            <input
+              class="num"
+              data-trigger-volts
+              aria-label={`${t('cap.trigger')} ${t('cap.volts')}`}
+              value={String(s().trigger_volts ?? '')}
+              onChange={(e) => {
+                const v = parseFloat(e.currentTarget.value);
+                if (Number.isFinite(v)) C({ SetTriggerVolts: v });
+                else e.currentTarget.value = String(s().trigger_volts ?? '');
+              }}
+            />
+            <span>V</span>
+          </Show>
           <Show when={s().trigger}>
             <select aria-label={t('cap.trigger')} value={s().trigger!.kind} onChange={(e) => C({ SetTrigger: { line: s().trigger!.line, kind: e.currentTarget.value } })}>
-              <For each={s().triggers}>{(k) => <option value={k}>{k}</option>}</For>
+              <For each={kindsOf(s().trigger!.line)}>{(k) => <option value={k}>{k}</option>}</For>
             </select>
           </Show>
         </span>

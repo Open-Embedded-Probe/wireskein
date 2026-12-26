@@ -28,7 +28,7 @@ pub const SPI_MISO: [u8; 4] = [0xFF, 0xEF, 0x40, 0x18];
 pub const SPI_HZ: f64 = 50_000.0;
 
 /// Changes of one line: (ns into the scene, level).
-type Edges = Vec<(f64, bool)>;
+pub(crate) type Edges = Vec<(f64, bool)>;
 
 fn uart(at: f64, baud: f64, text: &[u8]) -> Edges {
     let bit = 1e9 / baud;
@@ -104,7 +104,7 @@ fn spi(at: f64) -> [Edges; 4] {
 }
 
 /// Each line's level at the scene's start and its changes.
-fn lines() -> Vec<(bool, Edges)> {
+pub(crate) fn lines() -> Vec<(bool, Edges)> {
     let (scl, sda) = i2c(2_000_000.0);
     let [sclk, mosi, miso, cs] = spi(3_000_000.0);
     vec![

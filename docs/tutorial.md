@@ -23,7 +23,7 @@ WireSkein finds which channels carry which protocol by itself (the buses found),
 
 | Device | How | Roughly |
 | --- | --- | --- |
-| The demo device | No hardware: the app makes UART, I2C and SPI signals itself | To learn the app first |
+| The demo device | No hardware: the app makes UART, I2C and SPI signals itself, and UART and I2C as voltages | To learn the app first |
 | An OEP probe | A board with [Open Embedded Probe](https://github.com/Open-Embedded-Probe/oep-spec) firmware (an ESP32-P4 and others). Plugged in over USB, it shows in the device list | An ESP32-P4: 20 MS/s on 16 lines, 40 MS/s on 8, 160 MS/s on 2 |
 | A WeAct CH32H417 board | With OEP firmware, used as an OEP probe | Streaming on up to 16 lines (6.25-200 MS/s) |
 | A logic analyzer sigrok supports | With [sigrok](https://sigrok.org/)'s `sigrok-cli` installed, the devices sigrok supports (cheap 8-channel boards with a Cypress FX2 (fx2lafw), Kingst LA2016, DreamSourceLab DSLogic and more) show in the device list | An fx2lafw board: about 24 MS/s on 8 lines |

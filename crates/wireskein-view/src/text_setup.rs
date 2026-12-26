@@ -38,6 +38,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "the demo device (a counter, no hardware)",
         "デモデバイス（カウンタ、実機なし）",
     ),
+    (
+        "dev.demo_analog",
+        "the demo device (voltages: UART, I2C and a sine, no hardware)",
+        "デモデバイス（電圧: UART・I2C・正弦波、実機なし）",
+    ),
     ("dev.oep", "OEP probe {unit}{product}", "OEP プローブ {unit}{product}"),
     ("dev.paren", " ({what})", "（{what}）"),
     (

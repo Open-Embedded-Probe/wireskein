@@ -60,6 +60,7 @@ Which one judges? When the test knows the pins and what should be on them, **ver
 | `oep:oep://UNIT_ID` (or `?via=usb`, `cdc`, `net`, `tcp:HOST:PORT`, `tty:PATH`; or a serial port, `tcp://HOST:PORT`) | An OEP probe | The probe's channel names (`GPIO47`) or its ports' line labels (`x035.scl`) |
 | `sigrok:DRIVER` (`fx2lafw`, `dreamsourcelab-dslogic`, ...) | A device sigrok-cli supports | sigrok's names (`D0`, `A0`; an analog line in `--channels` or by `--analog`) |
 | `demo:buses`, `demo:counter` (`?lines=8`, ...) | The demo device, no hardware | `D0` ... |
+| `demo:analog` | The demo device's voltages, no hardware | `A0` ... `A3` (by `--analog`) |
 
 `capture --list` lists what the drivers see now, one `SOURCE<TAB>LABEL` a line, so a script can pick its probe:
 
@@ -67,6 +68,7 @@ Which one judges? When the test knows the pins and what should be on them, **ver
 $ wireskein-rs capture --list --source demo
 demo:counter	the demo device (a counter, no hardware)
 demo:buses	the demo device (UART, I2C and SPI, no hardware)
+demo:analog	the demo device (voltages: UART, I2C and a sine, no hardware)
 ```
 
 ### 3.2 One capture

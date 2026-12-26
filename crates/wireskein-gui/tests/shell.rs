@@ -451,7 +451,7 @@ fn the_device_in_use_is_marked_in_the_side_as_on_the_bar() {
         open(&mut h, source);
         let s = &h.state().s;
         let rows = wireskein_view::start::device_rows(s);
-        assert_eq!(rows.len(), if own { 3 } else { 2 });
+        assert_eq!(rows.len(), if own { 4 } else { 3 });
         let chosen: Vec<_> = rows.iter().filter(|d| d.chosen).collect();
         assert_eq!(chosen.len(), 1, "{source}");
         assert_eq!((chosen[0].source.as_str(), chosen[0].open), (source, true));

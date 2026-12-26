@@ -63,7 +63,8 @@ def test_verify_writes_dash_to_stdout(cli, tmp_path):
 def test_capture_list_and_threshold(cli, tmp_path):
     code, out, _ = run(cli, "capture", "--list", "--source", "demo")
     assert code == 0 and out.splitlines() == ["demo:counter\tthe demo device (a counter, no hardware)",
-                                         "demo:buses\tthe demo device (UART, I2C and SPI, no hardware)"]
+                                         "demo:buses\tthe demo device (UART, I2C and SPI, no hardware)",
+                                         "demo:analog\tthe demo device (voltages: UART, I2C and a sine, no hardware)"]
     o = tmp_path / "t.wireskein"
     code, _, err = run(cli, "capture", "--source", "demo:?lines=8", "--channels", "A=D0", "--rate", "1M",
                        "--samples", "10k", "--threshold", "1.4V", "-o", o)

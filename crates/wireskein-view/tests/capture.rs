@@ -866,6 +866,51 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
     assert_eq!(s.capture.settings.trigger_volts, None);
 }
 
+/// The demo device's voltages, a device with no logic line: its analog lines are its channels, all taken as it is
+/// opened and counted as any device's, a trigger on one a voltage crossed; and what it captures is read from the
+/// voltages. The truth is the demo's own scene (wireskein_capture::demo_buses).
+#[test]
+fn the_demo_s_voltages_are_captured_and_read() {
+    use wireskein_view::quick::QuickKind;
+    let mut s = session();
+    s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
+    open(&mut s, "demo:analog");
+    let said = |s: &Session, kind: QuickKind| s.quick().into_iter().find(|q| q.kind == kind).unwrap();
+    assert_eq!(said(&s, QuickKind::Channels).value, "4/4");
+    cap(&mut s, K::AllLines(false)).unwrap();
+    assert_eq!(said(&s, QuickKind::Channels).value, "0/4");
+    assert_eq!(s.capture.check(Lang::En).unwrap_err().field, Field::Lines);
+    cap(&mut s, K::AllLines(true)).unwrap();
+    // each has the marks of the edges the device waits for; pressed, it waits at a voltage
+    let trigger = said(&s, QuickKind::Trigger);
+    assert!(trigger.enabled);
+    let rows: Vec<&str> = trigger.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(rows, ["A0", "A1", "A2", "A3"]);
+    let fall = trigger.rows[2].choices.iter().find(|c| c.label == "↓").unwrap();
+    cap(&mut s, fall.cmd.clone()).unwrap();
+    assert_eq!(s.capture.check(Lang::En).unwrap().trigger_volts, Some(1.65));
+    cap(&mut s, K::SetTrigger(None)).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    let d = s.doc.as_ref().expect("the capture opened");
+    assert_eq!(d.analog.len(), 4);
+    while s.pending_jobs() > 0 {
+        s.step_jobs(1 << 20);
+    }
+    let r = wireskein_view::results::Results::of(&s);
+    let got: Vec<(&str, &str)> = r.buses.iter().map(|b| (b.name.as_str(), b.lines.as_str())).collect();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got.iter().any(|(n, l)| n.contains("UART") && l.contains("A0")),
+        "{got:?}"
+    );
+    assert!(
+        got.iter()
+            .any(|(n, l)| n.contains("I2C") && l.contains("A1") && l.contains("A2")),
+        "{got:?}"
+    );
+}
+
 /// A probe that, as an OEP probe does, lists itself without its channels or fastest rate: the demo's caps once
 /// opened (kind `demo`, so its sources are the demo's), its listing's facts left out.
 struct Quiet;

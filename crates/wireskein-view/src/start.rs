@@ -66,6 +66,7 @@ pub fn device_label(f: &wireskein_capture::Found, lang: crate::Lang) -> String {
         "demo" => match fact("model").as_deref() {
             Some("demo buses") => Some(tr("dev.demo_buses", lang).to_string()),
             Some("demo counter") => Some(tr("dev.demo_counter", lang).to_string()),
+            Some("demo analog") => Some(tr("dev.demo_analog", lang).to_string()),
             _ => None,
         },
         "oep" => fact("unit_id").map(|unit| {
@@ -243,6 +244,7 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
             .collect::<Vec<_>>(),
         "buses": buses,
         "lines": lines,
+        "analog": st.analog,
         // the optional part in a line (None: nothing given)
         "given": crate::plan::given(st, lang),
         "rate_hz": st.rate_hz,
@@ -261,7 +263,9 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
         "mode": st.mode,
         "length": st.length,
         "triggers": f.triggers,
+        "analog_triggers": f.analog_triggers,
         "trigger": st.trigger,
+        "trigger_volts": st.trigger_volts,
         "thresholds": thresholds,
         "threshold_v": st.threshold_v,
         "conditions": st.conditions,

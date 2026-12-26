@@ -1003,12 +1003,13 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
 pub(crate) fn channels(ui: &mut egui::Ui, of: &Session, pal: &crate::theme::Pal, cmds: &mut Vec<K>) {
     let s = &of.capture.settings;
     let t = |k: &'static str| tr(k, of.lang);
-    let on = s.lines.iter().filter(|l| l.on).count();
+    let main = s.main_lines();
+    let on = main.iter().filter(|l| l.on).count();
     let q = of.quick();
     let q = q.iter().find(|q| q.kind == wireskein_view::quick::QuickKind::Channels);
     let taken = t("quick.taken")
         .replace("{on}", &on.to_string())
-        .replace("{n}", &s.lines.len().to_string());
+        .replace("{n}", &main.len().to_string());
     look::hint(
         ui,
         pal,

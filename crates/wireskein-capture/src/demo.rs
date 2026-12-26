@@ -159,7 +159,7 @@ impl Options {
         if !name.is_empty() {
             if name != "counter" && name != "buses" {
                 return Err(Error::Value(format!(
-                    "demo:{name}: the demo device's waveform is `counter` or `buses`"
+                    "demo:{name}: the demo device's waveform is `counter`, `buses` or `analog`"
                 )));
             }
             o.name = name.into();
@@ -417,7 +417,7 @@ impl Driver for Demo {
         "demo"
     }
     fn about(&self) -> &'static str {
-        "a logic analyser with no hardware sending a counter or real buses as packed samples: demo:[counter|buses][?lines=16&type=stream|\
+        "a logic analyser with no hardware sending a counter or real buses as packed samples (demo:analog: real buses and a sine as voltages): demo:[counter|buses][?lines=16&type=stream|\
          memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&unplug=K&disk=MBPS&firmware=FILE...]"
     }
     fn list(&self) -> Result<Vec<Found>> {
@@ -442,9 +442,14 @@ impl Driver for Demo {
                 label: "the demo device (UART, I2C and SPI, no hardware)".into(),
                 facts: buses,
             },
+            crate::demo_volts::found(),
         ])
     }
     fn open(&self, address: &str, how: &Open) -> Result<Box<dyn Device>> {
+        // (voltages: a device of its own, the same as the browser's)
+        if let Some(d) = crate::demo_volts::open(address) {
+            return d;
+        }
         let o = Options::parse(address)?;
         let mut firmware = None;
         for need in o.caps().firmware {

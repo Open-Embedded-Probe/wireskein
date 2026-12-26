@@ -1162,6 +1162,28 @@ fn first_lines(c: &wireskein_capture::driver::Caps, of: usize, n: usize) -> Vec<
     }
     first.to_vec()
 }
+/// An analog line's trigger until its volts are given.
+const TRIGGER_VOLTS: f64 = 1.65;
+
+impl Settings {
+    /// The device's channels as they are counted and taken many at a time: its logic lines, or of a device with none
+    /// its analog ones.
+    pub fn main_lines(&self) -> &[LineChoice] {
+        if self.lines.is_empty() {
+            &self.analog
+        } else {
+            &self.lines
+        }
+    }
+    fn main_lines_mut(&mut self) -> &mut [LineChoice] {
+        if self.lines.is_empty() {
+            &mut self.analog
+        } else {
+            &mut self.lines
+        }
+    }
+}
+
 /// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
 pub fn rate_steps(max: u64) -> Vec<u64> {
     let mut out = vec![];
@@ -1694,16 +1716,19 @@ impl CaptureModel {
                 .unwrap_or(s.rate_hz);
         }
         let before = std::mem::take(&mut s.analog);
+        let no_logic = s.lines.is_empty();
         s.analog = c
             .lines
             .iter()
             .filter(|l| l.analog)
-            .map(|l| match before.iter().find(|b| b.id == l.id) {
+            .enumerate()
+            .map(|(k, l)| match before.iter().find(|b| b.id == l.id) {
                 Some(b) => b.clone(),
                 None => LineChoice {
                     id: l.id.clone(),
                     name: l.id.clone(),
-                    on: false,
+                    // (a device of voltages alone: they are its channels)
+                    on: no_logic && k < FIRST_LINES,
                 },
             })
             .collect();
@@ -1734,7 +1759,7 @@ impl CaptureModel {
             s.threshold_v = None;
         }
         let k = KnownDevice {
-            channels: c.lines.iter().filter(|l| !l.analog).count(),
+            channels: s.main_lines().len(),
             max_rate_hz: c.max_rate(1, false).max(c.max_rate(1, true)),
             lost: self.known.get(&d.source).map(|k| k.lost.clone()).unwrap_or_default(),
         };
@@ -1905,13 +1930,13 @@ impl CaptureModel {
             }
             C::SetLine { id, on } => self.line(&id)?.on = on,
             C::NameLine { id, name } => self.line(&id)?.name = name,
-            C::AllLines(on) => self.settings.lines.iter_mut().for_each(|l| l.on = on),
+            C::AllLines(on) => self.settings.main_lines_mut().iter_mut().for_each(|l| l.on = on),
             C::FirstLines(n) => {
                 let first = self
                     .device
                     .as_ref()
                     .map_or(vec![], |d| first_lines(&d.caps, self.settings.lines.len(), n));
-                for (k, l) in self.settings.lines.iter_mut().enumerate() {
+                for (k, l) in self.settings.main_lines_mut().iter_mut().enumerate() {
                     l.on = if first.is_empty() { k < n } else { first.contains(&l.id) };
                 }
             }
@@ -2043,6 +2068,10 @@ impl CaptureModel {
                     if s.length.seconds(s.rate_hz) <= 0.0 {
                         s.length = Length::default();
                     }
+                }
+                // on an analog line it is a voltage crossed: the middle of a 3.3 V signal until one is given
+                if s.trigger_volts.is_none() && t.as_ref().is_some_and(|t| s.analog.iter().any(|l| l.id == t.line)) {
+                    s.trigger_volts = Some(TRIGGER_VOLTS);
                 }
                 s.trigger = t;
             }

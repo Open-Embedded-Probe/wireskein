@@ -36,10 +36,13 @@ WireSkein は、デバイスの種類ごとに 1 つある **ドライバ** を�
 
 手本はデモデバイス（`crates/wireskein-capture/src/demo.rs`）です。ハードウェアなしで、カウンタ（チャンネル Dk はサンプル番号のビット k）をパックしたサンプルとして送るデバイスです。`demo:buses` では、解読できる実際のバスを送ります。D0 に UART 115200（`Hello, wireskein!`）、D1 SCL / D2 SDA に I2C 100 kHz（0x50 への書き込みと 2 バイトの読み出し）、D3 SCLK / D4 MOSI / D5 MISO / D6 CS に SPI モード 0 の 50 kHz（フラッシュの JEDEC ID）、D7 に UART 57600（`ok 42`）で、5 ms の場面の繰り返しを時間軸上に配置するので、どのサンプリングレートでもバスの速度は変わりません（1 MHz 以上: `crates/wireskein-capture/src/demo_buses.rs`）。オプションで、共通の処理の流れの動作を確かめられます。`type=stream|memory`、`pace=real|fast`、`drop=K`（K 番目のチャンクを捨てる: データ欠落）、`stall=MS`（spool が止まる: 上限の範囲で待つ。`stall=drop` はデバイスがチャンクを捨てるまで、`stall=backlog:BYTES` は未処理の量がその値に達するまで。時間ではなくイベントで終わる停止なので、テストの結果がホストの速さで変わらない）、`fail=K`, `unplug=K`（デバイスがエラーで停止する、接続が切れる）、`budget=MIB`、`disk=MBPS`（spool の書き込みをその MB/s に抑える: ストリーミングより遅いディスク。受けきれない分は読み出し側がホストの欠落として捨てる）、`firmware=FILE` です。`stall=drop` はデバイスかホストがチャンクを捨てたら終わります。
 
+`demo:analog`（`crates/wireskein-capture/src/demo_volts.rs`）は、ハードウェアなしのオシロスコープで、ロジックのチャンネルがないデバイスの手本です。A0 に同じ UART、A1 SCL / A2 SDA に同じ I2C を電圧で出します（SCL と SDA はプルアップなので、ゆっくり上がって速く下がります）。A3 は 1 kHz の正弦波です。最大 10 MS/s で、トリガは電圧の横切りです。バスは電圧から解読します。
+
 ```
 wireskein-rs capture --source 'demo:counter?lines=16' --channels A=D0,B=D5 --rate 1M --samples 100k -o demo.wireskein
 wireskein-rs capture --source 'demo:buses?lines=8' --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 --rate 1M --samples 100k -o buses.wireskein
 wireskein-rs capture --source 'demo:?lines=8&drop=3' --channels A=D0 --rate 1M --samples 100k --on-loss continue -o lost.wireskein
+wireskein-rs capture --source demo:analog --analog TX=A0,SCL=A1,SDA=A2,SINE=A3 --rate 5M --samples 100k -o volts.wireskein
 wireskein-rs capture --list
 ```
 

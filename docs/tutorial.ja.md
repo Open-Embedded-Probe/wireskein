@@ -23,7 +23,7 @@ WireSkein は、記録からどのチャンネルにどのプロトコルが流�
 
 | 機材 | どう使うか | 目安 |
 | --- | --- | --- |
-| デモデバイス | 実機なし。アプリの中で UART・I2C・SPI の信号を作ります | まず操作を覚えるとき |
+| デモデバイス | 実機なし。アプリの中で UART・I2C・SPI の信号を作ります。UART と I2C は、電圧の波形でも試せます | まず操作を覚えるとき |
 | OEP プローブ | [Open Embedded Probe](https://github.com/Open-Embedded-Probe/oep-spec) のファームウェアを書いたボード（ESP32-P4 など）。USB でつなぐだけで、デバイスの一覧に出ます | ESP32-P4 なら 16 本で 20 MS/s、8 本で 40 MS/s、2 本で 160 MS/s |
 | WeAct の CH32H417 ボード | OEP のファームウェアを書いて OEP プローブとして使います | 16 本までのストリーミング（6.25〜200 MS/s） |
 | sigrok で使える市販のロジアナ | [sigrok](https://sigrok.org/) の `sigrok-cli` を入れると、sigrok が対応する機材（Cypress FX2 を使った安価な 8ch のボード〈fx2lafw〉、Kingst LA2016、DreamSourceLab DSLogic など）がデバイスの一覧に出ます | fx2lafw のボードなら 8 本で 24 MS/s ほど |

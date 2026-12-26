@@ -184,10 +184,11 @@ impl Session {
         };
 
         // the channels: how many of how many, taken many at a time (a frontend draws each beside them)
-        let (on, n) = (s.lines.iter().filter(|l| l.on).count(), s.lines.len());
+        let lines = s.main_lines();
+        let (on, n) = (lines.iter().filter(|l| l.on).count(), lines.len());
         let mut choices = vec![QuickChoice::new(t("cap.all"), on == n, CaptureCmd::AllLines(true))];
         for k in [8, 4].into_iter().filter(|k| n > *k) {
-            let first = s.lines.iter().enumerate().all(|(i, l)| l.on == (i < k));
+            let first = lines.iter().enumerate().all(|(i, l)| l.on == (i < k));
             choices.push(QuickChoice::new(
                 fill(t("quick.first"), &[("n", k.to_string())]),
                 first,
@@ -231,7 +232,9 @@ impl Session {
 
         // the trigger: at once, or an edge of a line taken; where the device has none, said so
         let soft = form.soft && s.mode == CaptureMode::Stream;
-        let has = !form.triggers.is_empty() || soft;
+        // (on an analog line: a voltage crossed)
+        let on_analog = s.analog.iter().any(|l| l.on) && !form.analog_triggers.is_empty();
+        let has = !form.triggers.is_empty() || on_analog || soft;
         let shown = |id: &str| -> String {
             s.lines
                 .iter()
@@ -258,15 +261,17 @@ impl Session {
         }
         // every line taken, with each condition the device can wait for on it (↑ ↓ H L); the one set pressed again
         // takes it off
-        let kinds: Vec<&String> = form.triggers.iter().filter(|k| edge_mark(k).is_some()).collect();
+        let marked = |ks: &[String]| -> Vec<String> { ks.iter().filter(|k| edge_mark(k).is_some()).cloned().collect() };
+        let (logic, analog) = (marked(&form.triggers), marked(&form.analog_triggers));
+        let taken = (s.lines.iter().map(|l| (l, &logic))).chain(s.analog.iter().map(|l| (l, &analog)));
         let mut rows = vec![];
-        for l in s.lines.iter().filter(|l| l.on && !kinds.is_empty()) {
+        for (l, kinds) in taken.filter(|(l, kinds)| l.on && !kinds.is_empty()) {
             let choices = kinds
                 .iter()
                 .map(|k| {
                     let x = Trigger {
                         line: l.id.clone(),
-                        kind: (*k).clone(),
+                        kind: k.clone(),
                     };
                     let on = s.trigger.as_ref() == Some(&x);
                     let mut c = QuickChoice::new(

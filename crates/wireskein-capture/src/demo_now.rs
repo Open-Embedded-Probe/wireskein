@@ -1,4 +1,5 @@
-//! The demo device taken at once: the same kind and sources as [`crate::demo`] (`demo:buses`, `demo:counter`) and
+//! The demo device taken at once: the same kind and sources as [`crate::demo`] (`demo:buses`, `demo:counter`, and
+//! `demo:analog`, [`crate::demo_volts`]) and
 //! the same waveforms (`crate::demo_buses`: a UART, I2C, SPI and another UART on D0..D7; the counter), made in
 //! place without a thread, a clock or a file - for a frontend that has none of them (the web, in a browser). A
 //! memory device: one-shot only, its trigger (high, low, rise, fall on a line) found in the waveform, the samples
@@ -12,6 +13,9 @@ use crate::parts::{Acquired, Chan, Data};
 use crate::request::{Mode, Request};
 use serde_json::{Map, Value, json};
 
+/// The counter's memory unless the address gives one (`memory=`), bytes.
+const COUNTER_MEMORY: u64 = 8 << 20;
+
 /// The kind (`demo`), taken at once.
 pub struct DemoNow;
 
@@ -20,7 +24,7 @@ impl Driver for DemoNow {
         "demo"
     }
     fn about(&self) -> &'static str {
-        "the demo device taken at once (no thread, no clock): demo:[buses|counter][?lines=N&max_rate=HZ]"
+        "the demo device taken at once (no thread, no clock): demo:[buses|counter][?lines=N&max_rate=HZ], demo:analog"
     }
     fn list(&self) -> Result<Vec<Found>> {
         let o = Options::default();
@@ -42,10 +46,19 @@ impl Driver for DemoNow {
                 label: "the demo device (a counter, no hardware)".into(),
                 facts: facts("demo counter"),
             },
+            crate::demo_volts::found(),
         ])
     }
     fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
+        if let Some(d) = crate::demo_volts::open(address) {
+            return d;
+        }
         let mut o = Options::parse(address)?;
+        // the counter's first line changes at every sample: 64 MB of it are 67 million changes on eight lines, more
+        // than a browser's memory holds with the analysis beside them
+        if o.name == "counter" && !address.contains("memory=") {
+            o.memory = COUNTER_MEMORY;
+        }
         o.memory_type = true;
         o.real_pace = false;
         Ok(Box::new(Now {
