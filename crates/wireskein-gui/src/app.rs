@@ -393,7 +393,7 @@ impl Ctx<'_> {
                 true
             }
             Ok(Outcome::Text { name, text, .. }) => {
-                let path = default_dir().join(name).to_string_lossy().to_string();
+                let path = free_path(default_dir().join(name));
                 self.t.prompt = Some(Prompt::Save {
                     what: SaveWhat::Text { text },
                     path,
@@ -401,7 +401,7 @@ impl Ctx<'_> {
                 true
             }
             Ok(Outcome::File { name, bytes, .. }) => {
-                let path = default_dir().join(name).to_string_lossy().to_string();
+                let path = free_path(default_dir().join(name));
                 self.t.prompt = Some(Prompt::Save {
                     what: SaveWhat::Bytes { bytes },
                     path,
@@ -1279,10 +1279,7 @@ impl App {
                             .unwrap_or_default();
                     cx.t.prompt = Some(Prompt::Save {
                         what: SaveWhat::Range,
-                        path: default_dir()
-                            .join(format!("{name}-range.wireskein"))
-                            .to_string_lossy()
-                            .into(),
+                        path: free_path(default_dir().join(format!("{name}-range.wireskein"))),
                     });
                 }
                 None => {
@@ -1344,7 +1341,7 @@ impl App {
                         w,
                         h,
                     },
-                    path: default_dir().join(format!("{name}.png")).to_string_lossy().into(),
+                    path: free_path(default_dir().join(format!("{name}.png"))),
                 });
             }
             Err(e) => cx.u.message(e, true),

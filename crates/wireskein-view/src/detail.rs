@@ -250,6 +250,9 @@ impl Session {
                 if let Some(s) = speed_of(c, Some(d.tick_hz)) {
                     out.rows.push(row(t("plan.speed"), s));
                 }
+                if let Some(f) = crate::lane_info::format_text(c, self.lang) {
+                    out.rows.push(row(t("bus.format"), f));
+                }
                 if let Some(m) = c.params["mode"].as_i64() {
                     out.rows.push(row(t("cap.mode"), m.to_string()));
                 }

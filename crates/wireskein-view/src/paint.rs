@@ -88,6 +88,39 @@ fn run_color(s: RunStatus) -> f32 {
 /// About a character's width in the monospace font of 10.5 px the time under the pointer is written in.
 pub const TIME_CHAR_PX: f32 = 6.4;
 
+/// About a text's width in a font of `size` px (below 0: monospace), as the reader's fonts may be.
+pub fn text_w(t: &str, size: f32) -> f32 {
+    let em = size.abs();
+    t.chars()
+        .map(|c| match c {
+            _ if (c as u32) >= 0x2e80 => 1.0,
+            _ if size < 0.0 => 0.61,
+            'i' | 'j' | 'l' | 't' | 'f' | 'r' | ' ' | '.' | ',' | ':' | '\'' | '|' | '(' | ')' => 0.34,
+            'm' | 'w' | 'M' | 'W' | '%' => 0.88,
+            _ if c.is_ascii_uppercase() => 0.68,
+            _ => 0.57,
+        })
+        .sum::<f32>()
+        * em
+}
+
+/// `t` in a font of `size` px as it fits in `room` px: whole, or cut with "…"; None where not even two characters do.
+pub fn fit_text(t: &str, size: f32, room: f32) -> Option<String> {
+    if text_w(t, size) <= room {
+        return Some(t.into());
+    }
+    let mut left = room - size.abs(); // ("…" is an em wide in most fonts)
+    let mut out = String::new();
+    for c in t.chars() {
+        left -= text_w(c.encode_utf8(&mut [0; 4]), size);
+        if left < 0.0 {
+            break;
+        }
+        out.push(c);
+    }
+    (out.chars().count() >= 2).then(|| out.trim_end().to_string() + "…")
+}
+
 /// The width of the lanes' labels on the left (as the desktop app's).
 pub const LABEL_W: f32 = 196.0;
 /// The room at the right of a channel's label for the mark that its settings open (`MORE_X` from the plot), its
@@ -563,15 +596,13 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 p.vline(x1, a.ruler_t, a.h, c, ca * 0.7, 1.0);
             }
             p.vline(x0, a.ruler_t, a.h, c, ca, 1.5);
-            let name = if m.zero {
-                format!("{} (t=0)", m.name)
-            } else {
-                m.name.clone()
-            };
+            if m.label.is_empty() {
+                continue;
+            }
             p.texts.push(Text(
-                x0 + 1.0,
+                plot_l + m.label_x + 1.0,
                 a.ruler_t,
-                name,
+                m.label.clone(),
                 rgb(Rgba::rgb(0, 0, 0)),
                 LEFT + TOP,
                 11.0,
@@ -590,10 +621,13 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 p.vline(x1, a.lanes_top, a.h, c, 0.5, 1.0);
             }
             p.vline(x0, a.lanes_top, a.h, c, 0.8, 1.0);
+            if m.label.is_empty() {
+                continue;
+            }
             p.texts.push(Text(
-                x0 + 1.0,
+                plot_l + m.label_x + 1.0,
                 a.lanes_top + 1.0,
-                m.name.clone(),
+                m.label.clone(),
                 rgb(Rgba::rgb(0xff, 0xff, 0xff)),
                 LEFT + TOP,
                 10.5,

@@ -843,15 +843,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             );
         }
         fp.line_segment([pos2(a, ruler.top()), pos2(a, rect.bottom())], Stroke::new(1.5, c));
-        let name = if m.zero {
-            format!("{} (t=0)", m.name)
-        } else {
-            m.name.clone()
-        };
-        let g = fp.layout_no_wrap(name, FontId::proportional(crate::theme::px(11.0)), Color32::BLACK);
-        let r = Rect::from_min_size(pos2(a + 1.0, ruler.top()), g.size()).expand2(egui::vec2(2.0, 0.0));
+        if m.label.is_empty() {
+            continue;
+        }
+        let g = fp.layout_no_wrap(
+            m.label.clone(),
+            FontId::proportional(crate::theme::px(11.0)),
+            Color32::BLACK,
+        );
+        let at = pos2(plot_l + m.label_x + 1.0, ruler.top());
+        let r = Rect::from_min_size(at, g.size()).expand2(egui::vec2(2.0, 0.0));
         fp.rect_filled(r, 2.0, c);
-        fp.galley(pos2(a + 1.0, ruler.top()), g, Color32::BLACK);
+        fp.galley(at, g, Color32::BLACK);
     }
     // the compared recording's markers: thin lines over the lanes in a colour of their own, their names at the
     // lanes' top (read only: never dragged)
@@ -873,14 +876,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             [pos2(a, lanes_top), pos2(a, rect.bottom())],
             Stroke::new(1.0, c.gamma_multiply(0.8)),
         );
+        if m.label.is_empty() {
+            continue;
+        }
         let g = fp.layout_no_wrap(
-            m.name.clone(),
+            m.label.clone(),
             FontId::proportional(crate::theme::px(10.5)),
             Color32::WHITE,
         );
-        let r = Rect::from_min_size(pos2(a + 1.0, lanes_top + 1.0), g.size()).expand2(egui::vec2(2.0, 0.0));
+        let at = pos2(plot_l + m.label_x + 1.0, lanes_top + 1.0);
+        let r = Rect::from_min_size(at, g.size()).expand2(egui::vec2(2.0, 0.0));
         fp.rect_filled(r, 2.0, c);
-        fp.galley(pos2(a + 1.0, lanes_top + 1.0), g, Color32::WHITE);
+        fp.galley(at, g, Color32::WHITE);
     }
     // a ring capture running: what goes when it stops shaded, a line where what it keeps starts
     if let Some((x0, _)) = scene.ring_kept {

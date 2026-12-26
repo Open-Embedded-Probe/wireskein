@@ -156,6 +156,19 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("lane.recorded_as", "recorded as", "記録での名前"),
     ("lane.analog", "Analog channel", "アナログチャンネル"),
+    ("bus.format", "Format", "形式"),
+    ("bus.left", "left-justified", "左詰め"),
+    ("bus.right", "right-justified", "右詰め"),
+    (
+        "lane.made_from",
+        "Made from {from} by a threshold: {level}",
+        "{from} をしきい値でデジタルにしたもの: {level}",
+    ),
+    (
+        "lane.made_two",
+        "high above {high}, low below {low}",
+        "{high} を超えると High、{low} を下回ると Low",
+    ),
     (
         "lane.no_bus",
         "No bus was found on this channel",

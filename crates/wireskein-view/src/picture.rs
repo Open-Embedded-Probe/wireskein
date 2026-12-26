@@ -107,22 +107,6 @@ pub struct Request<'a> {
     pub look: Look,
 }
 
-/// About a text's width in a font of `size` px (below 0: monospace), as the reader's fonts may be.
-fn text_w(t: &str, size: f32) -> f32 {
-    let em = size.abs();
-    t.chars()
-        .map(|c| match c {
-            _ if (c as u32) >= 0x2e80 => 1.0,
-            _ if size < 0.0 => 0.61,
-            'i' | 'j' | 'l' | 't' | 'f' | 'r' | ' ' | '.' | ',' | ':' | '\'' | '|' | '(' | ')' => 0.34,
-            'm' | 'w' | 'M' | 'W' | '%' => 0.88,
-            _ if c.is_ascii_uppercase() => 0.68,
-            _ => 0.57,
-        })
-        .sum::<f32>()
-        * em
-}
-
 /// A recording's file as an SVG.
 #[cfg(feature = "native")]
 pub fn file(r: &Request) -> Result<String, String> {
@@ -212,9 +196,9 @@ fn draw(s: &mut Session, (t0, t1): (f64, f64), w: f32, height: Option<f32>) -> R
             let tag = if l.tag.is_empty() {
                 0.0
             } else {
-                4.0 + text_w(&l.tag, 11.0)
+                4.0 + paint::text_w(&l.tag, 11.0)
             };
-            22.0 + text_w(&l.label, 12.5) + tag
+            22.0 + paint::text_w(&l.label, 12.5) + tag
         })
         .fold(48.0, f32::max)
         .min(w * 0.35);
@@ -428,7 +412,7 @@ fn texts(o: &mut String, all: &[Text], a: &Areas, mono: bool) {
         let Text(x, y, t, color, align, size, cl, maxw, ground) = &all[k];
         k += 1;
         let many: Vec<&str> = t.split('\n').collect();
-        let tw = many.iter().map(|l| text_w(l, *size)).fold(0.0, f32::max);
+        let tw = many.iter().map(|l| paint::text_w(l, *size)).fold(0.0, f32::max);
         // (the core fits a box's text by its characters: the estimate here refuses only what is clearly too wide)
         if *maxw > 0.0 && tw > maxw * 1.15 {
             continue;

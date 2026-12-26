@@ -142,6 +142,20 @@ fn a_line_made_by_a_threshold_with_hysteresis_is_read_as_any_line() {
     assert_eq!(edges_of(&s, "A0_d"), Some((1, truth.clone())));
     let st = s.layout.style("A0_d").unwrap();
     assert!(!st.analog);
+    // its name's tip says where it is from, and at what levels
+    let i = s
+        .doc
+        .as_ref()
+        .unwrap()
+        .lines
+        .iter()
+        .position(|l| l.name == "A0_d")
+        .unwrap();
+    let tip = s.lane_tip(&wireskein_view::layout::LaneKind::Digital(i)).unwrap();
+    assert!(
+        tip.contains("Made from A0 by a threshold: high above 2.3") && tip.contains("low below 1"),
+        "{tip}"
+    );
     // kept in view/layout.json, in the unit shown
     let j = serde_json::to_value(&s.layout).unwrap();
     assert_eq!(

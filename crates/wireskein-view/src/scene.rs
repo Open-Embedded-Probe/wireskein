@@ -137,6 +137,38 @@ pub struct MarkerShape {
     pub color: Option<Rgba>,
     /// the time base's zero
     pub zero: bool,
+    /// its name as written (`name_markers`: "(t=0)" after it where it is the zero, cut where the next one's starts;
+    /// empty: no room for it) and where that starts
+    pub label: String,
+    pub label_x: f32,
+}
+
+/// The names of the markers as written: each from its line, one that began before the view from the view's left
+/// edge, up to where the next one's starts (cut with "…"; none where there is no room), so that none is written over
+/// another. `char_px`: a character's width in the items' text, which is as large.
+fn name_markers(v: &mut [MarkerShape], char_px: f32) {
+    let size = (char_px / 0.61).clamp(8.0, 40.0);
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    for m in v.iter_mut() {
+        m.label_x = m.x0.max(0.0);
+    }
+    order.sort_by(|&a, &b| {
+        (v[a].label_x, v[a].x0)
+            .partial_cmp(&(v[b].label_x, v[b].x0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for (k, &i) in order.iter().enumerate() {
+        let next = order.get(k + 1).map_or(f32::INFINITY, |&j| v[j].label_x);
+        let m = &mut v[i];
+        // (one that began before the view: not past its end)
+        let end = if m.x0 < 0.0 { next.min(m.x1) } else { next };
+        let name = if m.zero {
+            format!("{} (t=0)", m.name)
+        } else {
+            m.name.clone()
+        };
+        m.label = crate::paint::fit_text(&name, size, end - m.label_x - 4.0).unwrap_or_default();
+    }
 }
 
 /// A callout in view: its arrow's tip (x from the plot's left, y from the lanes' top, as a lane's `y`) and its box
@@ -649,7 +681,7 @@ impl Session {
             crate::time::TimeBase::Marker(id) => Some(id),
             _ => None,
         };
-        let markers = doc
+        let mut markers: Vec<MarkerShape> = doc
             .markers
             .iter()
             // (the recording is out of the session while its scene is made: its own bounds)
@@ -664,9 +696,12 @@ impl Session {
                     name: m.name.clone(),
                     color: m.color,
                     zero: zero == Some(m.id),
+                    label: String::new(),
+                    label_x: 0.0,
                 })
             })
             .collect();
+        name_markers(&mut markers, char_px);
         // the callouts: the tip on its line's lane (its middle), else on the lanes' top
         let lane_y = |name: &str| {
             out.iter().find_map(|l: &LaneScene| {
@@ -897,9 +932,12 @@ impl Session {
                     name: m.name.clone(),
                     color: m.color,
                     zero: false,
+                    label: String::new(),
+                    label_x: 0.0,
                 })
             })
             .collect();
+        name_markers(&mut out.ref_markers, char_px);
     }
 
     /// What of view `id`'s lanes is out of sight when the frontend shows them `room` high: how many above and
@@ -1240,4 +1278,54 @@ fn unread_content(u: &crate::ann::Track, vp: &Viewport, char_px: f32) -> LaneCon
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_markers_names_are_not_written_over_each_other() {
+        let names = |v: &[(f32, f32, &str)]| -> Vec<(String, f32)> {
+            let mut v: Vec<MarkerShape> = v
+                .iter()
+                .map(|&(x0, x1, name)| MarkerShape {
+                    id: MarkerId(0),
+                    x0,
+                    x1,
+                    name: name.into(),
+                    color: None,
+                    zero: name == "zero",
+                    label: String::new(),
+                    label_x: 0.0,
+                })
+                .collect();
+            name_markers(&mut v, 6.7);
+            v.into_iter().map(|m| (m.label, m.label_x)).collect()
+        };
+        let s = |t: &str, x: f32| (t.to_string(), x);
+        // room for all of them, in any order; the zero says so
+        assert_eq!(
+            names(&[(300.0, 300.0, "stop"), (100.0, 100.0, "zero")]),
+            [s("stop", 300.0), s("zero (t=0)", 100.0)]
+        );
+        // cut where the next one starts; none where there is no room; the last one whole
+        let got = names(&[
+            (100.0, 100.0, "the address is sent"),
+            (150.0, 150.0, "ack"),
+            (155.0, 155.0, "the data"),
+        ]);
+        assert!(got[0].0.ends_with('…') && got[0].0.starts_with("the "), "{got:?}");
+        assert_eq!((got[1].0.as_str(), got[2].0.as_str()), ("", "the data"));
+        // a span that began before the view: from the view's left edge, not past its end
+        assert_eq!(
+            names(&[(-500.0, 400.0, "reading"), (200.0, 200.0, "x")]),
+            [s("reading", 0.0), s("x", 200.0)]
+        );
+        assert_eq!(names(&[(-500.0, 9.0, "reading")]), [s("", 0.0)]);
+        assert_eq!(
+            crate::paint::fit_text("アドレスを送る", 10.0, 45.0).as_deref(),
+            Some("アドレ…")
+        );
+    }
 }

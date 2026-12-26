@@ -185,7 +185,10 @@ pub fn label_lanes(
             None => ann_label(c, layer, lang),
         };
         // ("UART 108300", "CAN frames · 500k")
-        if let Some(s) = set_speed(c, hz).filter(|_| l.head) {
+        if let Some(mut s) = set_speed(c, hz).filter(|_| l.head) {
+            if let Some(f) = format_text(c, lang) {
+                s = format!("{s} {f}");
+            }
             l.tag = if l.label == protocol_name(&c.protocol) {
                 s
             } else {
@@ -213,9 +216,36 @@ fn rate_param(c: &Claim, key: &str) -> Option<f64> {
     c.params[key].as_f64().filter(|b| b.is_finite() && *b > 0.0)
 }
 
+/// The sample rates audio runs at.
+const USUAL_FS: [f64; 13] = [
+    8e3, 11.025e3, 12e3, 16e3, 22.05e3, 24e3, 32e3, 44.1e3, 48e3, 88.2e3, 96e3, 176.4e3, 192e3,
+];
+
+/// An I2S (or TDM) bus's sample rate in Hz: its frames' own (the middle of the first ones' spacings, at `tick_hz`), the
+/// usual one where it is within what clocks and the recording's ticks differ by.
+fn sample_rate(c: &Claim, tick_hz: Option<f64>) -> Option<f64> {
+    if c.protocol != "i2s" {
+        return None;
+    }
+    let hz = tick_hz.filter(|h| h.is_finite() && *h > 0.0)?;
+    let frames = c.layers.first()?.track.items();
+    let mut gaps: Vec<i64> = frames[..frames.len().min(65)]
+        .windows(2)
+        .map(|w| w[1].s - w[0].s)
+        .filter(|&g| g > 0)
+        .collect();
+    gaps.sort_unstable();
+    let gap = *gaps.get(gaps.len() / 2)? as f64;
+    let fs = hz / gap;
+    // (half a percent, or a tick of the frame's)
+    let within = f64::max(1.0 / gap, 0.005);
+    let near = |u: &&f64| (fs / **u - 1.0).abs() <= within;
+    Some(USUAL_FS.iter().find(near).copied().unwrap_or(fs))
+}
+
 /// A bus's speed as its claim tells it: a UART's baud, a CAN's bit rate (with its data phase's where it has another),
-/// else the rate its clock ran at (`Claim::clock_rate`: an SPI clock's, an I2C SCL's, at the recording's tick rate
-/// `tick_hz`); None when it tells none.
+/// an I2S's sample rate with its bit clock's, else the rate its clock ran at (`Claim::clock_rate`: an SPI clock's, an
+/// I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
 pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     if let Some(b) = rate_param(c, "baud") {
         return Some(format!("{} baud", four_digits(b)));
@@ -227,13 +257,20 @@ pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
             None => said(b),
         });
     }
-    c.clock_rate(tick_hz).map(crate::time::fmt_speed)
+    let clock = c.clock_rate(tick_hz).map(crate::time::fmt_speed);
+    match sample_rate(c, tick_hz).map(|f| format!("fs {}", crate::time::fmt_speed(f))) {
+        Some(fs) => Some(match clock {
+            Some(b) => format!("{fs} / BCLK {b}"),
+            None => fs,
+        }),
+        None => clock,
+    }
 }
 
 /// The speed that stands beside a bus's name on its row: the one both its ends must be set to alike, or they do not
-/// understand each other ("108300", "500k", "500k/2M"). Not a clock's, which its own line tells whoever listens
-/// (`speed_of`, on the chip and in the tip), nor one a standard fixes (DMX512's, 1-Wire's). A UART's off a usual one
-/// says from which and how far: "108300 (115200 −6 %)".
+/// understand each other ("108300", "500k", "500k/2M"), an I2S's sample rate ("48k"). Not a clock's, which its own
+/// line tells whoever listens (`speed_of`, on the chip and in the tip), nor one a standard fixes (DMX512's, 1-Wire's).
+/// A UART's off a usual one says from which and how far: "108300 (115200 −6 %)".
 pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     match c.protocol.as_str() {
         "uart" | "lin" => {
@@ -253,8 +290,32 @@ pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
                 None => b,
             })
         }
+        "i2s" => sample_rate(c, tick_hz).map(bit_rate),
         _ => None,
     }
+}
+
+/// How an I2S bus's samples lie in its frames, where it is not the I2S way (the first bit a clock after WS's change):
+/// "left-justified", "right-justified", "TDM8" (eight slots a frame). Both ends must be set to it alike, as to the speed.
+pub fn format_text(c: &Claim, lang: Lang) -> Option<String> {
+    if c.protocol != "i2s" {
+        return None;
+    }
+    Some(match c.params["format"].as_str()? {
+        "left" => tr("bus.left", lang).into(),
+        "right" => tr("bus.right", lang).into(),
+        "tdm" => format!("TDM{}", c.params["slots_per_frame"].as_u64()?),
+        _ => return None,
+    })
+}
+
+/// A bus's speed and, where it has one to tell, its samples' format, each after " · ".
+pub(crate) fn speed_and_format(c: &Claim, tick_hz: Option<f64>, lang: Lang) -> String {
+    [speed_of(c, tick_hz), format_text(c, lang)]
+        .into_iter()
+        .flatten()
+        .map(|s| format!(" · {s}"))
+        .collect()
 }
 
 /// The rates most UARTs are set to: what one a little off was meant to be.
@@ -366,7 +427,7 @@ pub fn why_unsure(c: &Claim, lang: Lang) -> Option<String> {
 /// are and how many.
 pub fn layer_tip(c: &Claim, layer: usize, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
     let l = c.layers.get(layer)?;
-    let speed = speed_of(c, tick_hz).map(|s| format!(" · {s}")).unwrap_or_default();
+    let speed = speed_and_format(c, tick_hz, lang);
     let mut out = vec![format!(
         "{} ({}){speed} — {}",
         protocol_name(&c.protocol),
@@ -489,6 +550,21 @@ impl crate::Session {
         } else {
             shown.to_string()
         }];
+        // a line made from an analog one: from which, at what levels
+        if let Some(d) = self.layout.derived.iter().find(|d| d.name == key) {
+            let unit = doc.analog.iter().find(|a| a.name == d.from).map_or("", |a| &a.unit);
+            let v = |x: f64| format!("{x} {unit}").trim_end().to_string();
+            let level = if d.low == d.high {
+                v(d.high)
+            } else {
+                crate::plan::fill(t("lane.made_two"), &[("high", v(d.high)), ("low", v(d.low))])
+            };
+            let from = self.layout.shown_name(&d.from).to_string();
+            out.push(crate::plan::fill(
+                t("lane.made_from"),
+                &[("from", from), ("level", level)],
+            ));
+        }
         let analog = doc.analog.iter().find(|a| a.name == key);
         if let Some(a) = analog {
             out.push(if a.unit.is_empty() {
@@ -628,6 +704,31 @@ mod tests {
         );
         assert_eq!(said(&fd, 20e6).as_deref(), Some("500k/2M"));
         assert_eq!(speed_of(&fd, Some(20e6)).as_deref(), Some("500 kbit/s / 2 Mbit/s"));
+        // an I2S's sample rate from its frames: 1000 ticks apart at 48 MHz, one of them late; one of its own
+        let i2s = |gap: i64, hz: f64| {
+            let frames: Vec<_> = (0..20)
+                .map(|k| serde_json::json!({"s": k * gap + if k == 7 { gap / 3 } else { 0 }, "left": k, "right": -k}))
+                .collect();
+            let doc = serde_json::json!({"parts": [{"part": 0, "claims": [{
+                "protocol": "i2s", "verdict": "confirmed", "score": 1.0, "margin": 0.5, "roles": {"bck": "A"},
+                "params": {"format": "i2s", "clock_hz": 64.0 * hz / gap as f64}, "layers": {"frames": frames}
+            }]}]});
+            crate::analysis::from_document(&doc, 0, &["A".into()]).claims.remove(0)
+        };
+        assert_eq!(said(&i2s(1000, 48e6), 48e6).as_deref(), Some("48k"));
+        assert_eq!(said(&i2s(454, 20e6), 20e6).as_deref(), Some("44.1k"));
+        assert_eq!(said(&i2s(1000, 20e6), 20e6).as_deref(), Some("20k"));
+        let both = speed_of(&i2s(1000, 48e6), Some(48e6)).unwrap();
+        assert!(both.starts_with("fs 48 kHz / BCLK 3.07"), "{both}");
+        // how its samples lie in the frames, where not the I2S way
+        let mut c = i2s(1000, 48e6);
+        assert_eq!(format_text(&c, Lang::En), None);
+        c.params["format"] = "left".into();
+        let row = crate::results::bus_row(0, &c, Some(48e6), Lang::En);
+        assert!(row.lines.ends_with(" · left-justified"), "{}", row.lines);
+        c.params["format"] = "tdm".into();
+        c.params["slots_per_frame"] = 8.into();
+        assert_eq!(format_text(&c, Lang::Ja).as_deref(), Some("TDM8"));
         for (p, params) in [
             ("dmx512", serde_json::json!({"baud": 250e3})),
             ("swd", serde_json::json!({"clock_hz": 1e6})),

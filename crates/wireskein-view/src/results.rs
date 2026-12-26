@@ -6,7 +6,7 @@
 
 use crate::Session;
 use crate::analysis::{Claim, Verdict as Sure};
-use crate::lane_info::{layer_name, protocol_name, speed_of};
+use crate::lane_info::{layer_name, protocol_name, speed_and_format};
 use crate::plan::fill;
 use crate::summary::{Level, Row, Section, Summary};
 use crate::text::{Lang, tr};
@@ -320,10 +320,7 @@ pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow 
             on.push(l);
         }
     }
-    let mut lines = on.join(" ");
-    if let Some(s) = speed_of(c, tick_hz) {
-        lines += &format!(" · {s}");
-    }
+    let lines = on.join(" ") + &speed_and_format(c, tick_hz, lang);
     let value = if sure(c) {
         c.layers
             .first()
