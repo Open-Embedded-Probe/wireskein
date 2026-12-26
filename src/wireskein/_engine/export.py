@@ -254,7 +254,8 @@ def layers_of(n, up=None) -> dict:
     elif a == "dht":
         out["readings"] = list(n.output.items)
     elif a == "rgb_led":
-        out["frames"] = [{"s": f["t"], "bits": f["bits"], "data": f["data"]} for f in n.output.items["frames"]]
+        out["frames"] = [{"s": f["t"], "e": f["e"], "bits": f["bits"], "data": f["data"]}
+                         for f in n.output.items["frames"]]
     elif a == "onewire":
         out["resets"] = [{"s": z["t"], "reset_ticks": z["reset"], "presence": z["presence"], "data": z["data"],
                           **{k: z[k] for k in ("speed", "overdrive_after_bits") if k in z}}

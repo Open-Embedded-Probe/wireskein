@@ -485,6 +485,7 @@ impl crate::Session {
                             crate::rows::Of::I2c => "lane.i2c_row",
                             crate::rows::Of::Spi => "lane.spi_row",
                             crate::rows::Of::Text => "lane.uart_row",
+                            crate::rows::Of::Leds => "lane.led_row",
                         };
                         format!("{tip}\n{}", tr(key, self.lang))
                     }

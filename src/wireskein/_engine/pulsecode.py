@@ -109,7 +109,9 @@ def rgb_led(ch: Channel, n: int, rate: float, limits=None) -> dict:
     for a, b in zip(bounds[:-1], bounds[1:]):
         bits = one[a:b].astype(int).tolist()
         data, left = _bytes(bits, lsb_first=False)
-        out["frames"].append({"t": int(st[a]), "bits": int(b - a), "data": data.hex(), "leftover_bits": left})
+        # (its end: that of its last bit, a bit's period after the bit began)
+        out["frames"].append({"t": int(st[a]), "e": int(np.floor(st[b - 1] + bit + 0.5)), "bits": int(b - a),
+                              "data": data.hex(), "leftover_bits": left})
         out["paced"].append((int(paced[a:b].sum()), int((paced & one)[a:b].sum())))
         end = int(st[b - 1] + w[b - 1])
         nxt = int(st[b]) if b < len(st) else None

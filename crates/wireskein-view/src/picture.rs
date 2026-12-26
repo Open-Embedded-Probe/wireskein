@@ -12,6 +12,7 @@ use crate::Session;
 use crate::command::Command;
 use crate::command::ViewId;
 use crate::paint::{self, Areas, Paint, PointerView, Text, pal};
+use crate::scene::LaneContent;
 use crate::text::Lang;
 use std::fmt::Write;
 
@@ -172,12 +173,12 @@ pub fn of(s: &mut Session, view: Option<ViewId>, range: Option<(f64, f64)>, look
         .vp;
     let (t0, t1) = range.unwrap_or((vp.t0, vp.t1()));
     // the lanes at their own height (or fitted to the one asked), as they were after it
-    let kept = (s.layout.lane_scale, s.layout.fit_scale);
+    let kept = (s.layout.lane_scale, s.layout.fit_scale, s.layout.hidden_rows.clone());
     s.layout.lane_scale = None;
     s.layout.fit_scale = 1.0;
     let out = draw(s, (t0, t1), w, look.height.map(|h| h.clamp(80.0, SIDE.1)));
     s.views.retain(|v| v.id != OWN);
-    (s.layout.lane_scale, s.layout.fit_scale) = kept;
+    (s.layout.lane_scale, s.layout.fit_scale, s.layout.hidden_rows) = kept;
     let (p, a) = out?;
     let title = s.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
     let axis = s.axis();
@@ -185,12 +186,9 @@ pub fn of(s: &mut Session, view: Option<ViewId>, range: Option<(f64, f64)>, look
     Ok(svg(&p, &a, &title, look.theme))
 }
 
-fn draw(s: &mut Session, (t0, t1): (f64, f64), w: f32, height: Option<f32>) -> Result<(Paint, Areas), String> {
-    let lanes = s.lanes();
-    if lanes.is_empty() {
-        return Err("no lane to draw".into());
-    }
-    let label_w = lanes
+/// The width of the labels' column for `lanes` in a picture `w` wide.
+fn labels_w(lanes: &[crate::layout::Lane], w: f32) -> f32 {
+    lanes
         .iter()
         .map(|l| {
             let tag = if l.tag.is_empty() {
@@ -201,7 +199,38 @@ fn draw(s: &mut Session, (t0, t1): (f64, f64), w: f32, height: Option<f32>) -> R
             22.0 + paint::text_w(&l.label, 12.5) + tag
         })
         .fold(48.0, f32::max)
-        .min(w * 0.35);
+        .min(w * 0.35)
+}
+
+/// The buses' rows of bits with no room for one in ticks t0..t1 left out: nobody zooms in on a picture, where the row
+/// would be a name and nothing.
+fn leave_out_empty_bits(s: &mut Session, (t0, t1): (f64, f64), w: f32) {
+    let lanes = s.lanes();
+    let plot_w = Areas::picture(w, 0.0, labels_w(&lanes, w), false).plot_w();
+    let vp = crate::Viewport::showing(t0, t1, plot_w);
+    let Some(a) = s.doc.as_ref().and_then(|d| d.analysis.as_ref()) else {
+        return;
+    };
+    let empty: Vec<_> = (lanes.iter())
+        .filter_map(|l| match l.kind {
+            crate::layout::LaneKind::Bits { claim } => a.claims.get(claim),
+            _ => None,
+        })
+        .filter(|c| matches!(crate::rows::bits_content(c, &vp, CHAR_PX), LaneContent::Ann(b) if b.is_empty()))
+        .map(|c| (c.protocol.clone(), crate::rows::lines_of(c)))
+        .collect();
+    for (protocol, lines) in empty {
+        s.layout.hide_row(&protocol, lines, "bits", true);
+    }
+}
+
+fn draw(s: &mut Session, (t0, t1): (f64, f64), w: f32, height: Option<f32>) -> Result<(Paint, Areas), String> {
+    leave_out_empty_bits(s, (t0, t1), w);
+    let lanes = s.lanes();
+    if lanes.is_empty() {
+        return Err("no lane to draw".into());
+    }
+    let label_w = labels_w(&lanes, w);
     let has_run = !s.run_sections().is_empty();
     let top = Areas::picture(w, 0.0, label_w, has_run).lanes_top;
     if let Some(h) = height {

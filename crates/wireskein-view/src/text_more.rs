@@ -53,6 +53,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("layer.breaks", "breaks", "ブレーク"),
     ("layer.packets", "packets", "パケット"),
     ("layer.messages", "messages", "メッセージ"),
+    ("layer.leds", "LEDs", "LED"),
     (
         "layer_about.transactions",
         "Each exchange from a START to a STOP or a repeated START: R (read) or W (write), the address and the data bytes; NACK when the address was not acknowledged",
@@ -67,6 +68,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "layer_about.commands",
         "Each command of a serial flash: its name, the address and the data put together from all the data lines",
         "シリアルフラッシュのコマンドを 1 つずつ。名前、アドレス、全部のデータ線からまとめたデータ",
+    ),
+    (
+        "layer_about.leds",
+        "Each LED of the strip, the first at 0: its bytes in the order sent (a WS2812B takes green, red, blue)",
+        "テープの LED を 1 つずつ（先頭が 0）。バイトは送られた順です（WS2812B は緑・赤・青の順に受け取ります）",
     ),
     (
         "layer_about.phases",
@@ -136,6 +142,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "lane.uart_row",
         "This row follows the zoom: each character where the characters have room; a text line as one box where not",
         "この行は拡大率に合わせて変わります: 文字に幅があれば 1 文字ずつ。幅がなければ、テキスト行ごとに 1 つの箱",
+    ),
+    (
+        "lane.led_row",
+        "This row follows the zoom: each LED's bytes where they have room, in the order sent; how many LEDs were sent to as one box where not",
+        "この行は拡大率に合わせて変わります: 幅があれば、LED ごとのバイト（送られた順）。幅がなければ、1 回に送った LED の数を 1 つの箱",
     ),
     ("rows.hide", "Hide {row}", "{row} を隠す"),
     (
@@ -223,6 +234,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("field.kind", "Event", "イベント"),
     ("field.unit_samples", "Bit time (ticks)", "ビット幅（tick）"),
     ("field.bits", "Bits", "ビット数"),
+    ("field.led", "LED number", "LED の番号"),
     ("field.pin", "Line", "チャンネル"),
     ("field.high_ns", "Clock high (ns)", "クロック High（ns）"),
     ("field.period_ns", "Clock period (ns)", "クロック周期（ns）"),

@@ -117,6 +117,8 @@ def _claims(cap):
 def test_analyze_finds_the_pulse_width_protocols():
     (p, v, fin), = _claims(_leds(["ff005a010203", "102030aabbcc", "0f0f0f"]))
     assert (p, v) == ("rgb_led", "confirmed") and [f["data"] for f in fin["frames"]][2] == "0f0f0f"
+    # (each ends with its last bit: 1.25 us a bit at 40 MS/s)
+    assert [f["e"] - f["s"] for f in fin["frames"]] == [pytest.approx(f["bits"] * 50, abs=2) for f in fin["frames"]]
     (p, v, fin), = _claims(_wire([("cc44", True), ("ccbe00", True)]))
     assert p == "onewire" and v in ("confirmed", "likely") and [z["data"] for z in fin["resets"]] == ["cc44", "ccbe00"]
     w = gen.Wave(0)

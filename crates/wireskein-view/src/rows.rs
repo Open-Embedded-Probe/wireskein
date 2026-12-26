@@ -9,7 +9,8 @@
 //! (the analysis's layer `bits`: `Claim::reads`), drawn only where each has room. An SPI bus: a row for each
 //! data line ("SPI MOSI", "SPI MISO"), its words where they have room, what it carried in the transfer as one box
 //! where not. A UART of text: "UART", its characters where they have room, its text line as one box where not (the
-//! text after its last line's end too, which is no line yet), and "bytes", in hex. The layers themselves, the
+//! text after its last line's end too, which is no line yet), and "bytes", in hex. An RGB LED strip: "RGB LED", each
+//! LED's bytes where they have room, how many LEDs a sending is for as one box where not. The layers themselves, the
 //! results lists and the analysis are as they are: only the rows on the waveform are made here.
 //!
 //! Which rows are shown: the first `Layout::ann_layers` of a bus's rows, less those the user hid
@@ -30,6 +31,8 @@ use serde::{Deserialize, Serialize};
 pub const WORD_PX: f32 = 20.0;
 /// As `WORD_PX`, a UART's character (one letter).
 pub const CHAR_PX: f32 = 11.0;
+/// As `WORD_PX`, an LED of a strip (its three bytes).
+pub const LED_PX: f32 = 44.0;
 /// The bits are drawn when each has this much room, in pixels; closer, none is.
 pub const BIT_PX: f32 = 8.0;
 
@@ -54,6 +57,8 @@ pub enum Of {
     Spi,
     /// a UART's text: its characters under its lines
     Text,
+    /// an LED strip's sendings: the LEDs under them
+    Leds,
 }
 
 impl Merge {
@@ -63,7 +68,11 @@ impl Merge {
     }
     /// The least width of its finer items to be drawn, in pixels.
     fn room(&self) -> f32 {
-        if self.of == Of::Text { CHAR_PX } else { WORD_PX }
+        match self.of {
+            Of::Text => CHAR_PX,
+            Of::Leds => LED_PX,
+            Of::I2c | Of::Spi => WORD_PX,
+        }
     }
 }
 
@@ -254,6 +263,17 @@ pub fn merges_of(c: &Claim) -> Vec<Merge> {
             .zip(at("chars"))
             .map(|(over, words)| Merge {
                 of: Of::Text,
+                lane: over,
+                over,
+                words,
+                marks: None,
+            })
+            .into_iter()
+            .collect(),
+        "rgb_led" => at("frames")
+            .zip(at("leds"))
+            .map(|(over, words)| Merge {
+                of: Of::Leds,
                 lane: over,
                 over,
                 words,
@@ -464,7 +484,7 @@ fn line_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> String {
 /// line carried ("9f 00 00 00"), of a UART its text; as much as `room` has. None: the layer's own text.
 fn over_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> Option<Option<String>> {
     match m.of {
-        Of::I2c => None,
+        Of::I2c | Of::Leds => None,
         Of::Text => Some(clip(&line_text(c, m, i, room, char_px), room, char_px)),
         Of::Spi => {
             let Rows::Json(rows) = &c.layers[m.over].rows else {
@@ -975,6 +995,47 @@ mod tests {
         assert_eq!(over_text(&c, m, 0, 60.0, 7.0), Some(Some("OK\\r\\n".into())));
         // its own text stays as it reads (the lists, what is copied)
         assert_eq!(c.layers[m.over].track.text(0), "OK");
+    }
+
+    #[test]
+    fn an_led_strip_is_one_row_of_its_leds() {
+        // 20 MHz, 25 ticks a bit: two LEDs, then two bytes, which are no whole LED; `e` left out: by the bit's time
+        for told in [true, false] {
+            let frame = |s: i64, bits: i64, data: &str| {
+                let mut f = json!({"s": s, "bits": bits, "data": data});
+                if told {
+                    f["e"] = json!(s + bits * 25);
+                }
+                f
+            };
+            let doc = json!({"capture": {"tick_hz": [20_000_000, 1]}, "parts": [{"part": 0, "claims": [{
+                "protocol": "rgb_led", "verdict": "confirmed", "score": 1.0, "roles": {"data": "D"},
+                "params": {"bit_s": 1.25e-6},
+                "layers": {"frames": [frame(100, 48, "ff000000ff00"), frame(5000, 16, "ffee")]}
+            }]}]});
+            let c = crate::analysis::from_document(&doc, 0, &["D".into()]).claims.remove(0);
+            assert_eq!(c.items, [("frames".to_string(), 2)].into_iter().collect());
+            let keys: Vec<String> = rows_of(&c).into_iter().map(|r| r.key).collect();
+            assert_eq!(keys, ["frames"]);
+            let m = merges_of(&c)[0];
+            assert_eq!(merged_label(&c, m), "RGB LED");
+            let leds = &c.layers[m.words].track;
+            let at = |i: usize| (leds.item(i).s, leds.item(i).e, leds.text(i).to_string());
+            assert_eq!(leds.items().len(), 2);
+            assert_eq!(
+                [at(0), at(1)],
+                [(100, 700, "ff 00 00".into()), (700, 1300, "00 ff 00".into())]
+            );
+            let row = |vp: &Viewport| -> Vec<Option<String>> {
+                match merged_content(&c, m, vp, 7.0, |_, _| (false, false)) {
+                    LaneContent::Ann(b) => b.into_iter().map(|b| b.text).collect(),
+                    _ => panic!(),
+                }
+            };
+            let some = |t: &[&str]| t.iter().map(|t| Some(t.to_string())).collect::<Vec<_>>();
+            assert_eq!(row(&view(0.0, 6000.0)), some(&["ff 00 00", "00 ff 00", "ff ee"]));
+            assert_eq!(row(&view(0.0, 14_000.0))[0], Some("2 LEDs".into()));
+        }
     }
 
     #[test]

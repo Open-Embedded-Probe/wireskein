@@ -23,6 +23,8 @@ const PACE: f64 = 0.25; // a bit's period within this share of the bit: it keeps
 
 struct Frame {
     t: i64,
+    /// the end of its last bit, a bit's period after the bit began
+    end: i64,
     bits: usize,
     data: Vec<u8>,
     leftover: usize,
@@ -99,6 +101,7 @@ fn decode(ch: &Channel) -> Option<Read> {
             .collect();
         r.frames.push(Frame {
             t: st[a],
+            end: (st[b - 1] as f64 + bit + 0.5).floor() as i64,
             bits: b - a,
             data,
             leftover,
@@ -177,6 +180,7 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Can
         .map(|f| {
             obj(vec![
                 ("s", json!(f.t)),
+                ("e", json!(f.end)),
                 ("bits", json!(f.bits)),
                 ("data", json!(hex(&f.data))),
             ])
@@ -262,6 +266,11 @@ mod tests {
             .map(|f| f["data"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(got, want);
+        // a frame ends with its last bit, a bit's period after the bit began
+        for f in lay["frames"].as_array().unwrap() {
+            let of = |k: &str| f[k].as_i64().unwrap();
+            assert_eq!(of("e") - of("s"), of("bits") * 25);
+        }
     }
 
     #[test]

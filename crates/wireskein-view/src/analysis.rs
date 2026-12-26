@@ -791,6 +791,35 @@ fn text_lines(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option
     (!rows.is_empty()).then_some(rows)
 }
 
+/// An LED strip's LEDs as rows of their own, from its sendings (`frames`, docs/analysis-format.md §3.2): {"s", "e",
+/// "led": its place on the strip, 0 first, "data": its bytes in the order sent}. A sending of no whole number of LEDs
+/// has none; None: no sending has.
+fn led_rows(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option<f64>) -> Option<Vec<Value>> {
+    let bit = params["bit_s"].as_f64().zip(rate).map(|(b, r)| b * r);
+    let mut rows = vec![];
+    for f in lay.get("frames")?.as_array()? {
+        let (Some(s), Some(data)) = (f["s"].as_f64(), f["data"].as_str()) else {
+            continue;
+        };
+        let Some(k) = crate::frame_text::led_bytes(data) else {
+            continue;
+        };
+        // (each bit takes as long as the next; a document of before a frame's end was told: by the bit's time)
+        let long = f["e"]
+            .as_f64()
+            .zip(f["bits"].as_f64())
+            .map(|(e, n)| (e - s) / n.max(1.0));
+        let Some(bit) = long.or(bit) else {
+            continue;
+        };
+        let at = |led: usize| (s + (led * k * 8) as f64 * bit).round() as Tick;
+        rows.extend((0..data.len() / 2 / k).map(|i| {
+            serde_json::json!({"s": at(i), "e": at(i + 1) - 1, "led": i, "data": &data[2 * k * i..2 * k * (i + 1)]})
+        }));
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
 fn claim_of(
     c: &Value,
     roles_key: &str,
@@ -855,6 +884,14 @@ fn claim_of(
                         }
                     }
                 }
+            }
+            if protocol == "rgb_led"
+                && let Some(rows) = led_rows(o, &c["params"], rate)
+            {
+                layers.push((
+                    layer_rank(protocol, "leds"),
+                    layer_with("leds", rows, &Ends::Next, rate, protocol),
+                ));
             }
             if !layers.is_empty() {
                 break;

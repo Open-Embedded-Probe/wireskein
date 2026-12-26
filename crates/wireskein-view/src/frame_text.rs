@@ -27,6 +27,13 @@ fn pairs(hex: &str) -> String {
     two.join(" ")
 }
 
+/// The bytes one LED of a strip takes, by what a sending to it holds (its bytes in hex): three, or four where that is
+/// no whole number of three (red, green, blue and white). None: neither, no LED strip's.
+pub(crate) fn led_bytes(hex: &str) -> Option<usize> {
+    let n = hex.len() / 2;
+    [3, 4].into_iter().find(|k| n > 0 && hex.is_ascii() && n % k == 0)
+}
+
 fn bytes(it: &Value, k: &str) -> Option<String> {
     word(it, k).map(pairs)
 }
@@ -202,6 +209,18 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.push(format!("{} \u{b0}C", of("t")?));
             p.push(format!("{} %", of("rh")?));
         }
+        // an LED strip's LED (its bytes in the order sent), and a sending to the strip
+        "rgb_led" => {
+            let data = word(it, "data")?;
+            if it.get("led").is_some() {
+                short = Some(data.into());
+            } else if let Some(k) = led_bytes(data) {
+                let n = data.len() / 2 / k;
+                p.push(format!("{n} LED{}", if n == 1 { "" } else { "s" }));
+                short = Some(p[0].clone());
+            }
+            p.push(pairs(data));
+        }
         // a serial flash's selection, and each part of it where it lies (a plain SPI's transfer has neither)
         "spi" if it.get("lines").is_some() => {
             p.push(word(it, "name")?.into());
@@ -296,6 +315,22 @@ mod tests {
             ),
             ("onewire", json!({"presence": true, "data": "cc44"}), "RESET cc 44"),
             ("onewire", json!({"presence": false}), "RESET no device"),
+            (
+                "rgb_led",
+                json!({"s": 1, "e": 9, "led": 0, "data": "ff0000"}),
+                "ff 00 00",
+            ),
+            (
+                "rgb_led",
+                json!({"s": 1, "e": 9, "bits": 48, "data": "ff000000ff00"}),
+                "2 LEDs ff 00 00 00 ff 00",
+            ),
+            (
+                "rgb_led",
+                json!({"s": 1, "e": 9, "bits": 32, "data": "ff000080"}),
+                "1 LED ff 00 00 80",
+            ),
+            ("rgb_led", json!({"s": 1, "e": 9, "bits": 16, "data": "ffee"}), "ff ee"),
             (
                 "cec",
                 json!({"initiator": 4, "destination": 0, "acked": false, "complete": true}),

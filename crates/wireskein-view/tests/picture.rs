@@ -56,6 +56,23 @@ fn a_file_as_a_picture() {
     assert!(at("D2").is_some() && plain.len() < t.len());
 }
 
+/// The row of an I2C bus's bits is in the picture where a bit has room, and left out where none has.
+#[test]
+fn a_row_of_bits_with_none_to_draw_is_left_out() {
+    let bits = |from, to| {
+        let t = file(&Request {
+            from,
+            to,
+            ..ask(Theme::Light)
+        })
+        .unwrap();
+        assert!(t.contains("I2C"));
+        t.contains(">bits<")
+    };
+    assert!(bits(Some("1.1ms"), Some("1.2ms")));
+    assert!(!bits(None, None));
+}
+
 #[test]
 fn what_cannot_be_drawn_is_said() {
     let bad = |r: Request| file(&r).unwrap_err();
