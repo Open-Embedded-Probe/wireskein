@@ -99,7 +99,7 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
     };
     let step = runs.div_ceil(RUNS).max(1);
     // (an odd step, so highs and lows are both met)
-    let step = step + usize::from(step > 1 && step % 2 == 0);
+    let step = step + usize::from(step > 1 && step.is_multiple_of(2));
     let looked = || (0..runs).step_by(step);
 
     // where it rests, by how long it does: a run too short to get there says little
