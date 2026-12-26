@@ -863,6 +863,20 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
         bits.iter().all(|b| matches!(b.text.as_deref(), Some("0" | "1"))),
         "{bits:?}"
     );
+    // each from the edge it was read at to the next: a word's eight fill the word's box, the acknowledge after it
+    for (w, eight) in one.iter().filter(|b| b.layer == Some(words)).zip(bits.chunks(9)) {
+        assert!((eight[0].x0 - w.x0).abs() < 1.0, "{} {}", eight[0].x0, w.x0);
+        assert!((eight[7].x1 - w.x1).abs() < 1.0, "{} {}", eight[7].x1, w.x1);
+        assert!(
+            eight[..8].windows(2).all(|p| (p[1].x0 - p[0].x1).abs() < 0.01),
+            "{eight:?}"
+        );
+        assert!(
+            (eight[8].x0 - w.x1).abs() < 1.0 && eight[8].x1 > eight[8].x0,
+            "{:?}",
+            eight[8]
+        );
+    }
     // 0x50 written: 1010 0000 and the acknowledge
     let first_bits: String = bits[..9].iter().map(|b| b.text.clone().unwrap()).collect();
     assert_eq!(first_bits, "101000000");

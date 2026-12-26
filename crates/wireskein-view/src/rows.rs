@@ -806,8 +806,10 @@ fn letters(out: &mut [AnnBox], width: f32, char_px: f32) {
     }
 }
 
-/// The bits' row in view `vp`: each bit read of a word as a box around its instant with its level, all of those in
-/// view or, where one has less than `BIT_PX`, none.
+/// The bits' row in view `vp`: each bit read of a word as a box from the edge it was read at to the next one's, so it
+/// begins where the clock's digital line does and a word's eight bits fill the word's box above them; the last of a
+/// word (I2C's acknowledge) is a period of the clock long, or to the next edge. All of those in view or, where one
+/// has less than `BIT_PX`, none.
 pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
     let none = LaneContent::Ann(vec![]);
     let (Some(r), Some(k)) = (c.reads.as_ref(), bits_line(c)) else {
@@ -816,16 +818,13 @@ pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
     let (t0, t1) = (vp.t0.floor() as Tick, vp.t1().ceil() as Tick);
     let a = r.t.partition_point(|&t| t < t0);
     let b = r.t.partition_point(|&t| t <= t1);
-    if a >= b {
-        return none;
-    }
     let px = vp.x_of(1.0) - vp.x_of(0.0);
     // a bit's room: its clock's period, and never more than the gap to its neighbour
-    let period = c.clock_ticks.filter(|p| *p > 0.0).unwrap_or(f64::MAX) as f32 * px;
+    let period = c.clock_ticks.filter(|p| *p > 0.0).unwrap_or(f64::MAX);
     let gap = |i: usize| {
         let before = i.checked_sub(1).map(|j| (r.t[i] - r.t[j]) as f32 * px);
         let after = r.t.get(i + 1).map(|&n| (n - r.t[i]) as f32 * px);
-        before.into_iter().chain(after).fold(period, f32::min)
+        before.into_iter().chain(after).fold(period as f32 * px, f32::min)
     };
     if (a..b).any(|i| gap(i) < BIT_PX) {
         return none;
@@ -833,15 +832,28 @@ pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
     // the bits of its words (a clock edge read outside any, before a STOP or a repeated START, is no bit of one)
     let words = merges_of(c).first().map(|m| &c.layers[m.words].track);
     let of_word = |t: Tick| words.is_none_or(|w| !w.range(t - 1, t + 2).is_empty());
+    // where bit i ends: at the next one of its word, however long the clock was held between them
+    let end = |i: usize| -> f64 {
+        let (t, next) = (r.t[i], r.t.get(i + 1).copied());
+        let same = |n: Tick| words.is_some_and(|w| w.range(t, n).any(|x| w.item(x).s - 1 <= t && n <= w.item(x).e + 1));
+        match next {
+            Some(n) if same(n) => n as f64,
+            Some(n) => (n as f64).min(t as f64 + period),
+            // (the last read, its clock's period not known: as long as the one before it)
+            None if period < f64::MAX => t as f64 + period,
+            None => t as f64 + i.checked_sub(1).map_or(1.0, |j| (t - r.t[j]) as f64),
+        }
+    };
     LaneContent::Ann(
-        (a..b)
+        // (the one before the view may reach into it)
+        (a.saturating_sub(1)..b)
             .filter(|&i| of_word(r.t[i]))
-            .map(|i| {
-                let w = (gap(i).min(4.0 * BIT_PX) - 1.0).max(2.0);
-                let cx = vp.x_of(r.t[i] as f64);
-                AnnBox {
-                    x0: cx - w / 2.0,
-                    x1: cx + w / 2.0,
+            .filter_map(|i| {
+                let (x0, x1) = (vp.x_of(r.t[i] as f64), vp.x_of(end(i)));
+                let w = x1 - x0;
+                (x1 > 0.0 && w >= BIT_PX).then(|| AnnBox {
+                    x0,
+                    x1,
                     status: Status::Ok,
                     text: (char_px <= w - 2.0).then(|| if r.values[k][i] != 0 { "1" } else { "0" }.to_string()),
                     // (the bit's index among those read: one item, not a merge)
@@ -852,7 +864,7 @@ pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
                     selected: false,
                     at: None,
                     layer: None,
-                }
+                })
             })
             .collect(),
     )
