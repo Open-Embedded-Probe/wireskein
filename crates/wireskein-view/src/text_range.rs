@@ -33,18 +33,23 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("rb.hidden_thin", "Show hidden lanes thin", "隠した行を細く出す"),
     // the View tab's group of the marks where the readings took their bits (`reads`), and a mark's words
-    ("rb.reads", "Where bits were read", "読んだ位置の印"),
+    ("rb.reads", "Bits where read", "読んだビット"),
     (
         "rb.short.view.read_marks",
-        "Hide the marks where bits were read",
-        "読んだ位置の印を消す",
+        "Hide the bits on the waveform",
+        "波形の上のビットを消す",
     ),
     (
         "rb.reads_show",
-        "Show the marks where bits were read",
-        "読んだ位置の印を出す",
+        "Show the bits on the waveform",
+        "波形の上にビットを出す",
     ),
     ("reads.here", "Read here: {read}", "ここで読んだ: {read}"),
+    // what the bit is of its frame
+    ("reads.nth", "bit {n}", "ビット {n}"),
+    ("reads.parity", "parity", "パリティ"),
+    ("reads.stuffed", "stuffed, no data", "スタッフビット（データではない）"),
+    ("reads.ack", "acknowledge", "ACK"),
     ("reads.here_bare", "Read here", "ここで読んだ"),
     // the ribbon's group
     ("rb.range", "Range", "範囲"),

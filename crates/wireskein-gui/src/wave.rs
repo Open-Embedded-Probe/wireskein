@@ -1213,7 +1213,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         cx.t.menu_claim = if p.y >= lanes_top {
             cx.s.lane_at(p.y - lanes_top + st.scroll_y)
                 .and_then(|(lane, _)| match lane.kind {
-                    LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => Some(claim),
+                    LaneKind::Ann { claim, .. } => Some(claim),
                     _ => None,
                 })
         } else {
@@ -1278,7 +1278,7 @@ fn draw_lanes(
         // what is chosen (its details shown): the channel, or a bus's lanes
         let chosen = match (&subject, &l.lane.kind) {
             (Subject::Channel(k), kind) => matches!(row_key(s, kind), Some(RowKey::Channel(c)) if c == *k),
-            (Subject::Bus(i), LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) => claim == i,
+            (Subject::Bus(i), LaneKind::Ann { claim, .. }) => claim == i,
             _ => false,
         };
         if chosen {
@@ -1294,7 +1294,7 @@ fn draw_lanes(
         }
         // the label
         match (&l.lane.kind, &l.content) {
-            (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }, _) => {
+            (LaneKind::Ann { claim, .. }, _) => {
                 // (its name up to its eye and to how many are hidden, `lane_marks`: never under them)
                 let end = match s.row_eye(&l.lane).filter(|_| h >= 14.0) {
                     Some(_) if s.row_more(&l.lane).is_some() => plot_l - 2.0 - MARKS_W,
@@ -1497,6 +1497,16 @@ fn draw_lanes(
                             }
                         }
                     }
+                }
+                // each bit read of this line, where it was read
+                for b in scene.bits.iter().filter(|m| m.lane == li).flat_map(|m| &m.bits) {
+                    plot_painter.text(
+                        pos2(plot_l + b.x, pr.center().y),
+                        Align2::CENTER_CENTER,
+                        if b.bit != 0 { "1" } else { "0" },
+                        FontId::proportional(crate::theme::px(11.0)),
+                        if b.aside { pal.dim } else { pal.text },
+                    );
                 }
             }
             LaneContent::Analog {
@@ -2064,11 +2074,11 @@ fn pointer_tip(
     }
     // a mark where a bit was read, under the pointer: what was read there, before the pulse's
     if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
-        && let Some(m) = wireskein_view::reads::mark_at(&scene.reads, li, p.x - plot_l, wireskein_view::reads::REACH_PX)
+        && let Some(said) = wireskein_view::reads::said_at(scene, li, p.x - plot_l)
     {
         text = Some(match text {
-            Some(t) => format!("{}\n{t}", m.said),
-            None => m.said.clone(),
+            Some(t) => format!("{said}\n{t}"),
+            None => said.to_string(),
         });
     }
     // in the frame of what was found worth a look: its words first
@@ -2451,7 +2461,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 });
             } else if let Some(lane) = lane {
                 // a bus's name clicked: chosen, its details shown
-                if let LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } = &lane.kind {
+                if let LaneKind::Ann { claim, .. } = &lane.kind {
                     // (pressed again: let go)
                     let now = Subject::Bus(*claim);
                     let on = cx.s.subject() == now;

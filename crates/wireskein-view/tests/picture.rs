@@ -56,9 +56,9 @@ fn a_file_as_a_picture() {
     assert!(at("D2").is_some() && plain.len() < t.len());
 }
 
-/// The row of an I2C bus's bits is in the picture where a bit has room, and left out where none has.
+/// The bits read are written on the data line where a bit has room, and none where none has.
 #[test]
-fn a_row_of_bits_with_none_to_draw_is_left_out() {
+fn the_bits_are_in_a_picture_where_they_have_room() {
     let bits = |from, to| {
         let t = file(&Request {
             from,
@@ -67,9 +67,9 @@ fn a_row_of_bits_with_none_to_draw_is_left_out() {
         })
         .unwrap();
         assert!(t.contains("I2C"));
-        t.contains("bits<")
+        t.contains(">1</text>") && t.contains(">0</text>")
     };
-    assert!(bits(Some("1.1ms"), Some("1.2ms")));
+    assert!(bits(Some("1.13ms"), Some("1.17ms")));
     assert!(!bits(None, None));
 }
 

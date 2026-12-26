@@ -118,7 +118,6 @@ fn framed(s: &Session, sc: &Scene, f: &FindingShape) -> Vec<String> {
             LaneKind::Digital(i) => d.lines[*i].name.clone(),
             LaneKind::Analog(i) => d.analog[*i].name.clone(),
             LaneKind::Ann { .. } => "read".into(),
-            LaneKind::Bits { .. } => "bits".into(),
             k => format!("{k:?}"),
         })
         .collect()
@@ -208,7 +207,7 @@ fn an_address_nobody_answers_is_framed_on_the_bus_s_rows_and_thin_pulses_seen_wh
         f.unwrap_or_else(|| panic!("no {said}: {:?}", sc.findings)).clone()
     };
     let nobody = of(&sc, "No answer from 0x48");
-    assert_eq!(framed(&s, &sc, &nobody), ["read", "bits"]);
+    assert_eq!(framed(&s, &sc, &nobody), ["read"]);
     // the whole recording in view: the pulses as one frame, on SDA
     let thin = of(&sc, "Thin pulse");
     assert_eq!((thin.count, thin.said.as_str()), (2, "Thin pulse ×2"));

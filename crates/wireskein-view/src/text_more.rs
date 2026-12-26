@@ -160,11 +160,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "バスの最後の 1 行は隠せません。バスごと消すには「波形に表示」のチェックを外してください",
     ),
     ("rows.title", "Rows on the waveform", "波形に出す行"),
-    (
-        "lane.bits_room",
-        "Drawn at a zoom where each bit has room; zoom in to see them",
-        "1 ビットずつに幅がある拡大率でだけ出ます。見るには拡大してください",
-    ),
     ("lane.recorded_as", "recorded as", "記録での名前"),
     ("lane.analog", "Analog channel", "アナログチャンネル"),
     ("bus.format", "Format", "形式"),

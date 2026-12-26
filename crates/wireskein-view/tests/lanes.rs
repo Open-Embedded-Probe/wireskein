@@ -147,15 +147,11 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
     );
     let i2c_rows: Vec<(&LaneKind, &str, bool)> = lanes
         .iter()
-        .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if claim == claim_of_i2c))
+        .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } if claim == claim_of_i2c))
         .map(|l| (&l.kind, l.label.as_str(), l.head))
         .collect();
-    assert_eq!(i2c_rows.len(), 2, "{i2c_rows:?}");
+    assert_eq!(i2c_rows.len(), 1, "{i2c_rows:?}");
     assert_eq!((i2c_rows[0].1, i2c_rows[0].2), ("I2C", true));
-    assert_eq!(
-        (i2c_rows[1].0, i2c_rows[1].1, i2c_rows[1].2),
-        (&LaneKind::Bits { claim: claim_of_i2c }, "bits", false)
-    );
     // an SPI bus: a row for each data line, by its role
     let spi: Vec<&&str> = ann.iter().filter(|a| a.starts_with("SPI")).collect();
     assert_eq!(spi, [&"SPI MOSI", &"SPI MISO"], "{ann:?}");
@@ -181,11 +177,6 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
     let layer_tip = s.lane_tip(&LaneKind::Ann { claim: i2c, layer: 0 }).unwrap();
     assert!(layer_tip.contains("transactions: 40 items"), "{layer_tip}");
     assert!(layer_tip.contains("This row follows the zoom"), "{layer_tip}");
-    let bits_tip = s.lane_tip(&LaneKind::Bits { claim: i2c }).unwrap();
-    assert!(
-        bits_tip.starts_with("bits: ") && bits_tip.contains("zoom in"),
-        "{bits_tip}"
-    );
     // the roles once where the lines are called by them, the bus's speed
     assert!(
         layer_tip.starts_with("I2C (SCL, SDA) · 100 kHz — confirmed"),
@@ -606,7 +597,7 @@ fn where_the_bits_were_read_is_marked_on_the_clock_s_lane() {
     );
     let (clock, t, rise) = {
         let a = s.analysis().unwrap();
-        // a UART's reading gives no instants: no marks for it, whatever the zoom
+        // a UART's reading gives no clock's instants: no arrows for it, whatever the zoom
         assert!(a.claims[uart].reads.is_none());
         let r = a.claims[i2c].reads.as_ref().expect("I2C's bits");
         // I2C reads on SCL's rising edge
@@ -672,16 +663,183 @@ fn where_the_bits_were_read_is_marked_on_the_clock_s_lane() {
         let g = band.more.iter().find(|g| g.id == "wave").expect("the group");
         g.items[0].label.clone()
     };
-    assert_eq!(label(&s), "Hide the marks where bits were read");
+    assert_eq!(label(&s), "Hide the bits on the waveform");
     s.apply(s.command_for("view.read_marks").unwrap()).unwrap();
     assert!(s.layout.read_marks_off && s.scene(view, 7.0).unwrap().reads.is_empty());
-    assert_eq!(label(&s), "Show the marks where bits were read");
+    assert_eq!(label(&s), "Show the bits on the waveform");
     s.apply(s.command_for("view.read_marks").unwrap()).unwrap();
     assert!(!s.layout.read_marks_off && !s.scene(view, 7.0).unwrap().reads.is_empty());
     s.lang = Lang::Ja;
     let sc = s.scene(view, 7.0).unwrap();
     let m = sc.reads.iter().find(|m| m.claim == i2c).unwrap();
     assert_eq!(m.marks[0].said, format!("ここで読んだ: SDA {bit}"));
+}
+
+/// What was read of a line stands right under that line: an SPI bus's MOSI and MISO each under its own, not both under
+/// the first. A line hidden has its row folded with it; one in a folded group leaves its row at the end.
+#[test]
+fn what_was_read_of_a_line_is_right_under_it() {
+    let mut s = demo();
+    let above = |s: &Session, row: &str| {
+        let ls = s.lanes();
+        let at = ls.iter().position(|l| l.label == row)?;
+        ls[..at]
+            .iter()
+            .rev()
+            .find(|l| matches!(l.kind, LaneKind::Digital(_)))
+            .map(|l| l.label.clone())
+    };
+    assert_eq!(above(&s, "SPI MOSI").as_deref(), Some("MOSI"));
+    assert_eq!(above(&s, "SPI MISO").as_deref(), Some("MISO"));
+    assert_eq!(above(&s, "I2C").as_deref(), Some("SDA"));
+    assert_eq!(above(&s, "UART bytes").as_deref(), above(&s, "UART").as_deref());
+    // each stands by itself: marked as a bus's first row under its line
+    assert!(s.lanes().iter().filter(|l| l.label.starts_with("SPI ")).all(|l| l.head));
+    // MISO hidden: its row with it, the MOSI's stays
+    let (key, hidden) = ("MISO".to_string(), true);
+    s.apply(Command::HideChannel { key, hidden }).unwrap();
+    assert_eq!(
+        (above(&s, "SPI MISO"), above(&s, "SPI MOSI")),
+        (None, Some("MOSI".to_string()))
+    );
+}
+
+/// What every bus was read as is on its data lines, a digit a bit where each has room: a UART's data bits after each
+/// start bit, both lines of an SPI bus; not where they have none, nor of a bus not shown.
+#[test]
+fn each_bit_read_is_written_on_its_data_line_whatever_the_bus() {
+    let mut s = demo();
+    let view = s.focus;
+    let show = |s: &mut Session, a: i64, b: i64| {
+        s.apply(Command::ShowRange {
+            t0: a as f64,
+            t1: b as f64,
+        })
+        .unwrap();
+        s.scene(view, 7.0).unwrap()
+    };
+    // a UART's character: its eight bits, the first sent the least significant, each in the middle of a tenth
+    let uart = claim(&s, "uart", "TX");
+    let (c, value) = {
+        let l = &s.analysis().unwrap().claims[uart].layers;
+        let l = l.iter().find(|l| l.name == "chars").expect("its characters");
+        (*l.track.item(0), l.value(0)["value"].as_u64().unwrap())
+    };
+    let sc = show(&mut s, c.s, c.e - 1);
+    let m = sc.bits.iter().find(|m| m.claim == uart).expect("the UART's bits");
+    assert_eq!(sc.lanes[m.lane].lane.label, "TX");
+    let read = (m.bits.iter().enumerate()).fold(0, |v, (k, b)| v | (b.bit as u64) << k);
+    assert_eq!((m.bits.len(), read), (8, value));
+    let tenth = (sc.viewport.x_of(c.e as f64) - sc.viewport.x_of(c.s as f64)) / 10.0;
+    for (k, b) in m.bits.iter().enumerate() {
+        let want = sc.viewport.x_of(c.s as f64) + tenth * (k as f32 + 1.5);
+        assert!((b.x - want).abs() < tenth * 0.1, "bit {k}: {} {want}", b.x);
+    }
+    let b3 = &m.bits[3];
+    assert_eq!(b3.said, format!("Read here: TX {} · bit 3", b3.bit));
+    assert_eq!(
+        wireskein_view::reads::said_at(&sc, m.lane, b3.x + 2.0),
+        Some(b3.said.as_str())
+    );
+    // the whole recording: no bit has room
+    let all = show(&mut s, 0, 1 << 30);
+    assert!(all.bits.is_empty(), "{:?}", all.bits);
+    // an SPI bus's first transfer: each line's bits, as its words say
+    let spi = claim(&s, "spi", "MOSI");
+    let (t, words) = {
+        let l = &s.analysis().unwrap().claims[spi].layers;
+        let t = *l.iter().find(|l| l.name == "transfers").unwrap().track.item(0);
+        let of = |pin: &str| {
+            let l = l
+                .iter()
+                .find(|l| l.name == "words" && l.pin.as_deref() == Some(pin))
+                .unwrap();
+            u8::from_str_radix(l.track.short(0), 16).unwrap()
+        };
+        (t, [("MOSI", of("MOSI")), ("MISO", of("MISO"))])
+    };
+    let sc = show(&mut s, t.s - 10, t.s + (t.e - t.s) / 2);
+    for (pin, word) in words {
+        let m = (sc.bits.iter())
+            .find(|m| m.claim == spi && sc.lanes[m.lane].lane.label == pin)
+            .unwrap_or_else(|| panic!("no bits on {pin}"));
+        let first = m.bits[..8].iter().fold(0, |v, b| v << 1 | b.bit);
+        assert_eq!(first, word, "{pin}");
+    }
+    // the bus not shown on the waveform: nor its bits
+    s.layout.hidden_claims = vec![spi];
+    let sc = s.scene(view, 7.0).unwrap();
+    assert!(sc.bits.iter().all(|m| m.claim != spi) && sc.reads.iter().all(|m| m.claim != spi));
+}
+
+/// An item pressed on the waveform is shown by the results list: its bus, its layer and its row, whatever the list
+/// showed and whatever stood in front of it; the layers it offers are in the order of the waveform's rows.
+#[test]
+fn an_item_pressed_on_the_waveform_is_found_in_the_list() {
+    use wireskein_view::list::ListId;
+    use wireskein_view::ribbon::{Bottom, ScreenCmd};
+    use wireskein_view::search::ItemRef;
+    let mut s = demo();
+    let l = s.lists[0].id;
+    let (i2c, uart) = (claim(&s, "i2c", "SDA"), claim(&s, "uart", "TX"));
+    let layer = |s: &Session, c: usize, name: &str| {
+        let ls = &s.analysis().unwrap().claims[c].layers;
+        ls.iter().position(|l| l.name == name).unwrap()
+    };
+    let offered = |s: &mut Session, l: ListId, claim: usize| -> Vec<String> {
+        let layer = 0;
+        s.apply(Command::ListShow { list: l, claim, layer }).unwrap();
+        s.list_pick(l).unwrap().layers.into_iter().map(|p| p.name).collect()
+    };
+    assert_eq!(offered(&mut s, l, uart)[..3], ["text lines", "characters", "bytes"]);
+    assert_eq!(offered(&mut s, l, i2c)[..3], ["transactions", "words", "START/STOP"]);
+    // the list on the I2C, narrowed, sorted and behind the channels' table: a character pressed
+    s.apply(Command::ListFilter {
+        list: l,
+        query: "0x50".into(),
+    })
+    .unwrap();
+    s.apply(Command::Screen(ScreenCmd::Bottom(Bottom::Channels))).unwrap();
+    let chars = layer(&s, uart, "chars");
+    let press = |s: &mut Session, claim, layer, row| {
+        let item = ItemRef { claim, layer, row };
+        s.apply(Command::SelectItem { item, from: None }).unwrap();
+        item
+    };
+    let item = press(&mut s, uart, chars, 7);
+    assert_eq!((s.lists[0].claim, s.lists[0].layer), (uart, chars));
+    assert_eq!((s.item, s.screen.bottom.clone()), (Some(item), Bottom::Results));
+    assert_eq!(s.take_scroll(l), Some(7));
+    // a filter that has the item stays, one that leaves it out is let go
+    let bytes = layer(&s, uart, "bytes");
+    press(&mut s, uart, bytes, 3);
+    assert_eq!((s.lists[0].layer, s.take_scroll(l)), (bytes, Some(3)));
+    let hex = s.analysis().unwrap().claims[uart].layers[bytes]
+        .track
+        .short(3)
+        .to_string();
+    s.apply(Command::ListFilter {
+        list: l,
+        query: hex.clone(),
+    })
+    .unwrap();
+    press(&mut s, uart, bytes, 3);
+    assert_eq!(s.lists[0].filter, hex);
+    assert!(s.take_scroll(l).is_some());
+    s.apply(Command::ListFilter {
+        list: l,
+        query: "no such thing".into(),
+    })
+    .unwrap();
+    press(&mut s, uart, bytes, 3);
+    assert_eq!((s.take_scroll(l), s.lists[0].filter.as_str()), (Some(3), ""));
+    // the lists folded stay folded, with the item chosen there; one told not to follow is left alone
+    s.apply(Command::Screen(ScreenCmd::BottomOpen(false))).unwrap();
+    press(&mut s, i2c, 0, 2);
+    assert!(!s.screen.bottom_open && (s.lists[0].claim, s.lists[0].layer) == (i2c, 0));
+    s.apply(Command::ListFollow { list: l, on: false }).unwrap();
+    press(&mut s, uart, chars, 1);
+    assert_eq!((s.lists[0].claim, s.lists[0].layer), (i2c, 0));
 }
 
 /// After its bus and its layer, a results list is told how to read them: as a table, or as text in a terminal of
@@ -790,12 +948,12 @@ fn a_results_list_reads_its_bus_as_a_table_or_as_text() {
     }
 }
 
-/// An I2C bus is read in two rows (docs/design.md §6). Its one row follows the zoom: close, each word of a
+/// An I2C bus is read in one row (docs/design.md §6), its bits on SDA's own lane. The row follows the zoom: close, each word of a
 /// transaction (the address with its direction, the bytes, NAK) with S / Sr / P between them; further out a
 /// transaction is one box with its summary; over the whole recording they merge into counts. The bits' row has
 /// each bit read only where each has room. A press goes to the item drawn: the word, the event, the transaction.
 #[test]
-fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
+fn an_i2c_bus_is_a_row_that_follows_the_zoom() {
     use wireskein_view::scene::{AnnBox, LaneContent};
     let mut s = demo();
     let view = s.focus;
@@ -809,7 +967,8 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
     };
     let (tx, words, cond) = (layer(&s, "transactions"), layer(&s, "words"), layer(&s, "conditions"));
     let row = LaneKind::Ann { claim: i2c, layer: tx };
-    let rows = |s: &mut Session| -> (Vec<AnnBox>, Vec<AnnBox>) {
+    use wireskein_view::reads::BitMark;
+    let rows = |s: &mut Session| -> (Vec<AnnBox>, Vec<BitMark>) {
         let sc = s.scene(view, 7.0).unwrap();
         let of = |k: &LaneKind| {
             let l = sc.lanes.iter().find(|l| l.lane.kind == *k).unwrap();
@@ -818,7 +977,12 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
                 c => panic!("{c:?}"),
             }
         };
-        (of(&row), of(&LaneKind::Bits { claim: i2c }))
+        // (what was read of SDA, on its own lane)
+        let bits = sc.bits.iter().find(|m| m.claim == i2c).map(|m| {
+            assert_eq!(sc.lanes[m.lane].lane.label, "SDA");
+            m.bits.clone()
+        });
+        (of(&row), bits.unwrap_or_default())
     };
     let item = |s: &Session, i: usize| *s.analysis().unwrap().claims[i2c].layers[tx].track.item(i);
     let (first, second) = (item(&s, 0), item(&s, 1));
@@ -859,28 +1023,13 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
     assert!(one.windows(2).all(|w| w[0].x0 <= w[1].x0), "in order");
     let n_words = one.iter().filter(|b| b.layer == Some(words)).count();
     assert_eq!(bits.len(), 9 * n_words, "nine bits a word");
-    assert!(
-        bits.iter().all(|b| matches!(b.text.as_deref(), Some("0" | "1"))),
-        "{bits:?}"
-    );
-    // each from the edge it was read at to the next: a word's eight fill the word's box, the acknowledge after it
-    for (w, eight) in one.iter().filter(|b| b.layer == Some(words)).zip(bits.chunks(9)) {
-        assert!((eight[0].x0 - w.x0).abs() < 1.0, "{} {}", eight[0].x0, w.x0);
-        assert!((eight[7].x1 - w.x1).abs() < 1.0, "{} {}", eight[7].x1, w.x1);
-        assert!(
-            eight[..8].windows(2).all(|p| (p[1].x0 - p[0].x1).abs() < 0.01),
-            "{eight:?}"
-        );
-        assert!(
-            (eight[8].x0 - w.x1).abs() < 1.0 && eight[8].x1 > eight[8].x0,
-            "{:?}",
-            eight[8]
-        );
+    // each where it was read: a word's first eight inside the word's box, its acknowledge at the box's end or after
+    for (w, nine) in one.iter().filter(|b| b.layer == Some(words)).zip(bits.chunks(9)) {
+        assert!((nine[0].x - w.x0).abs() < 1.0, "{} {}", nine[0].x, w.x0);
+        assert!(nine[7].x < w.x1 && nine[8].x >= w.x1 - 1.0, "{nine:?} {w:?}");
     }
-    // (the acknowledge lasts to the next bit read, the next word's first, not a length of its own)
-    assert!((bits[8].x1 - bits[9].x0).abs() < 0.01, "{:?} {:?}", bits[8], bits[9]);
     // 0x50 written: 1010 0000 and the acknowledge
-    let first_bits: String = bits[..9].iter().map(|b| b.text.clone().unwrap()).collect();
+    let first_bits: String = bits[..9].iter().map(|b| b.bit.to_string()).collect();
     assert_eq!(first_bits, "101000000");
     // a press on a word chooses the word, on the START the event, and the tip says which
     let vp = s.view_by(view).unwrap().vp;
@@ -1049,11 +1198,10 @@ fn an_spi_bus_and_a_uart_are_two_rows_that_follow_the_zoom() {
 fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     let mut s = demo();
     let uart = claim(&s, "uart", "TX");
-    let i2c = claim(&s, "i2c", "SDA");
     let rows_of = |s: &Session, c: usize| -> Vec<(String, bool, usize)> {
         s.lanes()
             .into_iter()
-            .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if claim == c))
+            .filter(|l| matches!(l.kind, LaneKind::Ann { claim, .. } if claim == c))
             .map(|l| (l.label, l.head, l.more))
             .collect()
     };
@@ -1108,16 +1256,14 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
         s.apply(Command::SetAnnLayers(n)).unwrap();
         assert_eq!(rows_of(&s, uart), [("UART".to_string(), true, more)], "{n} counted");
     }
-    // another bus is as it was; an I2C bus's bits hidden leave its one row
-    assert_eq!(rows_of(&s, i2c).len(), 2);
-    let bits = s
-        .lanes()
-        .into_iter()
-        .find(|l| l.kind == LaneKind::Bits { claim: i2c })
-        .unwrap();
-    assert_eq!(s.row_eye(&bits).unwrap().0, "Hide I2C bits");
-    s.apply(hide("bits", true, i2c)).unwrap();
-    assert_eq!(rows_of(&s, i2c), [("I2C".to_string(), true, 1)]);
+    // another bus is as it was; a data line of an SPI bus hidden leaves the other's row
+    let spi = claim(&s, "spi", "MOSI");
+    assert_eq!(rows_of(&s, spi).len(), 2);
+    let miso = s.lanes().into_iter().find(|l| l.label == "SPI MISO").unwrap();
+    assert_eq!(s.row_eye(&miso).unwrap().0, "Hide SPI MISO");
+    let of_spi = wireskein_view::rows::lines_of(&s.analysis().unwrap().claims[spi]);
+    s.apply(hide(&miso.row, true, spi)).unwrap();
+    assert_eq!(rows_of(&s, spi), [("SPI MOSI".to_string(), true, 1)]);
     // the other UART (RX, another line) has its rows: hidden is by the bus's protocol and lines
     let rx = claim(&s, "uart", "RX");
     assert_eq!(rows_of(&s, rx).len(), 2);
@@ -1127,7 +1273,7 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
         json["hidden_rows"],
         serde_json::json!([
             {"protocol": "uart", "lines": ["TX"], "rows": ["bytes"]},
-            {"protocol": "i2c", "lines": ["SCL", "SDA"], "rows": ["bits"]}
+            {"protocol": "spi", "lines": of_spi, "rows": [miso.row]}
         ])
     );
     let back: wireskein_view::layout::Layout = serde_json::from_value(json).unwrap();
@@ -1161,18 +1307,21 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     assert!(two.analysis().is_some_and(|a| a.error.is_none()));
     let uart2 = claim(&two, "uart", "TX");
     assert_eq!(rows_of(&two, uart2), [("UART".to_string(), true, 1)]);
-    assert_eq!(rows_of(&two, claim(&two, "i2c", "SDA")), [("I2C".to_string(), true, 1)]);
+    assert_eq!(
+        rows_of(&two, claim(&two, "spi", "MOSI")),
+        [("SPI MOSI".to_string(), true, 1)]
+    );
 
     // shown again: the bus's, then every bus's
     s.apply(Command::ShowRows { claim: Some(uart) }).unwrap();
     assert_eq!(rows_of(&s, uart).len(), 2);
-    assert_eq!(rows_of(&s, i2c).len(), 1);
+    assert_eq!(rows_of(&s, spi).len(), 1);
     assert_eq!(
         s.command_for("lanes.rows_show"),
         Some(Command::ShowRows { claim: None })
     );
     s.apply(Command::ShowRows { claim: None }).unwrap();
-    assert_eq!(rows_of(&s, i2c).len(), 2);
+    assert_eq!(rows_of(&s, spi).len(), 2);
     assert!(s.layout.hidden_rows.is_empty() && s.command_for("lanes.rows_show").is_none());
 
     // the menu over a bus's row hides it
@@ -1180,13 +1329,13 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     let mut y = 0.0;
     let mut at = None;
     for l in s.lanes() {
-        if l.kind == (LaneKind::Bits { claim: i2c }) {
+        if l.label == "SPI MISO" {
             at = s.place_at(view, 100.0, y + 1.0);
         }
         y += l.height;
     }
-    let at = at.expect("the bits' row");
-    assert!(at.row.is_some_and(|(c, _)| c == i2c));
+    let at = at.expect("the MISO's row");
+    assert!(at.row.is_some_and(|(c, _)| c == spi));
     let menu = s.wave_menu(Some(at));
     let item = menu
         .items
@@ -1194,7 +1343,7 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
         .find(|i| i.id == "lanes.row_hide")
         .expect("in the menu");
     assert_eq!(item.label, "Hide this row of the bus");
-    assert_eq!(item.cmd, Some(hide("bits", true, i2c)));
+    assert_eq!(item.cmd, Some(hide(&miso.row, true, spi)));
     // (off a bus's row: not in the menu)
     let off = s.place_at(view, 100.0, 1.0).unwrap();
     assert!(off.row.is_none() && s.wave_menu(Some(off)).items.iter().all(|i| i.id != "lanes.row_hide"));

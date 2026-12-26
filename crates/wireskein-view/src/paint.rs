@@ -1106,7 +1106,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
         });
         // the label
         match (&l.lane.kind, &l.content) {
-            (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }, _) => {
+            (LaneKind::Ann { claim, .. }, _) => {
                 let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
@@ -1350,6 +1350,12 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                             p.rect(x0, y0, x1, y1, theme(pal::TEXT), 1.0);
                         }
                     }
+                }
+                // each bit read of this line, where it was read
+                for b in scene.bits.iter().filter(|m| m.lane == li).flat_map(|m| &m.bits) {
+                    let col = theme(if b.aside { pal::DIM } else { pal::TEXT });
+                    let digit = if b.bit != 0 { "1" } else { "0" };
+                    p.text(plot_l + b.x, cy, digit, col, CENTER + MIDDLE, 11.0, 0);
                 }
             }
             LaneContent::Analog {
@@ -1597,13 +1603,13 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
             text = s.item_tip(&b.lane_of(kind), row);
         }
     }
-    // a mark where a bit was read, under the pointer: what was read there, before the pulse's
+    // a mark where a bit was read, or the bit, under the pointer: what was read there, before the pulse's
     if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
-        && let Some(m) = crate::reads::mark_at(&scene.reads, li, px - a.plot_l, crate::reads::REACH_PX)
+        && let Some(said) = crate::reads::said_at(scene, li, px - a.plot_l)
     {
         text = Some(match text {
-            Some(t) => format!("{}\n{t}", m.said),
-            None => m.said.clone(),
+            Some(t) => format!("{said}\n{t}"),
+            None => said.to_string(),
         });
     }
     // in the frame of what was found worth a look: its words first

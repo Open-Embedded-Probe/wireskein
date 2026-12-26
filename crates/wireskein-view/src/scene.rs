@@ -313,6 +313,8 @@ pub struct Scene {
     /// where the readings took their bits, as marks on their clocks' lanes (`reads`): only where each has room, and
     /// none when they are turned off (`Layout::read_marks_off`)
     pub reads: Vec<crate::reads::ReadMarks>,
+    /// what was read there, a 0 or a 1 on each data line's lane (`reads::bits_in`)
+    pub bits: Vec<crate::reads::BitMarks>,
     /// what the analysis found worth a look, each a frame around its lanes (`findings`); none when they are turned off
     /// (`Layout::findings_off`)
     pub findings: Vec<crate::findings::FindingShape>,
@@ -674,12 +676,6 @@ impl Session {
                         None => ann_content(l, &vp, char_px, |i| mark(*layer, i)),
                     }
                 }
-                LaneKind::Bits { claim } => {
-                    let Some(c) = doc.analysis.as_ref().and_then(|a| a.claims.get(*claim)) else {
-                        continue;
-                    };
-                    crate::rows::bits_content(c, &vp, char_px)
-                }
                 // the reference's lanes are put under these by `reference_lanes`
                 LaneKind::RefHeader
                 | LaneKind::RefDigital(_)
@@ -792,9 +788,15 @@ impl Session {
             .filter_map(|c| self.cursors[c as usize].map(|t| (c, x(t))))
             .filter(|(_, px)| inside(*px, *px))
             .collect();
-        let reads = match doc.analysis.as_ref() {
-            Some(a) if !self.layout.read_marks_off => crate::reads::marks_in(doc, &a.claims, &out, &vp, self.lang),
-            _ => vec![],
+        let (reads, bits) = match doc.analysis.as_ref() {
+            Some(a) if !self.layout.read_marks_off => {
+                let hidden = &self.layout.hidden_claims;
+                (
+                    crate::reads::marks_in(doc, &a.claims, hidden, &out, &vp, self.lang),
+                    crate::reads::bits_in(doc, &a.claims, hidden, &out, &vp, self.lang),
+                )
+            }
+            _ => (vec![], vec![]),
         };
         let findings = if self.layout.findings_off {
             vec![]
@@ -812,6 +814,7 @@ impl Session {
             chosen,
             viewport: vp,
             reads,
+            bits,
             findings,
             height: y,
             lanes: out,

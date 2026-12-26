@@ -80,6 +80,19 @@ def test_a_line_moving_a_few_times_beside_the_bus_is_not(env):
     assert got and got[0][1:] == ({"MOSI", "MISO"}, "CS"), got
 
 
+@pytest.mark.parametrize("env", ENGINES)
+def test_the_select_of_another_bus_is_not(env):
+    # (a bus five times slower, the other's four transfers inside one of its own: the select of those changes once a bit
+    # of the slow bus at most, always between its sampling edges - as a data line of few changes would)
+    slow = _bus([(b"\xc7\x94\x14\xf8\x41\xe2", b"\x1e\x0a\x55\xe5\x1a\x46")] * 2)
+    fast = _bus([(b"\xd2", b"\xaa"), (b"\xee", b"\x2a"), (b"\x1b", b"\x3c"), (b"\x5f", b"\x7c")], gap=104)
+    chans = [Channel(c.name, c.initial, c.edges * 5) for c in slow.channels]
+    chans += [Channel("F" + c.name, c.initial, c.edges + 2088) for c in fast.channels]
+    got = _spi(env, Capture(RATE, slow.n_samples * 5, chans))
+    assert sorted(x[1:] for x in got if x[1] & {"MOSI", "MISO"}) == [({"MOSI", "MISO"}, "CS")], got
+    assert all("FCS" not in x[1] for x in got), got
+
+
 @pytest.mark.skipif(not HAS_CORE, reason="the Rust core is not built")
 @pytest.mark.parametrize("sent, back, data", [
     (*IDENTITY, {"MOSI", "MISO"}),                   # one read of an identity

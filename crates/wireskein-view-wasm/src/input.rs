@@ -383,7 +383,7 @@ impl WaveInput {
                                     .then(|| s.lane_at(y - a.lanes_top + self.ptr.scroll_y))
                                     .flatten()
                                     .and_then(|(lane, _)| match lane.kind {
-                                        LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => Some(claim),
+                                        LaneKind::Ann { claim, .. } => Some(claim),
                                         _ => None,
                                     });
                             } else if b == 0 {

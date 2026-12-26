@@ -245,14 +245,12 @@ impl Session {
             vec![]
         };
         let c = &a.claims[now];
-        let layers: Vec<PickLayer> = c
-            .layers
-            .iter()
-            .enumerate()
-            .map(|(i, l)| PickLayer {
+        let layers: Vec<PickLayer> = crate::rows::layers_in_order(c)
+            .into_iter()
+            .map(|i| PickLayer {
                 layer: i,
                 name: layer_label(c, i, lang),
-                count: l.len(),
+                count: c.layers[i].len(),
                 on: i == m.layer,
                 cmd: Command::ListShow {
                     list: id,

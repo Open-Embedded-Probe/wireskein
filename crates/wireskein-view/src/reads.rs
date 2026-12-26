@@ -3,11 +3,16 @@
 //!
 //! The instants are the analysis's own: a clocked reading's layer `bits` (docs/analysis-format.md §3.2: `clock`,
 //! `data`, `sample_edge`, `t`, `values`), kept beside the claim's layers as [`Reads`]. Nothing is worked out from
-//! a bus's settings: a reading that gives no `bits` (a UART, a part read in pieces, a decode's document) has no
-//! marks.
+//! a bus's settings: a reading that gives no `bits` (a part read in pieces, a decode's document) has no arrows.
 //!
-//! The marks are drawn only where each has room ([`MIN_GAP_PX`] between every two in view): all of those in view,
-//! or none. Never some of them, or one for several: a mark stands at an instant read.
+//! What was read there is written on the data line itself, a 0 or a 1 at the instant it was read, the same for
+//! every bus ([`bits_in`]): a clocked bus's at its sampling edges, a UART's at its bits' middles after each start
+//! bit, a CAN's at its bits' middles from the last edge (a stuffed bit dimmer: it is no data), an RGB LED's in the
+//! middle of each bit. No row of a bus is made of bits: a row says what the bus carried.
+//!
+//! The marks are drawn only where each has room ([`MIN_GAP_PX`] between every two in view, a digit's
+//! [`BIT_PX`]): all of a bus's in view, or none. Never some of them, or one for several: a mark stands at an
+//! instant read.
 
 use crate::analysis::Claim;
 use crate::layout::LaneKind;
@@ -19,6 +24,8 @@ use serde_json::Value;
 
 /// The least room between two marks, in pixels: closer than this anywhere in view, none is drawn.
 pub const MIN_GAP_PX: f32 = 7.0;
+/// The least room of a bit whose value is written, in pixels: a digit, and air on both sides.
+pub const BIT_PX: f32 = 12.0;
 
 /// The instants a clocked reading took its bits at (its layer `bits`).
 #[derive(Clone, Debug, PartialEq)]
@@ -94,14 +101,19 @@ impl Reads {
     /// The instants in view (`first..end`, indices of `t`) when each has room (`MIN_GAP_PX`), else None: too close
     /// to tell apart somewhere in view, or none there.
     pub fn in_view(&self, vp: &Viewport) -> Option<(usize, usize)> {
+        self.roomy(vp, MIN_GAP_PX)
+    }
+
+    /// As `in_view`, each with `room` pixels.
+    fn roomy(&self, vp: &Viewport, room: f32) -> Option<(usize, usize)> {
         let (a, b) = (vp.t0.floor() as Tick, vp.t1().ceil() as Tick);
         let first = self.t.partition_point(|t| *t < a);
         let end = self.t.partition_point(|t| *t <= b);
         // (more than the view's width holds: not looked at one by one)
-        if first >= end || (end - first) as f32 > vp.width / MIN_GAP_PX + 1.0 {
+        if first >= end || (end - first) as f32 > vp.width / room + 1.0 {
             return None;
         }
-        let gap = MIN_GAP_PX as f64 * vp.tpp;
+        let gap = room as f64 * vp.tpp;
         self.t[first..end]
             .windows(2)
             .all(|w| (w[1] - w[0]) as f64 >= gap)
@@ -130,10 +142,17 @@ pub struct ReadMarks {
 }
 
 /// The marks of every claim's sampling edges in view, each on its clock's lane (none on a thin lane, or for a clock
-/// whose lane is not among `lanes`).
-pub fn marks_in(doc: &Document, claims: &[Claim], lanes: &[LaneScene], vp: &Viewport, lang: Lang) -> Vec<ReadMarks> {
+/// whose lane is not among `lanes`; none of a bus not shown on the waveform, `hidden`).
+pub fn marks_in(
+    doc: &Document,
+    claims: &[Claim],
+    hidden: &[usize],
+    lanes: &[LaneScene],
+    vp: &Viewport,
+    lang: Lang,
+) -> Vec<ReadMarks> {
     let mut out = vec![];
-    for (ci, c) in claims.iter().enumerate() {
+    for (ci, c) in claims.iter().enumerate().filter(|(ci, _)| !hidden.contains(ci)) {
         let Some(r) = &c.reads else { continue };
         let Some(line) = doc.line_index(&r.clock) else { continue };
         let Some(lane) = lanes
@@ -164,6 +183,287 @@ pub fn marks_in(doc: &Document, claims: &[Claim], lanes: &[LaneScene], vp: &View
         });
     }
     out
+}
+
+/// A bit read, in a view's pixels.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct BitMark {
+    pub x: f32,
+    /// what was read: 0 or 1, as the protocol has it (an inverted UART's 1 is where its line is low)
+    pub bit: u8,
+    /// a bit that is no data (a CAN's stuffed one): written dimmer
+    pub aside: bool,
+    /// in words: "Read here: TX 1 · bit 3"
+    pub said: String,
+}
+
+/// The bits read of a data line in view, on its lane.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct BitMarks {
+    /// the data line's lane, an index of the scene's lanes
+    pub lane: usize,
+    /// the claim read, an index of the analysis's
+    pub claim: usize,
+    pub bits: Vec<BitMark>,
+}
+
+/// What a bit is of its frame, where that is worth a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    Data,
+    /// a UART's data bit, counted from 0, the first sent
+    Nth(usize),
+    Parity,
+    Stuffed,
+    Ack,
+}
+
+/// A bit read: when, what, and what it is.
+type Bit = (f64, u8, What);
+
+/// The bits every reading took of its data lines in view, each on that line's lane, where each has room (`BIT_PX`).
+/// A lane has the bits of one bus, the first of `claims` that reads it: two readings of a line are not written over
+/// each other. None on a thin lane, nor of a bus not shown (`hidden`).
+pub fn bits_in(
+    doc: &Document,
+    claims: &[Claim],
+    hidden: &[usize],
+    lanes: &[LaneScene],
+    vp: &Viewport,
+    lang: Lang,
+) -> Vec<BitMarks> {
+    let mut out: Vec<BitMarks> = vec![];
+    for (ci, c) in claims.iter().enumerate().filter(|(ci, _)| !hidden.contains(ci)) {
+        for (name, bits) in bits_of(doc, c, vp) {
+            let Some(lane) = doc
+                .line_index(name)
+                .and_then(|line| (lanes.iter()).position(|l| l.lane.kind == LaneKind::Digital(line) && !l.lane.thin))
+            else {
+                continue;
+            };
+            if bits.is_empty() || out.iter().any(|o| o.lane == lane) {
+                continue;
+            }
+            let bits = bits
+                .into_iter()
+                .map(|(t, bit, what)| {
+                    let read = match what {
+                        What::Data => String::new(),
+                        What::Nth(n) => format!(" · {}", fill(tr("reads.nth", lang), &[("n", n.to_string())])),
+                        What::Parity => format!(" · {}", tr("reads.parity", lang)),
+                        What::Stuffed => format!(" · {}", tr("reads.stuffed", lang)),
+                        What::Ack => format!(" · {}", tr("reads.ack", lang)),
+                    };
+                    BitMark {
+                        x: vp.x_of(t),
+                        bit,
+                        aside: what == What::Stuffed,
+                        said: fill(tr("reads.here", lang), &[("read", format!("{name} {bit}{read}"))]),
+                    }
+                })
+                .collect();
+            out.push(BitMarks { lane, claim: ci, bits });
+        }
+    }
+    out
+}
+
+/// The bits of claim `c` in view, by its data line (none where they have no room, or its reading does not tell).
+fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Vec<Bit>)> {
+    if let Some(r) = &c.reads {
+        let Some((first, end)) = r.roomy(vp, BIT_PX) else {
+            return vec![];
+        };
+        // (an I2C's SCL also rises before a STOP or a repeated START: no bit of a word)
+        let words = (c.protocol == "i2c")
+            .then(|| c.layers.iter().find(|l| l.name == "words"))
+            .flatten();
+        let of_word = |t: Tick| words.is_none_or(|w| !w.track.range(t - 1, t + 2).is_empty());
+        return (r.data.iter().zip(&r.values))
+            .map(|(name, v)| {
+                let bits = (first..end)
+                    .filter(|&i| of_word(r.t[i]))
+                    .filter_map(|i| Some((r.t[i] as f64, (*v.get(i)? != 0) as u8, What::Data)))
+                    .collect();
+                (name.as_str(), bits)
+            })
+            .collect();
+    }
+    let Some(name) = c.roles.iter().find(|(r, _)| r == "data").map(|(_, l)| l.as_str()) else {
+        return vec![];
+    };
+    let Some(line) = doc.line_index(name).map(|i| &doc.lines[i]) else {
+        return vec![];
+    };
+    let bits = match c.protocol.as_str() {
+        "uart" => uart_bits(doc, c, line, vp),
+        "can" => can_bits(doc, c, line, vp),
+        "rgb_led" => led_bits(doc, c, line, vp),
+        _ => None,
+    };
+    let (t0, t1) = (vp.t0, vp.t1());
+    let seen = |b: &Bit| t0 <= b.0 && b.0 <= t1;
+    bits.map(|b| (name, b.into_iter().filter(seen).collect()))
+        .into_iter()
+        .collect()
+}
+
+/// Whether a bit of so many ticks has the room of a digit in view `vp`.
+fn room(unit: f64, vp: &Viewport) -> bool {
+    unit.is_finite() && unit >= BIT_PX as f64 * vp.tpp
+}
+
+/// The ticks in view.
+fn span(vp: &Viewport) -> (Tick, Tick) {
+    (vp.t0.floor() as Tick, vp.t1().ceil() as Tick + 1)
+}
+
+/// A UART's data bits and its parity: at each one's middle, counted from its start bit's edge at the speed of the
+/// stretch the character is in.
+fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+    let layer = |n: &str| c.layers.iter().find(|l| l.name == n);
+    let chars = layer("chars").or_else(|| layer("bytes"))?;
+    let told = c.params["baud"].as_f64().filter(|b| *b > 0.0).map(|b| doc.tick_hz / b);
+    let blocks = layer("blocks");
+    let unit_at = |t: Tick| {
+        let own = blocks.and_then(|b| b.value(b.track.hit(t)?).get("unit_samples")?.as_f64());
+        own.or(told)
+    };
+    let parity = c.params["parity"].as_str().is_some_and(|p| p != "none");
+    let frame = c.params["L"].as_u64().unwrap_or(10) as usize;
+    let n = match c.params["data_bits"].as_u64() {
+        Some(n) => n as usize,
+        None => frame.checked_sub(2 + parity as usize)?,
+    };
+    let low_rest = c.params["idle"].as_u64() == Some(0);
+    let (a, b) = span(vp);
+    let mut out = vec![];
+    for i in chars.track.range(a, b) {
+        let s = chars.track.item(i).s;
+        let unit = unit_at(s)?;
+        if !room(unit, vp) {
+            return None;
+        }
+        let row = chars.value(i);
+        let hex = |v: &Value| u64::from_str_radix(v.as_str()?, 16).ok();
+        let Some(value) = row["value"].as_u64().or_else(|| hex(&row["hex"])) else {
+            continue;
+        };
+        let at = |k: usize| s as f64 + unit * (k as f64 + 1.5);
+        out.extend((0..n).map(|k| (at(k), (value >> k & 1) as u8, What::Nth(k))));
+        if parity {
+            let level = crate::measure::level_before(line, at(n).round() as Tick) != 0;
+            out.push((at(n), (level != low_rest) as u8, What::Parity));
+        }
+    }
+    Some(out)
+}
+
+/// A CAN's bits: at each one's middle, counted from the last edge as its receivers do; what is stuffed after five
+/// alike told apart. A frame sent at two speeds (CAN FD with BRS) has none.
+fn can_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+    let unit = doc.tick_hz / c.params["bitrate"].as_f64().filter(|b| *b > 0.0)?;
+    if !room(unit, vp) {
+        return None;
+    }
+    let frames = c.layers.iter().find(|l| l.name == "frames")?;
+    let (a, b) = span(vp);
+    let mut out = vec![];
+    for i in frames.track.range(a, b) {
+        let (row, it) = (frames.value(i), frames.track.item(i));
+        if row["brs"].as_bool() == Some(true) || row["brs"].as_u64() == Some(1) {
+            continue;
+        }
+        let mut edges = vec![];
+        line.src.edges_in(it.s + 1, it.e, 4096, &mut edges);
+        // how many bits are stuffed among: up to its CRC's end (not told of a frame broken, or of CAN FD's)
+        let ext = row["ide"].as_bool() == Some(true) || row["ide"].as_u64() == Some(1);
+        let plain = row.get("error").is_none() && row.get("fd").is_none();
+        let bytes = row["data"].as_str().map_or(0, |d| d.len() / 2);
+        let stuffed = plain.then_some(if ext { 54 } else { 34 } + 8 * bytes);
+        out.extend(can_frame(it.s as f64, it.e as f64, unit, &edges, stuffed));
+    }
+    Some(out)
+}
+
+/// The bits of a CAN frame from its start's edge `s` to `e`, a bit `unit` ticks, the line's `edges` after its start;
+/// `stuffed`: its bits, those stuffed not counted, from its start to its CRC's end.
+fn can_frame(s: f64, e: f64, unit: f64, edges: &[Tick], stuffed: Option<usize>) -> Vec<Bit> {
+    let mut out: Vec<Bit> = vec![];
+    // (its start is dominant, a 0)
+    let (mut at, mut k, mut read) = (s, 0, 0);
+    let (mut run, mut last) = (0, 2u8);
+    loop {
+        let t = at + unit / 2.0;
+        if t > e {
+            return out;
+        }
+        while edges.get(k).is_some_and(|&x| (x as f64) < t) {
+            k += 1;
+        }
+        let bit = (k % 2) as u8;
+        let extra = run == 5 && stuffed.is_some_and(|n| read <= n);
+        let what = match stuffed {
+            Some(_) if extra => What::Stuffed,
+            // (the CRC's delimiter, then the acknowledge)
+            Some(n) if read == n + 1 => What::Ack,
+            _ => What::Data,
+        };
+        out.push((t, bit, what));
+        read += !extra as usize;
+        run = if bit == last && !extra { run + 1 } else { 1 };
+        last = bit;
+        at = match edges.get(k) {
+            Some(&x) if (x as f64) < t + unit => x as f64,
+            _ => at + unit,
+        };
+    }
+}
+
+/// An RGB LED strip's bits: in the middle of each, from its rising edge. A sending whose pulses are not as many as
+/// its bits (a thin one among them) has none.
+fn led_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+    let unit = doc.tick_hz * c.params["bit_s"].as_f64()?;
+    if !room(unit, vp) {
+        return None;
+    }
+    let frames = c.layers.iter().find(|l| l.name == "frames")?;
+    let (a, b) = span(vp);
+    let mut out = vec![];
+    for i in frames.track.range(a, b) {
+        let (row, it) = (frames.value(i), frames.track.item(i));
+        let (Some(n), Some(data)) = (row["bits"].as_u64(), row["data"].as_str()) else {
+            continue;
+        };
+        let mut edges = vec![];
+        line.src.edges_in(it.s, it.e, 2 * n as usize + 2, &mut edges);
+        let starts: Vec<Tick> = edges.into_iter().step_by(2).collect();
+        if starts.len() != n as usize {
+            continue;
+        }
+        let digit = |k: usize| u8::from_str_radix(data.get(k / 4..k / 4 + 1)?, 16).ok();
+        out.extend((starts.iter().enumerate()).filter_map(|(k, &t)| {
+            let bit = digit(k)? >> (3 - k % 4) & 1;
+            Some((t as f64 + unit / 2.0, bit, What::Data))
+        }));
+    }
+    Some(out)
+}
+
+/// What was read at `x` on lane `lane`, in words: of a clock's mark there, or of a data line's bit.
+pub fn said_at(scene: &crate::scene::Scene, lane: usize, x: f32) -> Option<&str> {
+    let mark = mark_at(&scene.reads, lane, x, REACH_PX).map(|m| m.said.as_str());
+    mark.or_else(|| bit_at(&scene.bits, lane, x, BIT_PX / 2.0).map(|b| b.said.as_str()))
+}
+
+/// The bit under the pointer: the nearest within `reach` pixels of `x` on lane `lane`.
+pub fn bit_at(marks: &[BitMarks], lane: usize, x: f32, reach: f32) -> Option<&BitMark> {
+    marks
+        .iter()
+        .filter(|m| m.lane == lane)
+        .flat_map(|m| m.bits.iter())
+        .filter(|m| (m.x - x).abs() <= reach)
+        .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()))
 }
 
 /// How near the pointer a mark is taken as the one under it, in pixels.
@@ -203,6 +503,59 @@ pub fn mark_at(marks: &[ReadMarks], lane: usize, x: f32, reach: f32) -> Option<&
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A classic frame's bits, sent with what is stuffed: read back, the stuffed ones and the acknowledge told apart.
+    #[test]
+    fn a_can_frame_s_bits_from_its_edges() {
+        // SOF, id 0x000, RTR, IDE, r0, DLC 1, 0xff, a CRC of alternating bits (its value is not looked at here)
+        let mut plain = vec![0u8; 1 + 11 + 3];
+        plain.extend([0, 0, 0, 1]);
+        plain.extend([1; 8]);
+        plain.extend((0..15).map(|i| (i % 2) as u8));
+        let n = plain.len();
+        assert_eq!(n, 34 + 8);
+        let (mut wire, mut want, mut run, mut last) = (vec![], vec![], 0, 2);
+        for b in plain {
+            run = if b == last { run + 1 } else { 1 };
+            last = b;
+            wire.push(b);
+            want.push(What::Data);
+            if run == 5 {
+                last = 1 - b;
+                run = 1;
+                wire.push(last);
+                want.push(What::Stuffed);
+            }
+        }
+        // the CRC's delimiter, the acknowledge, its delimiter, the end's seven
+        wire.extend([1, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+        want.extend([What::Data, What::Ack]);
+        want.extend([What::Data; 8]);
+        // the receiver's clock 1 % off the sender's: the edges keep it on the bits
+        let (unit, sent) = (20.0, 20.2);
+        let mut edges = vec![];
+        for i in 1..wire.len() {
+            if wire[i] != wire[i - 1] {
+                edges.push((1000.0 + sent * i as f64).round() as Tick);
+            }
+        }
+        let e = 1000.0 + sent * wire.len() as f64;
+        let got = can_frame(1000.0, e, unit, &edges, Some(n));
+        assert_eq!(got.iter().map(|b| b.1).collect::<Vec<_>>(), wire);
+        assert_eq!(got.iter().map(|b| b.2).collect::<Vec<_>>(), want);
+        assert!(want.contains(&What::Stuffed));
+        // each in the middle of its bit
+        for (i, b) in got.iter().enumerate() {
+            let mid = 1000.0 + sent * (i as f64 + 0.5);
+            assert!((b.0 - mid).abs() < unit / 4.0, "bit {i}: {} {mid}", b.0);
+        }
+        // not told how long it is stuffed: its bits, none told apart
+        assert!(
+            can_frame(1000.0, e, unit, &edges, None)
+                .iter()
+                .all(|b| b.2 == What::Data)
+        );
+    }
 
     #[test]
     fn a_reading_s_bits_and_the_marks_that_have_room() {

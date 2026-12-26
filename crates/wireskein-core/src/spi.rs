@@ -330,6 +330,7 @@ pub const ROLE_NEAR: f64 = 0.01; // ... a line of no part in the bus moving in i
 pub const ROLE_FREE: usize = 16; // a line as captured running on outside the frames, this many runs of it or more, ...
 pub const ROLE_STEADY: f64 = 0.9; // ... this share of them of each level's middle length: a free clock, no data line
 pub const ROLE_DUTY: f64 = 0.25; // ... its shorter level this share of its period at least (a coupled pulse is no clock's)
+pub const ROLE_BYTE: usize = 16; // a clock's changes a byte: a line whose windows each hold another's whole bytes selects it
 pub const ROLE_FRAMED: f64 = 0.95; // a select's windows at one level holding this share of the frames, each in one
 pub const ROLE_SNUG: f64 = 0.5; // ... and this share of those windows snug at their start
 
@@ -434,8 +435,27 @@ fn roles<'a>(
             .sum();
         mid[0].min(mid[1]) >= ROLE_DUTY * (mid[0] + mid[1]) && steady as f64 >= ROLE_STEADY * n as f64
     };
+    // (whether a line as captured selects a bus of others: between its changes, by turns, another line stands still
+    // and sends whole bytes of a clock's, 16 changes each, two windows of them at least)
+    let selects = |raw: &[i64]| -> bool {
+        raw.len() >= 4
+            && view.channels.iter().any(|x| {
+                if taken.contains(&x.name) || x.edges.len() < 2 * ROLE_BYTE {
+                    return false;
+                }
+                let n: Vec<usize> = raw
+                    .windows(2)
+                    .map(|w| x.edges.partition_point(|&y| y < w[1]) - x.edges.partition_point(|&y| y <= w[0]))
+                    .collect();
+                [0, 1].into_iter().any(|side| {
+                    let on = || n.iter().skip(side).step_by(2);
+                    let mut off = n.iter().skip(1 - side).step_by(2);
+                    on().count() >= 2 && off.all(|&k| k == 0) && on().all(|&k| k > 0 && k % ROLE_BYTE == 0)
+                })
+            })
+    };
     // (`e`: the line's changes in a data line's view, `raw`: as captured)
-    let is_data = |e: &[i64], raw: &[i64]| {
+    let moves_as_data = |e: &[i64], raw: &[i64]| {
         let (ins, fits) = framed(e);
         let k = ins.len() as f64;
         if ins.len() < ROLE_FEW || !fits {
@@ -482,6 +502,9 @@ fn roles<'a>(
         let w = arc(&|j, v| v - t[j - 1]).min(arc(&|j, v| t[j] - v)).min(1.0);
         2.0 * k * w.powf(k - 1.0) * chance.powf(k).max(ROLE_NEAR) <= ROLE_CHANCE
     };
+    // (the select of another bus moves with that one's transfers, by chance in this one's frames: size/mixed-174 +
+    // crop:0:0.25)
+    let is_data = |e: &[i64], raw: &[i64]| moves_as_data(e, raw) && !selects(raw);
     let (mut data, mut sel) = (vec![], vec![]);
     // (line, level): the frames its windows hold at the scale holding most (`role_select_set`)
     let mut held_by: Vec<(&'a str, u8, Holds, Vec<i64>)> = vec![];

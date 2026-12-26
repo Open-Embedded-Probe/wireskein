@@ -1284,6 +1284,7 @@ ROLE_NEAR = 0.01        # ... a line of no part in the bus moving in its frames 
 ROLE_FREE = 16          # a line as captured running on outside the frames, this many runs of it or more, ...
 ROLE_STEADY = 0.9       # ... this share of them of each level's middle length: a free clock, none of the bus's data
 ROLE_DUTY = 0.25        # ... its shorter level this share of its period at least (a pulse coupled in is no clock's)
+ROLE_BYTE = 16          # a clock's changes a byte: a line whose windows each hold another's whole bytes selects that one
 ROLE_FRAMED = 0.95      # a select's windows at one level holding this share of the frames, each inside one
 ROLE_SNUG = 0.5         # ... and this share of those windows snug at their start
 
@@ -1351,8 +1352,27 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         steady = sum(int(np.count_nonzero(np.abs(x - m) <= max(1.0, m / 4))) for x, m in zip(sides, mid))
         return min(mid) >= ROLE_DUTY * sum(mid) and steady >= ROLE_STEADY * len(k)
 
+    def selects(raw) -> bool:
+        """Whether a line as captured selects a bus of others: between its changes, by turns, another line stands
+        still and sends whole bytes of a clock's (16 changes each), two windows of them at least."""
+        if len(raw) < 4:
+            return False
+        for x in cap.channels:
+            if x.name in taken or len(x.edges) < 2 * ROLE_BYTE:
+                continue
+            y = np.asarray(x.edges, np.int64)
+            n = np.searchsorted(y, raw[1:]) - np.searchsorted(y, raw[:-1], side="right")
+            for on, off in ((n[::2], n[1::2]), (n[1::2], n[::2])):
+                if len(on) >= 2 and not off.any() and (on > 0).all() and not (on % ROLE_BYTE).any():
+                    return True
+        return False
+
     def is_data(e, raw) -> bool:
-        """`e`: the line's changes in a data line's view, `raw`: as captured."""
+        """`e`: the line's changes in a data line's view, `raw`: as captured. (The select of another bus moves with
+        that one's transfers, by chance in this one's frames: size/mixed-174 + crop:0:0.25.)"""
+        return moves_as_data(e, raw) and not selects(raw)
+
+    def moves_as_data(e, raw) -> bool:
         ins, fits = framed(e)
         if len(ins) < ROLE_FEW or not fits:
             return False

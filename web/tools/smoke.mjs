@@ -1636,9 +1636,10 @@ await section('2e', async () => {
       const to = p2.layer === 1 ? 0 : 1;
       await press(`.upanel.front [data-pick-layer="${to}"]`);
       check(await until(async () => { const p = await pk(); return !!p && p.layer === to && agrees(p); }, 5000), `pick: a layer's button pressed, the list shows it (${JSON.stringify(await pk())})`);
-      // Right on the layers moves to the next one (around at the end)
+      // Right on the layers moves to the next one (around at the end), in the order of the waveform's rows
+      const order = await S(() => window.__wsk.state().lists[0].pick.layers.map((l) => l.layer));
       await S((to) => document.querySelector(`.upanel.front [data-pick-layer="${to}"]`).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })), to);
-      check(await until(async () => { const p = await pk(); return !!p && p.layer === (to + 1) % p2.layers && agrees(p); }, 5000), `pick: Right moves to the next layer (${JSON.stringify(await pk())})`);
+      check(await until(async () => { const p = await pk(); return !!p && p.layer === order[(order.indexOf(to) + 1) % order.length] && agrees(p); }, 5000), `pick: Right moves to the next layer (${JSON.stringify(await pk())})`);
       await S(() => window.__wsk.cmd({ ListShow: { list: window.__wsk.state().lists[0].id, claim: window.__wsk.state().lists[0].claim, layer: 0 } }));
     }
     // the table's tools: the way values are written shows the one in force and changes the rows; the columns' ticks have
@@ -1821,8 +1822,8 @@ await section('2e', async () => {
     await S(() => window.__wsk.cmd({ SetLaneScale: { scale: null } }));
     check(await until(async () => !(await more('below')) && !(await more('above'))), 'lanes: all in sight again, nothing said');
   }
-  // where the clocked buses took their bits: small arrows on the clocks' lanes (up: read on the rising edge), only
-  // once each has room; the View tab's switch takes them away
+  // where the clocked buses took their bits: small arrows on the clocks' lanes (up: read on the rising edge), and
+  // what was read, a 0 or a 1 on the data's; only once each has room; the View tab's switch takes them away
   {
     const reads = () => S(() => window.__wsk.reads(1) ?? []);
     const bus = await S(() => { const cs = window.__wsk.state().claims?.claims ?? []; const i = cs.findIndex((c) => c.reads && c.reads.head.length >= 9); return i < 0 ? null : { claim: i, protocol: cs[i].protocol, ...cs[i].reads }; });
@@ -1839,22 +1840,25 @@ await section('2e', async () => {
       await show({ t0: bus.head[0] - 3 * pitch, tpp: (14 * pitch) / width, width });
       const m = await until(async () => (await reads()).find((x) => x.claim === bus.claim) ?? null, 5000);
       check(!!m && m.n >= 9 && m.rise === bus.rise && m.x >= a.plot_l && /\S/.test(m.said ?? ''), `reads: zoomed on its first clocks, a mark at each on its clock's lane (${JSON.stringify(m)})`);
+      const bits = () => S((claim) => (window.__wsk.bits(1) ?? []).filter((x) => x.claim === claim), bus.claim);
+      const d = await until(async () => (await bits())[0] ?? null, 5000);
+      check(!!d && /^[01]{8,}$/.test(d.bits) && d.x >= a.plot_l && d.said?.includes(`${d.line} ${d.bits[0]}`), `reads: and what was read, on its data line's lane (${JSON.stringify(d)})`);
       if (shots) await page.screenshot({ path: path.join(shots, 'smoke-reads.png') });
       await ribbonTab(page, 'view');
       await bandPress(page, '[data-cmd="view.read_marks"]');
-      check(await until(async () => (await S(() => window.__wsk.state().layout.read_marks_off === true)) && (await reads()).length === 0, 5000), 'reads: the View tab\'s switch takes the marks away');
+      check(await until(async () => (await S(() => window.__wsk.state().layout.read_marks_off === true)) && (await reads()).length === 0 && (await bits()).length === 0, 5000), 'reads: the View tab\'s switch takes the marks away');
       await bandPress(page, '[data-cmd="view.read_marks"]');
       check(await until(async () => (await S(() => !window.__wsk.state().layout.read_marks_off)) && (await reads()).some((x) => x.claim === bus.claim), 5000), 'reads: and brings them back');
       await show({ t0: 0, tpp: n / width, width });
     }
   }
-  // a bus's rows on the waveform (the core's `rows`): an I2C bus has two, its one row and its bits; a row hidden
+  // a bus's rows on the waveform (the core's `rows`): an I2C bus has one, what it carried; a row hidden
   // (the eye of its name, the menu over it, the tick of the bus's details: one command) is said by the bus's rows
   // and kept in the layout by the kind of bus; the tick of the bus's details brings it back
   {
     const cs = await S(() => (window.__wsk.state().claims?.claims ?? []).map((c, i) => ({ i, protocol: c.protocol, rows: c.rows ?? [] })));
     const i2c = cs.find((c) => c.protocol === 'i2c');
-    check(!!i2c && JSON.stringify(i2c.rows.map((r) => r.key)) === '["transactions","bits"]' && i2c.rows[0].label === 'I2C' && i2c.rows.every((r) => r.shown), `rows: an I2C bus is two rows, its one row and its bits (${JSON.stringify(i2c?.rows)})`);
+    check(!!i2c && JSON.stringify(i2c.rows.map((r) => r.key)) === '["transactions"]' && i2c.rows[0].label === 'I2C' && i2c.rows.every((r) => r.shown), `rows: an I2C bus is one row (${JSON.stringify(i2c?.rows)})`);
   }
   // the buses' table; the lists folded to their head and open again
   await press('[data-under="claims"]');

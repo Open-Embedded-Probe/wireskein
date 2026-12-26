@@ -83,7 +83,7 @@ impl Session {
         };
         // a bus's row under it: the menu hides it
         let row = self.lane_at(lane_y).and_then(|(l, _)| {
-            let (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) = l.kind else {
+            let LaneKind::Ann { claim, .. } = l.kind else {
                 return None;
             };
             let c = self.analysis()?.claims.get(claim)?;

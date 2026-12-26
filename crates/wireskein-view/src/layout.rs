@@ -199,8 +199,6 @@ pub enum LaneKind {
     Group(GroupId),
     /// a claim's layer of annotations (a row of several layers is one of them's lane: `rows::merge_at`)
     Ann { claim: usize, layer: usize },
-    /// each bit a claim read (`rows`: an I2C bus's second row)
-    Bits { claim: usize },
     /// what a claim's lines did that it did not read
     Unread { claim: usize },
     /// the reference recording's header (`compare`): its title and how it is aligned
@@ -549,18 +547,28 @@ impl Layout {
         let claims = doc.analysis.as_ref().map(|a| &a.claims[..]).unwrap_or(&[]);
         let shown = |ci: usize| !self.hidden_claims.contains(&ci);
         let ann_color = Rgba::rgb(0x90, 0x90, 0x90);
-        let add_claim = |out: &mut Vec<Lane>, ci: usize| {
+        // whether a line has a place on the screen (hidden, what is read of it is folded with it)
+        let placed = |key: &str| self.style(key).is_some() && self.group_of(key).is_none_or(|g| !g.collapsed);
+        // the rows of a bus that stand under line `under` (None: those whose line has no place on the screen)
+        let add_claim = |out: &mut Vec<Lane>, ci: usize, under: Option<&str>| {
             let c = &claims[ci];
             // its rows (`rows`: a layer each, or several in one: an I2C bus's, an SPI bus's, a UART's); their labels are put in words by `label_lanes`
             let (rows, more) = crate::rows::shown_of(c, self);
+            let here = |line: Option<&str>| match under {
+                Some(key) => line == Some(key),
+                None => !line.is_some_and(placed),
+            };
+            let mut head = true;
             for (n, r) in rows.iter().enumerate() {
+                if !here(crate::rows::line_of_row(c, r)) {
+                    continue;
+                }
                 let kind = match r.kind {
                     crate::rows::RowKind::Layer(li) => LaneKind::Ann { claim: ci, layer: li },
                     crate::rows::RowKind::Merged(m) => LaneKind::Ann {
                         claim: ci,
                         layer: m.lane,
                     },
-                    crate::rows::RowKind::Bits => LaneKind::Bits { claim: ci },
                 };
                 out.push(Lane {
                     kind,
@@ -569,12 +577,12 @@ impl Layout {
                     color: ann_color,
                     tag: String::new(),
                     thin: false,
-                    head: n == 0,
+                    head: std::mem::take(&mut head),
                     row: r.key.clone(),
                     more: if n == 0 { more } else { 0 },
                 });
             }
-            if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
+            if here(c.anchor.as_deref()) && c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
                 out.push(Lane {
                     kind: LaneKind::Unread { claim: ci },
                     height: UNREAD_H,
@@ -669,10 +677,8 @@ impl Layout {
                         row: String::new(),
                         more: 0,
                     });
-                    for (ci, c) in claims.iter().enumerate() {
-                        if c.anchor.as_ref() == Some(key) && shown(ci) {
-                            add_claim(&mut out, ci);
-                        }
+                    for ci in (0..claims.len()).filter(|&ci| shown(ci)) {
+                        add_claim(&mut out, ci, Some(key));
                     }
                 }
                 RowKey::Bus(id) => {
@@ -692,17 +698,11 @@ impl Layout {
                 }
             }
         }
-        // the claims with no line of their own on the screen, at the end: no anchor, one let go (a digital line made
-        // of a voltage: until the next analysis is there), or one in a folded group. One whose line is hidden is
+        // the rows with no line of their own on the screen, at the end: of no line, of one let go (a digital line made
+        // of a voltage: until the next analysis is there), or of one in a folded group. One whose line is hidden is
         // folded with it (not shown: the line's eye brings both back)
-        for (ci, c) in claims.iter().enumerate() {
-            let placed = c
-                .anchor
-                .as_ref()
-                .is_some_and(|key| self.style(key).is_some() && self.group_of(key).is_none_or(|g| !g.collapsed));
-            if !placed && shown(ci) {
-                add_claim(&mut out, ci);
-            }
+        for ci in (0..claims.len()).filter(|&ci| shown(ci)) {
+            add_claim(&mut out, ci, None);
         }
         out
     }

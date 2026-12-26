@@ -12,7 +12,6 @@ use crate::Session;
 use crate::command::Command;
 use crate::command::ViewId;
 use crate::paint::{self, Areas, Paint, PointerView, Text, pal};
-use crate::scene::LaneContent;
 use crate::text::Lang;
 use std::fmt::Write;
 
@@ -202,30 +201,7 @@ fn labels_w(lanes: &[crate::layout::Lane], w: f32) -> f32 {
         .min(w * 0.35)
 }
 
-/// The buses' rows of bits with no room for one in ticks t0..t1 left out: nobody zooms in on a picture, where the row
-/// would be a name and nothing.
-fn leave_out_empty_bits(s: &mut Session, (t0, t1): (f64, f64), w: f32) {
-    let lanes = s.lanes();
-    let plot_w = Areas::picture(w, 0.0, labels_w(&lanes, w), false).plot_w();
-    let vp = crate::Viewport::showing(t0, t1, plot_w);
-    let Some(a) = s.doc.as_ref().and_then(|d| d.analysis.as_ref()) else {
-        return;
-    };
-    let empty: Vec<_> = (lanes.iter())
-        .filter_map(|l| match l.kind {
-            crate::layout::LaneKind::Bits { claim } => a.claims.get(claim),
-            _ => None,
-        })
-        .filter(|c| matches!(crate::rows::bits_content(c, &vp, CHAR_PX), LaneContent::Ann(b) if b.is_empty()))
-        .map(|c| (c.protocol.clone(), crate::rows::lines_of(c)))
-        .collect();
-    for (protocol, lines) in empty {
-        s.layout.hide_row(&protocol, lines, "bits", true);
-    }
-}
-
 fn draw(s: &mut Session, (t0, t1): (f64, f64), w: f32, height: Option<f32>) -> Result<(Paint, Areas), String> {
-    leave_out_empty_bits(s, (t0, t1), w);
     let lanes = s.lanes();
     if lanes.is_empty() {
         return Err("no lane to draw".into());

@@ -1266,8 +1266,8 @@ pub const CATALOGUE: &[CommandInfo] = &[
     ),
     c(
         "view.read_marks",
-        "Marks where the bits were read, on or off",
-        "ビットを読んだ位置の印を出す／出さない",
+        "The bits read on the waveform, on or off",
+        "波形の上の読んだビットを出す／出さない",
         None,
     ),
     c(

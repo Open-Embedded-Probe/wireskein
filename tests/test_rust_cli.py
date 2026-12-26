@@ -1022,11 +1022,13 @@ def _defs_same(env, defs, *args):
         plugins.remove_definitions(defs)
         os.environ["WIRESKEIN_DEFINITIONS"] = ""
     r = rs("--definitions", defs, *args)
-    assert (p[1], p[2]) == (r[1], r[2]), (p[1:], r[1:])
+    # (what is worth a look is the Rust document's alone, Python's upper stage finds none: docs/analysis-format.md §4.2)
+    said = "".join(x for x in r[1].splitlines(keepends=True) if "worth a look: " not in x)
+    assert (p[1], p[2]) == (said, r[2]), (p[1:], r[1:])
     # (the device matches of WireSkein's packs and the directory's in another order: test_rust_parts'
     # packs_in_any_order, §39)
-    from test_rust_parts import packs_in_any_order
-    a, b = packs_in_any_order(_json(p[0])), packs_in_any_order(_json(r[0]))
+    from test_rust_parts import packs_in_any_order, without_findings
+    a, b = (packs_in_any_order(without_findings(_json(x[0]))) for x in (p, r))
     assert _keys(a) == _keys(b), (p[0][:2000], r[0][:2000])
     return b
 

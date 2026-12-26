@@ -158,6 +158,9 @@ export interface FrameJson {
   /** where the readings took their bits, as drawn: each clock's marks (the first one's x and the lane's middle on
    * the canvas, what it says under the pointer; the core's `reads`) */
   reads?: { claim: number; rise: boolean; n: number; x: number | null; y: number; said: string | null }[];
+  /** what was read there, as drawn: each data line's bits in view, the first one's place on the canvas and what it
+   * says under the pointer (the core's `reads::bits_in`) */
+  bits?: { claim: number; line: string; bits: string; x: number | null; y: number; said: string | null }[];
   /** where the card of the channels chosen stands: where the plot begins, the top of the first one's lane and its
    * height, on the canvas (null: no card open, or its lane is not this view's) */
   card?: [number, number, number] | null;

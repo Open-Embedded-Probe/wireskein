@@ -653,7 +653,8 @@ fn a_lists_cells_kept_are_those_written_afresh() {
             item: ItemRef {
                 claim: 0,
                 layer: 0,
-                row: 7,
+                // (a write: the filter has it, and stays)
+                row: 8,
             },
             from: None,
         },

@@ -636,19 +636,16 @@ fn an_i2c_bus_is_drawn_in_two_rows_at_three_zooms() {
         };
         let item =
             |h: &Harness<'static, App>, k: usize| *h.state().s.analysis().unwrap().claims[i2c].layers[tx].track.item(k);
-        // the bus's rows: its one row and its bits
+        // the bus's one row (its bits are on SDA's own lane)
         let rows: Vec<LaneKind> = h
             .state()
             .s
             .lanes()
             .into_iter()
             .map(|l| l.kind)
-            .filter(|k| matches!(k, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if *claim == i2c))
+            .filter(|k| matches!(k, LaneKind::Ann { claim, .. } if *claim == i2c))
             .collect();
-        assert_eq!(
-            rows,
-            [LaneKind::Ann { claim: i2c, layer: tx }, LaneKind::Bits { claim: i2c }]
-        );
+        assert_eq!(rows, [LaneKind::Ann { claim: i2c, layer: tx }]);
         let (a, b, f) = (item(&h, 0), item(&h, 1), item(&h, 5));
         run(
             &mut h,

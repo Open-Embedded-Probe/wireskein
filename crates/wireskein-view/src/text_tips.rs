@@ -233,8 +233,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "tip.view.read_marks",
-        "Shows or hides the small arrows on a clock's lane where each bit was read",
-        "クロックの行に出る、ビットを読んだ位置の小さい矢印を出すか消します",
+        "Shows or hides the bits read, a 0 or a 1 on the data lines, and the small arrows on a clock's lane at the edges they were read at",
+        "データ線の上の、読んだビットの 0・1 と、クロックの行の、読んだエッジの小さい矢印を出すか消します",
     ),
     (
         "tip.view.add",

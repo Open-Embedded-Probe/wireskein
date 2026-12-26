@@ -752,14 +752,14 @@ impl Session {
 
     /// The eye of a bus row's label: what it says ("Hide I2C bits") and what a press does. None: not a bus's row.
     pub fn row_eye(&self, lane: &crate::layout::Lane) -> Option<(String, Command)> {
-        let (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) = lane.kind else {
+        let LaneKind::Ann { claim, .. } = lane.kind else {
             return None;
         };
         if lane.row.is_empty() {
             return None;
         }
         let c = self.analysis()?.claims.get(claim)?;
-        // (a row's label has its bus's name but an I2C bus's bits: "UART bytes", "bits")
+        // (a row's label has its bus's name in front, or not: "UART bytes")
         let bus = crate::lane_info::protocol_name(&c.protocol);
         let name = if lane.label.starts_with(&bus) {
             lane.label.clone()
@@ -779,7 +779,7 @@ impl Session {
     /// The "+N" of a bus's first row, while rows of it are hidden: as it is written, what it says ("2 rows hidden.
     /// Press to show") and what a press does.
     pub fn row_more(&self, lane: &crate::layout::Lane) -> Option<(String, String, Command)> {
-        let (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }) = lane.kind else {
+        let LaneKind::Ann { claim, .. } = lane.kind else {
             return None;
         };
         (lane.more > 0).then(|| {
@@ -1353,7 +1353,6 @@ impl Session {
                 let row = crate::rows::rows_of(c).into_iter().find(|r| match r.kind {
                     crate::rows::RowKind::Layer(li) => li == it.layer,
                     crate::rows::RowKind::Merged(m) => m.has(it.layer),
-                    crate::rows::RowKind::Bits => false,
                 })?;
                 Command::HideRow {
                     claim: it.claim,
@@ -3517,6 +3516,37 @@ impl Session {
         measure::nearest_edge(d, self.hover.and_then(|h| h.1), t, within).unwrap_or(t)
     }
 
+    /// A results list shows what `item` is one of, its bus and its layer: the one that does already, else the first
+    /// that follows. `front`: it was pressed on the waveform - the results come to the front of the lists (folded,
+    /// they stay so), and a filter that leaves the item out is let go, so its row is there to be chosen.
+    fn list_to(&mut self, item: ItemRef, front: bool) {
+        let shows = |l: &ListModel| (l.claim, l.layer) == (item.claim, item.layer);
+        let Some(a) = self.doc.as_ref().and_then(|d| d.analysis.as_ref()) else {
+            return;
+        };
+        if a.layer(item.claim, item.layer).is_none_or(|l| item.row >= l.len()) {
+            return;
+        }
+        let at = self.lists.iter().position(|l| l.follow && shows(l));
+        let Some(at) = at.or_else(|| self.lists.iter().position(|l| l.follow)) else {
+            return;
+        };
+        let l = &mut self.lists[at];
+        if !shows(l) {
+            (l.claim, l.layer, l.away) = (item.claim, item.layer, None);
+            l.hidden.clear();
+            l.invalidate();
+        }
+        if front {
+            if !l.filter.is_empty() && l.position_of(a, item.row).is_none() {
+                l.filter.clear();
+                l.invalidate();
+            }
+            self.screen.bottom = crate::ribbon::Bottom::Results;
+        }
+        self.sync_list_terminals();
+    }
+
     fn select_item(&mut self, item: ItemRef, from: Option<ListId>) -> Result<(), String> {
         let a = self.analysis().ok_or("no analysis")?;
         let l = a.layer(item.claim, item.layer).ok_or("no such layer")?;
@@ -3588,6 +3618,7 @@ impl Session {
             }
         }
         let (s, item) = best.ok_or("no more errors")?;
+        self.list_to(item, false);
         self.select_item(item, None)?;
         let v = self.view().vp;
         self.set_view(
@@ -4362,7 +4393,12 @@ impl Session {
                 let w = self.view().vp.width;
                 self.set_view(Viewport::showing(a as f64, b as f64, w), true);
             }
-            C::SelectItem { item, from } => self.select_item(item, from)?,
+            C::SelectItem { item, from } => {
+                if from.is_none() {
+                    self.list_to(item, true);
+                }
+                self.select_item(item, from)?
+            }
             C::ClearItem => self.item = None,
             // (what it chooses: `detail::chosen_by`)
             C::Choose(_) => {}
@@ -4657,6 +4693,7 @@ impl Session {
             C::Search(q) => self.search = Search::run(&q, self.analysis()),
             C::SearchNext | C::SearchPrev => {
                 let h = self.search.step(matches!(cmd, C::SearchNext)).ok_or("no hits")?;
+                self.list_to(h, false);
                 self.select_item(h, None)?;
             }
             C::NextEdge { line, kind } | C::PrevEdge { line, kind } => {

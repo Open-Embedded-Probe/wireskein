@@ -1,12 +1,17 @@
 //! The rows a bus is drawn in under its lines (docs/design.md §6): which of its reading's layers make a row, which
 //! are shown, and what a row made of several layers shows at a zoom.
 //!
-//! A bus's rows are its layers, one each, in their order (`analysis::layer_rank`), but for the buses met most, read
-//! in two rows as a logic analyser's user expects. An I2C bus: the first, "I2C", is its transactions, its words and its
-//! START / STOP events in one row that follows the zoom (a transaction whose words have room is drawn as its
-//! words, "W 0x50", "0x1f", "0x00 NAK", with S / Sr / P at their instants between them; one whose words have not
-//! is one box with its summary; closer still, transactions merge into "×N"); the second, "bits", is each bit read
-//! (the analysis's layer `bits`: `Claim::reads`), drawn only where each has room. An SPI bus: a row for each
+//! A row says what the bus carried. The bits it was read from are no row: each is written on the data line itself,
+//! where it was read (`reads::bits_in`), the same for every bus.
+//!
+//! What was read of a line stands right under that line, whatever the bus (`line_of_row`: an SPI bus's MOSI words under
+//! MOSI, its MISO words under MISO); what the bus carried as a whole, under its data line.
+//!
+//! A bus's rows are its layers, one each, in their order (`analysis::layer_rank`), but for the buses met most, whose
+//! layers go together. An I2C bus: "I2C", its transactions, its words and its START / STOP events in one row that
+//! follows the zoom (a transaction whose words have room is drawn as its words, "W 0x50", "0x1f", "0x00 NAK", with
+//! S / Sr / P at their instants between them; one whose words have not is one box with its summary; closer still,
+//! transactions merge into "×N"). An SPI bus: a row for each
 //! data line ("SPI MOSI", "SPI MISO"), its words where they have room, what it carried in the transfer as one box
 //! where not. A UART of text: "UART", its characters where they have room, its text line as one box where not (the
 //! text after its last line's end too, which is no line yet), and "bytes", in hex. An RGB LED strip: "RGB LED", each
@@ -33,8 +38,6 @@ pub const WORD_PX: f32 = 20.0;
 pub const CHAR_PX: f32 = 11.0;
 /// As `WORD_PX`, an LED of a strip (its three bytes).
 pub const LED_PX: f32 = 44.0;
-/// The bits are drawn when each has this much room, in pixels; closer, none is.
-pub const BIT_PX: f32 = 8.0;
 
 /// Several layers drawn as one row: the coarse one (`over`: transactions), the finer one shown where it has room
 /// (`words`) and the events at instants drawn between them (`marks`: START, STOP). Indices of the claim's layers.
@@ -83,15 +86,13 @@ pub enum RowKind {
     Layer(usize),
     /// several layers in one row that follows the zoom; its lane is `Merge::lane`'s
     Merged(Merge),
-    /// each bit read (`Claim::reads`)
-    Bits,
 }
 
 /// A row of a bus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     /// what it is hidden by (`HiddenRows::rows`): its layer's name (with its line's after ":" where another layer
-    /// has the name: "words:MOSI"), "bits" for the bits
+    /// has the name: "words:MOSI"),
     pub key: String,
     pub kind: RowKind,
 }
@@ -290,14 +291,6 @@ pub fn merge_at(c: &Claim, layer: usize) -> Option<Merge> {
     merges_of(c).into_iter().find(|m| m.lane == layer)
 }
 
-/// The data line whose bits the bits' row shows: its index in `Reads::values` (an I2C bus's SDA; None: no bits).
-fn bits_line(c: &Claim) -> Option<usize> {
-    let r = c.reads.as_ref()?;
-    let sda = c.roles.iter().find(|(role, _)| role == "sda").map(|(_, l)| l.as_str());
-    let k = r.data.iter().position(|d| Some(d.as_str()) == sda).unwrap_or(0);
-    (r.values.get(k)?.len() == r.t.len() && !r.t.is_empty()).then_some(k)
-}
-
 /// A layer's key among its claim's.
 fn key_of(c: &Claim, li: usize) -> String {
     let l = &c.layers[li];
@@ -318,7 +311,20 @@ pub fn rows_of(c: &Claim) -> Vec<Row> {
     // (what was found worth a look is framed where it is, `findings`: no row of its own)
     let found = |li: usize| c.layers[li].name == crate::findings::LAYER;
     if merges.is_empty() {
-        return (0..c.layers.len()).filter(|&li| !found(li)).map(layer).collect();
+        // how the bus was cut into what it carried (its frames, its stretches of one bit time) is no row where that
+        // is, nor a UART's characters where they are the same bytes again (one of no text)
+        let bytes = c.layers.iter().any(|l| l.name == "bytes");
+        let says_less = |li: usize| {
+            let name = c.layers[li].name.as_str();
+            let framing = ["frames", "blocks", "bits"].contains(&name);
+            framing && crate::analysis::layer_rank(&c.protocol, name) == 3 || bytes && name == "chars"
+        };
+        let all: Vec<usize> = (0..c.layers.len()).filter(|&li| !found(li)).collect();
+        let mut rows: Vec<usize> = all.iter().copied().filter(|&li| !says_less(li)).collect();
+        if rows.is_empty() {
+            rows = all;
+        }
+        return rows.into_iter().map(layer).collect();
     }
     // what was read of the bus above (a device's messages, an SD card's), then its rows of several layers; the layers
     // in them, its frames and its stretches of one bit time (in its details) have none of their own
@@ -329,12 +335,6 @@ pub fn rows_of(c: &Claim) -> Vec<Row> {
                 key: key_of(c, li),
                 kind: RowKind::Merged(m),
             });
-            if m.of == Of::I2c && bits_line(c).is_some() {
-                out.push(Row {
-                    key: "bits".into(),
-                    kind: RowKind::Bits,
-                });
-            }
         } else if !merges.iter().any(|m| m.over == li || m.has(li))
             && !["frames", "conditions", "blocks"].contains(&c.layers[li].name.as_str())
             && !found(li)
@@ -342,6 +342,33 @@ pub fn rows_of(c: &Claim) -> Vec<Row> {
             out.push(layer(li));
         }
     }
+    out
+}
+
+/// The line a row of a bus stands under, by its name: the one it was read of (an SPI bus's MISO words, under MISO),
+/// else, for what the bus carried as a whole, its data line.
+pub fn line_of_row<'a>(c: &'a Claim, r: &Row) -> Option<&'a str> {
+    let li = match r.kind {
+        RowKind::Layer(li) => li,
+        RowKind::Merged(m) => m.words,
+    };
+    c.layers[li].pin.as_deref().or(c.anchor.as_deref())
+}
+
+/// A bus's layers in the order of its rows on the waveform (a results list offers them so): a row of several layers
+/// as the zoom goes through them, the coarse one first (a UART's text lines, its characters; then its bytes), and
+/// after the rows what has none.
+pub fn layers_in_order(c: &Claim) -> Vec<usize> {
+    let mut out = vec![];
+    for r in rows_of(c) {
+        match r.kind {
+            RowKind::Layer(li) => out.push(li),
+            RowKind::Merged(m) => out.extend([Some(m.over), Some(m.words), m.marks].into_iter().flatten()),
+        }
+    }
+    out.extend(0..c.layers.len());
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|li| seen.insert(*li));
     out
 }
 
@@ -398,7 +425,6 @@ pub fn row_label(c: &Claim, r: &Row, lang: crate::text::Lang) -> String {
         RowKind::Merged(m) => merged_name(c, m)
             .1
             .unwrap_or_else(|| crate::lane_info::protocol_name(&c.protocol)),
-        RowKind::Bits => crate::lane_info::layer_name("bits", lang),
         RowKind::Layer(li) => {
             let l = &c.layers[li];
             let name = crate::lane_info::layer_name(&l.name, lang);
@@ -807,76 +833,6 @@ fn letters(out: &mut [AnnBox], width: f32, char_px: f32) {
             b.text = None;
         }
     }
-}
-
-/// The bits' row in view `vp`: each bit read of a word as a box from the edge it was read at to the next one's, so it
-/// begins where the clock's digital line does and a word's eight bits fill the word's box above them, its acknowledge
-/// after it up to the next edge. All of those in view or, where one has less than `BIT_PX`, none.
-pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
-    let none = LaneContent::Ann(vec![]);
-    let (Some(r), Some(k)) = (c.reads.as_ref(), bits_line(c)) else {
-        return none;
-    };
-    let (t0, t1) = (vp.t0.floor() as Tick, vp.t1().ceil() as Tick);
-    let a = r.t.partition_point(|&t| t < t0);
-    let b = r.t.partition_point(|&t| t <= t1);
-    let px = vp.x_of(1.0) - vp.x_of(0.0);
-    // a bit's room: its clock's period, and never more than the gap to its neighbour
-    let period = c.clock_ticks.filter(|p| *p > 0.0).unwrap_or(f64::MAX);
-    let gap = |i: usize| {
-        let before = i.checked_sub(1).map(|j| (r.t[i] - r.t[j]) as f32 * px);
-        let after = r.t.get(i + 1).map(|&n| (n - r.t[i]) as f32 * px);
-        before.into_iter().chain(after).fold(period as f32 * px, f32::min)
-    };
-    if (a..b).any(|i| gap(i) < BIT_PX) {
-        return none;
-    }
-    // the bits of its words (a clock edge read outside any, before a STOP or a repeated START, is no bit of one)
-    let words = merges_of(c).first().map(|m| &c.layers[m.words].track);
-    let of_word = |t: Tick| words.is_none_or(|w| !w.range(t - 1, t + 2).is_empty());
-    // where bit i ends: where the clock rises next, however long it was held (a word's last at the next word's first
-    // bit, or at the rise its STOP or repeated START needs), or at a START or STOP before that: always at something
-    // on the lines. The last one read, with nothing after it, is as long as the clock's period
-    let marks = merges_of(c).first().and_then(|m| m.marks).map(|mi| &c.layers[mi].track);
-    let end = |i: usize| -> f64 {
-        let (t, next) = (r.t[i], r.t.get(i + 1).copied());
-        let mark = marks.and_then(|m| {
-            m.range(t + 1, next.unwrap_or(Tick::MAX))
-                .map(|x| m.item(x).s)
-                .find(|&s| s > t)
-        });
-        match (next, mark) {
-            (Some(n), Some(m)) => n.min(m) as f64,
-            (Some(n), None) => n as f64,
-            (None, Some(m)) => m as f64,
-            (None, None) if period < f64::MAX => t as f64 + period,
-            (None, None) => t as f64 + i.checked_sub(1).map_or(1.0, |j| (t - r.t[j]) as f64),
-        }
-    };
-    LaneContent::Ann(
-        // (the one before the view may reach into it)
-        (a.saturating_sub(1)..b)
-            .filter(|&i| of_word(r.t[i]))
-            .filter_map(|i| {
-                let (x0, x1) = (vp.x_of(r.t[i] as f64), vp.x_of(end(i)));
-                let w = x1 - x0;
-                (x1 > 0.0 && w >= BIT_PX).then(|| AnnBox {
-                    x0,
-                    x1,
-                    status: Status::Ok,
-                    text: (char_px <= w - 2.0).then(|| if r.values[k][i] != 0 { "1" } else { "0" }.to_string()),
-                    // (the bit's index among those read: one item, not a merge)
-                    row: Some(i),
-                    count: 1,
-                    tally: Tally::of(Status::Ok),
-                    hit: false,
-                    selected: false,
-                    at: None,
-                    layer: None,
-                })
-            })
-            .collect(),
-    )
 }
 
 /// The item of layer `layer`'s lane of bus `c` (claim `claim`) at tick `t` in view `vp`, as the lane is drawn: of

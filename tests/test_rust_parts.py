@@ -196,8 +196,12 @@ def test_verify_reports_as_python(clean, run):
 def _doc(f, **env):
     d = _with(env, lambda: json.loads(dumps(decode.analyze_file(f))))
     assert isinstance(d.pop("analysis_seconds"), float)
-    # (what is worth a look is the Rust document's alone: docs/analysis-format.md §4.2)
-    for p in d["parts"]:
+    return without_findings(d)
+
+
+def without_findings(d):
+    """A document without what is worth a look: the Rust document's alone (docs/analysis-format.md §4.2)."""
+    for p in d.get("parts", []) if isinstance(d, dict) else []:
         p.pop("findings", None)
     return d
 
@@ -669,7 +673,7 @@ def _adoc(env, f, **kw):
     d = _with(env, lambda: json.loads(dumps(decode.analyze_file(f, **kw))))
     d.pop("analysis_seconds")
     d.pop("wireskein")
-    return d
+    return without_findings(d)
 
 
 def _confirmed_pins(f):

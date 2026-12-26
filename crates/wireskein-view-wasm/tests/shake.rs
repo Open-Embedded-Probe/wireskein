@@ -368,7 +368,7 @@ fn command(r: &mut Rng, c: &Core) -> Option<Command> {
         },
         33 => C::HideRow {
             claim: p.claim(r),
-            row: r.text(&["bits", "bytes", "lines", "I2C", ""]),
+            row: r.text(&["words:MISO", "bytes", "lines", "I2C", ""]),
             hidden: !r.one_in(3),
         },
         34 => C::SetAnnLayers(r.below(5)),

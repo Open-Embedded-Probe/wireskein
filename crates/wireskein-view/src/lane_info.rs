@@ -166,7 +166,7 @@ pub fn label_lanes(
 ) {
     // the rows of each bus: one alone is called by the bus
     let bus = |k: &LaneKind| match *k {
-        LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => Some((false, claim)),
+        LaneKind::Ann { claim, .. } => Some((false, claim)),
         LaneKind::RefAnn { claim, .. } => Some((true, claim)),
         _ => None,
     };
@@ -177,11 +177,6 @@ pub fn label_lanes(
     for l in lanes {
         let alone = bus(&l.kind).is_some_and(|b| rows[&b] == 1);
         let (an, claim, layer) = match l.kind {
-            // (an I2C bus's bits)
-            LaneKind::Bits { .. } => {
-                l.label = layer_name("bits", lang);
-                continue;
-            }
             LaneKind::Ann { claim, layer } => (a, claim, layer),
             LaneKind::RefAnn { claim, layer } => (ref_analysis, claim, layer),
             _ => continue,
@@ -261,7 +256,7 @@ fn label_made_by(
                 above = from;
             }
             // (a bus's rows are under the line it is read from)
-            (LaneKind::Ann { .. } | LaneKind::Bits { .. } | LaneKind::RefAnn { .. }, _) => {}
+            (LaneKind::Ann { .. } | LaneKind::RefAnn { .. }, _) => {}
             _ => above = None,
         }
     }
@@ -561,18 +556,6 @@ impl crate::Session {
                     }
                     None => tip,
                 })
-            }
-            LaneKind::Bits { claim } => {
-                let c = self.analysis()?.claims.get(claim)?;
-                let n = c.reads.as_ref()?.t.len();
-                let mut out = vec![format!(
-                    "{}: {}",
-                    layer_name("bits", self.lang),
-                    crate::plan::fill(tr("lane.items", self.lang), &[("n", n.to_string())])
-                )];
-                out.extend(layer_about("bits", self.lang).map(String::from));
-                out.push(tr("lane.bits_room", self.lang).to_string());
-                Some(out.join("\n"))
             }
             LaneKind::RefAnn { claim, layer } => {
                 let r = self.reference.as_ref()?;

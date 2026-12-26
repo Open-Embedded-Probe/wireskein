@@ -457,10 +457,7 @@ pub fn line_spans(line: &str, doc: &Document, layout: &Layout, lanes: &[LaneScen
 /// rows.
 fn spans_of(f: &Finding, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -> Vec<(f32, f32)> {
     let on_line = joined(lanes, |k| is_of(k, &f.lines, doc, layout));
-    let on_rows = joined(
-        lanes,
-        |k| matches!(k, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if *claim == f.claim),
-    );
+    let on_rows = joined(lanes, |k| matches!(k, LaneKind::Ann { claim, .. } if *claim == f.claim));
     match f.on_line() {
         true if !on_line.is_empty() => on_line,
         false if on_rows.is_empty() => on_line,

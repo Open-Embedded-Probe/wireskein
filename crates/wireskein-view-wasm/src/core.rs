@@ -631,9 +631,26 @@ impl Core {
                 })
             })
             .collect();
+        // what was read there, as drawn: each data line's bits as a word, the first one's place on the canvas
+        let bits: Vec<_> = scene
+            .bits
+            .iter()
+            .map(|m| {
+                let l = &scene.lanes[m.lane];
+                json!({
+                    "claim": m.claim,
+                    "line": l.lane.label,
+                    "bits": m.bits.iter().map(|b| if b.bit != 0 { '1' } else { '0' }).collect::<String>(),
+                    "x": m.bits.first().map(|b| a.plot_l + b.x),
+                    "y": a.lanes_top - ptr.scroll_y + l.y + l.lane.height / 2.0,
+                    "said": m.bits.first().map(|b| b.said.clone()),
+                })
+            })
+            .collect();
         self.frame_json = json!({
             "areas": a,
             "reads": reads,
+            "bits": bits,
             "texts": p.texts,
             "callouts": boxes,
             "open": true,
