@@ -170,6 +170,7 @@ impl Finding {
                 | "scl_held"
                 | "clock_stopped"
                 | "cs_each_byte"
+                | "id_no_answer"
                 | "spike"
                 | "bounce"
                 | "low_high"
