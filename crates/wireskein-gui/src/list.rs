@@ -287,10 +287,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             ui.menu_button(t("ui.columns"), |ui| {
                 for col in &l.columns {
                     let mut on = !model.hidden.contains(col);
-                    if ui
-                        .checkbox(&mut on, wireskein_view::list::column_title(col, lang))
-                        .changed()
-                    {
+                    if ui.checkbox(&mut on, cx.s.column_title(col)).changed() {
                         cmds.push(Command::ListColumn {
                             list,
                             column: col.clone(),
@@ -374,10 +371,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let scroll = cx.s.take_scroll(list);
     let row_h = 19.0;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let heads: Vec<String> = cols
-        .iter()
-        .map(|c| wireskein_view::list::column_title(c, cx.s.lang))
-        .collect();
+    let heads: Vec<String> = cols.iter().map(|c| cx.s.column_title(c)).collect();
     // each column as wide as its heading and the values seen in it
     let head_w = |text: &str| {
         let font = egui::TextStyle::Body.resolve(ui.style());

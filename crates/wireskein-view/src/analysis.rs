@@ -280,6 +280,21 @@ pub struct Analysis {
 }
 
 impl Analysis {
+    /// The items' texts that name a digital line made of a voltage ("IO0_d=eb 23") name the voltage ("IO0=eb 23"), as
+    /// the lanes do (`Layout::shown_name`). The rows keep the line's own name.
+    pub fn name_made(&mut self, derived: &[crate::derived::Derived]) {
+        let made: Vec<(String, String)> = derived
+            .iter()
+            .filter(|d| d.default_named())
+            .map(|d| (format!("{}=", d.name), format!("{}=", d.from)))
+            .collect();
+        for t in self.claims.iter_mut().flat_map(|c| &mut c.layers).map(|l| &mut l.track) {
+            let made: Vec<_> = made.iter().filter(|(a, _)| t.parts().1.contains(a.as_str())).collect();
+            if !made.is_empty() {
+                t.reword(|s| made.iter().fold(s.to_string(), |s, (a, b)| s.replace(a.as_str(), b)));
+            }
+        }
+    }
     pub fn failed(origin: Origin, e: String) -> Self {
         Analysis {
             claims: vec![],

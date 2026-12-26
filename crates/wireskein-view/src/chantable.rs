@@ -272,6 +272,8 @@ pub struct ChanRow {
     pub chosen: bool,
     /// the name shown
     pub name: String,
+    /// its own name as the table writes it: `key`, and of a digital line made of a voltage what it is ("CS digital")
+    pub own: String,
     /// the name given in place of the recorded one (empty: none)
     pub named: String,
     pub color: Rgba,
@@ -552,6 +554,7 @@ impl Session {
                 let name = if l.name.trim().is_empty() { &l.id } else { &l.name };
                 rows.push(ChanRow {
                     key: l.id.clone(),
+                    own: l.id.clone(),
                     picked: self.picked.contains(&l.id),
                     chosen: false,
                     name: name.clone(),
@@ -605,7 +608,11 @@ impl Session {
                     key: k.clone(),
                     picked: self.picked.contains(k),
                     chosen: subject == crate::detail::Subject::Channel(k.clone()),
-                    name: c.shown_name().to_string(),
+                    name: self.layout.full_name(k, self.lang),
+                    own: match self.layout.made_of(k) {
+                        Some(_) => self.layout.full_name(k, self.lang),
+                        None => k.clone(),
+                    },
                     named: c.label.clone().unwrap_or_default(),
                     color: c.color,
                     shown: !c.hidden,

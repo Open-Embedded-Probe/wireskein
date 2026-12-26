@@ -207,9 +207,9 @@ impl Session {
                 }
             }
             Subject::Channel(k) => {
-                let shown = self.layout.shown_name(k);
-                out.title = shown.to_string();
-                if shown != k {
+                let shown = self.layout.full_name(k, lang);
+                out.title = shown.clone();
+                if shown != *k && self.layout.made_of(k).is_none() {
                     out.rows.push(row(t("lane.recorded_as"), k.clone()));
                 }
                 let claims = self.analysis().map(|a| &a.claims[..]).unwrap_or(&[]);

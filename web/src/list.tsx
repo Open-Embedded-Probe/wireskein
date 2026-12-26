@@ -45,10 +45,13 @@ export function listForPanel(want: number | null): Promise<number> {
 }
 
 // a result's field by its title where its key is terse (`field.*`, as the desktop's list: `text::field_title`)
+/** The voltage a digital line was made of, by which a column of that line goes (the core's `Layout::made_of`). */
+const madeOf = (k: string) =>
+  (st()?.layout?.derived ?? []).find((d: { name: string; from: string }) => d.name === k && k === `${d.from}_d`)?.from;
 /** The widest a column gets by itself. */
 const MOST_W = 420;
 const colName = (c: string) =>
-  c === '#' ? t('col.index') : c === 'time' ? t('col.time') : c === 'duration' ? t('col.duration') : (texts()['field.' + c] ?? c);
+  c === '#' ? t('col.index') : c === 'time' ? t('col.time') : c === 'duration' ? t('col.duration') : (texts()['field.' + c] ?? madeOf(c) ?? c);
 
 /** What a results list offers to choose from and what is chosen (the core's `listpick::ListPick`). */
 interface PickBus {

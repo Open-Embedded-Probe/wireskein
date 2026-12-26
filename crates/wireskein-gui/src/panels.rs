@@ -1063,7 +1063,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                     cmds.push(Command::CenterOn { t: c.tip_t() });
                 }
                 let line = match &c.line {
-                    Some(l) => cx.s.layout.shown_name(l).to_string(),
+                    Some(l) => cx.s.layout.full_name(l, cx.s.lang),
                     None => tr(cx, "ui.callout_axis").to_string(),
                 };
                 ui.label(RichText::new(line).color(cx.u.pal.dim));
@@ -1128,7 +1128,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                         cmds.push(Command::CenterOn { t: m.tip_t() });
                     }
                     let line = match &m.line {
-                        Some(l) => cx.s.layout.shown_name(l).to_string(),
+                        Some(l) => cx.s.layout.full_name(l, cx.s.lang),
                         None => tr(cx, "ui.callout_axis").to_string(),
                     };
                     ui.label(RichText::new(line).color(cx.u.pal.dim));

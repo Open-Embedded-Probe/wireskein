@@ -312,10 +312,12 @@ fn sure(c: &Claim) -> bool {
 }
 
 /// Claim `i` as a line of the buses found; `tick_hz` the recording's tick rate.
-pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow {
+pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, layout: &crate::layout::Layout, lang: Lang) -> BusRow {
     let k = c.confidence();
     let mut on: Vec<&str> = vec![];
     for (_, l) in crate::lane_info::roles_in_order(c) {
+        // (a digital line made of a voltage by the voltage's name)
+        let l = layout.made_of(l).unwrap_or(l);
         if !on.contains(&l) {
             on.push(l);
         }
@@ -465,7 +467,7 @@ impl Results {
             .filter(|a| a.error.is_none())
             .map(|a| {
                 let rows = a.claims.iter().enumerate();
-                rows.map(|(i, c)| bus_row(i, c, hz, lang)).collect()
+                rows.map(|(i, c)| bus_row(i, c, hz, &s.layout, lang)).collect()
             })
             .unwrap_or_default();
         let (level, headline) = headline(s, &sum, buses.len());

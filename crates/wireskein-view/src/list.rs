@@ -258,6 +258,14 @@ pub fn column_title(col: &str, lang: crate::text::Lang) -> String {
     }
 }
 
+impl crate::Session {
+    /// `column_title` in the session's language; a column of a line (a clocked bus's transfers) by the name the bus's
+    /// lines go by (`Layout::made_of`).
+    pub fn column_title(&self, col: &str) -> String {
+        column_title(self.layout.made_of(col).unwrap_or(col), self.lang)
+    }
+}
+
 /// The rows looked at to tell what a column holds.
 const LOOKED_AT: usize = 64;
 

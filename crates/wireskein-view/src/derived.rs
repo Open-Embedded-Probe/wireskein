@@ -46,6 +46,10 @@ impl Derived {
     pub fn default_name(from: &str) -> String {
         format!("{from}_d")
     }
+    /// Whether it has that name.
+    pub fn default_named(&self) -> bool {
+        self.name == Derived::default_name(&self.from)
+    }
     /// The thresholds as typed back ("1.65", "1.4..1.9").
     pub fn threshold_text(&self) -> String {
         if self.low == self.high {

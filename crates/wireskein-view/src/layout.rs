@@ -346,9 +346,27 @@ impl Layout {
     pub fn style_mut(&mut self, key: &str) -> Option<&mut ChannelStyle> {
         self.channels.iter_mut().find(|c| c.key == key)
     }
-    /// The name a channel is shown by.
+    /// The name a channel is shown by where a bus's lines are told: a digital line made of a voltage and given no name
+    /// goes by the voltage's ("CS", not "CS_d": the bus is on that wire). Alone, it is `full_name`.
     pub fn shown_name<'a>(&'a self, key: &'a str) -> &'a str {
+        let key = self.made_of(key).unwrap_or(key);
         self.style(key).map(|s| s.shown_name()).unwrap_or(key)
+    }
+    /// The voltage a digital line was made of, where the line has no name of its own (`Derived::default_name`, which
+    /// files and commands know it by).
+    pub fn made_of(&self, key: &str) -> Option<&str> {
+        let d = self.derived.iter().find(|d| d.name == key && d.default_named())?;
+        let named = self.style(key).is_some_and(|s| s.label.is_some());
+        (!named).then_some(d.from.as_str())
+    }
+    /// A channel's name where it stands alone (its card, a choice of lines): that of a digital line made of a voltage
+    /// says what it is ("CS digital").
+    pub fn full_name(&self, key: &str, lang: crate::text::Lang) -> String {
+        let name = self.shown_name(key).to_string();
+        match self.made_of(key) {
+            Some(_) => crate::plan::fill(crate::text::tr("lane.digital_of", lang), &[("name", name)]),
+            None => name,
+        }
     }
     /// A row moved to place `to` of the order (clamped).
     pub fn move_row(&mut self, row: &RowKey, to: usize) -> bool {

@@ -29,6 +29,8 @@ interface ColInfo {
 }
 interface ChanRow {
   key: string;
+  /** its own name as the table writes it ("CS digital" of a digital line made of the voltage CS) */
+  own: string;
   picked: boolean;
   chosen: boolean;
   name: string;
@@ -203,7 +205,7 @@ export function ChanTablePanel() {
           <span class="row tight">
             {/* its own name: pressed, the channel is chosen (its lane marked, the ribbon's tab about it) */}
             <button type="button" class={['quiet', 'mono', 'ckey', { on: r().chosen }]} style={{ color: hexOf(r().color) }} disabled={!r().look} aria-pressed={r().chosen ? 'true' : 'false'} data-choose={r().key} onClick={() => void cmd({ Choose: r().chosen ? 'Recording' : { Channel: r().key } })}>
-              {r().key}
+              {r().own}
             </button>
             {text(() => r().named, () => true)}
           </span>

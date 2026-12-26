@@ -551,6 +551,36 @@ fn a_recording_of_voltages_is_read_without_being_asked() {
     assert_eq!(edges_of(&s, "A0_d").unwrap().1.len(), edges.1.len());
 }
 
+/// Its digital line is shown as a part of the voltage ("└ digital"), and where a bus's lines are told the voltage's
+/// name stands: the name files and commands know it by ("A0_d") is on no lane, in no bus's row, in no card's title.
+#[test]
+fn a_line_made_of_a_voltage_is_told_as_a_part_of_it() {
+    let mut s = open(analog_only());
+    let labels = |s: &Session| -> Vec<String> { s.lanes().into_iter().map(|l| l.label).collect() };
+    let l = labels(&s);
+    assert_eq!(l[..3], ["A0", "└ digital", "A1"], "{l:?}");
+    assert!(
+        l.iter().filter(|x| *x == "└ digital").count() == 2 && !l.iter().any(|x| x.contains("_d")),
+        "{l:?}"
+    );
+    let on = wireskein_view::results::Results::of(&s).buses[0].lines.clone();
+    assert!(on.starts_with("A0 A1") || on.starts_with("A1 A0"), "{on}");
+    assert_eq!(s.layout.full_name("A0_d", s.lang), "A0 digital");
+    assert_eq!(s.layout.full_name("A0", s.lang), "A0");
+    let own: Vec<String> = s.chan_table().rows.into_iter().map(|r| r.own).collect();
+    assert!(own.contains(&"A0 digital".to_string()), "{own:?}");
+    // moved away from it: with its name; the voltage given another: by that; given one of its own: that
+    let to = s.layout.order.len();
+    let row = wireskein_view::layout::RowKey::Channel("A0_d".into());
+    assert!(s.layout.move_row(&row, to));
+    assert!(labels(&s).contains(&"A0 digital".to_string()), "{:?}", labels(&s));
+    s.layout.style_mut("A0").unwrap().label = Some("SCL".into());
+    assert!(labels(&s).contains(&"SCL digital".to_string()));
+    s.layout.style_mut("A0_d").unwrap().label = Some("clock".into());
+    assert!(labels(&s).contains(&"clock".to_string()));
+    assert_eq!(s.layout.shown_name("A0_d"), "clock");
+}
+
 /// The digital line let go stays away when the recording is opened again with its layout, and "auto" brings it back;
 /// a line that is no digital signal says why it has none.
 #[test]

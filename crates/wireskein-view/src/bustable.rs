@@ -176,7 +176,7 @@ impl Session {
         let tick_hz = self.doc.as_ref().map(|d| d.tick_hz);
         let mut rows = vec![];
         for (i, c) in self.analysis().map(|a| &a.claims[..]).unwrap_or(&[]).iter().enumerate() {
-            let r = crate::results::bus_row(i, c, tick_hz, lang);
+            let r = crate::results::bus_row(i, c, tick_hz, &self.layout, lang);
             let sure = matches!(
                 c.verdict,
                 crate::analysis::Verdict::Confirmed | crate::analysis::Verdict::Declared

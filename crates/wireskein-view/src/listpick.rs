@@ -211,7 +211,7 @@ impl Session {
             .enumerate()
             .filter(|(_, c)| !c.layers.is_empty())
             .map(|(i, c)| {
-                let row = crate::results::bus_row(i, c, hz, lang);
+                let row = crate::results::bus_row(i, c, hz, &self.layout, lang);
                 PickBus {
                     claim: i,
                     chip: row.chip(),

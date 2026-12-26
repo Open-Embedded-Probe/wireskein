@@ -891,7 +891,7 @@ impl Session {
             0 => tr("rb.no_target", self.lang).to_string(),
             1..=4 => targets
                 .iter()
-                .map(|k| self.layout.shown_name(k))
+                .map(|k| self.layout.full_name(k, self.lang))
                 .collect::<Vec<_>>()
                 .join(" "),
             n => crate::plan::fill(tr("rb.n_channels", self.lang), &[("n", n.to_string())]),

@@ -170,6 +170,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("bus.format", "Format", "形式"),
     ("bus.left", "left-justified", "左詰め"),
     ("bus.right", "right-justified", "右詰め"),
+    ("lane.digital_of", "{name} digital", "{name} デジタル"),
+    ("lane.digital_sub", "└ digital", "└ デジタル"),
     (
         "lane.made_from",
         "Made from {from} by a threshold: {level}",

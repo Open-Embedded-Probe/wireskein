@@ -234,6 +234,15 @@ impl Track {
             instant: false,
         }
     }
+    /// Every text put in other words by `f`.
+    pub fn reword(&mut self, f: impl Fn(&str) -> String) {
+        let (mut buf, mut off) = (String::with_capacity(self.buf.len()), vec![0]);
+        for w in self.off.windows(2) {
+            buf.push_str(&f(&self.buf[w[0] as usize..w[1] as usize]));
+            off.push(buf.len() as u32);
+        }
+        (self.buf, self.off) = (buf, off);
+    }
     /// The track as events at an instant (laid out as marks, `AnnShape::Mark`) or not.
     pub fn with_instant(mut self, instant: bool) -> Self {
         self.instant = instant;

@@ -125,7 +125,7 @@ impl Session {
             });
         }
         let title = match keys.len() {
-            1 => self.layout.shown_name(&keys[0]).to_string(),
+            1 => self.layout.full_name(&keys[0], lang),
             n => fill(tr("rb.n_channels", lang), &[("n", n.to_string())]),
         };
         Some(ChanCard {

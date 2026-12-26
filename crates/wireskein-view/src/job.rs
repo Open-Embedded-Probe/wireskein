@@ -618,12 +618,14 @@ impl Work for DecodeWork {
 /// made by `AnalysisWork::document` / `DecodeWork::document`, here or elsewhere) for part `part` of these lines.
 pub fn output_of(request: &Value, doc: Result<Value, String>, part: usize, line_names: &[String]) -> Analysis {
     let decode = request.get("decode").is_some();
-    match (doc, decode) {
+    let mut a = match (doc, decode) {
         (Ok(d), false) => analysis::from_document(&d, part, line_names),
         (Ok(d), true) => analysis::from_decode(&d, line_names),
         (Err(e), false) => Analysis::failed(Origin::Analyze, e),
         (Err(e), true) => Analysis::failed(Origin::Decode, e),
-    }
+    };
+    a.name_made(&crate::derived::of_request(request));
+    a
 }
 
 /// The output of any request run elsewhere (`output_of`'s analyses, and an export's text: {"export": ...}, its

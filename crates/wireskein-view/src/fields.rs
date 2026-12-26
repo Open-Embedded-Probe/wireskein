@@ -456,7 +456,7 @@ impl Session {
                     .iter()
                     .take(4)
                     .map(|k| Named {
-                        name: self.layout.shown_name(k).to_string(),
+                        name: self.layout.full_name(k, self.lang),
                         color: self.layout.style(k).map(|c| c.color.hex()).unwrap_or_default(),
                     })
                     .collect();

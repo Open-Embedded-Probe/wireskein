@@ -592,8 +592,10 @@ impl Session {
             doc.analysis.as_ref(),
             None,
             (Some(doc.tick_hz), None),
+            &self.layout,
             self.lang,
         );
+        crate::lane_info::label_made(&mut lanes, doc, &self.layout, self.lang);
         let mut out = vec![];
         let mut hidden = vec![];
         let mut y = 0.0;
@@ -865,7 +867,8 @@ impl Session {
         let r = self.reference.as_ref().map(|r| &r.doc);
         let hz = (Some(doc.tick_hz), r.map(|d| d.tick_hz));
         let r = r.and_then(|d| d.analysis.as_ref());
-        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), r, hz, self.lang);
+        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), r, hz, &self.layout, self.lang);
+        crate::lane_info::label_made(&mut v, doc, &self.layout, self.lang);
         v
     }
 
@@ -887,6 +890,7 @@ impl Session {
             None,
             r.doc.analysis.as_ref(),
             (None, Some(r.doc.tick_hz)),
+            &self.layout,
             self.lang,
         );
         for lane in lanes {

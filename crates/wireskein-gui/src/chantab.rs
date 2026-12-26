@@ -353,7 +353,7 @@ fn cell(
         Col::Name => {
             ui.horizontal(|ui| {
                 // its own name: pressed, the channel is chosen (its lane marked, the ribbon's tab about it)
-                let text = RichText::new(&row.key).color(rgba(row.color)).strong().monospace();
+                let text = RichText::new(&row.own).color(rgba(row.color)).strong().monospace();
                 let b = egui::Button::selectable(row.chosen, text).frame_when_inactive(false);
                 if ui.add_enabled(row.look, b).clicked() {
                     *choose = Some(row.key.clone());

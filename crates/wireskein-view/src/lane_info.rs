@@ -138,10 +138,11 @@ pub fn roles_in_order(c: &Claim) -> Vec<(&str, &str)> {
 }
 
 /// A claim's roles as a tip writes them: "SCL = D0, SDA = D1", a role whose line is called by it alone ("SCL").
-pub fn roles_text(c: &Claim) -> String {
+pub fn roles_text(c: &Claim, layout: &crate::layout::Layout) -> String {
     c.roles
         .iter()
         .map(|(r, n)| {
+            let n = layout.made_of(n).unwrap_or(n);
             if r.eq_ignore_ascii_case(n.trim()) {
                 r.to_uppercase()
             } else {
@@ -159,6 +160,7 @@ pub fn label_lanes(
     a: Option<&Analysis>,
     ref_analysis: Option<&Analysis>,
     hz: (Option<f64>, Option<f64>),
+    layout: &crate::layout::Layout,
     lang: Lang,
 ) {
     // the rows of each bus: one alone is called by the bus
@@ -196,6 +198,12 @@ pub fn label_lanes(
             None if alone => protocol_name(&c.protocol),
             None => ann_label(c, layer, lang),
         };
+        // (a row of one of its lines: that line by the name it is shown by)
+        if let Some(pin) = c.layers.get(layer).and_then(|x| x.pin.as_deref())
+            && let Some(own) = l.label.strip_suffix(pin).filter(|x| x.ends_with(' '))
+        {
+            l.label = format!("{own}{}", layout.shown_name(pin));
+        }
         // ("UART 108300", "CAN 500k"; "CAN frames · 500k" with another row of it below)
         if let Some(mut s) = set_speed(c, hz).filter(|_| l.head) {
             if let Some(f) = format_text(c, lang) {
@@ -206,6 +214,35 @@ pub fn label_lanes(
             } else {
                 format!("· {s}")
             };
+        }
+    }
+}
+
+/// The lanes of the digital lines made of voltages: right under the voltage as a part of it ("└ digital"), elsewhere
+/// with its name ("CS digital"); one given a name keeps it.
+pub fn label_made(lanes: &mut [Lane], doc: &crate::Document, layout: &crate::layout::Layout, lang: Lang) {
+    // (the voltage whose lane, or whose digital line's, is the last above)
+    let mut above: Option<&str> = None;
+    for l in lanes {
+        match l.kind {
+            LaneKind::Analog(i) => above = doc.analog.get(i).map(|a| a.name.as_str()),
+            LaneKind::Digital(i) => {
+                let Some(key) = doc.lines.get(i).map(|x| x.name.as_str()) else {
+                    continue;
+                };
+                let from = layout.made_of(key);
+                if from.is_some() {
+                    l.label = if from == above {
+                        tr("lane.digital_sub", lang).to_string()
+                    } else {
+                        layout.full_name(key, lang)
+                    };
+                }
+                above = from;
+            }
+            // (a bus's rows are under the line it is read from)
+            LaneKind::Ann { .. } | LaneKind::Bits { .. } => {}
+            _ => above = None,
         }
     }
 }
@@ -461,16 +498,26 @@ pub fn why_unsure(c: &Claim, lang: Lang) -> Option<String> {
 
 /// What a pointer over an annotation lane's name shows: the bus, how sure the reading is, what the layer's items
 /// are and how many.
-pub fn layer_tip(c: &Claim, layer: usize, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
+pub fn layer_tip(
+    c: &Claim,
+    layer: usize,
+    tick_hz: Option<f64>,
+    layout: &crate::layout::Layout,
+    lang: Lang,
+) -> Option<String> {
     let l = c.layers.get(layer)?;
     let speed = speed_and_format(c, tick_hz, lang);
     let mut out = vec![format!(
         "{} ({}){speed} — {}",
         protocol_name(&c.protocol),
-        roles_text(c),
+        roles_text(c, layout),
         tr(c.verdict.text_key(), lang)
     )];
-    let pin = l.pin.as_deref().map(|p| format!(" {p}")).unwrap_or_default();
+    let pin = l
+        .pin
+        .as_deref()
+        .map(|p| format!(" {}", layout.made_of(p).unwrap_or(p)))
+        .unwrap_or_default();
     out.push(format!(
         "{}{pin}: {}",
         layer_name(&l.name, lang),
@@ -501,7 +548,7 @@ impl crate::Session {
             LaneKind::Analog(i) => self.channel_tip(&doc.analog.get(i)?.name),
             LaneKind::Ann { claim, layer } => {
                 let c = self.analysis()?.claims.get(claim)?;
-                let tip = layer_tip(c, layer, Some(doc.tick_hz), self.lang)?;
+                let tip = layer_tip(c, layer, Some(doc.tick_hz), &self.layout, self.lang)?;
                 // a row of several layers: what it shows at a zoom
                 Some(match crate::rows::merge_at(c, layer) {
                     Some(m) => {
@@ -534,6 +581,7 @@ impl crate::Session {
                     self.reference_analysis()?.claims.get(claim)?,
                     layer,
                     Some(r.doc.tick_hz),
+                    &self.layout,
                     self.lang,
                 )
             }
@@ -581,11 +629,11 @@ impl crate::Session {
         let doc = self.doc.as_ref()?;
         let lang = self.lang;
         let t = |k: &'static str| tr(k, lang);
-        let shown = self.layout.shown_name(key);
-        let mut out = vec![if shown != key {
+        let shown = self.layout.full_name(key, lang);
+        let mut out = vec![if shown != key && self.layout.made_of(key).is_none() {
             format!("{shown} ({}: {key})", t("lane.recorded_as"))
         } else {
-            shown.to_string()
+            shown
         }];
         // a line made from an analog one: from which, at what levels
         if let Some(d) = self.layout.derived.iter().find(|d| d.name == key) {
@@ -685,10 +733,20 @@ mod tests {
         );
         // the bus's chip and its layer's tip carry it
         let c = claim("likely", 0.8, 0.5);
-        let row = crate::results::bus_row(0, &c, Some(1e6), Lang::En);
+        let row = crate::results::bus_row(0, &c, Some(1e6), &Default::default(), Lang::En);
         assert!(row.tip.starts_with("D7 · 57600 baud\nlikely: All 80"), "{}", row.tip);
-        assert!(layer_tip(&c, 0, Some(1e6), Lang::En).unwrap().contains("0.85"));
-        let sure = crate::results::bus_row(0, &claim("confirmed", 0.99, 0.4), Some(1e6), Lang::En);
+        assert!(
+            layer_tip(&c, 0, Some(1e6), &Default::default(), Lang::En)
+                .unwrap()
+                .contains("0.85")
+        );
+        let sure = crate::results::bus_row(
+            0,
+            &claim("confirmed", 0.99, 0.4),
+            Some(1e6),
+            &Default::default(),
+            Lang::En,
+        );
         assert_eq!(sure.tip, sure.lines);
     }
 
@@ -727,7 +785,7 @@ mod tests {
             off_text(&uart(108288.0), Some(20e6), Lang::Ja).as_deref(),
             Some("115200 より 6.0 % 遅い")
         );
-        let row = crate::results::bus_row(0, &uart(108288.0), Some(20e6), Lang::En);
+        let row = crate::results::bus_row(0, &uart(108288.0), Some(20e6), &Default::default(), Lang::En);
         assert_eq!(
             (row.level, row.warn.as_deref()),
             (crate::summary::Level::Warn, Some("6.0 % slower than 115200"))
@@ -763,7 +821,7 @@ mod tests {
         let mut c = i2s(1000, 48e6);
         assert_eq!(format_text(&c, Lang::En), None);
         c.params["format"] = "left".into();
-        let row = crate::results::bus_row(0, &c, Some(48e6), Lang::En);
+        let row = crate::results::bus_row(0, &c, Some(48e6), &Default::default(), Lang::En);
         assert!(row.lines.ends_with(" · left-justified"), "{}", row.lines);
         c.params["format"] = "tdm".into();
         c.params["slots_per_frame"] = 8.into();

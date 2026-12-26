@@ -5450,7 +5450,9 @@ impl Session {
         let (cols, radix) = (l.columns(a), l.radix.unwrap_or(layout_radix));
         let y = l.layer(a).ok_or(crate::text::tr("msg.no_claims", lang))?;
         let bytes: Vec<bool> = cols.iter().map(|c| crate::list::holds_bytes(y, c)).collect();
-        let heads: Vec<String> = cols.iter().map(|c| crate::list::column_title(c, lang)).collect();
+        let heads: Vec<String> = (cols.iter())
+            .map(|c| crate::list::column_title(self.layout.made_of(c).unwrap_or(c), lang))
+            .collect();
         let mut text = heads.join("\t") + "\n";
         for &r in &rows {
             let (it, v) = (y.track.item(r), y.value(r));
