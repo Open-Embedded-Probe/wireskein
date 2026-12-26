@@ -298,7 +298,7 @@ mod tests {
         let all: Vec<(&str, &str)> = texts.chain(commands).collect();
         let mut missing: Vec<String> = vec![];
         // (a pass: the fonts set are there from its start; asked for in the first only)
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             if !missing.is_empty() {
                 return;
             }
@@ -317,6 +317,8 @@ mod tests {
                 }
             });
         });
+        // (nothing is drawn: the fonts' picture is let go)
+        out.textures_delta.clear();
         assert!(
             missing.is_empty(),
             "make the font again (tools/gui_font_subset.py): {missing:#?}"
