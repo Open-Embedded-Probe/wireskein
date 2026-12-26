@@ -89,28 +89,77 @@ jobs:
         shell: bash
         run: uv run --python ${{ matrix.python }} pytest tests 2>&1 | tee "${{ runner.temp }}/said.log"
 
-      # the Python parts kept as the way out (WIRESKEIN_RUST=none: nothing imports the Rust core)
+      - name: What failed, beside the run
+        if: failure()
+        run: python3 tools/ci_failed.py "${{ runner.temp }}/said.log"
+
+  # what one Python version is enough for, each a job of its own beside the tests above: one after another in 3.13's
+  # job they took it to 37 minutes, where the longest by itself is 13
+  python-parts:
+    # the Python parts kept as the way out (WIRESKEIN_RUST=none: nothing imports the Rust core)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
       - name: Run tests with Python's parts
-        if: matrix.python == '3.13'
         env:
           WIRESKEIN_RUST: none
         shell: bash
-        run: uv run --python ${{ matrix.python }} pytest tests 2>&1 | tee "${{ runner.temp }}/said.log"
+        run: uv run --python 3.13 pytest tests 2>&1 | tee "${{ runner.temp }}/said.log"
 
-      # both command lines, the same output to the byte: skipped in the runs above, where no wireskein-rs is built
+      - name: What failed, beside the run
+        if: failure()
+        run: python3 tools/ci_failed.py "${{ runner.temp }}/said.log"
+
+  command-lines:
+    # both command lines, the same output to the byte: skipped in the jobs above, where no wireskein-rs is built
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
       - name: Compare the Rust command line with Python's
-        if: matrix.python == '3.13'
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
         shell: bash
         run: |
           cargo build -p wireskein-cli --bin wireskein-rs --locked
-          uv run --python ${{ matrix.python }} pytest tests/test_rust_cli.py 2>&1 | tee "${{ runner.temp }}/said.log"
-
-      - name: Build package
-        if: matrix.python == '3.13'
-        run: uv build
+          uv run --python 3.13 pytest tests/test_rust_cli.py 2>&1 | tee "${{ runner.temp }}/said.log"
 
       - name: What failed, beside the run
         if: failure()
         run: python3 tools/ci_failed.py "${{ runner.temp }}/said.log"
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Build package
+        run: uv build
