@@ -186,7 +186,7 @@ How sure a bus is shows as one of three:
 
 A bus that is not *confirmed* says why where you look at it: hold the pointer over its chip in *Results read* (or over its layer's name beside the waveform), or choose it and read the details - how many of its frames read, whether its score is under what *confirmed* needs or another reading fits nearly as well, and what makes it sure (a longer or more varied recording, or the bus given by hand with *Add a bus*).
 
-A bus whose other side does not answer says so on its chip: *no answer from 0x48* for an I2C address that never acknowledged (from four such addresses on it is taken for a scan of the bus, and nothing is said), *nobody acknowledges* for a CAN bus where no frame has an ACK. Look at the other device's power, its wires, and its address or bit rate.
+A bus whose other side does not answer says so on its chip: *no answer from 0x48* for an I2C address that never acknowledged (from four such addresses on it is taken for a scan of the bus, and nothing is said), *nobody acknowledges* for a CAN bus where no frame has an ACK. Look at the other device's power, its wires, and its address or bit rate. A CAN frame that an error flag cut short is shown in red, `0x2a4 ERROR`. One now and then is sent again and does no harm; if they go on, look at the bus's end resistors, its wires and the nodes' bit rates.
 
 A click on a bus takes the waveform and the results list there, chooses its row of *Bus settings* below, and shows the bus and what can be done with it at the table's right.
 

@@ -857,15 +857,17 @@ class CanFdPlugin:
             if len(inner) and float(np.mean((inner > 5.5 * u) & (inner < 10.5 * u))) > CAN_FORBIDDEN_RUNS:
                 continue
             r = canbus.read(ch, c.cap.n_samples, u, nb.idle, fd_ratios=canbus.FD_RATIOS, give_up=CAN_FD_GIVE_UP)
-            frames = r["frames"]
+            # (with those an error flag cut after their CRC, which held)
+            frames = sorted(r["frames"] + r["flagged"], key=lambda f: f["tick"])
+            errors = len(r["errors"]) - len(r["flagged"])
             if any(f.get("fd") for f in frames):
                 break
-            if b0 == u0 and m == 1 and len(frames) >= 2 and len(frames) >= 4 * len(r["errors"]):
+            if b0 == u0 and m == 1 and len(frames) >= 2 and len(frames) >= 4 * errors:
                 return []
         else:
             return []
         if not given:
-            u = canbus.nominal_refit(ch, nb.idle, u, frames, r["ends"])
+            u = canbus.nominal_refit(ch, nb.idle, u, r["frames"], r["ends"])
         # the evidence in bits, each distinct frame once (a frame sent again tells nothing new): its CRC, and an FD
         # frame's stuff count
         seen, info = set(), 0.0
@@ -876,16 +878,16 @@ class CanFdPlugin:
             seen.add(key)
             info += ((17 if canbus.FD_LENGTHS[f["dlc"]] <= 16 else 21) + CAN_FD_CHECK_BITS) if f.get("fd") else 15
         # (a frame an error flag ended is the bus's error, not the reading's: as many as were read)
-        rate = len(frames) / (len(frames) + len(r["errors"]) - min(len(r["broken"]), len(frames)))
+        rate = len(frames) / (len(frames) + errors - min(len(r["broken"]), len(frames)))
         score = rate ** 2 * (1 - 0.5 ** (info / EVIDENCE_BITS))
         items = [{"start": f["tick"], "id": f["id"], "ide": int(f["ext"]), "dlc": f["dlc"], "data": f["data"],
-                  "ack": f["ack"], "ok": True,
+                  "ack": f["ack"], "ok": "error" not in f, **({"error": f["error"]} if "error" in f else {}),
                   **({"fd": True, "brs": f["brs"], "esi": f["esi"]} if f.get("fd") else {}),
                   **({"data_ratio": f["data_ratio"]} if "data_ratio" in f else {})} for f in frames]
         ratios = sorted({f["data_ratio"] for f in frames if "data_ratio" in f})
         params = {"bitrate": c.cap.rate / u, "fd": True, "idle": nb.idle,
                   **({"data_bitrate": c.cap.rate / u * ratios[0]} if len(ratios) == 1 else {})}
-        m = {"frames": len(frames), "fd_frames": sum(bool(f.get("fd")) for f in frames), "errors": len(r["errors"]),
+        m = {"frames": len(frames), "fd_frames": sum(bool(f.get("fd")) for f in frames), "errors": errors,
              "ok_rate": rate, "evidence_bits": info}
         return [Node("can", params, {"data": nb.pin}, Stream("can.frames", items), m, layer_score=score, total=score,
                      broken=r["broken"])]

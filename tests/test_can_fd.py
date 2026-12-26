@@ -222,3 +222,18 @@ def test_an_fd_frame_broken_by_an_error_flag_is_told():
     assert [f["id"] for f in c["result"]["frames"]] == [i for i, _ in frames]
     (x,) = c["result"]["errors"]
     assert (x["id"], x["error"], x["ok"]) == (0x101, "data", False)
+
+
+def test_a_node_of_fd_frames_alone_is_can():
+    """Nobody acknowledges: each frame, whole to its CRC, cut at the ACK delimiter by the sender's own error flag."""
+    ln = Line(500e3, 2e6)
+    for _ in range(6):
+        ln.fd(0x123, b"\x01\x02\x03", ifs=0)
+        after = len(fd_frame(0x123, b"\x01\x02\x03")[2])
+        del ln.segs[-after - 1:]                      # (its ACK slot on, and the pause)
+        ln.segs += [(1, ln.tn), (0, 6 * ln.tn), (1, 11 * ln.tn)]
+    (c,) = _claims(ln.capture())
+    got = c["result"]["frames"]
+    assert [(f["id"], f["data"], f["ack"], f["ok"], f["error"]) for f in got] == \
+        [(0x123, "010203", False, False, "ack_delimiter")] * 6
+    assert "errors" not in c["result"] and {f["data_ratio"] for f in got} == {4}

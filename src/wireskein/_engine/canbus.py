@@ -129,6 +129,7 @@ class _Line:
 class _Error(Exception):
     def __init__(self, kind: str, tick: float, field: str):
         self.kind, self.tick, self.field = kind, tick, field
+        self.frame: dict | None = None      # the frame, where it was whole to its CRC, which held
 
 
 class _Cut(Exception):
@@ -234,16 +235,25 @@ def _read_frame(line: _Line, sof: int, u: float, sp: float, n: int, fd_ratio: fl
         _, t = raw()
         raise _Error("crc", t, "crc")
     fixed("crc_delimiter")
+    return _ended({"tick": int(sof), "id": int(ident), "ext": bool(ide), "rtr": bool(remote), "dlc": int(dlc),
+                   "data": data.hex()}, raw, fixed), st["edge"]
+
+
+def _ended(frame: dict, raw, fixed) -> dict:
+    """A frame whole to its CRC delimiter, from its ACK to the end of frame; an error there has the frame (`_Error`)."""
     ack_bit, _ = raw()
-    fixed("ack_delimiter")
-    for _ in range(6):
-        fixed("eof")
+    frame["ack"] = ack_bit == 0
+    try:
+        fixed("ack_delimiter")
+        for _ in range(6):
+            fixed("eof")
+    except _Error as x:
+        x.frame = frame
+        raise
     last, t = raw()                                       # a dominant last bit of the end of frame is an overload
-    frame = {"tick": int(sof), "id": int(ident), "ext": bool(ide), "rtr": bool(remote), "dlc": int(dlc),
-             "data": data.hex(), "ack": ack_bit == 0}
     if last == 0:
         frame["overload"] = int(t)
-    return frame, st["edge"]
+    return frame
 
 
 FD_LENGTHS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)    # CAN FD's data bytes by DLC
@@ -331,16 +341,8 @@ def _read_fd(sof, u, sp, ratio, sp_data, raw, switch, bits, fixed, run, sent, id
     fixed("crc_delimiter")
     if brs:
         switch(u, sp)
-    ack_bit, _ = raw()
-    fixed("ack_delimiter")
-    for _ in range(6):
-        fixed("eof")
-    last, t = raw()
-    frame = {"tick": int(sof), "id": ident, "ext": ide, "rtr": False, "dlc": int(dlc), "data": data.hex(),
-             "ack": ack_bit == 0, "fd": True, "brs": bool(brs), "esi": bool(esi)}
-    if last == 0:
-        frame["overload"] = int(t)
-    return frame
+    return _ended({"tick": int(sof), "id": ident, "ext": ide, "rtr": False, "dlc": int(dlc), "data": data.hex(),
+                   "fd": True, "brs": bool(brs), "esi": bool(esi)}, raw, fixed)
 
 
 FD_RATIOS = (1, 2, 4, 5, 8, 10)     # CAN FD's data bit rate over its nominal one, tried in turn (the CRC tells)
@@ -353,9 +355,10 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
     CAN FD's frames read too, each at the first of these data rates (u / ratio) its stuff count and CRC hold at
     (`data_ratio`); None: classic CAN alone. give_up: stop after this many errors with no frame read yet (a line
     that is no CAN, or CAN at another bit time: "gave_up"). "broken": the errors that an error flag ended, as frames
-    ({"s", "e": the flag's end, "ok": False, "error": the field read to, "id" and "ide" where they came before})."""
+    ({"s", "e": the flag's end, "ok": False, "error": the field read to, "id" and "ide" where they came before});
+    "flagged": those broken after their CRC, which held: whole frames, with "error" the field."""
     line = _Line(ch, idle)
-    frames, errors, overloads, ends, broken = [], [], [], [], []
+    frames, errors, overloads, ends, broken, flagged = [], [], [], [], [], []
     need, after, pos = 11, float("-inf"), 0.0    # recessive bits before a start of frame, counted from `after`
     # (a line recessive from the capture's start was idle before it: its first frame needs no 11 bits seen)
     lead_in, cut = None, False
@@ -386,11 +389,13 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
             break
         except _Error as x:
             errors.append({"kind": x.kind, "tick": int(x.tick), "field": x.field})
-            if (end := line.error_flag(x.tick, u)) is not None:
+            if x.frame is not None:
+                flagged.append({**x.frame, "error": x.field})
+            elif (end := line.error_flag(x.tick, u)) is not None:
                 known = {"id": line.ident[0], "ide": int(line.ident[1])} if line.ident else {}
                 broken.append({"s": int(f), "e": end, **known, "ok": False, "error": FIELD.get(x.field, "crc")})
             need, after, pos = 11, 0.0, x.tick
-            if give_up is not None and not frames and len(errors) >= give_up:
+            if give_up is not None and not frames and not flagged and len(errors) >= give_up:
                 break
             continue
         ends.append(float(end))
@@ -403,8 +408,8 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
     start, length, level = ch.runs(n)
     flags = int(np.sum((level != idle) & (length >= 5.5 * u * 1)))   # dominant six bits or more: error / overload flags
     return {"frames": frames, "ends": ends, "errors": errors, "lead_in": lead_in or 0, "cut_at_end": cut,
-            **({"gave_up": True} if give_up is not None and not frames and len(errors) >= give_up else {}),
-            "error_flags": flags, "overloads": overloads, "broken": broken}
+            **({"gave_up": True} if give_up is not None and not frames and not flagged and len(errors) >= give_up else {}),
+            "error_flags": flags, "overloads": overloads, "broken": broken, "flagged": flagged}
 
 
 def _read_any(line, sof, u, sp, n, fd_ratios, sp_data):
@@ -426,6 +431,10 @@ def _read_any(line, sof, u, sp, n, fd_ratios, sp_data):
         except _Error as x:
             if not seen:
                 raise               # a classic frame's error, or one before FDF: the same at every data rate
+            if x.frame is not None:
+                if x.frame["brs"]:
+                    x.frame["data_ratio"] = r
+                raise               # (whole to its CRC, which held: the data rate it is)
             first = first or seen
             if worst is None or x.tick > worst.tick:
                 worst = x
