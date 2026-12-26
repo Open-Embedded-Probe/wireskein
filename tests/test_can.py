@@ -305,3 +305,41 @@ def test_one_message_again_and_again_is_can(rust):
         b.frame(0x181, b"\x01\x02\x03", ifs=400)
     (c,) = _claims(b.line(), rust)
     assert (c["protocol"], c["verdict"]) == ("can", "likely") and len(c["result"]["frames"]) == 10
+
+
+@pytest.mark.parametrize("rust", RUST)
+@pytest.mark.parametrize("ident", [0x2A4, 0x18DA10F1])
+def test_a_frame_broken_by_an_error_flag_is_told_beside_the_frames(ident, rust):
+    data = bytes([1, 0xF4, 2, 0x58])
+    bits = frame_bits(ident, data)
+    n, ext = len(bits), ident > 0x7FF
+    whole = None
+    for at, field in [(None, None), (8, "arbitration"), (32 if ext else 14, "control"), (n - 40, "data"), (n - 20, "crc")]:
+        b = Bus(500e3)
+        b.frame(0x120, b"\x19\x80", ifs=11)
+        if at is not None:
+            b.error_flag(at, bits, dominant=7)           # (a bit broken low there, and the flag of who saw it)
+        b.frame(ident, data, ifs=11)
+        b.frame(0x120, b"\x19\x80", ifs=200)
+        (c,) = _claims(b.line(), rust)
+        got = c["result"]
+        assert [(f["id"], f["ok"]) for f in got["frames"]] == [(0x120, True), (ident, True), (0x120, True)]
+        whole = whole or c
+        # (the bus's error, not the reading's: as sure as without it)
+        assert (c["verdict"], c["score"]) == ("confirmed", pytest.approx(whole["score"], abs=0.02)), field
+        if at is None:
+            assert "errors" not in got
+            continue
+        (x,) = got["errors"]
+        assert (x["error"], x["ok"], x.get("id")) == (field, False, None if field == "arbitration" else ident)
+        assert (x["e"] - x["s"]) / RATE == pytest.approx((at + 7) / 500e3, abs=1e-6), field
+
+
+@pytest.mark.parametrize("rust", RUST)
+def test_more_frames_broken_than_read_bear_nothing_out(rust):
+    bits = frame_bits(0x2A4, bytes([1, 0xF4, 2, 0x58]))
+    b = Bus(500e3)
+    for _ in range(5):
+        b.error_flag(24, bits, dominant=7)
+    b.frame(0x120, b"\x19\x80", ifs=200)
+    assert not [c for c in _claims(b.line(), rust) if c["protocol"] == "can" and c["verdict"] == "confirmed"]

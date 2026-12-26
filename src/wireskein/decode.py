@@ -814,7 +814,7 @@ def _bus(res, cap: Capture, b: dict, depth: str, claimed: list) -> dict:
         if depth == "transport":
             out["result"] = {}
         elif depth == "frames":
-            out["result"] = {k: lay[k]} if k and k in lay else {}
+            out["result"] = {k: lay[k], **_exp.broken_of(n, lay)} if k and k in lay else {}
         else:
             out["result"] = _exp.final_of(n, lay, up)
             if k and k in lay and k not in out["result"]:

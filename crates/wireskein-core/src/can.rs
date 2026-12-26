@@ -67,6 +67,23 @@ impl<'a> Line<'a> {
         let k = self.falls.partition_point(|&x| (x as f64) < t);
         self.falls.get(k).copied()
     }
+    /// Where the error flag that ends a frame broken at `t` ends (`ERROR_FLAG`, with its delimiter behind it): on the
+    /// line at `t`, or begun within 4 bits after it (a wrong checksum is told of after the ACK).
+    fn error_flag(&self, t: f64, u: f64) -> Option<i64> {
+        let first = self.rises.partition_point(|&x| (x as f64) <= t);
+        for &end in &self.rises[first..] {
+            let k = self.falls.partition_point(|&x| x < end);
+            let begun = *self.falls.get(k.checked_sub(1)?)?;
+            if begun as f64 > t + 4.0 * u {
+                return None;
+            }
+            let quiet = self.falls.get(k).map_or(f64::INFINITY, |&f| (f - end) as f64 / u);
+            if ERROR_FLAG.contains(&((end - begun) as f64 / u)) && quiet > 7.5 {
+                return Some(end);
+            }
+        }
+        None
+    }
     fn recessive_since(&self, t: f64) -> f64 {
         let k = self.rises.partition_point(|&x| (x as f64) <= t);
         if k > 0 {
@@ -97,6 +114,9 @@ pub const CRC21_POLY: u32 = 0x102899;
 pub const GRAY: [u32; 8] = [0, 1, 3, 2, 6, 7, 5, 4]; // the stuff count mod 8, Gray-coded, as sent
 pub const FD_RATIOS: [f64; 6] = [1.0, 2.0, 4.0, 5.0, 8.0, 10.0]; // data rate over nominal, tried in turn
 pub const SP_DATA: f64 = 0.75;
+/// The dominant bits an error flag is (6, up to 12 where nodes' overlap, after up to 5 of the frame's own), 8 recessive
+/// ones behind it: no frame has 6.
+const ERROR_FLAG: std::ops::Range<f64> = 5.5..17.5;
 
 /// CAN FD's CRC-17 / CRC-21 (the register starts with its top bit set).
 pub fn crc_fd(bits: &[u8], width: u32, poly: u32) -> u32 {
@@ -113,12 +133,15 @@ pub fn crc_fd(bits: &[u8], width: u32, poly: u32) -> u32 {
     crc
 }
 
-/// What an FD reading saw before it failed (Python's `seen`): FDF recessive, BRS, five equal bits ending the data.
+/// What a reading saw before it failed (Python's `seen`): FDF recessive, BRS, five equal bits ending the data; the
+/// field it was in, and the identifier (extended or not) once read.
 #[derive(Default, Clone, Copy)]
 struct Seen {
     fd: bool,
     brs: bool,
     five: bool,
+    field: &'static str,
+    id: Option<(u64, bool)>,
 }
 
 /// A node reading one frame: its bit timing (resynchronized at each recessive-to-dominant edge) and its stuffing.
@@ -275,6 +298,7 @@ fn read_frame(
         body: vec![],
         sent: vec![],
     };
+    seen.field = "arbitration";
     if r.bits(1)? != 0 {
         return Err(Stop::Error(sof as f64 + SP * u));
     }
@@ -289,6 +313,8 @@ fn read_frame(
     } else {
         (id_a, rtr_srr, 0)
     };
+    seen.id = Some((ident, ide == 1));
+    seen.field = "control";
     let mut f = Map::new();
     f.insert("s".into(), json!(sof));
     f.insert("start".into(), json!(sof));
@@ -314,10 +340,12 @@ fn read_frame(
     }
     let dlc = r.bits(4)?;
     let nbytes = if remote == 1 { 0 } else { (dlc as usize).min(8) };
+    seen.field = "data";
     let mut data = vec![];
     for _ in 0..nbytes {
         data.push(r.bits(8)? as u8);
     }
+    seen.field = "crc";
     let covered = r.body.len();
     let crc = r.bits(15)?;
     if r.rc == 5 {
@@ -360,6 +388,7 @@ fn read_fd(
     let esi = r.bits(1)?;
     let dlc = r.bits(4)? as usize;
     let nbytes = FD_LENGTHS[dlc];
+    seen.field = "data";
     let mut data = vec![];
     for _ in 0..nbytes {
         data.push(r.bits(8)? as u8);
@@ -378,6 +407,7 @@ fn read_fd(
         r.stuff += 1;
         r.rv = b;
     }
+    seen.field = "crc";
     let mut covered = r.sent.clone();
     let (width, poly) = if nbytes <= 16 {
         (17, CRC17_POLY)
@@ -425,10 +455,17 @@ fn read_fd(
 }
 
 /// A frame read classic, or with CAN FD's frames at each data rate in turn (with and without a dynamic stuff bit at
-/// the data's end): the first that holds; else the error of the reading that got furthest.
-fn read_any(line: &Line, sof: i64, u: f64, n: i64, fd: bool) -> Result<(Map<String, Value>, f64), Stop> {
+/// the data's end): the first that holds; else the error of the reading that got furthest (`saw`: what it saw).
+fn read_any(
+    line: &Line,
+    sof: i64,
+    u: f64,
+    n: i64,
+    fd: bool,
+    saw: &mut Seen,
+) -> Result<(Map<String, Value>, f64), Stop> {
     if !fd {
-        return read_frame(line, sof, u, n, None, false, &mut Seen::default());
+        return read_frame(line, sof, u, n, None, false, saw);
     }
     let (mut worst, mut cut) = (None::<f64>, false);
     let mut first: Option<Seen> = None;
@@ -449,7 +486,10 @@ fn read_any(line: &Line, sof: i64, u: f64, n: i64, fd: bool) -> Result<(Map<Stri
                     }
                     return Ok((fr, end));
                 }
-                Err(e) if !seen.fd => return Err(e), // classic, or before FDF: the same at every data rate
+                Err(e) if !seen.fd => {
+                    *saw = seen;
+                    return Err(e); // classic, or before FDF: the same at every data rate
+                }
                 Err(Stop::Flagged(t, mut fr)) => {
                     if fr.get("brs") == Some(&json!(true)) {
                         fr.insert("data_ratio".into(), json!(ratio));
@@ -460,6 +500,7 @@ fn read_any(line: &Line, sof: i64, u: f64, n: i64, fd: bool) -> Result<(Map<Stri
                     first.get_or_insert(seen);
                     if worst.is_none_or(|w| t > w) {
                         worst = Some(t);
+                        *saw = seen;
                     }
                 }
                 Err(Stop::Cut) => {
@@ -479,10 +520,12 @@ fn read_any(line: &Line, sof: i64, u: f64, n: i64, fd: bool) -> Result<(Map<Stri
 /// too, each at the first data rate its stuff count and CRC hold at (`data_ratio`); `give_up`: errors with no frame
 /// read yet after which the line is no CAN at this bit time. A frame an error flag cut after its CRC is one of the
 /// frames, not of the errors: `ok` false, `error` the field cut (a node alone on the bus, its frame sent over and
-/// over with nobody to acknowledge it: the first 16 are all cut so).
-pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) -> (Vec<Map<String, Value>>, usize) {
+/// over with nobody to acknowledge it: the first 16 are all cut so). Between them (`broken`, of the errors): the frames
+/// an error flag cut before their CRC, each {"s", "e": the flag's end, "ok": false, "error": the field it was read
+/// to, "id" and "ide" where they came before that}.
+pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) -> Bus {
     let line = Line::new(ch, idle);
-    let (mut frames, mut errors) = (vec![], 0usize);
+    let (mut frames, mut errors, mut broken) = (vec![], 0usize, vec![]);
     let (mut need, mut after, mut pos) = (11.0, f64::NEG_INFINITY, 0.0f64);
     while let Some(f) = line.next_fall(pos) {
         let since = line.recessive_since(f as f64).max(after);
@@ -491,7 +534,8 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
             pos = f as f64 + 1.0;
             continue;
         }
-        match read_any(&line, f, u, n, fd) {
+        let mut saw = Seen::default();
+        match read_any(&line, f, u, n, fd, &mut saw) {
             Err(Stop::Cut) => break,
             Err(Stop::Flagged(t, fr)) => {
                 need = 11.0;
@@ -501,6 +545,18 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
             }
             Err(Stop::Error(t)) => {
                 errors += 1;
+                if let Some(end) = line.error_flag(t, u) {
+                    let mut x = Map::new();
+                    x.insert("s".into(), json!(f));
+                    x.insert("e".into(), json!(end));
+                    if let Some((id, ide)) = saw.id {
+                        x.insert("id".into(), json!(id));
+                        x.insert("ide".into(), json!(ide));
+                    }
+                    x.insert("ok".into(), json!(false));
+                    x.insert("error".into(), json!(saw.field));
+                    broken.push(x);
+                }
                 need = 11.0;
                 after = 0.0;
                 pos = t.max(f as f64 + 1.0);
@@ -521,7 +577,31 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
             }
         }
     }
-    (frames, errors)
+    Bus { frames, errors, broken }
+}
+
+/// What a line was read as: its frames, the errors in all, and the frames broken by an error flag among them (`read`).
+pub struct Bus {
+    pub frames: Vec<Map<String, Value>>,
+    pub errors: usize,
+    pub broken: Vec<Map<String, Value>>,
+}
+
+impl Bus {
+    /// The share of what was begun that was read. A frame an error flag ended is the bus's error, not the reading's
+    /// (as many as were read: what no frame bears out is no CAN's).
+    fn rate(&self) -> f64 {
+        let n = self.frames.len();
+        n as f64 / (n + self.errors - self.broken.len().min(n)) as f64
+    }
+
+    fn layers(&self) -> Box<serde_json::value::RawValue> {
+        let mut lay = json!({ "frames": self.frames });
+        if !self.broken.is_empty() {
+            lay["errors"] = json!(self.broken);
+        }
+        crate::claim::raw(serde_json::to_string(&lay).unwrap())
+    }
 }
 
 /// The share of a line's runs no CAN bus of bit time u has: stuffing keeps a frame's to 5 bits, and the bus idles 11
@@ -663,21 +743,22 @@ fn fd_reading(
             if forbidden(length, levels, idle, u) > FORBIDDEN_RUNS {
                 continue;
             }
-            let (frames, errors) = read(ch, view.n_samples, u, idle, true, FD_GIVE_UP);
-            if frames.iter().any(|f| f.contains_key("fd")) {
-                found = Some((u, frames, errors));
+            let bus = read(ch, view.n_samples, u, idle, true, FD_GIVE_UP);
+            if bus.frames.iter().any(|f| f.contains_key("fd")) {
+                found = Some((u, bus));
                 break 'bases;
             }
-            if b0 == u0 && m == 1.0 && frames.len() >= 2 && frames.len() >= 4 * errors {
+            if b0 == u0 && m == 1.0 && bus.frames.len() >= 2 && bus.frames.len() >= 4 * bus.errors {
                 return None; // classic CAN at the line's own unit
             }
         }
     }
-    let (u, frames, errors) = found?;
-    let u = if given { u } else { nominal_refit(ch, idle, u, &frames) };
+    let (u, bus) = found?;
+    let frames = &bus.frames;
+    let u = if given { u } else { nominal_refit(ch, idle, u, frames) };
     let mut seen = std::collections::BTreeSet::new();
     let mut info = 0.0;
-    for f in &frames {
+    for f in frames {
         let key: Vec<String> = ["id", "ide", "dlc", "data", "fd", "brs"]
             .iter()
             .map(|k| f.get(*k).map(|v| v.to_string()).unwrap_or_default())
@@ -692,7 +773,7 @@ fn fd_reading(
             15.0
         };
     }
-    let rate = frames.len() as f64 / (frames.len() + errors) as f64;
+    let rate = bus.rate();
     let score = rate * rate * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
     let ratios: std::collections::BTreeSet<i64> = frames
         .iter()
@@ -714,7 +795,7 @@ fn fd_reading(
         "fd_frames".into(),
         json!(frames.iter().filter(|f| f.contains_key("fd")).count()),
     );
-    evidence.insert("errors".into(), json!(errors));
+    evidence.insert("errors".into(), json!(bus.errors));
     evidence.insert("ok_rate".into(), json!(rate));
     evidence.insert("evidence_bits".into(), json!(info));
     Some(Candidate {
@@ -724,7 +805,7 @@ fn fd_reading(
         alt: None,
         params,
         evidence,
-        layers: crate::claim::raw(serde_json::to_string(&json!({ "frames": frames })).unwrap()),
+        layers: bus.layers(),
     })
 }
 
@@ -821,19 +902,19 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
             if forbidden(&length, &levels, idle, u) > FORBIDDEN_RUNS {
                 continue;
             }
-            let (frames, errors) = read(ch, view.n_samples, u, idle, false, GIVE_UP);
+            let bus = read(ch, view.n_samples, u, idle, false, GIVE_UP);
+            let frames = &bus.frames;
             if frames.is_empty() {
                 continue;
             }
             // the evidence: each distinct frame's CRC once (a frame sent again tells nothing new; nor is it a periodic
             // line's, which no CRC holds: a node's one message sent again and again is a bus as good as any)
             let mut seen = std::collections::BTreeSet::new();
-            for fr in &frames {
+            for fr in frames {
                 seen.insert((fr["id"].to_string(), fr["data"].to_string()));
             }
             let info = 15.0 * seen.len() as f64;
-            let score =
-                frames.len() as f64 / (frames.len() + errors) as f64 * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
+            let score = bus.rate() * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
             if best.as_ref().is_some_and(|b| b.score >= score) {
                 continue;
             }
@@ -842,7 +923,7 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
             params.insert("idle".into(), json!(idle));
             let mut evidence = Map::new();
             evidence.insert("frames".into(), json!(frames.len()));
-            evidence.insert("errors".into(), json!(errors));
+            evidence.insert("errors".into(), json!(bus.errors));
             evidence.insert("distinct".into(), json!(seen.len()));
             let flagged = frames.iter().filter(|fr| fr["ok"] == json!(false)).count();
             if flagged > 0 {
@@ -855,7 +936,7 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
                 alt: None,
                 params,
                 evidence,
-                layers: crate::claim::raw(serde_json::to_string(&json!({ "frames": frames })).unwrap()),
+                layers: bus.layers(),
             });
         }
         out.extend(best);
@@ -980,6 +1061,45 @@ mod tests {
         assert!(flagged.ends_with(&[0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0]));
         let (e, end) = line_of(&vec![(flagged, 11); 8]);
         assert_eq!(sure(&e, end).evidence["flagged"], json!(8));
+    }
+
+    #[test]
+    fn a_frame_broken_by_an_error_flag_is_told() {
+        let good = [
+            frame_bits(0x120, &[0x19, 0x80], true),
+            frame_bits(0x2A4, &[1, 0xF4, 2, 0x58], true),
+        ];
+        let line = |parts: &[&Vec<u8>]| {
+            let (e, end) = line_of(&parts.iter().map(|&p| (p.clone(), 11)).collect::<Vec<_>>());
+            sure(&e, end)
+        };
+        let whole = line(&[&good[0], &good[1], &good[0]]);
+        assert!(!whole.layers.get().contains("errors"));
+        let n = good[1].len();
+        for (at, field, id) in [
+            (8, "arbitration", None),
+            (24, "data", Some(0x2A4)),
+            (n - 20, "crc", Some(0x2A4)),
+        ] {
+            // a bit read low, and the flag of who saw it
+            let cut = [&good[1][..at], &[0u8; 7][..]].concat();
+            let c = line(&[&good[0], &cut, &good[1], &good[0]]);
+            let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
+            assert_eq!(lay["frames"].as_array().unwrap().len(), 3, "{field}");
+            let broken = lay["errors"].as_array().unwrap();
+            assert_eq!(broken.len(), 1, "{field}");
+            let x = &broken[0];
+            assert_eq!((&x["error"], &x["ok"]), (&json!(field), &json!(false)));
+            assert_eq!(x.get("id").and_then(|v| v.as_i64()), id, "{field}");
+            let long = x["e"].as_i64().unwrap() - x["s"].as_i64().unwrap();
+            assert_eq!(long, (at as i64 + 7) * 40);
+            // the bus's error, not the reading's: as sure as without it
+            assert_eq!((c.score, &c.evidence["errors"]), (whole.score, &json!(1)));
+        }
+        // more of them than frames: nothing bears those out
+        let cut = [&good[1][..24], &[0u8; 7][..]].concat();
+        let few = line(&[&cut, &cut, &cut, &cut, &good[0]]);
+        assert!(few.score < 0.3, "{}", few.score);
     }
 
     #[test]

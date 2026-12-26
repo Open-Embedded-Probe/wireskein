@@ -109,6 +109,13 @@ class Line:
         self.segs += [(1, ifs * self.tn)]
         return self
 
+    def broken(self, ident, data, at):
+        """An FD frame broken `at` bits into its data phase by an error flag, which is at the nominal rate."""
+        slow, fast, _ = fd_frame(ident, data)
+        self.segs += [(b, self.tn) for b in slow[:-1]] + [(slow[-1], self.sp * self.tn + (1 - self.sp) * self.td)]
+        self.segs += [(b, self.td) for b in fast[:at]] + [(0, 6 * self.tn), (1, 11 * self.tn)]
+        return self
+
     def classic(self, ident, data, ifs=10):
         self.segs += [(b, self.tn) for b in classic_frame(ident, data)] + [(1, ifs * self.tn)]
         return self
@@ -201,3 +208,17 @@ def test_nominal_bit_from_the_commonest_run():
     (c,) = _claims(cap)
     assert [(f["id"], f["data"]) for f in c["result"]["frames"]] == [(f["id"], bytes(f["data"]).hex()) for f in frames]
     assert abs(c["params"]["bitrate"] / 1e6 - 1) < 0.03
+
+
+def test_an_fd_frame_broken_by_an_error_flag_is_told():
+    rng = np.random.default_rng(9)
+    frames = [(0x100 + k, bytes(rng.integers(0, 256, 16).tolist())) for k in range(4)]
+    ln = Line(500e3, 2e6)
+    ln.fd(*frames[0]).broken(*frames[1], at=60)
+    for f in frames[1:]:
+        ln.fd(*f)
+    (c,) = _claims(ln.capture())
+    assert c["verdict"] == "confirmed"
+    assert [f["id"] for f in c["result"]["frames"]] == [i for i, _ in frames]
+    (x,) = c["result"]["errors"]
+    assert (x["id"], x["error"], x["ok"]) == (0x101, "data", False)

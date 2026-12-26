@@ -15,6 +15,9 @@ order = "msb"
 # (dominant there, every other check holding: the sender's own error flag, its frame unacknowledged - the frame is
 # read, `ok` false and `error` this name)
 cut = { field = "ack_delim", error = "ack_delimiter" }
+# (a frame not read that ends in so many dominant bits or more, 8 recessive behind them: a node saw an error in it and
+# said so - the bus's error, told beside the frames, not the reading's)
+error_flag = 6
 stuffing = { after = 5, from = "sof", to = "crc" }
 fields = [
   { name = "sof",   width = 1, expect = 0, hide = true },

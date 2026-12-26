@@ -750,7 +750,7 @@ fn uninterpreted(v: Option<&Value>) -> Option<Track> {
 fn final_items(c: &Value) -> std::collections::BTreeMap<String, usize> {
     let mut out = std::collections::BTreeMap::new();
     if let Some(o) = c["result"].as_object() {
-        for (k, v) in o {
+        for (k, v) in o.iter().filter(|(k, _)| *k != "errors") {
             if let Some(n) = crate::summary::items_of(v) {
                 out.insert(k.clone(), n);
             }
@@ -860,8 +860,18 @@ fn claim_of(
             silent = silent.or_else(|| unanswered(protocol, o));
             // where a clocked reading took its bits (in columns by `t`: not a layer of rows)
             reads = reads.or_else(|| o.get("bits").and_then(crate::reads::Reads::of));
-            for (k, v) in o {
-                if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
+            // (a CAN's frames broken by an error flag are among its frames, as they came)
+            let broken = |k: &str| {
+                (protocol == "can" && k == "frames")
+                    .then(|| rows_of(o.get("errors")?))
+                    .flatten()
+            };
+            for (k, v) in o.iter().filter(|(k, _)| protocol != "can" || *k != "errors") {
+                if let Some(mut rows) = rows_of(v).filter(|r| !r.is_empty()) {
+                    if let Some(more) = broken(k) {
+                        rows.extend(more);
+                        rows.sort_by_key(|r| r["s"].as_i64());
+                    }
                     let ends = ends_of(protocol, k, o, &c["params"], rate);
                     for (pin, rows) in by_pin(rows, &roles) {
                         let mut l = layer_with(k, rows, &ends, rate, protocol);
@@ -1129,6 +1139,28 @@ mod tests {
         let scan: Vec<(i64, bool)> = (8..120).map(|a| (a, a == 0x50)).collect();
         assert_eq!(of("i2c", i2c(&scan)), None);
         assert_eq!(of("uart", can(&[false])), None);
+    }
+
+    #[test]
+    fn a_can_frame_broken_by_an_error_flag_is_among_the_frames() {
+        let frame = |s: i64, id: i64| serde_json::json!({"s": s, "e": s + 90, "id": id, "ide": 0, "dlc": 1, "data": "07", "ack": true, "ok": true});
+        for key in ["layers", "result"] {
+            let mut claim =
+                serde_json::json!({"protocol": "can", "verdict": "confirmed", "score": 0.99, "roles": {"data": "RX"}});
+            claim[key] = serde_json::json!({
+                "frames": [frame(100, 0x120), frame(400, 0x2a4)],
+                "errors": [{"s": 250, "e": 300, "id": 0x2a4, "ide": 0, "ok": false, "error": "data"}]
+            });
+            let doc =
+                serde_json::json!({"capture": {"tick_hz": [1_000_000, 1]}, "parts": [{"part": 0, "claims": [claim]}]});
+            let c = from_document(&doc, 0, &["RX".into()]).claims.remove(0);
+            assert_eq!(c.items, [("frames".to_string(), 2)].into_iter().collect());
+            assert_eq!(c.layers.len(), 1);
+            let t = &c.layers[0].track;
+            let texts: Vec<&str> = (0..t.items().len()).map(|i| t.text(i)).collect();
+            assert_eq!(texts, ["0x120 07", "0x2a4 ERROR", "0x2a4 07"]);
+            assert_eq!((t.item(1).status, t.item(1).e), (Status::Error, 300));
+        }
     }
 
     #[test]

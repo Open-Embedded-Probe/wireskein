@@ -607,18 +607,12 @@ fn result_of(n: &Node, b: &SpecBus, depth: &str, devices: &[Value]) -> (Map<Stri
         "frames" => {
             if let Some(v) = n.lay.get(low) {
                 res.insert(low.into(), v.clone());
+                res.extend(crate::broken_of(&n.protocol, &n.lay));
             }
         }
         _ => {
             // a protocol of one's own whose checks held is the bus's final reading (Python's `export.final_of`)
-            if let Some(k) = wireskein_core::declared::final_user(&n.lay) {
-                res.insert(k.clone(), n.lay[k].clone());
-            } else if let Some(k) = crate::final_layers(&n.protocol)
-                .iter()
-                .find(|k| n.lay.get(**k).is_some_and(crate::nonempty))
-            {
-                res.insert(k.to_string(), n.lay[*k].clone());
-            }
+            res.extend(crate::final_result(&n.protocol, &n.lay));
             if let Some(v) = n.lay.get(low)
                 && !res.contains_key(low)
             {

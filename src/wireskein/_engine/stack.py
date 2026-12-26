@@ -33,6 +33,7 @@ class Node:
     layer_score: float = 0.0
     total: float = 0.0
     note: str = ""
+    broken: list = field(default_factory=list)      # frames the bus itself gave up (a CAN's error flags)
 
     @property
     def depth(self) -> int:

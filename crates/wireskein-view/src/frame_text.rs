@@ -48,15 +48,21 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
     let mut short = None;
     match protocol {
         "can" => {
-            let id = num(it, "id")?;
-            it.get("dlc")?;
+            // (one an error flag broke has no length nor data, and its identifier only where that came before)
+            let broken = is(it, "ok", false) && word(it, "error").is_some();
+            let id = num(it, "id");
+            if !broken {
+                id.and(it.get("dlc"))?;
+            }
             let wide = num(it, "ide") == Some(1) || is(it, "ide", true) || is(it, "ext", true);
-            p.push(if wide {
-                format!("0x{id:08x}")
-            } else {
-                format!("0x{id:03x}")
-            });
-            short = Some(p[0][2..].to_string());
+            if let Some(id) = id {
+                p.push(if wide {
+                    format!("0x{id:08x}")
+                } else {
+                    format!("0x{id:03x}")
+                });
+                short = Some(p[0][2..].to_string());
+            }
             if is(it, "fd", true) {
                 p.push("FD".into());
             }
@@ -280,6 +286,12 @@ mod tests {
                 json!({"id": 1, "ide": 0, "dlc": 1, "data": "ff", "ack": true, "ok": false, "error": "eof"}),
                 "0x001 ff ERROR",
             ),
+            (
+                "can",
+                json!({"id": 0x2a4, "ide": 0, "ok": false, "error": "data"}),
+                "0x2a4 ERROR",
+            ),
+            ("can", json!({"ok": false, "error": "arbitration"}), "ERROR"),
             (
                 "can",
                 json!({"id": 0x66, "ide": 0, "dlc": 5, "data": "035d", "ack": true, "ok": true, "fd": true}),

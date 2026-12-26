@@ -875,7 +875,8 @@ class CanFdPlugin:
                 continue
             seen.add(key)
             info += ((17 if canbus.FD_LENGTHS[f["dlc"]] <= 16 else 21) + CAN_FD_CHECK_BITS) if f.get("fd") else 15
-        rate = len(frames) / (len(frames) + len(r["errors"]))
+        # (a frame an error flag ended is the bus's error, not the reading's: as many as were read)
+        rate = len(frames) / (len(frames) + len(r["errors"]) - min(len(r["broken"]), len(frames)))
         score = rate ** 2 * (1 - 0.5 ** (info / EVIDENCE_BITS))
         items = [{"start": f["tick"], "id": f["id"], "ide": int(f["ext"]), "dlc": f["dlc"], "data": f["data"],
                   "ack": f["ack"], "ok": True,
@@ -886,7 +887,8 @@ class CanFdPlugin:
                   **({"data_bitrate": c.cap.rate / u * ratios[0]} if len(ratios) == 1 else {})}
         m = {"frames": len(frames), "fd_frames": sum(bool(f.get("fd")) for f in frames), "errors": len(r["errors"]),
              "ok_rate": rate, "evidence_bits": info}
-        return [Node("can", params, {"data": nb.pin}, Stream("can.frames", items), m, layer_score=score, total=score)]
+        return [Node("can", params, {"data": nb.pin}, Stream("can.frames", items), m, layer_score=score, total=score,
+                     broken=r["broken"])]
 
 
 class DmxPlugin:

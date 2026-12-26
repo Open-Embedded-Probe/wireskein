@@ -189,7 +189,7 @@ def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
     items, bad, restored = {}, 0, 0
     for k, v in (c.get("result") or {}).items() if isinstance(c.get("result"), dict) else ():
         n = items_of(v)
-        if n is not None:
+        if n is not None and k != "errors":      # (a CAN's frames an error flag broke: counted as errors below)
             items[k] = n
         for it in v if isinstance(v, list) else ():
             if isinstance(it, dict) and _error(it):

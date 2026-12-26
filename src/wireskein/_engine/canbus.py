@@ -27,6 +27,55 @@ def crc15(bits) -> int:
     return crc
 
 
+ERROR_FLAG = 6, 17          # the dominant bits an error flag is: 6, up to 12 where nodes' overlap, after up to 5 of the frame's
+
+
+def flag_end(bits, a: int, b: int, flag: int = ERROR_FLAG[0]) -> int | None:
+    """Where the error flag that ends the frame of bits [a, b) ends: `flag` dominant bits or more, then 8 recessive
+    ones or more to the frame's end. None: it ends in none."""
+    z = b
+    while z > a and bits[z - 1]:
+        z -= 1
+    y = z
+    while y > a and not bits[y - 1]:
+        y -= 1
+    return z if b - z >= 8 and flag <= z - y <= ERROR_FLAG[1] else None
+
+
+def broken_in(bits) -> dict:
+    """What came of a classic frame (its bits as sent, from its start) before it broke: {"id", "ide"} where read
+    whole, "error": the field it was read to, six equal bits or a wrong checksum ending it."""
+    body, last, run = [], None, 0
+    for b in bits:
+        if run == 5:
+            if b == last:
+                break
+            last, run = b, 1                            # (a stuff bit)
+            continue
+        run = run + 1 if b == last else 1
+        last = b
+        body.append(int(b))
+    n = len(body)
+
+    def value(i, k):
+        return int("".join(map(str, body[i:i + k])), 2)
+    ide = n > 13 and body[13] == 1
+    head = 34 if ide else 14                            # the start, the identifier, RTR and IDE (extended: r1 too)
+    if n < head:
+        return {"ok": False, "error": "arbitration"}
+    got = {"id": value(1, 11) << 18 | value(14, 18) if ide else value(1, 11), "ide": int(ide), "ok": False}
+    if n < head + 5:
+        return {**got, "error": "control"}
+    remote = body[32 if ide else 12]
+    data = 0 if remote else 8 * min(value(head + 1, 4), 8)
+    return {**got, "error": "data" if n < head + 5 + data else "crc"}
+
+
+FIELD = {"sof": "arbitration", "id": "arbitration", "rtr": "arbitration", "ide": "arbitration", "r1": "arbitration",
+         "r0": "control", "fdf": "control", "res": "control", "brs": "control", "esi": "control", "dlc": "control",
+         "data": "data"}                                 # (the others: "crc")
+
+
 class _Line:
     def __init__(self, ch: Channel, idle: int):
         self.e = np.asarray(ch.edges, np.int64)
@@ -35,6 +84,19 @@ class _Line:
         lv = self.initial ^ ((np.arange(len(self.e)) + 1) & 1)      # the level after each edge
         self.falls = self.e[lv != idle]                              # recessive to dominant
         self.rises = self.e[lv == idle]
+        self.ident = None                                            # the frame's being read: (id, extended) once known
+
+    def error_flag(self, t: float, u: float) -> int | None:
+        """Where the error flag that ends a frame broken at t ends (ERROR_FLAG, with its delimiter behind it): on the
+        line at t, or begun within 4 bits after it (a wrong checksum is told of after the ACK)."""
+        for end in self.rises[np.searchsorted(self.rises, t, side="right"):].tolist():
+            k = int(np.searchsorted(self.falls, end, side="left"))
+            if k == 0 or self.falls[k - 1] > t + 4 * u:
+                return None
+            quiet = (self.falls[k] - end) / u if k < len(self.falls) else float("inf")
+            if ERROR_FLAG[0] - 0.5 <= (end - self.falls[k - 1]) / u < ERROR_FLAG[1] + 0.5 and quiet > 7.5:
+                return int(end)
+        return None
 
     def idle_falls(self, min_ticks: float) -> np.ndarray:
         """The falls after a recessive run of min_ticks or more (from the capture's start where it began
@@ -79,6 +141,7 @@ def _read_frame(line: _Line, sof: int, u: float, sp: float, n: int, fd_ratio: fl
     read too (FDF recessive), their data phase (BRS recessive) at u / fd_ratio with its sample point at sp_data;
     None: the bit after IDE (RTR in an extended frame) is r0 / r1 whatever its value (classic CAN alone)."""
     rec = line.idle
+    line.ident = None
     st = {"edge": float(sof), "prev_sample": float(sof), "k": 0, "u": u, "sp": sp}
 
     def raw():
@@ -144,6 +207,7 @@ def _read_frame(line: _Line, sof: int, u: float, sp: float, n: int, fd_ratio: fl
     else:
         ident, remote = id_a, rtr_srr
         fdf = None
+    line.ident = int(ident), bool(ide)
     if fd_ratio is None:
         bits(1, "r0")
     else:
@@ -288,9 +352,10 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
     "lead_in" (ticks before the first frame it could start), "cut_at_end", "error_flags", "overloads"}. fd_ratios:
     CAN FD's frames read too, each at the first of these data rates (u / ratio) its stuff count and CRC hold at
     (`data_ratio`); None: classic CAN alone. give_up: stop after this many errors with no frame read yet (a line
-    that is no CAN, or CAN at another bit time: "gave_up")."""
+    that is no CAN, or CAN at another bit time: "gave_up"). "broken": the errors that an error flag ended, as frames
+    ({"s", "e": the flag's end, "ok": False, "error": the field read to, "id" and "ide" where they came before})."""
     line = _Line(ch, idle)
-    frames, errors, overloads, ends = [], [], [], []
+    frames, errors, overloads, ends, broken = [], [], [], [], []
     need, after, pos = 11, float("-inf"), 0.0    # recessive bits before a start of frame, counted from `after`
     # (a line recessive from the capture's start was idle before it: its first frame needs no 11 bits seen)
     lead_in, cut = None, False
@@ -321,6 +386,9 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
             break
         except _Error as x:
             errors.append({"kind": x.kind, "tick": int(x.tick), "field": x.field})
+            if (end := line.error_flag(x.tick, u)) is not None:
+                known = {"id": line.ident[0], "ide": int(line.ident[1])} if line.ident else {}
+                broken.append({"s": int(f), "e": end, **known, "ok": False, "error": FIELD.get(x.field, "crc")})
             need, after, pos = 11, 0.0, x.tick
             if give_up is not None and not frames and len(errors) >= give_up:
                 break
@@ -336,7 +404,7 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
     flags = int(np.sum((level != idle) & (length >= 5.5 * u * 1)))   # dominant six bits or more: error / overload flags
     return {"frames": frames, "ends": ends, "errors": errors, "lead_in": lead_in or 0, "cut_at_end": cut,
             **({"gave_up": True} if give_up is not None and not frames and len(errors) >= give_up else {}),
-            "error_flags": flags, "overloads": overloads}
+            "error_flags": flags, "overloads": overloads, "broken": broken}
 
 
 def _read_any(line, sof, u, sp, n, fd_ratios, sp_data):

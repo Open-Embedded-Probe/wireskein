@@ -1048,7 +1048,8 @@ pub fn bus_of_document(i: usize, c: &Value, rate: f64) -> Bus {
     let (mut bad, mut restored) = (0usize, 0usize);
     if let Some(o) = c["result"].as_object() {
         for (k, v) in o {
-            if let Some(n) = items_of(v) {
+            // (a CAN's frames an error flag broke: counted as errors below)
+            if let Some(n) = items_of(v).filter(|_| k != "errors") {
                 items.insert(k.clone(), n);
             }
             for it in v.as_array().map(|a| &a[..]).unwrap_or(&[]) {

@@ -34,6 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import canbus
 from . import kernels as K
 from . import typed
 from .scoring import divided
@@ -1217,6 +1218,7 @@ class DeclarativePlugin:
         starts = prefix_positions(seqs, bits) if scan else None
         starts = starts.tolist() if starts is not None else None     # looked up one position at a time: bisect
         active = _active_bits_in(bits, [(a, b) for a, b in bounds if b > a])
+        flag, broken, line = None if scan else seqs[0].get("error_flag"), [], bits
         bits = bits.tolist() if isinstance(bits, np.ndarray) else bits    # read bit by bit below: a list is faster
         for a, b in bounds:
             p = a
@@ -1234,10 +1236,12 @@ class DeclarativePlugin:
                         break
                 if not scan:
                     n_tried += 1
-                    if got is not None:
+                    held = got is not None and (got[0]["ok"] or "error" in got[0])
+                    if flag and not held and (z := canbus.flag_end(bits, a, b, flag)) is not None:
+                        broken.append((a, b, z))
+                    elif got is not None:
                         rec, k, _, _, bits_i = got
                         rec["start"] = int(t[a])
-                        held = rec["ok"] or "error" in rec
                         recs.append(rec)
                         rec_bits.append(bits_i if held else 0)
                         n_ok += held
@@ -1260,6 +1264,11 @@ class DeclarativePlugin:
                 p += k
         if n_ok < sp.get("score", {}).get("least", 2):
             return []
+        # what an error flag ended is no misreading (as many as were read: what no frame bears out is no bus's)
+        excused = [(a, b) for a, b, _ in broken[:n_ok]]
+        if excused:
+            n_tried -= len(excused)
+            active -= _active_bits_in(line, excused)
         cover = min(1.0, used / active) if active else 0.0
         # evidence quantity in bits; a scan tries many positions, so each hit
         # pays log2(positions tried per hit) (look-elsewhere correction). A hit
@@ -1326,7 +1335,8 @@ class DeclarativePlugin:
             # (the bit rate the hints give, where they do: read at it, as the Rust core tells it)
             rate = src.bitrate() if getattr(src, "given_rate", False) else _refined_bitrate(src, spans)
             params = {"declared": self.path, "idle": src.idle, "bitrate": rate, **self._ext}
-        return [Node(self.name, params, roles, Stream("records", recs), m, layer_score=score, total=score)]
+        return [Node(self.name, params, roles, Stream("records", recs), m, layer_score=score, total=score,
+                     broken=[{"s": int(t[a]), "e": int(t[z]), **canbus.broken_in(bits[a:z])} for a, _, z in broken])]
 
     def run(self, c, fr, g):
         if "sequence" in self.spec and not hasattr(fr, "source"):

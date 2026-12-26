@@ -99,9 +99,7 @@ fn items_of_whole(claims: &mut [Value], f: &Path, name: &str, part: usize) -> Re
             None => {
                 let lay = o.get("layers").and_then(|l| l.as_object()).cloned().unwrap_or_default();
                 let protocol = o.get("protocol").and_then(|p| p.as_str()).unwrap_or("");
-                final_name(protocol, &lay)
-                    .map(|k| [(k.clone(), lay[&k].clone())].into_iter().collect())
-                    .unwrap_or_default()
+                final_result(protocol, &lay)
             }
         };
         for (k, v) in &res {
@@ -138,6 +136,19 @@ pub fn final_name(protocol: &str, lay: &Map<String, Value>) -> Option<String> {
         .iter()
         .find(|k| lay.get(**k).is_some_and(nonempty))
         .map(|k| k.to_string())
+}
+
+/// A claim's result in final mode (Python's `export.final_of`): its final layer, and beside a CAN bus's frames those
+/// an error flag broke (`broken_of`).
+pub fn final_result(protocol: &str, lay: &Map<String, Value>) -> Map<String, Value> {
+    let last = final_name(protocol, lay).map(|k| (k.clone(), lay[&k].clone()));
+    last.into_iter().chain(broken_of(protocol, lay)).collect()
+}
+
+/// What a result has beside a CAN bus's frames: those an error flag broke (`errors`).
+pub fn broken_of(protocol: &str, lay: &Map<String, Value>) -> Option<(String, Value)> {
+    let errors = lay.get("errors").filter(|v| protocol == "can" && nonempty(v))?;
+    Some(("errors".into(), errors.clone()))
 }
 
 pub fn nonempty(v: &Value) -> bool {
@@ -385,13 +396,7 @@ pub fn claim_doc_shaped(
     if let Some((s0, s1)) = window {
         lay = windowed(lay, s0, s1);
     }
-    let final_of = |lay: &Map<String, Value>| {
-        let mut res = Map::new();
-        if let Some(k) = final_name(&c.protocol, lay) {
-            res.insert(k.clone(), lay[&k].clone());
-        }
-        res
-    };
+    let final_of = |lay: &Map<String, Value>| final_result(&c.protocol, lay);
     match shape.mode {
         "all" => {
             out.insert("layers".into(), Value::Object(lay));
@@ -425,7 +430,9 @@ pub fn claim_doc_shaped(
             "frames" => {
                 let k = report::lower(&c.protocol);
                 if let Some(v) = lay.get(k) {
-                    out.insert("result".into(), json!({k: v}));
+                    let low = std::iter::once((k.to_string(), v.clone()));
+                    let res: Map<String, Value> = low.chain(broken_of(&c.protocol, &lay)).collect();
+                    out.insert("result".into(), Value::Object(res));
                 }
             }
             depth => {

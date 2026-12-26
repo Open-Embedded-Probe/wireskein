@@ -253,6 +253,8 @@ def layers_of(n, up=None) -> dict:
         if a == "mdio":
             _mdio_addresses(rows)
         out["packets" if a == "swd" else "frames"] = rows
+        if n.broken:
+            out["errors"] = n.broken
     elif a == "i2s":
         out["frames"] = list(n.output.items)
     elif a == "jtag":
@@ -294,6 +296,11 @@ FINAL = {"i2c": "transactions", "spi": ("sd", "commands", "transfers"), "uart": 
          "ir_nec": "frames", "usb": ("transactions", "packets")}
 
 
+def broken_of(n, lay: dict) -> dict:
+    """What a result has beside a CAN bus's frames: those an error flag broke (`errors`)."""
+    return {"errors": lay["errors"]} if n.analyzer == "can" and lay.get("errors") else {}
+
+
 def final_of(n, lay: dict, up=None) -> dict:
     from .._upper import final_user
     best = final_user(up)
@@ -303,8 +310,8 @@ def final_of(n, lay: dict, up=None) -> dict:
     want = (want,) if isinstance(want, str) else want
     for k in want:
         if lay.get(k):
-            return {k: lay[k]}
-    return {}
+            return {k: lay[k], **broken_of(n, lay)}
+    return broken_of(n, lay)
 
 
 def lines_of_bytes(b) -> list[tuple[int, str]] | None:
@@ -416,7 +423,7 @@ def export(res, cap, mode: str = "final", select: list[str] | None = None, alter
             elif depth == "frames":
                 k = LOWER.get(n.analyzer)
                 if k and k in lay:
-                    rec["result"] = {k: lay[k]}
+                    rec["result"] = {k: lay[k], **broken_of(n, lay)}
             else:
                 rec["result"] = final_of(n, lay, up)
                 if depth == "device":
