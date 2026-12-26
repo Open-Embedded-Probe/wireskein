@@ -807,9 +807,8 @@ fn letters(out: &mut [AnnBox], width: f32, char_px: f32) {
 }
 
 /// The bits' row in view `vp`: each bit read of a word as a box from the edge it was read at to the next one's, so it
-/// begins where the clock's digital line does and a word's eight bits fill the word's box above them; the last of a
-/// word (I2C's acknowledge) is a period of the clock long, or to the next edge. All of those in view or, where one
-/// has less than `BIT_PX`, none.
+/// begins where the clock's digital line does and a word's eight bits fill the word's box above them, its acknowledge
+/// after it up to the next edge. All of those in view or, where one has less than `BIT_PX`, none.
 pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
     let none = LaneContent::Ann(vec![]);
     let (Some(r), Some(k)) = (c.reads.as_ref(), bits_line(c)) else {
@@ -832,16 +831,23 @@ pub fn bits_content(c: &Claim, vp: &Viewport, char_px: f32) -> LaneContent {
     // the bits of its words (a clock edge read outside any, before a STOP or a repeated START, is no bit of one)
     let words = merges_of(c).first().map(|m| &c.layers[m.words].track);
     let of_word = |t: Tick| words.is_none_or(|w| !w.range(t - 1, t + 2).is_empty());
-    // where bit i ends: at the next one of its word, however long the clock was held between them
+    // where bit i ends: where the clock rises next, however long it was held (a word's last at the next word's first
+    // bit, or at the rise its STOP or repeated START needs), or at a START or STOP before that: always at something
+    // on the lines. The last one read, with nothing after it, is as long as the clock's period
+    let marks = merges_of(c).first().and_then(|m| m.marks).map(|mi| &c.layers[mi].track);
     let end = |i: usize| -> f64 {
         let (t, next) = (r.t[i], r.t.get(i + 1).copied());
-        let same = |n: Tick| words.is_some_and(|w| w.range(t, n).any(|x| w.item(x).s - 1 <= t && n <= w.item(x).e + 1));
-        match next {
-            Some(n) if same(n) => n as f64,
-            Some(n) => (n as f64).min(t as f64 + period),
-            // (the last read, its clock's period not known: as long as the one before it)
-            None if period < f64::MAX => t as f64 + period,
-            None => t as f64 + i.checked_sub(1).map_or(1.0, |j| (t - r.t[j]) as f64),
+        let mark = marks.and_then(|m| {
+            m.range(t + 1, next.unwrap_or(Tick::MAX))
+                .map(|x| m.item(x).s)
+                .find(|&s| s > t)
+        });
+        match (next, mark) {
+            (Some(n), Some(m)) => n.min(m) as f64,
+            (Some(n), None) => n as f64,
+            (None, Some(m)) => m as f64,
+            (None, None) if period < f64::MAX => t as f64 + period,
+            (None, None) => t as f64 + i.checked_sub(1).map_or(1.0, |j| (t - r.t[j]) as f64),
         }
     };
     LaneContent::Ann(

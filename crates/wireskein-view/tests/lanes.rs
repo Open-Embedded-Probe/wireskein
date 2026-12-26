@@ -877,6 +877,8 @@ fn an_i2c_bus_is_two_rows_that_follow_the_zoom() {
             eight[8]
         );
     }
+    // (the acknowledge lasts to the next bit read, the next word's first, not a length of its own)
+    assert!((bits[8].x1 - bits[9].x0).abs() < 0.01, "{:?} {:?}", bits[8], bits[9]);
     // 0x50 written: 1010 0000 and the acknowledge
     let first_bits: String = bits[..9].iter().map(|b| b.text.clone().unwrap()).collect();
     assert_eq!(first_bits, "101000000");
