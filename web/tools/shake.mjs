@@ -192,6 +192,7 @@ async function start(open, size) {
   const page = await context.newPage();
   await page.setViewport({ width: size[0], height: size[1] });
   const wrong = [];
+  let ready = false;
   page.on('console', (m) => {
     if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) wrong.push(`console: ${m.text()}`);
   });
@@ -200,9 +201,15 @@ async function start(open, size) {
   // (a file asked for: no chooser of the system's, as if it were let go)
   const cdp = await page.createCDPSession();
   await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
+  // (the page left, or loaded again: what was open is gone)
+  await cdp.send('Page.enable');
+  cdp.on('Page.frameNavigated', ({ frame, type }) => {
+    if (ready && !frame.parentId) wrong.push(`the page was left for ${frame.url} (${type})`);
+  });
   await page.evaluateOnNewDocument(() => ['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker'].forEach((k) => (window[k] = undefined)));
   await page.goto(`${base}?${open}${open && '&'}gpu=webgl2&lang=en`, { waitUntil: 'load' });
   await page.waitForFunction(open ? 'window.__ready === true' : '!!window.__wsk?.state()?.screen', { timeout: 120000, polling: 100 });
+  ready = true;
   return { context, page, wrong, size, others: 0 };
 }
 

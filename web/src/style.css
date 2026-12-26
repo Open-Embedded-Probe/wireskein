@@ -58,6 +58,9 @@ html,
 body {
   margin: 0;
   height: 100%;
+  /* a scroll past an end stays here: sideways on a trackpad it goes back to the page before, down on a phone it loads
+     this one again, and what is open is lost */
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--text);
   font: 13px system-ui, -apple-system, 'Segoe UI', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif;
