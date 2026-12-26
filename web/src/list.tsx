@@ -241,11 +241,13 @@ function Pick(p: { of: ListPick; id: number }) {
         </For>
       </span>
       {/* every chip of the side as it would be drawn, and "N more": not seen, only measured */}
-      <div class="pick-measure" ref={meas} inert aria-hidden="true">
-        <For each={row()} keyed={false}>{(b) => <Chip b={b()} ghost />}</For>
-        <button type="button" class="small pick-more">
-          {p.of.more.replace('{n}', '99')} <span class="tri">▼</span>
-        </button>
+      <div class="pick-unseen" inert aria-hidden="true">
+        <div class="pick-measure" ref={meas}>
+          <For each={row()} keyed={false}>{(b) => <Chip b={b()} ghost />}</For>
+          <button type="button" class="small pick-more">
+            {p.of.more.replace('{n}', '99')} <span class="tri">▼</span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -167,7 +167,7 @@ export function ChanTablePanel() {
     const have = () => (table()?.marks ?? []).length > 0;
     return (
       <select
-        class={['cell', 'mark', { on: !!p.now && p.now !== 'none' }]}
+        class={['cell', 'trig', { on: !!p.now && p.now !== 'none' }]}
         value={p.now ?? ''}
         disabled={!p.can || !have()}
         title={have() ? undefined : t('trig.no_device')}

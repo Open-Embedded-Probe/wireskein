@@ -172,6 +172,8 @@ pub struct Areas {
     pub plot_l: f32,
     /// where a channel's name ends on its label: its marks (the trigger's, the eye) are from there to the plot
     pub label_r: f32,
+    /// where a bus's row's name ends: it has only its eye at its right
+    pub row_r: f32,
     /// the overview's top and bottom (the strip below it to `strip_b`)
     pub mm_t: f32,
     pub mm_b: f32,
@@ -201,6 +203,7 @@ impl Areas {
             h,
             plot_l: LABEL_W.min(w * 0.4),
             label_r: LABEL_W.min(w * 0.4) - 2.0 - MARKS_W,
+            row_r: LABEL_W.min(w * 0.4) - 6.0 - MARK_W,
             mm_t: 0.0,
             mm_b,
             strip_b: MINIMAP_H,
@@ -222,6 +225,7 @@ impl Areas {
             h,
             plot_l: label_w,
             label_r: label_w - 2.0,
+            row_r: label_w - 2.0,
             mm_t: 0.0,
             mm_b: 0.0,
             strip_b: 0.0,
@@ -248,7 +252,8 @@ impl Areas {
 
 /// A text: where (its anchor), what (lines apart by "\n"), its colour code, its anchor (`align`: 0 left, 1 centre,
 /// 2 right, plus 3 x 0 top / 1 middle / 2 bottom, plus `AFTER`: x from the previous text's right end), its font (px; below 0 monospace), its clip (0 the panel, 1 the
-/// plot's lanes, 2 the labels, 3 a tip kept inside the panel, 4 the plot from the ruler down, 5 the labels up to a channel's marks), the widest it may be
+/// plot's lanes, 2 the labels, 3 a tip kept inside the panel, 4 the plot from the ruler down, 5 the labels up to a channel's marks, 6 the labels up to a row's eye;
+/// in 2, 5 and 6 a text that does not fit is cut with "…"), the widest it may be
 /// (0: any; wider is not drawn), its ground (a colour code: a box behind it).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Text(
@@ -783,8 +788,12 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
         }
         pointer_tip(&mut p, s, scene, a, a.lanes_top - ptr.scroll_y, ptr.at);
     }
-    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`)
-    if let Some((px, py)) = ptr.at.filter(|(x, y)| *x < plot_l && *y >= a.lanes_top) {
+    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`; while the
+    // channel's card is open there, that says it)
+    if let Some((px, py)) = ptr
+        .at
+        .filter(|(x, y)| !s.screen.card && *x < plot_l && *y >= a.lanes_top)
+    {
         let y0 = a.lanes_top - ptr.scroll_y;
         if let Some(tip) = scene
             .lanes
@@ -1049,7 +1058,17 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 } else {
                     format!("  {}", l.lane.label)
                 };
-                p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
+                // a bus's row: its eye hides it (`Session::row_eye`); the bus's first row says how many are hidden,
+                // a press there shows them (`row_more`), where a channel's label has its trigger's mark
+                let eye = !a.bare && h >= MARKS_MIN_H && s.row_eye(&l.lane).is_some();
+                let more = if eye { s.row_more(&l.lane).map(|m| m.0) } else { None };
+                // (its name up to them, never under them)
+                let clip = match (eye, &more) {
+                    (_, Some(_)) => 5,
+                    (true, None) => 6,
+                    _ => 2,
+                };
+                p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, clip);
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
                     p.text(
@@ -1059,7 +1078,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         theme(pal::TEXT),
                         AFTER + LEFT + MIDDLE,
                         11.0,
-                        2,
+                        clip,
                     );
                 }
                 if l.lane.head
@@ -1068,11 +1087,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     let v = verdict(cl.verdict.status());
                     p.with_clip(label_clip, |p| p.rect(3.5, cy - 3.5, 10.5, cy + 3.5, v, 1.0));
                 }
-                // a bus's row: its eye hides it (`Session::row_eye`); the bus's first row says how many are hidden,
-                // a press there shows them (`row_more`), where a channel's label has its trigger's mark
-                if !a.bare && h >= MARKS_MIN_H && s.row_eye(&l.lane).is_some() {
+                if eye {
                     let right = plot_l - 4.0;
-                    let more = s.row_more(&l.lane).map(|m| m.0);
                     p.with_clip(label_clip, |p| {
                         let (ex, d) = (right - MARK_W / 2.0, theme(pal::DIM));
                         p.seg(ex - 6.0, cy, ex, cy - 3.6, d, 1.0, 1.2);

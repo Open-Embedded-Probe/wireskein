@@ -132,6 +132,7 @@ export interface Areas {
   plot_l: number;
   /** where a channel's name ends on its label (its marks from there to the plot) */
   label_r: number;
+  row_r: number;
   mm_t: number;
   mm_b: number;
   strip_b: number;

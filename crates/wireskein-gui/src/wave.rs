@@ -97,6 +97,25 @@ struct OverviewKey {
     dark: bool,
 }
 
+/// A text of a lane's label, its left middle at `at`, up to `end`: cut with "…" where there is no room for all of it
+/// (nothing where not even two characters fit). Where it ends.
+fn label_text(painter: &egui::Painter, at: egui::Pos2, text: &str, size: f32, c: Color32, end: f32) -> f32 {
+    let font = FontId::proportional(crate::theme::px(size));
+    let room = end - at.x;
+    let mut g = painter.layout_no_wrap(text.to_string(), font.clone(), c);
+    if g.size().x > room {
+        if room < g.size().y * 1.5 {
+            return at.x;
+        }
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, c);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        g = painter.layout_job(job);
+    }
+    let w = g.size().x;
+    painter.galley(at - egui::vec2(0.0, g.size().y / 2.0), g, c);
+    at.x + w
+}
+
 fn rect_x(mesh: &mut Mesh, x0: f32, x1: f32, y0: f32, y1: f32, c: Color32) {
     if x1 > x0 && y1 > y0 {
         mesh.add_colored_rect(Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), c);
@@ -1101,8 +1120,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             resp.hover_pos(),
         );
     }
-    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`)
-    if let Some(p) = resp.hover_pos().filter(|p| p.x < plot_l && p.y >= lanes_top)
+    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`; while the
+    // channel's card is open there, that says it)
+    if let Some(p) = resp
+        .hover_pos()
+        .filter(|p| !cx.s.screen.card && p.x < plot_l && p.y >= lanes_top)
         && let Some((lane, _)) = cx.s.lane_at(p.y - lanes_top + st.scroll_y)
         && let Some(tip) = cx.s.lane_tip(&lane.kind)
     {
@@ -1224,27 +1246,29 @@ fn draw_lanes(
         // the label
         match (&l.lane.kind, &l.content) {
             (LaneKind::Ann { claim, .. } | LaneKind::Bits { claim }, _) => {
+                // (its name up to its eye and to how many are hidden, `lane_marks`: never under them)
+                let end = match s.row_eye(&l.lane).filter(|_| h >= 14.0) {
+                    Some(_) if s.row_more(&l.lane).is_some() => plot_l - 2.0 - MARKS_W,
+                    Some(_) => plot_l - 26.0,
+                    None => plot_l - 2.0,
+                };
                 let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
                     format!("  {}", l.lane.label)
                 };
-                let named = label_painter.text(
+                let named = label_text(
+                    &label_painter,
                     pos2(rect.left() + 14.0, lr.center().y),
-                    Align2::LEFT_CENTER,
-                    name,
-                    FontId::proportional(crate::theme::px(11.0)),
+                    &name,
+                    11.0,
                     pal.dim,
+                    end,
                 );
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
-                    label_painter.text(
-                        pos2(named.right() + 4.0, lr.center().y),
-                        Align2::LEFT_CENTER,
-                        &l.lane.tag,
-                        FontId::proportional(crate::theme::px(11.0)),
-                        pal.text,
-                    );
+                    let at = pos2(named + 4.0, lr.center().y);
+                    label_text(&label_painter, at, &l.lane.tag, 11.0, pal.text, end);
                 }
                 if l.lane.head
                     && let Some(cl) = analysis.and_then(|a| a.claims.get(*claim))
@@ -1258,27 +1282,24 @@ fn draw_lanes(
             }
             // the compared recording's annotations: its claim's verdict from its own analysis
             (LaneKind::RefAnn { claim, .. }, _) => {
+                let end = plot_l - 2.0;
                 let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
                     format!("  {}", l.lane.label)
                 };
-                let named = label_painter.text(
+                let named = label_text(
+                    &label_painter,
                     pos2(rect.left() + 14.0, lr.center().y),
-                    Align2::LEFT_CENTER,
-                    name,
-                    FontId::proportional(crate::theme::px(11.0)),
+                    &name,
+                    11.0,
                     pal.dim,
+                    end,
                 );
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
-                    label_painter.text(
-                        pos2(named.right() + 4.0, lr.center().y),
-                        Align2::LEFT_CENTER,
-                        &l.lane.tag,
-                        FontId::proportional(crate::theme::px(11.0)),
-                        pal.text,
-                    );
+                    let at = pos2(named + 4.0, lr.center().y);
+                    label_text(&label_painter, at, &l.lane.tag, 11.0, pal.text, end);
                 }
                 if l.lane.head
                     && let Some(cl) = s.reference_analysis().and_then(|a| a.claims.get(*claim))
@@ -1345,7 +1366,7 @@ fn draw_lanes(
                     Some(RowKey::Channel(k)) => Some(k),
                     _ => None,
                 };
-                let (lp, x) = match &channel {
+                let (end, x) = match &channel {
                     Some(_) => {
                         let grip = if dragging {
                             pal.accent
@@ -1355,10 +1376,9 @@ fn draw_lanes(
                         for (dx, dy) in [(0.0, -4.0), (0.0, 0.0), (0.0, 4.0), (4.0, -4.0), (4.0, 0.0), (4.0, 4.0)] {
                             label_painter.circle_filled(pos2(rect.left() + 11.0 + dx, lr.center().y + dy), 1.0, grip);
                         }
-                        let clip = Rect::from_min_max(lanes_rect.min, pos2(plot_l - 2.0 - MARKS_W, rect.bottom()));
-                        (painter.with_clip_rect(clip), rect.left() + 10.0 + GRIP_W)
+                        (plot_l - 2.0 - MARKS_W, rect.left() + 10.0 + GRIP_W)
                     }
-                    None => (label_painter.clone(), rect.left() + 10.0),
+                    None => (plot_l - 2.0, rect.left() + 10.0),
                 };
                 let warn = channel
                     .as_ref()
@@ -1368,43 +1388,26 @@ fn draw_lanes(
                 // role's place
                 let two = warn.is_some() && h >= 34.0;
                 let y = if two { lr.center().y - 7.0 } else { lr.center().y };
-                let named = lp.text(
-                    pos2(x, y),
-                    Align2::LEFT_CENTER,
-                    &l.lane.label,
-                    FontId::proportional(crate::theme::px(12.5)),
-                    if dragging || picked(s, &l.lane.kind) {
-                        pal.accent
-                    } else if l.lane.thin {
-                        // a hidden channel's thin lane: its name, dimmer
-                        pal.dim
-                    } else {
-                        pal.text
-                    },
-                );
+                let ink = if dragging || picked(s, &l.lane.kind) {
+                    pal.accent
+                } else if l.lane.thin {
+                    // a hidden channel's thin lane: its name, dimmer
+                    pal.dim
+                } else {
+                    pal.text
+                };
+                let named = label_text(&label_painter, pos2(x, y), &l.lane.label, 12.5, ink, end);
                 // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
                 if !l.lane.tag.is_empty() && (two || warn.is_none()) {
-                    lp.text(
-                        pos2(named.right() + 4.0, y),
-                        Align2::LEFT_CENTER,
-                        &l.lane.tag,
-                        FontId::proportional(crate::theme::px(11.0)),
-                        pal.dim,
-                    );
+                    label_text(&label_painter, pos2(named + 4.0, y), &l.lane.tag, 11.0, pal.dim, end);
                 }
                 if let Some(w) = warn {
                     let at = if two {
                         pos2(x, lr.center().y + 8.0)
                     } else {
-                        pos2(named.right() + 5.0, y)
+                        pos2(named + 5.0, y)
                     };
-                    lp.text(
-                        at,
-                        Align2::LEFT_CENTER,
-                        w,
-                        FontId::proportional(crate::theme::px(11.0)),
-                        pal.alert,
-                    );
+                    label_text(&label_painter, at, &w, 11.0, pal.alert, end);
                 }
             }
         }

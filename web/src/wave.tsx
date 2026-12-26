@@ -62,6 +62,21 @@ function textWidth(c: CanvasRenderingContext2D, font: string, text: string) {
   return w;
 }
 
+/** The clips of the labels' column (the core's `Text`: 2 its width, 5 up to a channel's marks, 6 up to a row's eye). */
+const LABEL_CLIPS = new Set([2, 5, 6]);
+
+/** `text` in `font` as it fits in `room` px, cut with "…" ("" where not even two characters do). */
+function cutText(c: CanvasRenderingContext2D, font: string, text: string, room: number): string {
+  const all = [...text];
+  let [lo, hi] = [0, all.length];
+  while (lo < hi) {
+    const n = (lo + hi + 1) >> 1;
+    if (textWidth(c, font, `${all.slice(0, n).join('')}…`) <= room) lo = n;
+    else hi = n - 1;
+  }
+  return lo < 2 ? '' : `${all.slice(0, lo).join('').trimEnd()}…`;
+}
+
 export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: number, clear = true) {
   const pal = dark() ? DARK : LIGHT;
   const a = fj.areas;
@@ -74,13 +89,16 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
     [a.plot_l, a.ruler_t, w, h],
     // a lane's label up to its marks (the trigger's, the eye)
     [0, a.lanes_top, a.label_r ?? a.plot_l - 2, h],
+    // a bus's row's name up to its eye
+    [0, a.lanes_top, a.row_r ?? a.plot_l - 2, h],
   ];
   let font = '';
   let clip = -1;
   // the right end of the text drawn before (a text whose align has AFTER, 9, starts its x from there)
   let right = 0;
   for (const tx of fj.texts as Text[]) {
-    const [x0in, y, text, color, align0, size, cl, maxw, bg] = tx;
+    const [x0in, y, whole, color, align0, size, cl, maxw, bg] = tx;
+    let text = whole;
     const after = align0 >= 9;
     const align = after ? align0 - 9 : align0;
     const x = after ? right + x0in : x0in;
@@ -106,6 +124,15 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
     else tw = textWidth(c, f, text);
     if (maxw > 0 && tw > maxw) continue;
     const hz = align % 3;
+    // a name in the labels' column with no room for all of it: cut with "…", not in the middle of a letter
+    if (hz === 0 && !lines && LABEL_CLIPS.has(cl) && x + tw > clips[cl][2]) {
+      text = cutText(c, f, text, clips[cl][2] - x);
+      tw = text ? textWidth(c, f, text) : 0;
+      if (!text) {
+        right = x;
+        continue;
+      }
+    }
     const vt = Math.floor(align / 3);
     const th = lh * (lines ? lines.length : 1);
     let x0 = hz === 0 ? x : hz === 1 ? x - tw / 2 : x - tw;

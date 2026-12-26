@@ -245,6 +245,18 @@ export function Ribbon() {
 /** Between two groups: the room on both sides of the line between them (style.css `.rgroup`). */
 const GAP = 17;
 
+/** A tab's groups as a phone's buttons: the band's, then those under "More"; two of one caption ("Zoom" on the band
+ * and under "More") are one button. */
+function buttonsOf(b: Band): Group[] {
+  const out: Group[] = [];
+  for (const g of [...b.groups, ...b.more]) {
+    const at = out.findIndex((o) => o.caption === g.caption);
+    if (at < 0) out.push(g);
+    else out[at] = { ...out[at], value: out[at].value || g.value, items: [...out[at].items, ...g.items] };
+  }
+  return out;
+}
+
 /** The band of the tab shown: its groups left to right, those that do not fit folded. */
 function BandBody(p: { band: Band }) {
   const [fits, setFits] = createSignal<Fit[]>([]);
@@ -288,7 +300,7 @@ function BandBody(p: { band: Band }) {
   return (
     <>
       <div class="band-row" ref={row} data-band-row data-band-folded={phone() ? undefined : folded()}>
-        <For each={p.band.groups} keyed={(g) => g.id}>
+        <For each={phone() ? [] : p.band.groups} keyed={(g) => g.id}>
           {(g, i) => (
             <Show when={fit(i()) !== 'over'}>
               <Show when={fit(i()) === 'open'} fallback={<FoldedGroup g={g()} tab={p.band.tab} />}>
@@ -300,7 +312,7 @@ function BandBody(p: { band: Band }) {
         {/* the rest of the tab, at the band's end: what is used less often in groups with captions, and before
             them the groups that found no room on the band. A phone's screen has each as a button of its own */}
         <Show when={phone()}>
-          <For each={p.band.more} keyed={(g) => g.id}>{(g) => <FoldedGroup g={g()} tab={p.band.tab} />}</For>
+          <For each={buttonsOf(p.band)} keyed={(g) => g.id}>{(g) => <FoldedGroup g={g()} tab={p.band.tab} />}</For>
         </Show>
         <Show when={!phone() && p.band.more.length + over().length}>
           <div class={['has-pop', 'rmore-box', { open: popIsOpen('more') }]} data-pop="more">
@@ -794,7 +806,7 @@ function Dropped() {
 
 /** A phone's sheet from below: a group of the band opened from its button, or the panel a group dropped. */
 function Sheets(p: { band: Band | undefined }) {
-  const group = () => [...(p.band?.groups ?? []), ...(p.band?.more ?? [])].find((g) => g.id === shell().sheet);
+  const group = () => (p.band ? buttonsOf(p.band).find((g) => g.id === shell().sheet) : undefined);
   const kind = () => {
     const k = shell().drop;
     return k && fixed() && place(k).at === 'drop' ? k : null;

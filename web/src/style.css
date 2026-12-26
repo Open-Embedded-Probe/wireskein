@@ -666,17 +666,22 @@ table.mk-table td.mk-act button {
   color: var(--dim);
   font-size: 11px;
 }
-.list .pick-measure {
+/* (in a box of no size, so that a row scrolled sideways does not go on to its end) */
+.list .pick-unseen {
   position: absolute;
   left: 0;
   top: 0;
+  width: 0;
   height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.list .pick-measure {
+  position: absolute;
   width: max-content;
   display: flex;
   align-items: flex-start;
   gap: 0;
-  overflow: hidden;
-  visibility: hidden;
 }
 .pick-pop {
   display: flex;
@@ -694,13 +699,14 @@ table.mk-table td.mk-act button {
 .pick-pop .pick-none {
   padding: 6px 9px;
 }
-/* a phone's width: the steps each on a line of their own, the layers scrolled sideways */
+/* a phone's width: one row still, scrolled sideways, so that the rows read have the height: the bus chosen and "N
+   more", then its layers and how it is read */
 .phone .list .pick {
-  flex-wrap: wrap;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .phone .list .pick-buses {
-  flex-basis: 100%;
-  order: 3;
+  flex: 0 0 min(100%, 250px);
 }
 /* (one row: the choices give way first, then it scrolls) */
 .list .bar > * {
@@ -1800,6 +1806,11 @@ input.mixed {
   padding: 5px 8px 5px 12px;
   border-bottom: 1px solid var(--line);
 }
+/* (the head says it) */
+.rdrop-head + .rdrop-body > .title:first-child,
+.rdrop-head + .rdrop-body > div:first-child > .title:first-child {
+  display: none;
+}
 .rdrop-body {
   min-height: 0;
   overflow: auto;
@@ -2077,7 +2088,7 @@ meter.backlog {
   font-weight: 600;
 }
 .cfilter {
-  width: 9em;
+  width: 13em;
   min-width: 5em;
   flex: 0 1 auto;
 }
@@ -2100,7 +2111,7 @@ meter.backlog {
 .ctable input.num {
   width: 5em;
 }
-.ctable select.mark.on {
+.ctable select.trig.on {
   color: var(--warn);
   border-color: var(--warn);
 }
@@ -2832,6 +2843,10 @@ a {
 .phone .under.shut {
   height: 44px;
 }
+/* (open, it has at least some of its rows in sight, whatever the bars above them take) */
+.phone .under:not(.shut) {
+  height: clamp(min(270px, 48%), var(--h), max(110px, 100% - 160px));
+}
 .sheet input[type='checkbox'] {
   width: 22px;
   height: 22px;
@@ -2857,6 +2872,10 @@ a {
 }
 .phone .rl-note > button {
   flex: none;
+}
+/* (what the table says under the words its rows are narrowed to, not a letter wide beside them) */
+.phone .tablepanel > .row {
+  flex-wrap: wrap;
 }
 .phone .start-cols {
   flex-direction: column;
@@ -3007,6 +3026,30 @@ a {
 :root[data-touch] [class*='dockview-theme'] {
   --dv-tabs-and-actions-container-height: 44px;
 }
+/* (a line and its four conditions, each a finger wide: one beside another only where both have the room) */
+:root[data-touch] .tgrid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17em), 1fr));
+}
+/* (no keys to press: not said on the buttons, nor over the channels' table) */
+:root[data-touch] [data-chan-table] > .row > .hint,
+:root[data-touch] .go > .small,
+:root[data-touch] .start-side .keys {
+  display: none;
+}
+/* the lanes out of sight: as small as they are (they stand over the ruler's row, a lane's name below them), what
+   takes the finger larger above */
+:root[data-touch] .canvas-box .lanes-more button {
+  position: relative;
+  min-width: 48px;
+  min-height: 0;
+  padding: 0 10px;
+  overflow: visible;
+}
+:root[data-touch] .canvas-box .lanes-more button::after {
+  content: '';
+  position: absolute;
+  inset: -18px -8px -3px;
+}
 /* a list's rows a finger high (list.tsx's ROW_H_TOUCH) */
 :root[data-touch] .lrow {
   height: 36px;
@@ -3101,9 +3144,9 @@ textarea.draft-text {
   color: var(--err);
   text-decoration: underline wavy;
 }
-/* (a phone's width) how it read keeps a row of its own too, said whole */
+/* (a phone's width) how it read is said whole: beside its buttons where they have the room, else a row of its own */
 .phone .rl-head {
-  flex: 1 1 100%;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .phone .rl-headline {

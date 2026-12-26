@@ -115,6 +115,31 @@ for (const size of sizes)
           if (e.offsetParent && !e.closest('[inert]') && e.clientWidth && e.scrollWidth > e.clientWidth + 2 && s.display !== 'inline' && s.textOverflow !== 'ellipsis' && ![...e.children].some((c) => getComputedStyle(c).textOverflow === 'ellipsis' || getComputedStyle(c).overflow === 'hidden'))
             r.push(`cut: ${e.className} "${e.textContent.trim().slice(0, 40)}"`);
         }
+        // what is pressed lying under something else of the same flow (a menu, a sheet, a foot that stays in sight
+        // cover what is under them, and may), a box too narrow for its value, words a letter wide, a list open with
+        // no row of it in sight
+        const lifted = (e, of) => {
+          for (let a = e; a && !a.contains(of); a = a.parentElement) if (getComputedStyle(a).position !== 'static') return true;
+          return false;
+        };
+        for (const e of document.querySelectorAll('button, select, input')) {
+          if (!e.offsetParent || e.closest('[inert]')) continue;
+          const b = e.getBoundingClientRect();
+          const name = `${e.className || e.tagName.toLowerCase()} "${(e.textContent.trim() || e.value || '').slice(0, 20)}"`;
+          if (e.tagName === 'SELECT' && b.width < 28) r.push(`narrow: ${name} ${Math.round(b.width)} px`);
+          for (const k of [0.15, 0.5, 0.85]) {
+            const o = document.elementFromPoint(b.left + b.width * k, b.top + b.height / 2);
+            if (o && !e.contains(o) && !o.contains(e) && !lifted(o, e)) {
+              r.push(`covered: ${name} by "${o.textContent.trim().slice(0, 20)}"`);
+              break;
+            }
+          }
+        }
+        for (const e of document.querySelectorAll('span, p, td, b, label, h4')) {
+          const words = [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim().length > 8);
+          if (words && e.offsetParent && !e.closest('[inert]') && e.offsetWidth < 48 && e.offsetHeight > 80) r.push(`a letter wide: "${e.textContent.trim().slice(0, 20)}" ${e.offsetWidth} x ${e.offsetHeight}`);
+        }
+        for (const e of document.querySelectorAll('.upanel.front .lbody')) if (e.offsetParent && e.scrollHeight > 0 && e.clientHeight < 40) r.push(`list: no row in sight (${e.clientHeight} px)`);
         // the band: one group over another, or a group cut at the band's end
         const g = [...document.querySelectorAll('[data-band-row] > *')].map((e) => e.getBoundingClientRect());
         const row = document.querySelector('[data-band-row]')?.getBoundingClientRect();
@@ -127,6 +152,8 @@ for (const size of sizes)
       if (over.length) {
         found += over.length;
         console.log(`[${n} ${tag}] ${over.join(' | ')}`);
+        // (on GitHub: said on the run's page too, where it is seen without fetching the pictures)
+        if (process.env.GITHUB_ACTIONS) console.log(`::warning title=The screen's pictures, ${n} ${tag}::${over.join(' | ').replace(/%/g, '%25').replace(/\n/g, ' ')}`);
       }
       await p.screenshot({ path: path.join(out, `${n}-${tag}.png`) });
     };
@@ -154,6 +181,8 @@ for (const size of sizes)
       });
       await shot(p, 'start-trigger-lines');
       if (phone) {
+        // (the band folded at first: its groups' buttons are there once it is open)
+        await tab(p, 'capture');
         await press(p, '[data-group-fold="how"]');
         await shot(p, 'start-sheet-how');
         await press(p, '[data-sheet-close]');

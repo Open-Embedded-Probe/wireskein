@@ -171,6 +171,25 @@ fn name_markers(v: &mut [MarkerShape], char_px: f32) {
     }
 }
 
+/// The ruler's numbers that a marker's name is written over, wholly or in part, are left out: what is left of one
+/// beside the name would say another time ("s" of "635.0 µs"). Their ticks stay.
+fn clear_under_names(ruler: &mut [RulerTick], markers: &[MarkerShape], char_px: f32) {
+    let size = (char_px / 0.61).clamp(8.0, 40.0);
+    // (as both are written: the name a pixel from its line on a ground 2 px wider, the number 3 px from its tick)
+    let names: Vec<(f32, f32)> = markers
+        .iter()
+        .filter(|m| !m.label.is_empty())
+        .map(|m| (m.label_x - 1.0, m.label_x + 3.0 + crate::paint::text_w(&m.label, size)))
+        .collect();
+    for t in ruler.iter_mut().filter(|t| t.major) {
+        let a = t.x + 3.0;
+        let b = a + crate::paint::text_w(&t.label, -size * 10.5 / 11.0);
+        if names.iter().any(|&(x0, x1)| x0 < b && x1 > a) {
+            t.label.clear();
+        }
+    }
+}
+
 /// A callout in view: its arrow's tip (x from the plot's left, y from the lanes' top, as a lane's `y`) and its box
 /// ([x0, y0, x1, y1] in the same pixels, `callouts::box_of` at the scene's `char_px`).
 #[derive(Clone, Debug, PartialEq)]
@@ -766,6 +785,8 @@ impl Session {
             _ => vec![],
         };
         let chosen = self.chosen_shape(doc, &vp, &out);
+        let mut ruler = ruler(&vp, &axis, 90.0);
+        clear_under_names(&mut ruler, &markers, char_px);
         Some(Scene {
             view,
             chosen,
@@ -773,7 +794,7 @@ impl Session {
             reads,
             height: y,
             lanes: out,
-            ruler: ruler(&vp, &axis, 90.0),
+            ruler,
             markers,
             cursors,
             hover: self.hover.map(|h| vp.x_of(h.0)).filter(|px| inside(*px, *px)),
@@ -1284,6 +1305,45 @@ fn unread_content(u: &crate::ann::Track, vp: &Viewport, char_px: f32) -> LaneCon
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_number_of_the_ruler_under_a_markers_name_is_left_out() {
+        let tick = |x: f32, label: &str| RulerTick {
+            x,
+            major: !label.is_empty(),
+            label: label.into(),
+        };
+        let mark = |x: f32, name: &str| MarkerShape {
+            id: MarkerId(0),
+            x0: x,
+            x1: x,
+            name: name.into(),
+            color: None,
+            zero: false,
+            label: name.into(),
+            label_x: x,
+        };
+        let left = |markers: &[MarkerShape]| {
+            let mut r = vec![
+                tick(0.0, "1 ms"),
+                tick(20.0, ""),
+                tick(100.0, "2 ms"),
+                tick(200.0, "3 ms"),
+            ];
+            clear_under_names(&mut r, markers, 6.7);
+            assert_eq!(r.len(), 4, "the ticks stay");
+            r.into_iter().filter(|t| t.major).map(|t| t.label).collect::<Vec<_>>()
+        };
+        assert_eq!(left(&[]), ["1 ms", "2 ms", "3 ms"]);
+        // the name starts in the number, and ends in the next one
+        assert_eq!(
+            left(&[mark(110.0, "start of the frame")]),
+            ["1 ms", "", ""],
+            "written over in part"
+        );
+        // between two numbers; and a marker with no room for its name covers nothing
+        assert_eq!(left(&[mark(150.0, "ack")]), ["1 ms", "2 ms", "3 ms"]);
+        assert_eq!(left(&[mark(110.0, "")]), ["1 ms", "2 ms", "3 ms"]);
+    }
     #[test]
     fn the_markers_names_are_not_written_over_each_other() {
         let names = |v: &[(f32, f32, &str)]| -> Vec<(String, f32)> {

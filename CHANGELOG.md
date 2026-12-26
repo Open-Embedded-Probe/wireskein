@@ -85,6 +85,12 @@
 - (JA) 両方のアプリと保存した画像: 拡大しても、時間の目盛りの桁が長くならないようにしました（`634500 ns` ではなく `634.5 µs`）。行が 1 つだけのバスは、バスの名前だけで呼びます（`CAN フレーム` ではなく `CAN 500k`、`I2S 48k`）。
 - (EN) Both apps and saved pictures: the names of markers close together are no longer written over each other: each is cut where the next one starts, and a span that began before the view has its name at the left edge. A digital line made of a voltage (`A0_d`) says in its tip which channel it is made from and at what levels.
 - (JA) 両方のアプリと保存した画像: 近くに並んだマーカーの名前が重ならないようになりました。次のマーカーの手前で「…」と切り、画面より前から始まる範囲の名前は左端に出します。電圧から作ったデジタルの線（`A0_d`）は、名前にポインターを置くと、元のチャンネルとしきい値が出ます。
+- (EN) The browser version on a phone: the results have rows in sight (the choices over them took the panel: they are one row now, scrolled sideways); the trigger's conditions and the channels' table fit the screen (they ran past its edge, one over another); the button for the lanes out of sight no longer covers a lane's name; two groups of one name in the ribbon (*Zoom*, *Marks*) are one button; what was read is said beside its buttons where there is room.
+- (JA) スマートフォンでのブラウザ版: 「読んだ結果」の行が見えるようになりました（上の選択の段が場所を取っていたので、横に送る 1 段にしました）。トリガの条件と、チャンネルの設定の表が画面に収まります（重なって、端からはみ出していました）。隠れている行の数のボタンが、行の名前を隠さなくなりました。リボンの同じ名前の組（「拡大」「印」）は 1 つのボタンです。読めたかどうかの表示は、入る幅があればボタンと同じ段に出ます。
+- (EN) Fix, the browser version: the trigger's column of the channels' table can be read (it was 12 pixels wide).
+- (JA) 修正、ブラウザ版: 「チャンネルの設定」の表の「トリガ」の欄が読めるようになりました（幅が 12 ピクセルしかありませんでした）。
+- (EN) Both apps: a long name in the labels' column is cut with "…" before the eye and the other marks (a bus's ran under its eye); a number of the ruler that a marker's name covers in part is left out; the tip of a channel's name no longer stays behind the card that a press on it opens. The browser version: a dropped panel says its title once.
+- (JA) 両方のアプリ: 行の長い名前を、目のアイコンなどの手前で「…」と切ります（バスの名前が、目のアイコンの下にもぐっていました）。マーカーの名前に一部が隠れる目盛りの数字は出しません。チャンネルの名前を押してカードを開いたとき、後ろに吹き出しが残らなくなりました。ブラウザ版: 開いたパネルの見出しは 1 つだけです。
 - (EN) Desktop app: what is exported (a list, a table, a picture, a range) is offered under a name no file has yet (`x-2.csv`), as a first save is.
 - (JA) デスクトップ版: 書き出し（表、画像、範囲など）で案内する名前を、まだ使われていないもの（`x-2.csv`）にしました。はじめての保存と同じです。
 - (EN) Fix, desktop app: characters like 📋 are drawn (the copy button of a channel's color chooser, a file's name, what a device says); they were empty boxes.

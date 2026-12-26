@@ -434,6 +434,7 @@ fn texts(o: &mut String, all: &[Text], a: &Areas, mono: bool) {
         [0.0, 0.0, a.w, a.h],
         [a.plot_l, a.ruler_t, a.w, a.h],
         [0.0, a.lanes_top, a.label_r, a.h],
+        [0.0, a.lanes_top, a.row_r, a.h],
     ];
     let mut clip: Option<u8> = None;
     let mut k = 0;
