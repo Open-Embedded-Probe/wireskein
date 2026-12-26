@@ -134,6 +134,7 @@ impl Pieces {
             "i2c" => i2c(b, lines, n, self),
             "uart" => uart(b, rate, n, &mut self.out),
             "can" => can(b, &mut self.out),
+            "spi" => spi(b, &mut self.out),
             _ => {}
         }
         if let Some(unit) = shortest(b, rate) {
@@ -262,6 +263,59 @@ fn listed(mut out: Vec<Found>, window: Option<(i64, i64)>) -> Vec<Value> {
         .collect()
 }
 
+/// The command that asks a flash memory (and many a chip like it) who it is: 9F, then clocks for its answer. What
+/// follows it is known without a datasheet, so a fault shows by itself: nothing comes back, or the select is let go
+/// before anything could.
+const WHO: &str = "9f";
+
+fn spi(b: &Bus, out: &mut Vec<Found>) {
+    let line = |r: &str| b.roles.get(r);
+    let Some(sent) = line("mosi").or(line("data0")) else {
+        return;
+    };
+    let back = line("miso").or(line("data1"));
+    let ts = items(b.lay, "transfers");
+    let bytes = |t: &Value, l: &str| t[l].as_str().unwrap_or("").to_string();
+    // clocks for an answer: the same 00 or FF all along
+    let idle = |s: &str| !s.is_empty() && (s.bytes().all(|c| c == b'0') || s.bytes().all(|c| c == b'f'));
+    for (k, t) in ts.iter().enumerate() {
+        let s = bytes(t, sent);
+        let Some(rest) = s.strip_prefix(WHO) else { continue };
+        if rest.len() >= 4 && idle(rest) {
+            // (the line's level while the command is sent tells nothing)
+            let answer = back.map(|l| bytes(t, l));
+            if answer.as_ref().is_none_or(|a| a.get(2..).is_some_and(idle)) {
+                out.push(Found {
+                    kind: "id_no_answer",
+                    level: if back.is_some() { WARN } else { NOTE },
+                    claim: b.i,
+                    lines: vec![back.unwrap_or(sent).clone()],
+                    s: tick(t, "s"),
+                    e: tick(t, "e"),
+                    more: json!({"command": WHO}),
+                });
+            }
+        }
+        let alone = |t: &Value| {
+            let x = bytes(t, sent);
+            x.len() == 2 && idle(&x)
+        };
+        if let (true, Some(cs), Some(next)) = (rest.is_empty(), line("cs"), ts.get(k + 1..k + 4))
+            && next.iter().all(alone)
+        {
+            out.push(Found {
+                kind: "cs_each_byte",
+                level: WARN,
+                claim: b.i,
+                lines: vec![cs.clone()],
+                s: tick(t, "s"),
+                e: tick(&next[2], "e"),
+                more: json!({"command": WHO}),
+            });
+        }
+    }
+}
+
 /// The ticks of the shortest level the bus means: half a clock, a bit. None: not told.
 fn shortest(b: &Bus, rate: f64) -> Option<f64> {
     let median = |mut v: Vec<f64>| (!v.is_empty()).then(|| crate::report::median(&mut v));
@@ -379,6 +433,23 @@ fn i2c(b: &Bus, lines: &[Line], n: i64, to: &mut Pieces) {
                 s: tick(t, "s"),
                 e: tick(t, "e"),
                 more: json!({"addr": t["addr"], "byte": k + 1}),
+            });
+        }
+    }
+    // SCL silent from some point on, longer than ever before, SDA going on: the bus is read up to there only
+    if let (Some(&last), Some(&end)) = (scl.edges.last(), sda.edges.last()) {
+        let after = sda.edges.len() - sda.edges.partition_point(|&e| e <= last);
+        let quiet = scl.edges.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
+        if after >= crate::report::STOPPED_AFTER && end - last > quiet && scl.initial ^ (scl.edges.len() & 1) as u8 == 1
+        {
+            out.push(Found {
+                kind: "clock_stopped",
+                level: ERROR,
+                claim: b.i,
+                lines: vec![scl.name.clone()],
+                s: last,
+                e: end,
+                more: json!({"others_after": after}),
             });
         }
     }
@@ -618,7 +689,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 21] = [
+pub const NAMES: [(&str, &str); 24] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -626,6 +697,7 @@ pub const NAMES: [(&str, &str); 21] = [
     ("data_nak", "byte not taken"),
     ("sda_held", "SDA held low"),
     ("scl_held", "SCL held low"),
+    ("clock_stopped", "clock stopped"),
     ("spike", "thin pulse"),
     ("bounce", "bouncing edge"),
     ("speed_off", "speed off"),
@@ -635,6 +707,8 @@ pub const NAMES: [(&str, &str); 21] = [
     ("no_ack", "not acknowledged"),
     ("bad_frame", "broken frame"),
     ("led_changed", "LED colour changed"),
+    ("id_no_answer", "no answer to 9F"),
+    ("cs_each_byte", "CS let go after every byte"),
     ("low_high", "high level low"),
     ("high_low", "low level high"),
     ("slow_rise", "slow rise"),

@@ -168,6 +168,8 @@ impl Finding {
             "clock_stretch"
                 | "sda_held"
                 | "scl_held"
+                | "clock_stopped"
+                | "cs_each_byte"
                 | "spike"
                 | "bounce"
                 | "low_high"

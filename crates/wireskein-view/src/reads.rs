@@ -162,7 +162,9 @@ pub fn marks_in(
             continue;
         };
         let Some((first, end)) = r.in_view(vp) else { continue };
+        let of_word = of_a_word(c);
         let marks = (first..end)
+            .filter(|&i| of_word(r.t[i]))
             .map(|i| {
                 let read = r.read_at(i);
                 ReadMark {
@@ -268,17 +270,22 @@ pub fn bits_in(
     out
 }
 
+/// Whether an instant of claim `c`'s clock is a bit's: an I2C's SCL also rises before a STOP or a repeated START,
+/// where no bit of a word is.
+fn of_a_word(c: &Claim) -> impl Fn(Tick) -> bool + '_ {
+    let words = (c.protocol == "i2c")
+        .then(|| c.layers.iter().find(|l| l.name == "words"))
+        .flatten();
+    move |t| words.is_none_or(|w| !w.track.range(t - 1, t + 2).is_empty())
+}
+
 /// The bits of claim `c` in view, by its data line (none where they have no room, or its reading does not tell).
 fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Vec<Bit>)> {
     if let Some(r) = &c.reads {
         let Some((first, end)) = r.roomy(vp, BIT_PX) else {
             return vec![];
         };
-        // (an I2C's SCL also rises before a STOP or a repeated START: no bit of a word)
-        let words = (c.protocol == "i2c")
-            .then(|| c.layers.iter().find(|l| l.name == "words"))
-            .flatten();
-        let of_word = |t: Tick| words.is_none_or(|w| !w.track.range(t - 1, t + 2).is_empty());
+        let of_word = of_a_word(c);
         return (r.data.iter().zip(&r.values))
             .map(|(name, v)| {
                 let bits = (first..end)

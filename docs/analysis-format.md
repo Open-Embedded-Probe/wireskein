@@ -317,6 +317,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `address_scan` | note | Eight silent addresses or more: a scan for devices, told once | `silent` (how many), `answered` (the addresses that did) |
 | `data_nak` | warn | The target did not take a byte written to it | `addr`, `byte` (which) |
 | `sda_held`, `scl_held` | error | SDA (SCL) low for more than about ten clocks with nothing being sent | |
+| `clock_stopped` | error | SCL stops changing for good while SDA goes on: the bus is read up to there only | `others_after`: SDA's changes after it |
 | `spike` | warn | A pulse thinner than a fifth of a bit (I2C: of SCL's low), the line back where it was after it | `changes` |
 | `bounce` | warn | One edge crossed the threshold more than once | `changes` |
 | `speed_off` | warn | A UART 2 to 7.5 % off a usual speed (told from eight characters on) | `baud`, `usual`, `percent` |
@@ -325,6 +326,8 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `error_frame` | error | A CAN frame cut short by an error flag | `id`, `error` |
 | `no_ack` | error | A CAN frame nobody acknowledged | `id` |
 | `bad_frame` | error | Another fault of a CAN frame | `id`, `error` |
+| `id_no_answer` | warn, note | An SPI bus asks a chip who it is (`9F`, the identity read of flash memories) and nothing comes back: the answer's line stays at one level (warn), or no line of the recording carries an answer (note: it may not have been recorded) | `command` |
+| `cs_each_byte` | warn | The select is let go after `9F` and after each of the bytes that should clock its answer out: the chip takes each for a command of its own | `command` |
 | `led_changed` | error | The input and the output of an RGB LED are both recorded, and a colour passed on is not the one sent | `led` (which), `sent`, `got` |
 | `low_high` | note | A line made of a voltage whose high is under 2.0 V: an input of 3.3 V or 5 V logic may not take it as one | `volts` (its high) |
 | `high_low` | warn | Its low stays over 0.8 V: two outputs on the wire, say | `volts` (its low) |

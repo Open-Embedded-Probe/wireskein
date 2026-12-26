@@ -190,6 +190,23 @@ fn rest_together(scl: &Channel, sda: &Channel, n: i64) -> bool {
     sda.initial ^ (sda.edges.partition_point(|&e| e <= at) & 1) as u8 == 1
 }
 
+pub const STOPPED_AFTER: usize = 16; // SDA's changes after SCL's last one, for SCL to have stopped part way
+
+/// SDA's changes to where SCL stopped, where it did: SCL silent from some point to the end, longer than ever before in
+/// its life, SDA going on (a glitch filter locked up, a wire come off). The bus is read up to there; what SDA does
+/// after it, no clock tells.
+fn to_the_clock_s_end<'a>(scl: &Channel, sda: &Channel<'a>) -> Option<Channel<'a>> {
+    let last = *scl.edges.last()?;
+    let quiet = scl.edges.windows(2).map(|w| w[1] - w[0]).max()?;
+    let k = sda.edges.partition_point(|&e| e <= last);
+    if sda.edges.len() - k < STOPPED_AFTER || sda.edges.last()? - last <= quiet {
+        return None;
+    }
+    // (the STOP that ends the last transfer: SDA's next change where it is low)
+    let stop = (sda.initial ^ (k & 1) as u8 == 0) as usize;
+    Some(Channel::new(sda.name, sda.initial, &sda.edges[..k + stop]))
+}
+
 pub const STATIC_SHARE: f64 = 0.95; // one value this share of the words at least ...
 pub const STATIC_DATA: f64 = 0.1; // ... a line held: the reading keeps this share of its score
 pub const REST: f64 = 8.0; // half periods: a high run this long is a rest (a bounced clock's runs merge to a few)
@@ -854,23 +871,42 @@ pub fn candidates_named(
         .collect();
     for (ia, a) in act.iter().enumerate() {
         for (ib, b) in act.iter().enumerate() {
-            // (counted as the lines settle and as they are: a clock of a few samples a half loses its own runs to
-            // the settling)
-            let fewer = 2 * settled[ia].0 < settled[ib].0 && 2 * a.edges.len() < b.edges.len();
-            // (idling high, or high as the capture starts - a bus left held low at its end: a target stopped mid
-            // byte - or resting high at its longest run - a piece of a busy bus, SDA low more than high; or the two
-            // at rest together, a piece that starts inside a transfer)
-            let high = |i: usize, c: &Channel| settled[i].1 == 1 || c.initial == 1 || rests_at_high(c, view.n_samples);
-            if ia == ib || fewer || !(high(ia, a) && high(ib, b) || rest_together(a, b, view.n_samples)) {
+            if ia == ib {
                 continue;
             }
             // SDA keeping to SCL as data, KEEPS_MIN or more (Python reads I2C on the survey's groups only: a clock and
             // the lines keeping to it as data, taxonomy's DATA_PAIR or more, as `survey.better_relation` scores them)
             let named = named.iter().any(|(c, d)| c == a.name && d == b.name);
             let ten = ten_bit.contains(a.name) || ten_bit.contains(b.name);
-            if !named && crate::sync::pair_data_better(b.edges, a) < crate::clocked::KEEPS_MIN {
-                continue;
-            }
+            let pairs = |b: &Channel, (n_b, idle_b): (usize, u8), n: i64| {
+                // (counted as the lines settle and as they are: a clock of a few samples a half loses its own runs to
+                // the settling)
+                let fewer = 2 * settled[ia].0 < n_b && 2 * a.edges.len() < b.edges.len();
+                // (idling high, or high as the capture starts - a bus left held low at its end: a target stopped mid
+                // byte - or resting high at its longest run - a piece of a busy bus, SDA low more than high; or the
+                // two at rest together, a piece that starts inside a transfer)
+                let high = |idle: u8, c: &Channel| idle == 1 || c.initial == 1 || rests_at_high(c, n);
+                !fewer
+                    && (high(settled[ia].1, a) && high(idle_b, b) || rest_together(a, b, n))
+                    && (named || crate::sync::pair_data_better(b.edges, a) >= crate::clocked::KEEPS_MIN)
+            };
+            // (a clock that stopped part way: the two up to there, where the whole is no pair)
+            let cut;
+            let (b, merged) = if pairs(b, settled[ib], view.n_samples) {
+                (*b, merged[ib].clone())
+            } else {
+                let Some(c) = to_the_clock_s_end(a, b) else { continue };
+                let n = a.edges.last().max(c.edges.last()).map_or(0, |e| e + 1);
+                let as_settled = (
+                    crate::kernels::deglitch(c.edges, 4).len(),
+                    crate::features::features(&c, n).idle,
+                );
+                if !pairs(&c, as_settled, n) {
+                    continue;
+                }
+                cut = c;
+                (&cut, crate::kernels::debounce(cut.edges, crate::spi::REBUILD_DATA))
+            };
             // (the best reading with the lines it read them on and their settling: its bits sampled at the end)
             let mut best: Option<(Candidate, Vec<i64>, Vec<i64>, i64)> = None;
             // the lines as an I2C input sees them, a clock clipped shorter than a sample restored where one reading
@@ -943,14 +979,14 @@ pub fn candidates_named(
             for (name, ea) in rebuilt[ia].iter().filter(|_| below) {
                 let (ca, cb) = (
                     Channel::new(a.name, a.initial, ea),
-                    Channel::new(b.name, b.initial, &merged[ib]),
+                    Channel::new(b.name, b.initial, &merged),
                 );
                 if let Some(mut c) = read_restored(view, &ca, &cb, &[], ten)
                     && best.as_ref().is_none_or(|x| c.score > x.0.score)
                 {
                     c.params.insert("deglitch".into(), json!(crate::spi::REBUILD_DATA));
                     c.params.insert("clean".into(), json!(name));
-                    best = Some((c, ea.clone(), merged[ib].clone(), crate::spi::REBUILD_DATA));
+                    best = Some((c, ea.clone(), merged.clone(), crate::spi::REBUILD_DATA));
                 }
             }
             // (the bits written for the reading kept only: a long capture's rises are millions)

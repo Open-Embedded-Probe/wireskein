@@ -185,9 +185,11 @@ def _off_usual_text(o: dict) -> str:
 FOUND = {
     "clock_stretch": "clock stretch", "no_answer": "no answer", "address_busy": "no answer this time",
     "address_scan": "address scan", "data_nak": "byte not taken", "sda_held": "SDA held low",
-    "scl_held": "SCL held low", "spike": "thin pulse", "bounce": "bouncing edge", "speed_off": "speed off",
+    "scl_held": "SCL held low", "clock_stopped": "clock stopped", "spike": "thin pulse",
+    "bounce": "bouncing edge", "speed_off": "speed off",
     "inverted": "rests low (inverted)", "bad_character": "bad stop bit or parity", "error_frame": "error frame",
     "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
+    "id_no_answer": "no answer to 9F", "cs_each_byte": "CS let go after every byte",
     "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise", "ringing": "ringing",
     "not_read": "read badly or not at all",
 }

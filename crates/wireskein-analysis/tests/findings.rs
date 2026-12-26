@@ -151,6 +151,17 @@ fn a_line_held_low_and_a_thin_pulse() {
     assert_eq!(kinds(&f), ["sda_held"], "{f:?}");
     assert_eq!((&f[0]["s"], &f[0]["lines"]), (&json!(at), &json!(["SDA"])));
 
+    // SCL stops while SDA goes on: said where it stopped, on SCL
+    let mut b = Bus::new();
+    (0..12).for_each(|k| b.write(0x40, &[0x12, k, 0x5a], 0));
+    let cut = (b.scl.len() / 2) & !1;
+    let at = b.scl[cut - 1];
+    b.scl.truncate(cut);
+    let f = b.found();
+    let stopped: Vec<&Value> = f.iter().filter(|x| x["kind"] == "clock_stopped").collect();
+    assert_eq!(stopped.len(), 1, "{f:?}");
+    assert_eq!((&stopped[0]["s"], &stopped[0]["lines"]), (&json!(at), &json!(["SCL"])));
+
     // (SDA low through the first data byte's zeros: a pulse of 3 samples there)
     let mut b = Bus::new();
     (0..4).for_each(|k| b.write(0x40, &[0x00, k, 0x5a], 0));
@@ -306,4 +317,63 @@ fn a_stretch_not_read_is_said() {
     };
     let mid = (from + to) / 2;
     assert!(s <= mid && mid < e, "{s}..{e} of {from}..{to}");
+}
+
+/// Transfers of (what is sent, what comes back) in mode 0 at 1 MHz, the select low around each.
+fn spi(ts: &[(&[u8], &[u8])]) -> Vec<Value> {
+    let (mut clk, mut cs, mut t) = (vec![], vec![], 400i64);
+    let mut data = [(0u8, vec![]), (1u8, vec![])];
+    for (sent, back) in ts {
+        cs.push(t);
+        for (a, b) in sent.iter().zip(*back) {
+            for k in (0..8).rev() {
+                for (d, v) in data.iter_mut().zip([a, b]) {
+                    if d.0 != v >> k & 1 {
+                        d.0 ^= 1;
+                        d.1.push(t + 1);
+                    }
+                }
+                clk.extend([t + 5, t + 10]);
+                t += 10;
+            }
+        }
+        t += 5;
+        cs.push(t);
+        t += 60;
+    }
+    let [(_, mosi), (_, miso)] = data;
+    let all = vec![
+        line("CLK", 0, clk),
+        line("CS", 1, cs),
+        line("MOSI", 0, mosi),
+        line("MISO", 1, miso),
+    ];
+    found(all, t + 400)
+}
+
+#[test]
+fn a_chip_that_does_not_say_who_it_is_and_a_select_let_go_too_soon() {
+    let page: &[u8] = &[0x03, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    let held: &[u8] = &[255, 255, 255, 255, 0x57, 0x69, 0x72, 0x65, 0x53, 0x6b];
+    let (who, id): (&[u8], &[u8]) = (&[0x9f, 0, 0, 0], &[255, 0xef, 0x40, 0x18]);
+    assert_eq!(spi(&[(who, id), (page, held), (who, id)]), Vec::<Value>::new());
+
+    // asked twice, silent once
+    let f = spi(&[(who, id), (page, held), (who, &[255; 4])]);
+    assert_eq!(kinds(&f), ["id_no_answer"], "{f:?}");
+    assert_eq!((&f[0]["level"], &f[0]["lines"]), (&json!("warn"), &json!(["MISO"])));
+
+    // no line answers at all
+    let f = spi(&[(who, &[255; 4]), (page, &[255; 10]), (&[6], &[255])]);
+    assert_eq!(kinds(&f), ["id_no_answer"], "{f:?}");
+    assert_eq!((&f[0]["level"], &f[0]["lines"]), (&json!("note"), &json!(["MOSI"])));
+
+    // each byte a transfer of its own
+    let cut: Vec<(&[u8], &[u8])> = [0x9f, 0, 0, 0, 6, 2, 0, 1, 0, 0x57, 0x69]
+        .chunks(1)
+        .map(|b| (b, &[255u8][..]))
+        .collect();
+    let f = spi(&cut);
+    assert_eq!(kinds(&f), ["cs_each_byte"], "{f:?}");
+    assert_eq!((&f[0]["level"], &f[0]["lines"]), (&json!("warn"), &json!(["CS"])));
 }

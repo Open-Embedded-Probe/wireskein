@@ -43,6 +43,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("finding.sda_held.n", "SDA held low {time}", "SDA が Low のまま {time}"),
     ("finding.scl_held", "SCL held low", "SCL が Low のまま"),
     ("finding.scl_held.n", "SCL held low {time}", "SCL が Low のまま {time}"),
+    ("finding.clock_stopped", "Clock stopped", "クロックが停止"),
+    (
+        "finding.clock_stopped.n",
+        "Clock stopped, the data line goes on {time}",
+        "クロックが停止、データ線は {time} 続く",
+    ),
     ("finding.spike", "Thin pulse", "細いパルス"),
     ("finding.spike.n", "Thin pulse {time}", "細いパルス {time}"),
     ("finding.bounce", "Bouncing edge", "エッジのばたつき"),
@@ -55,6 +61,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("finding.error_frame", "Error frame", "エラーフレーム"),
     ("finding.no_ack", "Not acknowledged", "ACK なし"),
     ("finding.bad_frame", "Broken frame", "壊れたフレーム"),
+    (
+        "finding.id_no_answer",
+        "No answer to 9F (who are you)",
+        "9F（識別番号の読み出し）に応答なし",
+    ),
+    (
+        "finding.cs_each_byte",
+        "CS let go after every byte",
+        "CS が 1 バイトごとに戻っている",
+    ),
     ("finding.led_changed", "LED colour changed", "LED の色が変化"),
     (
         "finding.led_changed.n",

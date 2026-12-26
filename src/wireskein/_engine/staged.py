@@ -1187,6 +1187,43 @@ def i2c_fewer_clock(cap, scl: str, sda: str) -> bool:
     return 2 * len(K.deglitch(a, 4)) < len(K.deglitch(b, 4)) and 2 * len(a) < len(b)
 
 
+STOPPED_AFTER = 16       # SDA's changes after SCL's last one, for SCL to have stopped part way
+
+
+def to_the_clocks_end(cap, scl: str, sda: str):
+    """The two lines to where SCL stopped, where it did: SCL silent from some point to the end, longer than ever before
+    in its life, SDA going on (a glitch filter locked up, a wire come off). The bus is read up to there; what SDA does
+    after it, no clock tells. None where SCL did not stop; the Rust core's i2c::to_the_clock_s_end."""
+    a, b = cap.channel(scl), cap.channel(sda)
+    ea, eb = np.asarray(a.edges, np.int64), np.asarray(b.edges, np.int64)
+    if len(ea) < 2 or not len(eb):
+        return None
+    last = int(ea[-1])
+    k = int(np.searchsorted(eb, last, "right"))
+    if len(eb) - k < STOPPED_AFTER or int(eb[-1]) - last <= int(np.diff(ea).max()):
+        return None
+    k += (int(b.initial) ^ (k & 1)) == 0       # (the STOP that ends the last transfer: SDA's next change where it is low)
+    n = max(last, int(eb[k - 1]) if k else 0) + 1
+    return Capture(cap.rate, n, [a, replace(b, edges=eb[:k])])
+
+
+def _i2c_clock_stopped(cap, sv, hints: dict | None, group_ok, have: list) -> list:
+    """The I2C readings of the pairs whose clock stopped part way, each of its lines up to there: the survey, looking
+    at the whole, finds a "SDA" that keeps to no clock (and a UART reads it, a bus's bits framed by luck). Pairs read as
+    I2C whole (`have`) are left as they are."""
+    read = {(n.roles.get("scl"), n.roles.get("sda")) for n in have if n.analyzer == "i2c"}
+    out = []
+    for scl in sv.active:
+        for sda in sv.active:
+            if scl == sda or (scl, sda) in read or not group_ok(Group("sync", clock=scl, data=(sda,))):
+                continue
+            cut = to_the_clocks_end(cap, scl, sda)
+            if cut is not None and not i2c_fewer_clock(cut, scl, sda):
+                out += [n for n in analyze(cut, {**(hints or {}), "protocols": ["i2c"]}).roots
+                        if n.analyzer == "i2c" and (n.roles.get("scl"), n.roles.get("sda")) == (scl, sda)]
+    return out
+
+
 def same_time(a, b, n: int) -> float:
     """The share of the capture's n samples in which line b (a view of a) is at the level a is: the level differs
     between every other change of the changes not both have. (The Rust core's spi::same_time.)"""
@@ -2636,6 +2673,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             n.layers = {"bits": fr.source, "frames": fr}
                             roots.append(n)
     roots = _role_best(_role_owned(roots, cap))
+    if run_sync and (not allowed or "i2c" in allowed):
+        roots += _i2c_clock_stopped(cap, c.sv, hints, group_ok, roots)
     t["sync"] = time.perf_counter() - t0
     t0 = time.perf_counter()
     run_async = not allowed or bool(allowed & ASYNC)

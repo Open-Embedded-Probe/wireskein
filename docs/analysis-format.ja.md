@@ -222,6 +222,7 @@ analyze が、読めた内容と線の変化から自分で見つけた、見る
 | `address_scan` | note | 応えないアドレスが 8 個以上: 部品探し。1 件にまとめる | `silent`（応えなかった数）、`answered`（応えたアドレス） |
 | `data_nak` | warn | 書き込みのバイトを相手が受け取らなかった | `addr`、`byte`（何バイト目か） |
 | `sda_held`、`scl_held` | error | 通信していないのに、SDA（SCL）が約 10 クロック分より長く Low | |
+| `clock_stopped` | error | SCL の変化が途中で止まり、SDA だけが続いている。バスはそこまでしか読めない | `others_after`: その後の SDA の変化の数 |
 | `spike` | warn | 1 ビット（I2C は SCL の Low）の 5 分の 1 より細いパルス。線は元のレベルに戻る | `changes` |
 | `bounce` | warn | 1 つのエッジが、しきい値を何度もまたいだ | `changes` |
 | `speed_off` | warn | UART の速度が、よく使う速度から 2〜7.5 % ずれている（8 文字以上読めたとき） | `baud`、`usual`、`percent` |
@@ -230,6 +231,8 @@ analyze が、読めた内容と線の変化から自分で見つけた、見る
 | `error_frame` | error | CAN のフレームがエラーフラグで切られた | `id`、`error` |
 | `no_ack` | error | CAN のフレームに誰も ACK を返さなかった | `id` |
 | `bad_frame` | error | CAN のフレームのほかの誤り | `id`、`error` |
+| `id_no_answer` | warn、note | SPI で識別番号を読み出したのに（`9F`。フラッシュメモリの命令）、何も返ってこない。応答の線が同じレベルのまま（warn）か、記録したどの線にも応答がない（note。記録していないだけかもしれない） | `command` |
+| `cs_each_byte` | warn | `9F` の後と、その応答を読むための各バイトの後で、チップセレクトが戻っている。部品は 1 バイトずつを別の命令と受け取る | `command` |
 | `led_changed` | error | RGB LED の入力と、その LED の出力の両方が記録にあって、送られた色と違う色が次へ渡った | `led`（何個目か）、`sent`、`got` |
 | `low_high` | note | 電圧から作った線で、High が 2.0 V に届かない。3.3 V や 5 V のロジックの入力は High と読まないことがある | `volts`（High の電圧） |
 | `high_low` | warn | Low が 0.8 V より下がらない。1 本の線に出力が 2 つつながっている、など | `volts`（Low の電圧） |
