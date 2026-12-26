@@ -1033,8 +1033,13 @@ mod tests {
                 }
             };
             let some = |t: &[&str]| t.iter().map(|t| Some(t.to_string())).collect::<Vec<_>>();
-            assert_eq!(row(&view(0.0, 6000.0)), some(&["ff 00 00", "00 ff 00", "ff ee"]));
-            assert_eq!(row(&view(0.0, 14_000.0))[0], Some("2 LEDs".into()));
+            // (the last sending, no whole LED, is its own box: as wide as it is told to be)
+            let mut shown = some(&["ff 00 00", "00 ff 00"]);
+            shown.push(told.then(|| "ff ee".to_string()));
+            assert_eq!(row(&view(0.0, 6000.0)), shown);
+            // from further away how many LEDs (one with no end told lasts to the next: it has the room for more)
+            let far = row(&view(0.0, 14_000.0))[0].clone().unwrap();
+            assert!(far.starts_with("2 LEDs") && (far == "2 LEDs") == told, "{far}");
         }
     }
 

@@ -31,7 +31,9 @@ fn pairs(hex: &str) -> String {
 /// no whole number of three (red, green, blue and white). None: neither, no LED strip's.
 pub(crate) fn led_bytes(hex: &str) -> Option<usize> {
     let n = hex.len() / 2;
-    [3, 4].into_iter().find(|k| n > 0 && hex.is_ascii() && n % k == 0)
+    [3, 4]
+        .into_iter()
+        .find(|&k| n > 0 && hex.is_ascii() && n.is_multiple_of(k))
 }
 
 fn bytes(it: &Value, k: &str) -> Option<String> {

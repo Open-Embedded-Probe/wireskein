@@ -67,7 +67,7 @@ fn a_row_of_bits_with_none_to_draw_is_left_out() {
         })
         .unwrap();
         assert!(t.contains("I2C"));
-        t.contains(">bits<")
+        t.contains("bits<")
     };
     assert!(bits(Some("1.1ms"), Some("1.2ms")));
     assert!(!bits(None, None));

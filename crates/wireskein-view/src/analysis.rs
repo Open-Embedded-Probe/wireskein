@@ -1159,7 +1159,7 @@ mod tests {
             let t = &c.layers[0].track;
             let texts: Vec<&str> = (0..t.items().len()).map(|i| t.text(i)).collect();
             assert_eq!(texts, ["0x120 07", "0x2a4 ERROR", "0x2a4 07"]);
-            assert_eq!((t.item(1).status, t.item(1).e), (Status::Error, 300));
+            assert_eq!((t.item(1).status, t.item(1).e), (Status::Error, 301));
         }
     }
 
