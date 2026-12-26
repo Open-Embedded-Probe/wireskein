@@ -260,17 +260,16 @@ pub fn nice_step(min: f64) -> f64 {
     p * 10.0
 }
 
-/// A ruler's label: `s` in the unit of `step`, with the digits the step needs.
-pub fn fmt_ruler(s: f64, step: f64) -> String {
-    let (div, unit) = if step >= 1.0 {
-        (1.0, "s")
-    } else if step >= 1e-3 {
-        (1e-3, "ms")
-    } else if step >= 1e-6 {
-        (1e-6, "µs")
-    } else {
-        (1e-9, "ns")
-    };
+/// A ruler's label: `s` in the unit of `step`, or in a larger one where the ruler's numbers would run to five digits
+/// (`most`: the furthest from 0 on it: "634.5 µs", not "634500 ns"), with the digits the step needs.
+pub fn fmt_ruler(s: f64, step: f64, most: f64) -> String {
+    const UNITS: [(f64, &str); 4] = [(1e-9, "ns"), (1e-6, "µs"), (1e-3, "ms"), (1.0, "s")];
+    let own = UNITS.iter().rposition(|u| step >= u.0).unwrap_or(0);
+    let (div, unit) = UNITS[own..]
+        .iter()
+        .find(|u| most.abs() / u.0 < 9999.5)
+        .copied()
+        .unwrap_or(UNITS[3]);
     let digits = ((div / step).log10().ceil().max(0.0)) as usize;
     format!("{:.*} {unit}", digits, s / div)
 }
@@ -294,6 +293,7 @@ pub fn ruler(vp: &Viewport, axis: &TimeAxis, min_px: f32) -> Vec<RulerTick> {
     let step = nice_step(s_per_px * min_px.max(8.0) as f64);
     let minor = step / 5.0;
     let (s0, s1) = (axis.secs(vp.t0), axis.secs(vp.t1()));
+    let most = s0.abs().max(s1.abs());
     let mut k = (s0 / minor).floor() as i64;
     let end = (s1 / minor).ceil() as i64;
     while k <= end && out.len() < 4096 {
@@ -304,7 +304,7 @@ pub fn ruler(vp: &Viewport, axis: &TimeAxis, min_px: f32) -> Vec<RulerTick> {
             let label = match (major, axis.wall_day) {
                 (false, _) => String::new(),
                 (true, Some(_)) => fmt_day_time(s, (-step.log10()).ceil().max(0.0) as usize),
-                (true, None) => fmt_ruler(s, step),
+                (true, None) => fmt_ruler(s, step, most),
             };
             out.push(RulerTick { x, major, label });
         }
@@ -324,7 +324,13 @@ mod tests {
         assert_eq!(nice_step(1.2e-6), 2e-6);
         assert_eq!(fmt_time(1.5e-6), "1.5000 µs");
         assert_eq!(fmt_freq(100e3), "100.0000 kHz");
-        assert_eq!(fmt_ruler(2e-3, 1e-3), "2 ms");
+        assert_eq!(fmt_ruler(2e-3, 1e-3, 2e-3), "2 ms");
+        // the step's own unit while its numbers are short, one for the whole ruler
+        assert_eq!(fmt_ruler(800e-9, 200e-9, 1.4e-6), "800 ns");
+        assert_eq!(fmt_ruler(634.5e-6, 500e-9, 637.5e-6), "634.5 µs");
+        assert_eq!(fmt_ruler(-9.98e-6, 20e-9, 12e-6), "-9.98 µs");
+        assert_eq!(fmt_ruler(12.345678, 1e-6, 12.4), "12.345678 s");
+        assert_eq!(fmt_ruler(20000.0, 1e4, 1e5), "20000 s");
     }
 
     #[test]

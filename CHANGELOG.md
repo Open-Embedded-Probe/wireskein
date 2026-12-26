@@ -75,6 +75,8 @@
 - (JA) ブラウザ版: リボンを開いたままにすれば、次に開いたときも、新しいタブでも開いています（デスクトップ版と同じ）。配置を最初に戻すと、最初と同じように畳みます（前は開いていました）。
 - (EN) Analysis: a recording of many lines that never rest (a 16-bit counter, an address bus) is analyzed in about half the time, with the same results.
 - (JA) 解析: 変化し続ける線が多い記録（16 ビットのカウンタ、アドレスバスなど）の解析時間が、およそ半分になりました。結果は同じです。
+- (EN) Both apps and saved pictures: the ruler keeps its numbers short: `634.5 µs` where it was `634500 ns`. A bus with one row is called by the bus alone (`CAN 500k`, `I2S 48k`; it was `CAN frames`).
+- (JA) 両方のアプリと保存した画像: 拡大しても、時間の目盛りの桁が長くならないようにしました（`634500 ns` ではなく `634.5 µs`）。行が 1 つだけのバスは、バスの名前だけで呼びます（`CAN フレーム` ではなく `CAN 500k`、`I2S 48k`）。
 - (EN) Both apps and saved pictures: the names of markers close together are no longer written over each other: each is cut where the next one starts, and a span that began before the view has its name at the left edge. A digital line made of a voltage (`A0_d`) says in its tip which channel it is made from and at what levels.
 - (JA) 両方のアプリと保存した画像: 近くに並んだマーカーの名前が重ならないようになりました。次のマーカーの手前で「…」と切り、画面より前から始まる範囲の名前は左端に出します。電圧から作ったデジタルの線（`A0_d`）は、名前にポインターを置くと、元のチャンネルとしきい値が出ます。
 - (EN) Desktop app: what is exported (a list, a table, a picture, a range) is offered under a name no file has yet (`x-2.csv`), as a first save is.

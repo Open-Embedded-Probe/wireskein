@@ -161,7 +161,18 @@ pub fn label_lanes(
     hz: (Option<f64>, Option<f64>),
     lang: Lang,
 ) {
+    // the rows of each bus: one alone is called by the bus
+    let bus = |k: &LaneKind| match *k {
+        LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => Some((false, claim)),
+        LaneKind::RefAnn { claim, .. } => Some((true, claim)),
+        _ => None,
+    };
+    let mut rows = std::collections::HashMap::new();
+    for b in lanes.iter().filter_map(|l| bus(&l.kind)) {
+        *rows.entry(b).or_insert(0usize) += 1;
+    }
     for l in lanes {
+        let alone = bus(&l.kind).is_some_and(|b| rows[&b] == 1);
         let (an, claim, layer) = match l.kind {
             // (an I2C bus's bits)
             LaneKind::Bits { .. } => {
@@ -182,9 +193,10 @@ pub fn label_lanes(
         // a row of several layers is called by the bus ("I2C", "SPI MOSI")
         l.label = match merge {
             Some(m) => crate::rows::merged_label(c, m),
+            None if alone => protocol_name(&c.protocol),
             None => ann_label(c, layer, lang),
         };
-        // ("UART 108300", "CAN frames · 500k")
+        // ("UART 108300", "CAN 500k"; "CAN frames · 500k" with another row of it below)
         if let Some(mut s) = set_speed(c, hz).filter(|_| l.head) {
             if let Some(f) = format_text(c, lang) {
                 s = format!("{s} {f}");
