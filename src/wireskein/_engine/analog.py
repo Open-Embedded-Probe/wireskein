@@ -188,9 +188,30 @@ def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[f
     return (low, high) if np.count_nonzero(known[1:] != known[:-1]) >= _LEAST_CHANGES else None
 
 
+# the share of the time two channels are at a level together from which they are one signal (_together)
+TOGETHER = 0.9
+
+
+def _together(x: Channel, y: Channel) -> float:
+    """Of the time either channel is at a level, the share both are, from the first change of the two to the last: the
+    lower of the two levels' (0: a channel that does not change)."""
+    a, b = np.asarray(x.edges, np.int64), np.asarray(y.edges, np.int64)
+    if len(a) < 2 or len(b) < 2:
+        return 0.0
+    t = np.union1d(a, b)
+    p, q = (c.initial ^ (np.searchsorted(e, t[:-1], "right") & 1) for c, e in ((x, a), (y, b)))
+    w = np.diff(t)
+    low, high, apart = (int(w[m].sum()) for m in ((p == q) & (p == 0), (p == q) & (p == 1), p != q))
+    return min(n / max(n + apart, 1) for n in (low, high))
+
+
 def same_signal(made: Channel, own: Channel, sample: float) -> bool:
     """Whether `made` (an analog channel read as logic) is the signal a logic channel of the recording already has:
-    about as many changes, and nearly each at one of its, the same way. sample: the ticks of an analog sample."""
+    about as many changes, and nearly each at one of its, the same way; or at the same level nearly all the time (a
+    signal that rings or bounces at its thresholds: how many changes that makes hangs on where they are). sample: the
+    ticks of an analog sample."""
+    if _together(made, own) >= TOGETHER:
+        return True
     a, b = np.asarray(made.edges, np.int64), np.asarray(own.edges, np.int64)
     if len(a) < 2 or abs(len(a) - len(b)) > max(len(a), len(b)) // 10 + 2:
         return False

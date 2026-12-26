@@ -222,3 +222,17 @@ def test_an_overview_and_the_states_tell_of_voltages(monkeypatch, rust):
     logic_only = Path(__file__).parent / "data" / "examples" / "mixed-0.wireskein"
     assert "analog" not in survey.survey_file(logic_only)
     assert all("thresholds_found" not in p for p in states.of_file(logic_only)["parts"])
+
+
+def test_a_ringing_voltage_is_the_signal_its_logic_line_has():
+    """An analog channel beside the logic line of the same wire: one signal, though it rings at the thresholds and so
+    changes three times as often on one of the two; another wire's is not."""
+    from wireskein._engine.analog import same_signal
+    from wireskein._engine.model import Channel
+    line = lambda edges, initial=1: Channel("X", initial, np.array(edges, np.int64))
+    own = line([i * 100 for i in range(1, 100)])
+    rings = [i * 100 + k for i in range(1, 100) for k in (0, 3, 5)]
+    assert same_signal(line(rings), own, 1.0) and same_signal(own, line(rings), 1.0)
+    assert not same_signal(line([e + 33 for e in rings]), own, 1.0)
+    assert not same_signal(line(rings, 0), own, 1.0)
+    assert not same_signal(line([]), own, 1.0) and not same_signal(own, line([5]), 1.0)

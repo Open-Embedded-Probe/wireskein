@@ -364,9 +364,13 @@ pub fn auto_threshold(v: impl Iterator<Item = f64> + Clone, least_swing: f64) ->
 }
 
 /// Whether line `made` (an analog channel read as logic) is the signal a logic line of the recording already has:
-/// about as many changes, and nearly each at one of its, the same way. Reading both would tell a bus twice.
-/// `sample`: the ticks of a sample of the analog channel.
+/// about as many changes, and nearly each at one of its, the same way; or at the same level nearly all the time (a
+/// signal that rings or bounces at its thresholds: how many changes that makes hangs on where they are). Reading both
+/// would tell a bus twice. `sample`: the ticks of a sample of the analog channel.
 pub fn same_signal(made: &Line, own: &Line, sample: f64) -> bool {
+    if together(made, own) >= TOGETHER {
+        return true;
+    }
     let (a, b) = (&made.edges, &own.edges);
     if a.len() < 2 || a.len().abs_diff(b.len()) > a.len().max(b.len()) / 10 + 2 {
         return false;
@@ -388,6 +392,36 @@ pub fn same_signal(made: &Line, own: &Line, sample: f64) -> bool {
             .any(|j| own.initial ^ (j as u8 & 1) == to) as usize;
     }
     found * 10 >= a.len() * 9
+}
+
+/// The share of the time two lines are at a level together from which they are one signal (`together`).
+const TOGETHER: f64 = 0.9;
+
+/// Of the time either line is at a level, the share both are, from the first change of the two to the last: the lower
+/// of the two levels' (0: a line that does not change).
+fn together(x: &Line, y: &Line) -> f64 {
+    let (a, b) = (&x.edges, &y.edges);
+    if a.len() < 2 || b.len() < 2 {
+        return 0.0;
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut t = a[0].min(b[0]);
+    // the time both are low, both high, and apart
+    let mut n = [0i64; 3];
+    while i < a.len() || j < b.len() {
+        let next = match (a.get(i), b.get(j)) {
+            (Some(&p), Some(&q)) => p.min(q),
+            (Some(&p), None) => p,
+            (None, q) => *q.expect("one of the two goes on"),
+        };
+        let (p, q) = (x.initial ^ (i as u8 & 1), y.initial ^ (j as u8 & 1));
+        n[if p == q { p as usize } else { 2 }] += next - t;
+        t = next;
+        i += (a.get(i) == Some(&next)) as usize;
+        j += (b.get(j) == Some(&next)) as usize;
+    }
+    let share = |k: usize| n[k] as f64 / (n[k] + n[2]).max(1) as f64;
+    share(0).min(share(1))
 }
 
 #[cfg(test)]
@@ -518,6 +552,13 @@ mod tests {
         assert!(!same_signal(&made(own.edges.clone(), 0), &own, 1.0));
         assert!(!same_signal(&made((1..100).map(|i| i * 137).collect(), 1), &own, 1.0));
         assert!(!same_signal(&made(vec![], 1), &own, 1.0));
+        // it rings: each change there and back once more, on either of the two
+        let ringing = made((1..100).flat_map(|i| [i * 100, i * 100 + 3, i * 100 + 5]).collect(), 1);
+        assert!(same_signal(&ringing, &own, 1.0) && same_signal(&own, &ringing, 1.0));
+        // a line that rings as much and is another's: a third of a half period later, the other way up
+        let late = made(ringing.edges.iter().map(|e| e + 33).collect(), 1);
+        assert!(!same_signal(&late, &own, 1.0));
+        assert!(!same_signal(&made(ringing.edges.clone(), 0), &own, 1.0));
     }
 
     fn trace(values: Vec<f64>) -> Analog {
