@@ -555,6 +555,13 @@ pub enum Command {
         id: MarkerId,
         color: Option<Rgba>,
     },
+    /// a marker over an item read or a thing found, by its words; one found on a channel: on that channel
+    MarkItem(ItemRef),
+    /// the channel a marker is on, framed there alone (its name in the recording; None: over every lane)
+    SetMarkerLine {
+        id: MarkerId,
+        line: Option<String>,
+    },
     MoveMarker {
         id: MarkerId,
         t: Tick,

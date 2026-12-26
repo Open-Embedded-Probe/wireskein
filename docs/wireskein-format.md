@@ -388,6 +388,7 @@ Marker:
 | `uncertainty_ticks` | number (optional) | Uncertainty of `t` (and `end`), ±ticks |
 | `time` | string (optional) | When it was placed (ISO 8601, with time zone offset) |
 | `hidden` | boolean (optional) | `true`: a marker hidden in a viewer (not drawn, still listed). Absent: not hidden. A reader that does not know it may pass over it |
+| `line` | string (optional) | The channel it is on (its name in `capture.json`): a viewer frames it on that channel alone. Absent: over every channel. A reader that does not know it, or has no such channel, may draw it over every one |
 | `part` | integer (optional) | The part (§3.4, from 0) whose ticks these are. Absent: part 0. In a file of two parts or more, writers always give it |
 
 - `t` and `end` are ticks of the `part` (from that part's tick 0). A viewer draws the marker while it shows that part.

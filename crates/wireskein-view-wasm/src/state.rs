@@ -587,6 +587,8 @@ pub fn state(s: &Session) -> Value {
         })).collect::<Vec<_>>(),
         "time_base": time_base(s.time_base),
         "markers": markers(s),
+        // the channels a marker can be on: [name in the recording, name on the screen]
+        "marker_lines": s.marker_lines(),
         "markers_hidden": {"all": s.markers_hidden, "n": s.n_markers_hidden()},
         "shown": shown(s),
         "callouts": callouts(s),

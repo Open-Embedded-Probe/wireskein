@@ -30,6 +30,8 @@ pub struct Marker {
     pub time: Option<String>,
     /// hidden in the viewer: not drawn, passed by "next marker", still listed (the file's `hidden`)
     pub hidden: bool,
+    /// the channel it is on: framed there alone (the file's `line`, a name of the recording's); None: over every lane
+    pub line: Option<String>,
     /// the keys this crate does not know, as read
     pub extra: Vec<(String, J)>,
 }
@@ -47,6 +49,7 @@ impl Marker {
             by: Some("viewer".into()),
             time: None,
             hidden: false,
+            line: None,
             extra: vec![],
         }
     }
@@ -68,7 +71,7 @@ impl Marker {
         for (k, v) in m.items() {
             if !matches!(
                 k.as_str(),
-                "t" | "end" | "label" | "note" | "by" | "time" | "color" | "part" | "hidden"
+                "t" | "end" | "label" | "note" | "by" | "time" | "color" | "part" | "hidden" | "line"
             ) {
                 extra.push((k.clone(), v.clone()));
             }
@@ -83,6 +86,7 @@ impl Marker {
             by: m.get("by").s().map(String::from),
             time: m.get("time").s().map(String::from),
             hidden: m.get("hidden") == &J::Bool(true),
+            line: m.get("line").s().map(String::from),
             extra,
         })
     }
@@ -108,6 +112,9 @@ impl Marker {
         }
         if self.hidden {
             d.push(("hidden".into(), J::Bool(true)));
+        }
+        if let Some(l) = &self.line {
+            d.push(("line".into(), J::from(l.as_str())));
         }
         if let Some(p) = part {
             d.push(("part".into(), J::Int(p as i64)));

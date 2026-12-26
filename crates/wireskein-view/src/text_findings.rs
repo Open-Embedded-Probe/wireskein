@@ -37,6 +37,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{addr} did not take byte {byte}",
         "{addr} が {byte} バイト目を受け取らず",
     ),
+    ("finding.not_read", "Not read", "読めていない"),
+    ("finding.not_read.n", "Not read {time}", "読めていない {time}"),
     ("finding.sda_held", "SDA held low", "SDA が Low のまま"),
     ("finding.sda_held.n", "SDA held low {time}", "SDA が Low のまま {time}"),
     ("finding.scl_held", "SCL held low", "SCL が Low のまま"),
@@ -79,6 +81,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("finding.ringing", "Ringing", "鳴り（リンギング）"),
     ("finding.ringing.n", "Ringing {volts} V", "鳴り（リンギング）{volts} V"),
+    // the channel a marker placed by hand is on
+    ("marker.line", "On", "チャンネル"),
+    ("marker.every_line", "every channel", "すべての行"),
+    ("marker.of_item", "Make it a marker", "マーカーにする"),
     // the switch of their frames on the waveform
     ("rb.short.view.findings", "Hide what was found", "気づいた点の枠を消す"),
     ("rb.findings_show", "Show what was found", "気づいた点の枠を出す"),

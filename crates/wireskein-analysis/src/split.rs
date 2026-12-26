@@ -606,7 +606,18 @@ pub(crate) fn unread_summary(items: &[Value]) -> Value {
 /// What a part read in pieces gives: its whole lines when it is one piece (read as usual), else its claims and split.
 pub enum Split {
     Whole(Vec<Line>),
-    Pieces(Vec<Value>, Value),
+    /// the claims, the split, what is worth a look (`findings`)
+    Pieces(Vec<Value>, Value, Vec<Value>),
+}
+
+/// A claim's roles: role -> line.
+fn roles_of(c: &Value) -> std::collections::BTreeMap<String, String> {
+    let roles = c["roles"].as_object();
+    roles
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .collect()
 }
 
 /// A part read from a source in pieces (Python's `decode._analyze_split`): the claims (confirmed or likely) of the
@@ -624,6 +635,7 @@ pub fn analyze(
     head: &Map<String, Value>,
     gf: Option<&Value>,
     depth: &str,
+    volts: &crate::volts::Volts,
 ) -> Result<Split, String> {
     use crate::decode;
     let n = src.n();
@@ -703,8 +715,22 @@ pub fn analyze(
         None => None,
     };
     let mut outs = vec![];
+    let mut found = crate::findings::Pieces::default();
+    for (i, c) in keep.iter().enumerate() {
+        let roles = roles_of(c);
+        let b = crate::findings::Bus {
+            i,
+            protocol: c["protocol"].as_str().unwrap_or(""),
+            roles: &roles,
+            params: &Map::new(),
+            lay: &Map::new(),
+        };
+        found.levels(&b, &tried[k0].1, volts, rate);
+    }
     for (p, w) in tried.into_iter().chain(&mut sp) {
-        let mut d = decode::piece(&p, &w, rate, &spec, head, o.reanalyze, &edges, n, gf)?;
+        let mut here = crate::findings::Pieces::default();
+        let mut d = decode::piece(&p, &w, rate, &spec, head, o.reanalyze, &edges, n, gf, Some(&mut here))?;
+        found.take(here, p.a, (p.s, p.e));
         if let Some(s) = sink.as_mut() {
             s.take(&p, &mut d)?;
         }
@@ -758,7 +784,17 @@ pub fn analyze(
             .map(|c| json!({"protocol": c["protocol"], "roles": c["roles"], "verdict": c["verdict"]}))
             .collect::<Vec<_>>()
     );
-    Ok(Split::Pieces(claims, split))
+    for d in split["doubtful"].as_array().into_iter().flatten() {
+        let at = (d["s"].as_i64().unwrap_or(0), d["e"].as_i64().unwrap_or(0));
+        let why = d["why"].as_str().unwrap_or("");
+        for (i, c) in keep.iter().enumerate() {
+            // (as `decode::doubt_why` names a bus)
+            if why.contains(&format!("bus {i} (")) {
+                found.not_read(i, roles_of(c).into_values().collect(), at);
+            }
+        }
+    }
+    Ok(Split::Pieces(claims, split, found.end(None)))
 }
 
 #[cfg(test)]

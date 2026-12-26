@@ -164,6 +164,32 @@ fn rests_at_high(c: &Channel, n: i64) -> bool {
         .is_some_and(|(_, &v)| v == 1)
 }
 
+pub const REST_HIGHS: f64 = 2.0; // SCL's longest high this many times its usual one: the bus at rest, not a bit
+
+/// Whether the two rest high together: SDA high in the middle of SCL's longest high, one far longer than a bit's. A
+/// piece of a busy bus that starts inside a transfer rests high for a shorter time than SDA is low for a byte's zeros,
+/// neither line high at its longest run (Python's `staged.i2c_rest_together`).
+fn rest_together(scl: &Channel, sda: &Channel, n: i64) -> bool {
+    let (start, length, level) = crate::kernels::runs(scl, n);
+    let mut highs: Vec<i64> = vec![];
+    let mut longest = (0i64, 0i64);
+    for ((&s, &l), _) in start.iter().zip(&length).zip(&level).filter(|(_, v)| **v == 1) {
+        if highs.is_empty() || l > longest.1 {
+            longest = (s, l);
+        }
+        highs.push(l);
+    }
+    if highs.len() < 4 {
+        return false;
+    }
+    highs.sort_unstable();
+    if (longest.1 as f64) < REST_HIGHS * highs[highs.len() / 2] as f64 {
+        return false;
+    }
+    let at = longest.0 + longest.1 / 2;
+    sda.initial ^ (sda.edges.partition_point(|&e| e <= at) & 1) as u8 == 1
+}
+
 pub const STATIC_SHARE: f64 = 0.95; // one value this share of the words at least ...
 pub const STATIC_DATA: f64 = 0.1; // ... a line held: the reading keeps this share of its score
 pub const REST: f64 = 8.0; // half periods: a high run this long is a rest (a bounced clock's runs merge to a few)
@@ -832,9 +858,10 @@ pub fn candidates_named(
             // the settling)
             let fewer = 2 * settled[ia].0 < settled[ib].0 && 2 * a.edges.len() < b.edges.len();
             // (idling high, or high as the capture starts - a bus left held low at its end: a target stopped mid
-            // byte - or resting high at its longest run - a piece of a busy bus, SDA low more than high)
+            // byte - or resting high at its longest run - a piece of a busy bus, SDA low more than high; or the two
+            // at rest together, a piece that starts inside a transfer)
             let high = |i: usize, c: &Channel| settled[i].1 == 1 || c.initial == 1 || rests_at_high(c, view.n_samples);
-            if ia == ib || fewer || !high(ia, a) || !high(ib, b) {
+            if ia == ib || fewer || !(high(ia, a) && high(ib, b) || rest_together(a, b, view.n_samples)) {
                 continue;
             }
             // SDA keeping to SCL as data, KEEPS_MIN or more (Python reads I2C on the survey's groups only: a clock and

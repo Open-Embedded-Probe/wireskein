@@ -9,6 +9,7 @@
 use crate::order;
 use crate::volts::Volts;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use wireskein_io::Line;
 
 /// Findings of one kind given at most: a line of noise makes thousands, and the first tell as much.
@@ -61,11 +62,12 @@ struct Found {
 }
 
 /// The claim as the rules read it.
-struct Bus<'a> {
-    i: usize,
-    protocol: &'a str,
-    claim: &'a wireskein_core::Claim,
-    lay: Map<String, Value>,
+pub(crate) struct Bus<'a> {
+    pub i: usize,
+    pub protocol: &'a str,
+    pub roles: &'a BTreeMap<String, String>,
+    pub params: &'a Map<String, Value>,
+    pub lay: &'a Map<String, Value>,
 }
 
 fn items<'a>(lay: &'a Map<String, Value>, key: &str) -> &'a [Value] {
@@ -85,39 +87,164 @@ pub fn of(
     n: i64,
     window: Option<(i64, i64)>,
 ) -> Vec<Value> {
-    let buses: Vec<Bus> = claims
+    let read: Vec<(usize, &wireskein_core::Claim, Map<String, Value>)> = claims
         .iter()
         .enumerate()
         .filter(|(_, c)| c.verdict != "ambiguous")
-        .map(|(i, c)| Bus {
-            i,
-            protocol: &c.protocol,
-            claim: c,
-            lay: order::layers_without(&c.layers, order::sampled_layers(&c.protocol)),
+        .map(|(i, c)| {
+            let lay = order::layers_without(&c.layers, order::sampled_layers(&c.protocol));
+            (i, c, lay)
         })
         .collect();
-    let mut out = vec![];
+    let buses: Vec<Bus> = read
+        .iter()
+        .map(|(i, c, lay)| Bus {
+            i: *i,
+            protocol: &c.protocol,
+            roles: &c.roles,
+            params: &c.params,
+            lay,
+        })
+        .collect();
+    let mut p = Pieces::default();
     for b in &buses {
+        p.read(b, lines, rate, n);
+        levels(b, lines, volts, rate, &mut p.out);
+    }
+    leds(&buses, rate, &mut p.out);
+    p.end(window)
+}
+
+/// What the buses of a part hold, gathered bus by bus; of a part read in pieces, piece by piece (`split::analyze`; the
+/// LEDs' colours are not compared there).
+#[derive(Default)]
+pub(crate) struct Pieces {
+    out: Vec<Found>,
+    /// (claim, address) of the I2C addresses that answered at least once
+    answered: BTreeSet<(usize, i64)>,
+}
+
+/// The kinds told once for the whole recording.
+const OF_ALL: [&str; 2] = ["speed_off", "inverted"];
+
+impl Pieces {
+    /// What one bus tells by itself, of `lines` of `n` ticks.
+    pub fn read(&mut self, b: &Bus, lines: &[Line], rate: f64, n: i64) {
         match b.protocol {
-            "i2c" => i2c(b, lines, n, &mut out),
-            "uart" => uart(b, rate, n, &mut out),
-            "can" => can(b, &mut out),
+            "i2c" => i2c(b, lines, n, self),
+            "uart" => uart(b, rate, n, &mut self.out),
+            "can" => can(b, &mut self.out),
             _ => {}
         }
         if let Some(unit) = shortest(b, rate) {
-            thin(b, lines, unit, &mut out);
+            thin(b, lines, unit, &mut self.out);
         }
-        levels(b, lines, volts, rate, &mut out);
     }
-    leds(&buses, rate, &mut out);
-    listed(out, window)
+
+    /// What its voltages tell (of the whole part, in its own ticks); `lines`: where the bus's clock is measured.
+    pub fn levels(&mut self, b: &Bus, lines: &[Line], volts: &Volts, rate: f64) {
+        levels(b, lines, volts, rate, &mut self.out);
+    }
+
+    /// A piece's, read from tick `at` of the part on: those that start in its own ticks `own`, in the part's.
+    pub fn take(&mut self, piece: Pieces, at: i64, own: (i64, i64)) {
+        self.answered.extend(piece.answered);
+        let mut held: BTreeMap<(&str, usize), usize> = BTreeMap::new();
+        for f in &self.out {
+            *held.entry((f.kind, f.claim)).or_default() += 1;
+        }
+        for mut f in piece.out {
+            (f.s, f.e) = (f.s + at, f.e + at);
+            if OF_ALL.contains(&f.kind) {
+                match self.out.iter_mut().find(|x| (x.kind, x.claim) == (f.kind, f.claim)) {
+                    Some(x) => x.e = x.e.max(f.e),
+                    None => self.out.push(f),
+                }
+                continue;
+            }
+            // (whether an address was busy or never there is known at the end)
+            let k = held.entry((f.kind, f.claim)).or_default();
+            if own.0 <= f.s && f.s < own.1 && (*k < MOST || f.kind == "no_answer") {
+                *k += 1;
+                self.out.push(f);
+            }
+        }
+    }
+
+    /// A piece `at` (its ticks) that claim's roles read badly or not at all; pieces one after another are one stretch.
+    pub fn not_read(&mut self, claim: usize, lines: Vec<String>, at: (i64, i64)) {
+        let before = |f: &&mut Found| (f.kind, f.claim, f.e) == ("not_read", claim, at.0);
+        if let Some(f) = self.out.iter_mut().find(before) {
+            f.e = at.1;
+            return;
+        }
+        self.out.push(Found {
+            kind: "not_read",
+            level: WARN,
+            claim,
+            lines,
+            s: at.0,
+            e: at.1,
+            more: json!({}),
+        });
+    }
+
+    /// All of them, in time order, as the document has them; only those inside `window`.
+    pub fn end(mut self, window: Option<(i64, i64)>) -> Vec<Value> {
+        self.judge();
+        listed(self.out, window)
+    }
+
+    /// Addresses nobody answered: many of them are a scan of the bus (one finding); one that answers elsewhere in the
+    /// recording was busy then; else nobody is there.
+    fn judge(&mut self) {
+        let mut naks: BTreeMap<usize, Vec<Found>> = BTreeMap::new();
+        for f in std::mem::take(&mut self.out) {
+            match f.kind {
+                "no_answer" => naks.entry(f.claim).or_default().push(f),
+                _ => self.out.push(f),
+            }
+        }
+        for (claim, naks) in naks {
+            let addr = |f: &Found| tick(&f.more, "addr");
+            let busy = |f: &Found| self.answered.contains(&(claim, addr(f)));
+            let silent: BTreeSet<i64> = naks.iter().filter(|f| !busy(f)).map(addr).collect();
+            let scan = silent.len() >= SCAN;
+            if scan && let (Some(first), Some(last)) = (naks.first(), naks.last()) {
+                let answered: Vec<i64> = self.answered.iter().filter(|a| a.0 == claim).map(|a| a.1).collect();
+                self.out.push(Found {
+                    kind: "address_scan",
+                    level: NOTE,
+                    claim,
+                    lines: first.lines.clone(),
+                    s: first.s,
+                    e: last.e,
+                    more: json!({"silent": silent.len(), "answered": answered}),
+                });
+            }
+            for f in naks {
+                match busy(&f) {
+                    true => self.out.push(Found {
+                        kind: "address_busy",
+                        level: NOTE,
+                        ..f
+                    }),
+                    false if !scan => self.out.push(f),
+                    false => {}
+                }
+            }
+        }
+    }
 }
+
+/// This many addresses nobody answered at any time are a scan of the bus.
+const SCAN: usize = 8;
 
 /// In time order, at most `MOST` of a kind on a claim, as the document has them.
 fn listed(mut out: Vec<Found>, window: Option<(i64, i64)>) -> Vec<Value> {
     out.retain(|f| window.is_none_or(|(a, b)| f.e > a && f.s < b));
     out.sort_by_key(|f| (f.s, f.e, f.claim, f.kind));
-    let mut seen = std::collections::BTreeMap::new();
+    let mut seen = BTreeMap::new();
     out.retain(|f| {
         let k = seen.entry((f.kind, f.claim)).or_insert(0usize);
         *k += 1;
@@ -140,13 +267,13 @@ fn shortest(b: &Bus, rate: f64) -> Option<f64> {
     let median = |mut v: Vec<f64>| (!v.is_empty()).then(|| crate::report::median(&mut v));
     match b.protocol {
         "i2c" => median(
-            items(&b.lay, "transactions")
+            items(b.lay, "transactions")
                 .iter()
                 .filter_map(|t| t["scl_low_ticks"].as_f64())
                 .collect(),
         ),
-        "uart" => b.claim.params.get("baud").and_then(|x| x.as_f64()).map(|x| rate / x),
-        "can" => b.claim.params.get("bitrate").and_then(|x| x.as_f64()).map(|x| rate / x),
+        "uart" => b.params.get("baud").and_then(|x| x.as_f64()).map(|x| rate / x),
+        "can" => b.params.get("bitrate").and_then(|x| x.as_f64()).map(|x| rate / x),
         _ => None,
     }
     .filter(|t| t.is_finite() && *t > 0.0)
@@ -156,7 +283,7 @@ fn shortest(b: &Bus, rate: f64) -> Option<f64> {
 /// samples in one). A run of them that leaves the line where it was is a thin pulse (`spike`); one that leaves it at the
 /// other level is an edge that crossed the threshold more than once (`bounce`).
 fn thin(b: &Bus, lines: &[Line], unit: f64, out: &mut Vec<Found>) {
-    for name in b.claim.roles.values() {
+    for name in b.roles.values() {
         let Some(l) = lines.iter().find(|l| &l.name == name) else {
             continue;
         };
@@ -192,15 +319,16 @@ fn thin(b: &Bus, lines: &[Line], unit: f64, out: &mut Vec<Found>) {
     }
 }
 
-fn i2c(b: &Bus, lines: &[Line], n: i64, out: &mut Vec<Found>) {
+fn i2c(b: &Bus, lines: &[Line], n: i64, to: &mut Pieces) {
+    let out = &mut to.out;
     let line = |role: &str| {
-        let name = b.claim.roles.get(role)?;
+        let name = b.roles.get(role)?;
         lines.iter().find(|l| &l.name == name)
     };
     let (Some(scl), Some(sda)) = (line("scl"), line("sda")) else {
         return;
     };
-    let ts = items(&b.lay, "transactions");
+    let ts = items(b.lay, "transactions");
     let both = || vec![scl.name.clone(), sda.name.clone()];
     let mut waits: Vec<(i64, i64)> = vec![];
     for t in ts {
@@ -219,7 +347,22 @@ fn i2c(b: &Bus, lines: &[Line], n: i64, out: &mut Vec<Found>) {
             });
         }
     }
-    nobody(b, ts, &both, out);
+    for t in ts {
+        if t["addr_ack"] == json!(true) {
+            to.answered.insert((b.i, tick(t, "addr")));
+        } else if t["addr_ack"] == json!(false) {
+            // (`Pieces::judge` tells what it was)
+            out.push(Found {
+                kind: "no_answer",
+                level: ERROR,
+                claim: b.i,
+                lines: both(),
+                s: tick(t, "s"),
+                e: tick(t, "e"),
+                more: json!({"addr": t["addr"], "rw": t["rw"]}),
+            });
+        }
+    }
     // a byte written that the target did not take
     for t in ts {
         if t["rw"] == json!("write")
@@ -290,56 +433,13 @@ fn i2c(b: &Bus, lines: &[Line], n: i64, out: &mut Vec<Found>) {
     }
 }
 
-/// Addresses nobody answered: many of them one after another are a scan of the bus (one finding); one that answers
-/// elsewhere in the recording was busy then; else nobody is there.
-fn nobody(b: &Bus, ts: &[Value], both: &dyn Fn() -> Vec<String>, out: &mut Vec<Found>) {
-    let naks: Vec<&Value> = ts.iter().filter(|t| t["addr_ack"] == json!(false)).collect();
-    let answered: std::collections::BTreeSet<i64> = ts
-        .iter()
-        .filter(|t| t["addr_ack"] == json!(true))
-        .map(|t| tick(t, "addr"))
-        .collect();
-    let silent: std::collections::BTreeSet<i64> = naks
-        .iter()
-        .map(|t| tick(t, "addr"))
-        .filter(|a| !answered.contains(a))
-        .collect();
-    let scan = silent.len() >= 8;
-    if scan && let (Some(first), Some(last)) = (naks.first(), naks.last()) {
-        out.push(Found {
-            kind: "address_scan",
-            level: NOTE,
-            claim: b.i,
-            lines: both(),
-            s: tick(first, "s"),
-            e: tick(last, "e"),
-            more: json!({"silent": silent.len(), "answered": answered}),
-        });
-    }
-    for t in naks {
-        let busy = answered.contains(&tick(t, "addr"));
-        if scan && !busy {
-            continue;
-        }
-        out.push(Found {
-            kind: if busy { "address_busy" } else { "no_answer" },
-            level: if busy { NOTE } else { ERROR },
-            claim: b.i,
-            lines: both(),
-            s: tick(t, "s"),
-            e: tick(t, "e"),
-            more: json!({"addr": t["addr"], "rw": t["rw"]}),
-        });
-    }
-}
-
 fn uart(b: &Bus, rate: f64, n: i64, out: &mut Vec<Found>) {
-    let Some(baud) = b.claim.params.get("baud").and_then(|x| x.as_f64()) else {
+    let Some(baud) = b.params.get("baud").and_then(|x| x.as_f64()) else {
         return;
     };
-    let chars = items(&b.lay, "chars");
-    let line: Vec<String> = b.claim.roles.values().cloned().collect();
-    let bits = b.claim.params.get("L").and_then(|x| x.as_f64()).unwrap_or(10.0);
+    let chars = items(b.lay, "chars");
+    let line: Vec<String> = b.roles.values().cloned().collect();
+    let bits = b.params.get("L").and_then(|x| x.as_f64()).unwrap_or(10.0);
     let end = |c: &Value| ((tick(c, "s") as f64 + bits * rate / baud).round() as i64).min(n);
     let (Some(first), Some(last)) = (chars.first(), chars.last()) else {
         return;
@@ -365,7 +465,7 @@ fn uart(b: &Bus, rate: f64, n: i64, out: &mut Vec<Found>) {
             json!({"baud": baud.round(), "usual": usual, "percent": (off * 10.0).round() / 10.0}),
         );
     }
-    if b.claim.params.get("idle").and_then(|x| x.as_i64()) == Some(0) {
+    if b.params.get("idle").and_then(|x| x.as_i64()) == Some(0) {
         whole("inverted", NOTE, json!({}));
     }
     for c in chars.iter().filter(|c| c["ok"] == json!(false)) {
@@ -382,7 +482,7 @@ fn uart(b: &Bus, rate: f64, n: i64, out: &mut Vec<Found>) {
 }
 
 fn can(b: &Bus, out: &mut Vec<Found>) {
-    let line: Vec<String> = b.claim.roles.values().cloned().collect();
+    let line: Vec<String> = b.roles.values().cloned().collect();
     let mut add = |kind, f: &Value, more| {
         out.push(Found {
             kind,
@@ -394,10 +494,10 @@ fn can(b: &Bus, out: &mut Vec<Found>) {
             more,
         })
     };
-    for f in items(&b.lay, "errors") {
+    for f in items(b.lay, "errors") {
         add("error_frame", f, json!({"id": f["id"], "error": f["error"]}));
     }
-    for f in items(&b.lay, "frames") {
+    for f in items(b.lay, "frames") {
         if f["ack"] == json!(false) {
             add("no_ack", f, json!({"id": f["id"]}));
         } else if f["ok"] == json!(false) {
@@ -423,12 +523,12 @@ fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found
     }
     // an I2C clock's rate: from one of its changes to the next but one, the middle of them
     let clock_hz = || {
-        let l = lines.iter().find(|l| Some(&l.name) == b.claim.roles.get("scl"))?;
+        let l = lines.iter().find(|l| Some(&l.name) == b.roles.get("scl"))?;
         let mut p: Vec<f64> = l.edges.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
         (!p.is_empty()).then(|| rate / crate::report::median(&mut p))
     };
     let round = |v: f64| (v * 100.0).round() / 100.0;
-    for name in b.claim.roles.values() {
+    for name in b.roles.values() {
         let Some(f) = volts.get(name) else { continue };
         let mut add = |kind, level, at: (i64, i64), more| {
             out.push(Found {
@@ -472,15 +572,15 @@ fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found
 /// nearly what it was sent, the LEDs that get something else are named (the input read wrong).
 fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
     let strips: Vec<&Bus> = buses.iter().filter(|b| b.protocol == "rgb_led").collect();
-    let name = |b: &Bus| b.claim.roles.values().next().cloned().unwrap_or_default();
+    let name = |b: &Bus| b.roles.values().next().cloned().unwrap_or_default();
     for a in &strips {
         for z in &strips {
             if a.i == z.i {
                 continue;
             }
-            let bit = z.claim.params.get("bit_s").and_then(|x| x.as_f64()).unwrap_or(1.25e-6) * rate;
-            for f in items(&z.lay, "frames") {
-                let sent = items(&a.lay, "frames")
+            let bit = z.params.get("bit_s").and_then(|x| x.as_f64()).unwrap_or(1.25e-6) * rate;
+            for f in items(z.lay, "frames") {
+                let sent = items(a.lay, "frames")
                     .iter()
                     .find(|g| tick(g, "s") < tick(f, "s") && tick(f, "s") < tick(g, "e"));
                 let (Some(sent), Some(got)) = (sent.and_then(|g| g["data"].as_str()), f["data"].as_str()) else {
@@ -515,4 +615,34 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
             }
         }
     }
+}
+
+/// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
+pub const NAMES: [(&str, &str); 21] = [
+    ("clock_stretch", "clock stretch"),
+    ("no_answer", "no answer"),
+    ("address_busy", "no answer this time"),
+    ("address_scan", "address scan"),
+    ("data_nak", "byte not taken"),
+    ("sda_held", "SDA held low"),
+    ("scl_held", "SCL held low"),
+    ("spike", "thin pulse"),
+    ("bounce", "bouncing edge"),
+    ("speed_off", "speed off"),
+    ("inverted", "rests low (inverted)"),
+    ("bad_character", "bad stop bit or parity"),
+    ("error_frame", "error frame"),
+    ("no_ack", "not acknowledged"),
+    ("bad_frame", "broken frame"),
+    ("led_changed", "LED colour changed"),
+    ("low_high", "high level low"),
+    ("high_low", "low level high"),
+    ("slow_rise", "slow rise"),
+    ("ringing", "ringing"),
+    ("not_read", "read badly or not at all"),
+];
+
+/// A kind of finding in words ("thin pulse"; one of a later version: as it is).
+pub fn name(kind: &str) -> &str {
+    NAMES.iter().find(|x| x.0 == kind).map_or(kind, |x| x.1)
 }

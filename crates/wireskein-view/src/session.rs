@@ -4377,6 +4377,22 @@ impl Session {
                 let (a, b) = (self.snapped(t0.min(t1)), self.snapped(t0.max(t1)));
                 self.doc_mut()?.markers.add(name.as_deref(), a, Some(b));
             }
+            C::MarkItem(it) => {
+                let a = self.analysis().ok_or("no analysis")?;
+                let l = a.layer(it.claim, it.layer).ok_or("no such layer")?;
+                if it.row >= l.len() {
+                    return Err(format!("row {} of {}", it.row, l.len()));
+                }
+                let i = *l.track.item(it.row);
+                let name = l.track.text(it.row).to_string();
+                let line = (l.name == crate::findings::LAYER)
+                    .then(|| a.findings.iter().filter(|f| f.claim == it.claim).nth(i.id as usize))
+                    .flatten()
+                    .and_then(|f| f.channel(&self.layout));
+                let d = self.doc_mut()?;
+                let id = d.markers.add(Some(&name), i.s, (i.e > i.s + 1).then_some(i.e));
+                d.markers.edit(id, |m| m.line = line);
+            }
             C::RemoveMarker(id) => {
                 if !self.doc_mut()?.markers.remove(id) {
                     return Err("no such marker".into());
@@ -4528,6 +4544,14 @@ impl Session {
             C::RenameMarker { id, name } => self.edit_marker(id, |m| m.name = name)?,
             C::SetMarkerNote { id, note } => self.edit_marker(id, |m| m.note = note)?,
             C::SetMarkerColor { id, color } => self.edit_marker(id, |m| m.color = color)?,
+            C::SetMarkerLine { id, line } => {
+                if let Some(l) = &line
+                    && !self.marker_lines().iter().any(|x| x.0 == *l)
+                {
+                    return Err(format!("no channel {l}"));
+                }
+                self.edit_marker(id, |m| m.line = line)?
+            }
             C::MoveMarker { id, t } => {
                 let t = self.snapped(t);
                 self.edit_marker(id, |m| {

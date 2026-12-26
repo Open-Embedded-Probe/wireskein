@@ -141,6 +141,9 @@ pub struct MarkerShape {
     /// empty: no room for it) and where that starts
     pub label: String,
     pub label_x: f32,
+    /// the lanes of the channel it is on, from the lanes' top (`Marker::line`): framed there alone; empty: over every
+    /// lane (of none, or of a channel not shown)
+    pub spans: Vec<(f32, f32)>,
 }
 
 /// The names of the markers as written: each from its line, one that began before the view from the view's left
@@ -722,6 +725,10 @@ impl Session {
                     zero: zero == Some(m.id),
                     label: String::new(),
                     label_x: 0.0,
+                    spans: match &m.line {
+                        Some(l) => crate::findings::line_spans(l, doc, &self.layout, &out),
+                        None => vec![],
+                    },
                 })
             })
             .collect();
@@ -975,6 +982,7 @@ impl Session {
                     zero: false,
                     label: String::new(),
                     label_x: 0.0,
+                    spans: vec![],
                 })
             })
             .collect();
@@ -1341,6 +1349,7 @@ mod tests {
             zero: false,
             label: name.into(),
             label_x: x,
+            spans: vec![],
         };
         let left = |markers: &[MarkerShape]| {
             let mut r = vec![
@@ -1378,6 +1387,7 @@ mod tests {
                     zero: name == "zero",
                     label: String::new(),
                     label_x: 0.0,
+                    spans: vec![],
                 })
                 .collect();
             name_markers(&mut v, 6.7);

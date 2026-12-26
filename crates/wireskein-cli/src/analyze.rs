@@ -152,33 +152,29 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
         for x in p.get(key).list() {
             warn_one(x, &prefix, window, split, order);
         }
+        say_doubtful(p, &prefix);
         say_findings(p, &prefix, doc.get("capture").get("tick_hz"));
     }
 }
 
-/// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `cli.FOUND`).
-const FOUND: [(&str, &str); 20] = [
-    ("clock_stretch", "clock stretch"),
-    ("no_answer", "no answer"),
-    ("address_busy", "no answer this time"),
-    ("address_scan", "address scan"),
-    ("data_nak", "byte not taken"),
-    ("sda_held", "SDA held low"),
-    ("scl_held", "SCL held low"),
-    ("spike", "thin pulse"),
-    ("bounce", "bouncing edge"),
-    ("speed_off", "speed off"),
-    ("inverted", "rests low (inverted)"),
-    ("bad_character", "bad stop bit or parity"),
-    ("error_frame", "error frame"),
-    ("no_ack", "not acknowledged"),
-    ("bad_frame", "broken frame"),
-    ("led_changed", "LED colour changed"),
-    ("low_high", "high level low"),
-    ("high_low", "low level high"),
-    ("slow_rise", "slow rise"),
-    ("ringing", "ringing"),
-];
+/// The pieces of a long part its buses' roles read badly or not at all, a line on stderr: how many, the first and why
+/// (Python's `cli._say_doubtful`).
+fn say_doubtful(part: &J, prefix: &str) {
+    let bad = part.get("split").get("doubtful").list();
+    let Some(x) = bad.first() else { return };
+    let at = |i: usize| {
+        let s = x.get("seconds").list().get(i).and_then(|v| v.f()).unwrap_or(0.0);
+        wireskein_io::pyfmt::g(s, 6)
+    };
+    eprintln!(
+        "{prefix}{} of {} pieces DOUBTFUL, the first at {} .. {} s: {}",
+        bad.len(),
+        part.get("split").get("pieces").list().len(),
+        at(0),
+        at(1),
+        py_str(x.get("why"))
+    );
+}
 
 /// What is worth a look in a part, a line for each kind on each bus on stderr: how many, on which lines, where the first
 /// is and how long (Python's `cli._say_findings`).
@@ -196,10 +192,7 @@ fn say_findings(part: &J, prefix: &str, tick_hz: &J) {
     let at = |ticks: i64| wireskein_io::pyfmt::g(ticks as f64 * us, 6);
     for ((_, kind), fs) in groups {
         let f = fs[0];
-        let mut what = FOUND
-            .iter()
-            .find(|x| x.0 == kind)
-            .map_or(kind.clone(), |x| x.1.to_string());
+        let mut what = wireskein_analysis::findings::name(&kind).to_string();
         if let Some(a) = f.get("addr").i() {
             what += &format!(" (0x{a:02x})");
         }

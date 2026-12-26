@@ -635,11 +635,26 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 None => (theme(pal::MARKER), 1.0),
             };
             let (x0, x1) = (plot_l + m.x0, plot_l + m.x1);
-            if x1 > x0 + 1.0 {
-                p.rect(x0, a.lanes_top, x1, a.h, c, ca * 0.08);
-                p.vline(x1, a.ruler_t, a.h, c, ca * 0.7, 1.0);
+            let wide = x1 > x0 + 1.0;
+            // on a channel: its frame there alone (a point: a line there), and its place on the ruler
+            let foot = if m.spans.is_empty() { a.h } else { a.lanes_top };
+            if wide {
+                p.rect(x0, a.lanes_top, x1, foot, c, ca * 0.08);
+                p.vline(x1, a.ruler_t, foot, c, ca * 0.7, 1.0);
             }
-            p.vline(x0, a.ruler_t, a.h, c, ca, 1.5);
+            p.vline(x0, a.ruler_t, foot, c, ca, 1.5);
+            p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
+                for &(y0, y1) in &m.spans {
+                    let oy = a.lanes_top - ptr.scroll_y;
+                    let (y0, y1) = (oy + y0 + 1.0, oy + y1 - 1.0);
+                    if wide {
+                        p.rect(x0, y0, x1, y1, c, ca * 0.12);
+                        p.outline(x0, y0, x1, y1, c, ca, 1.5);
+                    } else {
+                        p.vline(x0, y0, y1, c, ca, 1.5);
+                    }
+                }
+            });
             if m.label.is_empty() {
                 continue;
             }

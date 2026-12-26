@@ -929,6 +929,9 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                             {
                                 cmds.push(Command::JumpMarker(m.id));
                             }
+                            if let Some(l) = &m.line_name {
+                                ui.label(RichText::new(l).color(pal.dim).small());
+                            }
                             // said in words, not by a look alone
                             for (on, k) in [(m.hidden, "mk.hidden"), (m.outside, "mk.outside")] {
                                 if on {

@@ -717,11 +717,23 @@ fn bus(
     gf: Option<&Value>,
     packs: &PackSet,
     tables: &[Value],
+    found: Option<(usize, &mut crate::findings::Pieces)>,
 ) -> Map<String, Value> {
     let edge = sample_edge(lines, n_ticks, b);
     let mut nd = node(r, b, edge.as_deref(), rate, packs);
     if let Some(n) = nd.as_mut().filter(|n| !n.staged) {
         tables_on(n, tables, rate);
+    }
+    // (a piece is too short to judge the bus by: it was, on the piece its roles are from)
+    if let (Some((i, f)), Some(n)) = (found, &nd) {
+        let b = crate::findings::Bus {
+            i,
+            protocol: &n.protocol,
+            roles: &n.roles,
+            params: &n.params,
+            lay: &n.lay,
+        };
+        f.read(&b, lines, rate, n_ticks);
     }
     let mut out = Map::new();
     out.insert("protocol".into(), json!(b.protocol));
@@ -1040,6 +1052,21 @@ pub fn part(
     strict: bool,
     gf: Option<&Value>,
 ) -> Result<Map<String, Value>, String> {
+    part_found(lines, rate, n, spec, head, strict, gf, None)
+}
+
+/// `part`, with what is worth a look on each bus gathered in `found` (its index the claim's).
+#[allow(clippy::too_many_arguments)]
+fn part_found(
+    lines: &[Line],
+    rate: f64,
+    n: i64,
+    spec: &Spec,
+    head: &Map<String, Value>,
+    strict: bool,
+    gf: Option<&Value>,
+    mut found: Option<&mut crate::findings::Pieces>,
+) -> Result<Map<String, Value>, String> {
     let names: Vec<String> = lines.iter().map(|l| l.name.clone()).collect();
     for b in &spec.buses {
         let miss: Vec<&str> = b
@@ -1090,7 +1117,21 @@ pub fn part(
         .buses
         .iter()
         .enumerate()
-        .map(|(i, b)| bus(&reads[of[i]], lines, rate, n, b, &spec.depth, gf, &packs, &spec.tables))
+        .map(|(i, b)| {
+            let found = found.as_deref_mut().map(|f| (i, f));
+            bus(
+                &reads[of[i]],
+                lines,
+                rate,
+                n,
+                b,
+                &spec.depth,
+                gf,
+                &packs,
+                &spec.tables,
+                found,
+            )
+        })
         .collect();
     shared(&mut buses, lines);
     for b in buses.iter_mut() {
@@ -1225,10 +1266,11 @@ pub(crate) fn piece(
     edges: &BTreeMap<usize, String>,
     span: i64,
     gf: Option<&Value>,
+    mut found: Option<&mut crate::findings::Pieces>,
 ) -> Result<Map<String, Value>, String> {
     let whole = is_whole(p);
     let n = p.b - p.a;
-    let mut o = part(w, rate, n, spec, head, !whole, gf)?;
+    let mut o = part_found(w, rate, n, spec, head, !whole, gf, found.as_deref_mut())?;
     let other: BTreeMap<usize, &String> = edges
         .iter()
         .filter(|(j, e)| {
@@ -1242,7 +1284,10 @@ pub(crate) fn piece(
         for (j, e) in &other {
             given.buses[*j].params.insert("sample_edge".into(), json!(e));
         }
-        o = part(w, rate, n, &given, head, !whole, gf)?;
+        if let Some(f) = found.as_deref_mut() {
+            *f = Default::default();
+        }
+        o = part_found(w, rate, n, &given, head, !whole, gf, found)?;
     }
     if let Some(Value::Array(bs)) = o.get_mut("buses") {
         for (j, b) in spec.buses.iter().enumerate() {
@@ -1887,7 +1932,7 @@ pub fn part_split(
                 outs: &mut Vec<(Piece, Map<String, Value>)>,
                 sink: &mut Option<Items>|
      -> Result<(), String> {
-        let mut o = piece(&p, &w, rate, spec, head, opts.reanalyze, &edges, n, gf)?;
+        let mut o = piece(&p, &w, rate, spec, head, opts.reanalyze, &edges, n, gf, None)?;
         if let Some(s) = sink.as_mut() {
             s.take(&p, &mut o)?;
         }

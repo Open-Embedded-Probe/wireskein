@@ -210,7 +210,7 @@ pub fn state(s: &Session) -> Value {
                 .map(|m| {
                     json!({
                         "id": m.id, "name": m.name, "note": m.note, "color": m.color.map(|c| c.hex()),
-                        "at": at(s, m.t), "end": m.end.map(|e| at(s, e)), "hidden": m.hidden,
+                        "at": at(s, m.t), "end": m.end.map(|e| at(s, e)), "hidden": m.hidden, "line": m.line,
                     })
                 })
                 .collect()

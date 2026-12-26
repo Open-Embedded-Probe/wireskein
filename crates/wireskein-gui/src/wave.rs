@@ -885,18 +885,32 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     for m in &scene.markers {
         let c = m.color.map(rgba).unwrap_or(pal.marker);
         let (a, b) = (plot_l + m.x0, plot_l + m.x1);
-        if b > a + 1.0 {
+        let wide = b > a + 1.0;
+        // on a channel: its frame there alone (a point: a line there), and its place on the ruler
+        let foot = if m.spans.is_empty() { rect.bottom() } else { lanes_top };
+        if wide {
             fp.rect_filled(
-                Rect::from_min_max(pos2(a, lanes_top), pos2(b, rect.bottom())),
+                Rect::from_min_max(pos2(a, lanes_top), pos2(b, foot)),
                 0.0,
                 c.gamma_multiply(0.08),
             );
             fp.line_segment(
-                [pos2(b, ruler.top()), pos2(b, rect.bottom())],
+                [pos2(b, ruler.top()), pos2(b, foot)],
                 Stroke::new(1.0, c.gamma_multiply(0.7)),
             );
         }
-        fp.line_segment([pos2(a, ruler.top()), pos2(a, rect.bottom())], Stroke::new(1.5, c));
+        fp.line_segment([pos2(a, ruler.top()), pos2(a, foot)], Stroke::new(1.5, c));
+        let lp = painter.with_clip_rect(Rect::from_min_max(pos2(plot_l, lanes_top), rect.max));
+        for &(y0, y1) in &m.spans {
+            let oy = lanes_top - st.scroll_y;
+            let r = Rect::from_min_max(pos2(a, oy + y0 + 1.0), pos2(b, oy + y1 - 1.0));
+            if wide {
+                lp.rect_filled(r, 0.0, c.gamma_multiply(0.12));
+                lp.rect_stroke(r, 0.0, Stroke::new(1.5, c), egui::StrokeKind::Inside);
+            } else {
+                lp.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.5, c));
+            }
+        }
         if m.label.is_empty() {
             continue;
         }

@@ -63,6 +63,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
                 if ui.button(t(cx, "detail.show_bus")).clicked() {
                     cx.run(Command::Choose(Subject::Bus(it.claim)));
                 }
+                if ui.button(t(cx, "marker.of_item")).clicked() {
+                    cx.run(Command::MarkItem(*it));
+                }
             });
             measured(ui, cx);
         }
@@ -255,6 +258,25 @@ fn marker(ui: &mut egui::Ui, cx: &mut Ctx, id: MarkerId) {
     if r.changed() {
         cmds.push(Command::SetMarkerNote { id, note });
     }
+    // the channel it is on: framed there alone
+    ui.horizontal(|ui| {
+        ui.label(t(cx, "marker.line"));
+        let every = t(cx, "marker.every_line");
+        let now = m.line.as_deref().map(|l| cx.s.layout.shown_name(l).to_string());
+        let r = egui::ComboBox::from_id_salt(("marker-line", id.0))
+            .selected_text(now.unwrap_or_else(|| every.to_string()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(m.line.is_none(), every).clicked() {
+                    cmds.push(Command::SetMarkerLine { id, line: None });
+                }
+                for (key, name) in cx.s.marker_lines() {
+                    if ui.selectable_label(m.line.as_deref() == Some(&key), name).clicked() {
+                        cmds.push(Command::SetMarkerLine { id, line: Some(key) });
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, t(cx, "marker.line"));
+    });
     ui.horizontal_wrapped(|ui| {
         if ui.button(t(cx, "ui.jump")).clicked() {
             cmds.push(Command::JumpMarker(id));

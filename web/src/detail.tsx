@@ -52,7 +52,12 @@ export function DetailPanel() {
         <Show when={of('Item')}>
           {(it) => (
             <>
-              <Acts of={[{ name: t('detail.show_bus'), run: () => void cmd({ Choose: { Bus: (it() as { claim: number }).claim } }) }]} />
+              <Acts
+                of={[
+                  { name: t('detail.show_bus'), run: () => void cmd({ Choose: { Bus: (it() as { claim: number }).claim } }) },
+                  { name: t('marker.of_item'), run: () => void cmd({ MarkItem: it() }) },
+                ]}
+              />
               <MeasurePanel />
             </>
           )}
@@ -227,6 +232,15 @@ function Marker(p: { of: number }) {
         <input class="grow" aria-label={t('detail.name')} value={m().name} onChange={(e) => cmd({ RenameMarker: { id: p.of, name: e.currentTarget.value } })} />
       </div>
       <textarea class="fill" rows={2} placeholder={t('ui.note')} aria-label={t('ui.note')} value={m().note} onChange={(e) => cmd({ SetMarkerNote: { id: p.of, note: e.currentTarget.value } })} />
+      <label class="row">
+        {t('marker.line')}
+        <select class="grow" data-marker-line onChange={(e) => cmd({ SetMarkerLine: { id: p.of, line: e.currentTarget.value || null } })}>
+          <option value="" selected={!m().line}>{t('marker.every_line')}</option>
+          <For each={(st()?.marker_lines ?? []) as [string, string][]}>
+            {(l) => <option value={l[0]} selected={m().line === l[0]}>{l[1]}</option>}
+          </For>
+        </select>
+      </label>
       <Acts
         of={[
           { name: t('ui.jump'), run: () => void cmd({ JumpMarker: p.of }) },

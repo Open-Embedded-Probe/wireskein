@@ -1027,18 +1027,42 @@ pub fn analyze_file_asked(
                 let mut src = wireskein_io::stream::file_source_of(path, p.part, asked.pins.filter(|x| !x.is_empty()))
                     .map_err(at)?
                     .ok_or_else(|| at(format!("part {}: not a part to read a block at a time", p.part)))?;
-                split::analyze(&mut src, rate, hints, o, asked.items, &head, gf.as_ref(), shape.depth)?
+                split::analyze(
+                    &mut src,
+                    rate,
+                    hints,
+                    o,
+                    asked.items,
+                    &head,
+                    gf.as_ref(),
+                    shape.depth,
+                    &Default::default(),
+                )?
             } else {
                 let lines = lines_asked(p, cap.tick_hz, asked)?;
                 found = analog::found(&lines);
                 let mut src = wireskein_io::stream::MemSource::new(&lines, p.ticks);
-                split::analyze(&mut src, rate, hints, o, asked.items, &head, gf.as_ref(), shape.depth)?
+                let volts = volts::of_lines(&lines, &p.analog, cap.tick_hz);
+                split::analyze(
+                    &mut src,
+                    rate,
+                    hints,
+                    o,
+                    asked.items,
+                    &head,
+                    gf.as_ref(),
+                    shape.depth,
+                    &volts,
+                )?
             };
             match got {
-                split::Split::Pieces(claims, sp) => {
+                split::Split::Pieces(claims, sp, worth) => {
                     let mut d = head;
                     d.insert("claims".into(), Value::Array(claims));
                     d.insert("split".into(), sp);
+                    if !worth.is_empty() && mode != "select" {
+                        d.insert("findings".into(), Value::Array(worth));
+                    }
                     if !found.is_empty() {
                         d.insert("thresholds_found".into(), Value::Object(found));
                     }

@@ -181,6 +181,35 @@ def _off_usual_text(o: dict) -> str:
     return f"{abs(o['percent']):.1f} % {'slower' if o['percent'] < 0 else 'faster'} than {o['baud']}"
 
 
+# what analyze finds worth a look (docs/analysis-format.md §4.2), in words (the Rust core's findings::NAMES)
+FOUND = {
+    "clock_stretch": "clock stretch", "no_answer": "no answer", "address_busy": "no answer this time",
+    "address_scan": "address scan", "data_nak": "byte not taken", "sda_held": "SDA held low",
+    "scl_held": "SCL held low", "spike": "thin pulse", "bounce": "bouncing edge", "speed_off": "speed off",
+    "inverted": "rests low (inverted)", "bad_character": "bad stop bit or parity", "error_frame": "error frame",
+    "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
+    "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise", "ringing": "ringing",
+    "not_read": "read badly or not at all",
+}
+# (kinds the summary's text says by a key of the bus's, where it has it)
+FOUND_SAID = {"speed_off": "off_usual", "no_answer": "no_answer", "no_ack": "no_answer"}
+
+
+def found_on(findings: list, i: int, rate_hz: float) -> list[dict]:
+    """What was found worth a look on claim i, an entry for each kind in the order of their first (the view's
+    summary::found_on): how many, the worst level, where the first is (seconds from the start) and on which lines."""
+    out: dict[str, dict] = {}
+    rank = ("note", "warn", "error")
+    for f in findings:
+        if f.get("claim") != i:
+            continue
+        e = out.setdefault(f["kind"], {"kind": f["kind"], "level": f["level"], "count": 0,
+                                       "first": f["s"] / rate_hz, "lines": list(f["lines"])})
+        e["count"] += 1
+        e["level"] = max(e["level"], f["level"], key=rank.index)
+    return list(out.values())
+
+
 def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
     """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document), of a recording
     of `rate_hz` ticks a second."""
@@ -262,8 +291,12 @@ def of_document(rec: dict, doc: dict) -> dict:
     q = {"undersampled": [], "noisy": [], "stopped": []}
     for i, c in enumerate(claims):
         _quality_add(q, i, _roles(c, "roles"), c.get("reading"), c.get("undersampled"))
-    return {"format": FORMAT, "recording": rec,
-            "buses": [bus_of_document(i, c, rec["rate_hz"]) for i, c in enumerate(claims)],
+    buses = [bus_of_document(i, c, rec["rate_hz"]) for i, c in enumerate(claims)]
+    for i, b in enumerate(buses):
+        found = found_on(p.get("findings") or [], i, rec["rate_hz"])
+        if found:
+            b["findings"] = found
+    return {"format": FORMAT, "recording": rec, "buses": buses,
             "quality": q, "verdict": None}
 
 
@@ -427,6 +460,10 @@ def text(s: dict) -> list[str]:
                 tail += f", {_off_usual_text(b['off_usual'])}"
             if b.get("no_answer"):
                 tail += f", {_no_answer_text(b['no_answer'])}"
+            look = [FOUND.get(f["kind"], f["kind"]) + (f" x{f['count']}" if f["count"] > 1 else "")
+                    for f in b.get("findings") or [] if not b.get(FOUND_SAID.get(f["kind"], ""))]
+            if look:
+                tail += f"; worth a look: {', '.join(look)}"
             out.append(f"{b['protocol']:{pw}}  {b['verdict']:{vw}}  {what}  {tail}")
     q = s.get("quality")
     if q is not None:

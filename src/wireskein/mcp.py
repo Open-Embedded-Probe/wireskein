@@ -650,6 +650,9 @@ class Server:
         if a.get("note") and marker is not None:
             self.command([{"SetMarkerNote": {"id": marker["id"], "note": a["note"]}}], tab)
             marker = dict(marker, note=a["note"])
+        if a.get("line") and marker is not None:
+            self.command([{"SetMarkerLine": {"id": marker["id"], "line": a["line"]}}], tab)
+            marker = dict(marker, line=a["line"])
         if a.get("save"):
             self.command(["SaveMarkers"], tab)
         return {"ok": r.get("ok", True), "marker": marker, "saved": bool(a.get("save"))}
@@ -1272,9 +1275,11 @@ TOOLS: dict[str, dict] = {
     "gui_marker": _tool(
         "Add a marker",
         "A marker at a tick (t) or a time (at: \"1.5ms\" from the part's start); with t1 / end, a span. A name, a "
-        "note on it; save: the markers written to the file.",
+        "note on it; line: the channel it is on (framed there alone; else over every one); save: the markers written "
+        "to the file.",
         _obj({"t": TICK, "at": TIME, "t1": TICK, "end": TIME, "name": {"type": "string"},
-              "note": {"type": "string"}, "save": {"type": "boolean", "default": False}}), Server.t_marker, RW),
+              "note": {"type": "string"}, "line": {"type": "string"},
+              "save": {"type": "boolean", "default": False}}), Server.t_marker, RW),
     "gui_note": _tool(
         "Add a note to the recording",
         "A note appended to the recording's log (append-only, kept in the file).",

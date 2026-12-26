@@ -1161,6 +1161,25 @@ def i2c_rests_high(cap, sv, pin: str) -> bool:
     return bool(level[len(length) - 1 - int(np.argmax(length[::-1]))] == 1)
 
 
+I2C_REST_HIGHS = 2.0     # SCL's longest high this many times its usual one: the bus at rest, not a bit
+
+
+def i2c_rest_together(cap, scl: str, sda: str) -> bool:
+    """Whether the two rest high together: SDA high in the middle of SCL's longest high, one far longer than a bit's. A
+    piece of a busy bus that starts inside a transfer rests high for a shorter time than SDA is low for a byte's zeros
+    (`i2c_rests_high` finds neither line at rest); the Rust core's i2c::rest_together."""
+    a, b = cap.channel(scl), cap.channel(sda)
+    start, length, level = K.runs(np.asarray(a.edges), int(a.initial), int(cap.n_samples))
+    start, high = start[level == 1], length[level == 1]
+    if len(high) < 4:
+        return False
+    k = int(np.argmax(high))
+    if high[k] < I2C_REST_HIGHS * float(np.sort(high)[len(high) // 2]):
+        return False
+    at = int(start[k] + high[k] // 2)
+    return (int(b.initial) ^ (int(np.searchsorted(np.asarray(b.edges), at, "right")) & 1)) == 1
+
+
 def i2c_fewer_clock(cap, scl: str, sda: str) -> bool:
     """Whether a "SCL" changes less than half as often as its "SDA", as the lines are and as they settle (pulses under
     4 samples out: spikes, crosstalk): no I2C's, whose clock changes twice a bit and its data once at most."""
@@ -2458,7 +2477,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         # line at rest low, or of a "SDA" changing more than twice as often as its "SCL", as they are and as they
         # settle, is read by the other plugins only; the Rust core's i2c::candidates)
         i2c_lines = (not g.select and len(g.data) == 1
-                     and all(i2c_rests_high(cap, c.sv, p) for p in (g.clock, g.data[0]))
+                     and (all(i2c_rests_high(cap, c.sv, p) for p in (g.clock, g.data[0]))
+                          or i2c_rest_together(cap, g.clock, g.data[0]))
                      and not i2c_fewer_clock(cap, g.clock, g.data[0]))
         if i2c_lines and any(p.name == "i2c" for p in by_type.get("frames.startstop", [])):
             hint = {**_given(settings, "i2c", [g.clock, g.data[0]]), **pin_hint.get(g.clock, {})}

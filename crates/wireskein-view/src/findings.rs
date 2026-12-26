@@ -151,6 +151,15 @@ impl Finding {
         }
         v.join(" ")
     }
+    /// The one channel it is on (of a digital line made of a voltage, the voltage; None: on several).
+    pub fn channel(&self, layout: &Layout) -> Option<String> {
+        let mut of = self.lines.iter().map(|l| {
+            let made = layout.derived.iter().find(|d| d.name == *l);
+            made.map_or(l, |d| &d.from)
+        });
+        let one = of.next()?;
+        of.all(|l| l == one).then(|| one.clone())
+    }
     /// It is on its line's own waveform (a held clock, a thin pulse): framed there. The others are of what was read,
     /// framed on the bus's rows.
     fn on_line(&self) -> bool {
@@ -385,6 +394,7 @@ pub fn shapes_in(
     let mut taken: Vec<[f32; 4]> = vec![];
     for i in order {
         let (f, s) = &mut out[i];
+        let beside = matches!(f.key(), "ringing" | "spike" | "bounce");
         let title = f.title(lang);
         let words = f.words(doc.tick_hz, layout, lang);
         let texts = if s.count > 1 {
@@ -399,7 +409,7 @@ pub fn shapes_in(
             _ if s.current => texts,
             _ => continue,
         };
-        if let Some((k, at, w)) = place(s, &texts, lanes, vp.width, &taken) {
+        if let Some((k, at, w)) = place(s, beside, &texts, lanes, vp.width, &taken) {
             taken.push([at.0, at.1 - LABEL_H / 2.0, at.0 + w, at.1 + LABEL_H / 2.0]);
             s.label = texts[k].clone();
             s.at = at;
@@ -408,35 +418,49 @@ pub fn shapes_in(
     out.into_iter().map(|(_, s)| s).collect()
 }
 
-/// The lanes a finding is framed on, from the lanes' top, those that touch as one: its line's (a digital line made of
-/// a voltage with the voltage's), else its bus's rows.
-fn spans_of(f: &Finding, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -> Vec<(f32, f32)> {
-    let line = |k: &LaneKind| match k {
-        LaneKind::Digital(i) => doc.lines.get(*i).is_some_and(|l| f.lines.contains(&l.name)),
+/// Whether lane `k` is of one of `lines`: its own, or the voltage's a digital line among them is made of.
+fn is_of(k: &LaneKind, lines: &[String], doc: &Document, layout: &Layout) -> bool {
+    match k {
+        LaneKind::Digital(i) => doc.lines.get(*i).is_some_and(|l| lines.contains(&l.name)),
         LaneKind::Analog(i) => doc.analog.get(*i).is_some_and(|a| {
-            layout
-                .derived
-                .iter()
-                .any(|d| d.from == a.name && f.lines.contains(&d.name))
+            lines.contains(&a.name)
+                || layout
+                    .derived
+                    .iter()
+                    .any(|d| d.from == a.name && lines.contains(&d.name))
         }),
         _ => false,
-    };
-    let rows = |k: &LaneKind| match k {
-        LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } => *claim == f.claim,
-        _ => false,
-    };
-    let of = |is: &dyn Fn(&LaneKind) -> bool| {
-        let mut v: Vec<(f32, f32)> = vec![];
-        for l in lanes.iter().filter(|l| !l.lane.thin && is(&l.lane.kind)) {
-            let (y0, y1) = (l.y, l.y + l.lane.height);
-            match v.last_mut().filter(|p| (p.1 - y0).abs() < 0.5) {
-                Some(p) => p.1 = y1,
-                None => v.push((y0, y1)),
-            }
+    }
+}
+
+/// The lanes `is` says, from the lanes' top, those that touch as one (none of a hidden channel).
+fn joined(lanes: &[LaneScene], is: impl Fn(&LaneKind) -> bool) -> Vec<(f32, f32)> {
+    let mut v: Vec<(f32, f32)> = vec![];
+    for l in lanes.iter().filter(|l| !l.lane.thin && is(&l.lane.kind)) {
+        let (y0, y1) = (l.y, l.y + l.lane.height);
+        match v.last_mut().filter(|p| (p.1 - y0).abs() < 0.5) {
+            Some(p) => p.1 = y1,
+            None => v.push((y0, y1)),
         }
-        v
-    };
-    let (on_line, on_rows) = (of(&line), of(&rows));
+    }
+    v
+}
+
+/// The lanes of channel `line`, with those of the digital lines made of it (empty: it is not shown).
+pub fn line_spans(line: &str, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -> Vec<(f32, f32)> {
+    let mut all = vec![line.to_string()];
+    all.extend(layout.derived.iter().filter(|d| d.from == line).map(|d| d.name.clone()));
+    joined(lanes, |k| is_of(k, &all, doc, layout))
+}
+
+/// The lanes a finding is framed on: its line's (a digital line made of a voltage with the voltage's), else its bus's
+/// rows.
+fn spans_of(f: &Finding, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -> Vec<(f32, f32)> {
+    let on_line = joined(lanes, |k| is_of(k, &f.lines, doc, layout));
+    let on_rows = joined(
+        lanes,
+        |k| matches!(k, LaneKind::Ann { claim, .. } | LaneKind::Bits { claim } if *claim == f.claim),
+    );
     match f.on_line() {
         true if !on_line.is_empty() => on_line,
         false if on_rows.is_empty() => on_line,
@@ -445,9 +469,11 @@ fn spans_of(f: &Finding, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -
 }
 
 /// Where a frame's words go: which of `texts` (the longer first), its left and its middle's height, its width. Inside
-/// the frame where that has the room and nothing is written there, else right of it, else left.
+/// the frame where that has the room and nothing is written there, else right of it, else left; `beside`: inside last (it
+/// would cover the very shape the frame is around).
 fn place(
     s: &FindingShape,
+    beside: bool,
     texts: &[String; 2],
     lanes: &[LaneScene],
     width: f32,
@@ -468,11 +494,10 @@ fn place(
     for (k, t) in texts.iter().enumerate() {
         let w = crate::paint::text_w(t, TEXT_PX) + 2.0 * LABEL_PAD;
         let (a, b) = (s.x0.max(0.0), s.x1.min(width));
-        let mut xs = vec![];
+        let mut xs = vec![s.x1 + 3.0, s.x0 - 3.0 - w];
         if b - a >= w + 4.0 {
-            xs.push((a + b - w) / 2.0);
+            xs.insert(if beside { 2 } else { 0 }, (a + b - w) / 2.0);
         }
-        xs.extend([s.x1 + 3.0, s.x0 - 3.0 - w]);
         for x in xs {
             for l in &of {
                 let y = l.y + l.lane.height / 2.0;

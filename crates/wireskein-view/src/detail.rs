@@ -66,6 +66,7 @@ pub(crate) fn chosen_by(c: &Command) -> Option<Subject> {
         | C::RenameMarker { id, .. }
         | C::SetMarkerNote { id, .. }
         | C::SetMarkerColor { id, .. }
+        | C::SetMarkerLine { id, .. }
         | C::HideMarker { id, .. } => Subject::Marker(*id),
         _ => return None,
     })

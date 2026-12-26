@@ -306,7 +306,8 @@ What analyze found by itself, from what it read and from the lines: each with it
 - `claim`: which of the part's `claims`; `lines`: the lines it is on; `s`, `e`: ticks.
 - In time order, at most 200 of a kind on a bus (a noisy line makes thousands, and the first tell as much).
 - A bus whose verdict is `ambiguous` is not looked at; thin pulses and bouncing edges are not looked for on a line with fewer than ten samples in a bit.
-- Not given in `--mode select`, by `decode`, for a part read in pieces (`split`), or by the Python engine (`WIRESKEIN_RUST=none`).
+- A part read in pieces (`split`) gives them too, except `led_changed`; a line held low is told by the piece where it starts, up to that piece's end.
+- Not given in `--mode select`, by `decode`, or by the Python engine (`WIRESKEIN_RUST=none`).
 
 | `kind` | Level | What it is | Its figures |
 | --- | --- | --- | --- |
@@ -329,6 +330,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `high_low` | warn | Its low stays over 0.8 V: two outputs on the wire, say | `volts` (its low) |
 | `slow_rise` | warn | An I2C line takes longer from 30 to 70 % than its speed allows (1000 ns up to 100 kHz, 300 ns up to 400 kHz, 120 ns up to 1 MHz): the pull-up is weak | `rise_ns` (the middle one of its rises), `limit_ns` |
 | `ringing` | warn | After an edge the voltage swings past its level and back, by more than 40 % of the way between the levels in all (told once a line, where it is widest) | `volts` (the swing), `edges` (after how many) |
+| `not_read` | warn | A stretch of a part read in pieces that the bus was read badly in, or not at all (`split.doubtful` says why): the bus changed its speed there, say, or something else took the lines | |
 
 ## 5. The field set, and the two engines
 

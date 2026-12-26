@@ -117,6 +117,8 @@ interface MarkerRow {
   end: number;
   span: boolean;
   hidden: boolean;
+  line: string | null;
+  line_name: string | null;
   outside: boolean;
   chosen: boolean;
   zero: boolean;
@@ -199,6 +201,9 @@ export function MarkersPanel() {
                         <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ JumpMarker: m().id }))}>
                           {m().at}
                         </a>
+                      </Show>
+                      <Show when={m().line_name}>
+                        <span class="dim small"> {m().line_name}</span>
                       </Show>
                       {/* said in words, not by a look alone */}
                       <Show when={m().hidden}>

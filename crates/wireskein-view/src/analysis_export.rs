@@ -181,10 +181,12 @@ impl ExportWork {
                 &p.head(),
                 gf.as_ref(),
                 "protocol",
+                &p.volts,
             )? {
-                wireskein_analysis::split::Split::Pieces(claims, sp) => {
+                wireskein_analysis::split::Split::Pieces(claims, sp, findings) => {
                     part.insert("claims".into(), Value::Array(claims));
                     part.insert("split".into(), sp);
+                    part.insert("findings".into(), Value::Array(findings));
                     read = true;
                 }
                 wireskein_analysis::split::Split::Whole(ls) => whole = Some(ls),

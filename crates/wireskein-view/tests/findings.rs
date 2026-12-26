@@ -266,3 +266,64 @@ fn many_of_a_kind_side_by_side_are_said_once_with_how_many() {
     // the pointer over any of them still says what it is
     assert!(sc.findings.iter().all(|f| f.said == "Thin pulse 300 ns"));
 }
+
+#[test]
+fn a_marker_on_a_channel_is_framed_there_and_kept_in_the_file() {
+    let mut b = Bus::default();
+    b.write(0x40, &[0x12, 0x34], 600);
+    let mut s = open(b);
+    s.apply(Command::AddSpanMarker {
+        t0: 700,
+        t1: 1500,
+        name: Some("here".into()),
+    })
+    .unwrap();
+    let id = s.doc.as_ref().unwrap().markers.iter().next().unwrap().id;
+    assert!(scene(&mut s).markers[0].spans.is_empty());
+    let lines: Vec<String> = s.marker_lines().into_iter().map(|l| l.0).collect();
+    assert_eq!(lines, ["SCL", "SDA"]);
+    let on = |line: Option<&str>| Command::SetMarkerLine {
+        id,
+        line: line.map(String::from),
+    };
+    s.apply(on(Some("SDA"))).unwrap();
+    let sc = scene(&mut s);
+    let [span] = sc.markers[0].spans[..] else {
+        panic!("{:?}", sc.markers)
+    };
+    let names: Vec<String> = sc
+        .lanes
+        .iter()
+        .filter(|l| l.y >= span.0 && l.y < span.1)
+        .map(|l| match &l.lane.kind {
+            LaneKind::Analog(i) => s.doc.as_ref().unwrap().analog[*i].name.clone(),
+            LaneKind::Digital(i) => s.doc.as_ref().unwrap().lines[*i].name.clone(),
+            k => format!("{k:?}"),
+        })
+        .collect();
+    assert_eq!(names, ["SDA", "SDA_d"]);
+    // in the file, and back
+    let j = s.doc.as_ref().unwrap().markers.get(id).unwrap().to_j(None);
+    assert_eq!(j.get("line").s(), Some("SDA"));
+    let back = wireskein_view::markers::Marker::from_j(id, &j).unwrap();
+    assert!(back.line.as_deref() == Some("SDA") && back.extra.is_empty());
+    // a thing found, made a marker: its words, its time, its channel
+    let row = wireskein_view::search::ItemRef {
+        claim: 0,
+        layer: s.analysis().unwrap().claims[0]
+            .layers
+            .iter()
+            .position(|l| l.name == LAYER)
+            .unwrap(),
+        row: 0,
+    };
+    s.apply(Command::MarkItem(row)).unwrap();
+    let f = &s.analysis().unwrap().findings[0];
+    let m = s.doc.as_ref().unwrap().markers.iter().find(|m| m.id != id).unwrap();
+    assert_eq!((m.t, m.line.as_deref()), (f.s, Some("SCL")));
+    assert!(m.name.starts_with("Clock stretch"), "{}", m.name);
+    // a channel not there; every channel again
+    assert!(s.apply(on(Some("X"))).is_err());
+    s.apply(on(None)).unwrap();
+    assert!(scene(&mut s).markers[0].spans.is_empty());
+}

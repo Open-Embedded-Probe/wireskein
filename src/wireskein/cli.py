@@ -409,23 +409,25 @@ def _warn(doc: dict, key: str) -> None:
         _say_found(p, prefix, key == "claims")      # (decode reads only what its spec names: nothing to leave out)
         for x in p.get(key, []):
             _warn_one(x, prefix, "window" in p, split)
+        _say_doubtful(p, prefix)
         _say_findings(p, prefix, (doc.get("capture") or {}).get("tick_hz"))
 
 
-# what analyze finds worth a look (docs/analysis-format.md §4.2), in words
-FOUND = {
-    "clock_stretch": "clock stretch", "no_answer": "no answer", "address_busy": "no answer this time",
-    "address_scan": "address scan", "data_nak": "byte not taken", "sda_held": "SDA held low",
-    "scl_held": "SCL held low", "spike": "thin pulse", "bounce": "bouncing edge", "speed_off": "speed off",
-    "inverted": "rests low (inverted)", "bad_character": "bad stop bit or parity", "error_frame": "error frame",
-    "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
-    "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise", "ringing": "ringing",
-}
+def _say_doubtful(part: dict, prefix: str) -> None:
+    """The pieces of a long part its buses' roles read badly or not at all, a line on stderr: how many, the first and
+    why (all of them: the document's `split`)."""
+    s = part.get("split")
+    bad = s.get("doubtful") if isinstance(s, dict) else None
+    if bad:
+        a, b = bad[0]["seconds"]
+        print(f"{prefix}{len(bad)} of {len(s['pieces'])} pieces DOUBTFUL, the first at {a:g} .. {b:g} s: "
+              f"{bad[0]['why']}", file=sys.stderr)
 
 
 def _say_findings(part: dict, prefix: str, tick_hz) -> None:
     """What is worth a look in a part, a line for each kind on each bus on stderr: how many, on which lines, where the
     first is and how long."""
+    from .summary import FOUND
     groups: dict = {}
     for f in part.get("findings", []):
         groups.setdefault((f["claim"], f["kind"]), []).append(f)

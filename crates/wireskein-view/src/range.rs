@@ -88,6 +88,9 @@ pub struct MarkerRow {
     /// a span of its own (false: a point, its stretch reaches to the next marker)
     pub span: bool,
     pub hidden: bool,
+    /// the channel it is on (None: over every lane), and as the screen names it
+    pub line: Option<String>,
+    pub line_name: Option<String>,
     /// out of the range shown (a view narrowed)
     pub outside: bool,
     /// the one chosen (`detail::Subject::Marker`)
@@ -369,6 +372,21 @@ impl Session {
             .map(|n| n.text)
     }
 
+    /// The channels a marker can be on, with their names on the screen: the recording's own lines (a voltage's digital
+    /// line goes with it).
+    pub fn marker_lines(&self) -> Vec<(String, String)> {
+        let Some(d) = &self.doc else { return vec![] };
+        let name = |l: &str| (l.to_string(), self.layout.shown_name(l).to_string());
+        let made = |l: &str| self.layout.derived.iter().any(|x| x.name == l);
+        d.lines
+            .iter()
+            .map(|l| &l.name)
+            .filter(|l| !made(l))
+            .chain(d.analog.iter().map(|a| &a.name))
+            .map(|l| name(l))
+            .collect()
+    }
+
     /// The markers as the table below lists them, in time order: every one (the hidden and those out of the range
     /// shown too, said so).
     pub fn marker_rows(&self) -> Vec<MarkerRow> {
@@ -399,6 +417,8 @@ impl Session {
                     end: b,
                     span: y > x,
                     hidden: m.hidden,
+                    line: m.line.clone(),
+                    line_name: m.line.as_deref().map(|l| self.layout.shown_name(l).to_string()),
                     outside: y < lo || x > hi,
                     chosen: chosen == Some(m.id),
                     zero: zero == Some(m.id),

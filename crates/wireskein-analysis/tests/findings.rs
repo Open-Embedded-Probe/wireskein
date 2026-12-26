@@ -77,6 +77,12 @@ impl Bus {
         bytes.iter().for_each(|b| self.byte(*b, 0));
         self.stop();
     }
+    /// An address nobody answers.
+    fn nobody(&mut self, addr: u8) {
+        self.start();
+        self.byte(addr << 1, 1);
+        self.stop();
+    }
     fn found(self) -> Vec<Value> {
         found(vec![line("SCL", 1, self.scl), line("SDA", 1, self.sda)], self.t)
     }
@@ -177,4 +183,127 @@ fn a_uart_off_the_usual_speed() {
     let f = sent(108_300.0);
     assert_eq!(kinds(&f), ["speed_off"], "{f:?}");
     assert_eq!((&f[0]["usual"], &f[0]["percent"]), (&json!(115200), &json!(-6.0)));
+}
+
+/// A long part read in pieces says what the same part read whole says.
+#[test]
+fn a_part_read_in_pieces_says_the_same() {
+    use wireskein_analysis::split::{Options, Split, analyze};
+    let mut b = Bus::new();
+    for k in 0..400 {
+        match k % 40 {
+            7 => b.nobody(0x48),
+            // (nobody at 0x51 but at the end)
+            13 if k < 300 => b.nobody(0x51),
+            13 => b.write(0x51, &[1], 0),
+            21 => b.write(0x40, &[0x12, 0x34], 900),
+            _ => b.write(0x40, &[k as u8, 0x34], 0),
+        }
+    }
+    // a thin pulse on the data every so often, the clock low
+    let n = b.t + 1000;
+    let mut sda = b.sda.clone();
+    let highs: Vec<i64> = b.scl.iter().copied().skip(1).step_by(2).collect();
+    for t in highs.iter().step_by(701) {
+        if sda.iter().all(|x| (x - t - 6).abs() > 8) {
+            sda.extend([t + 5, t + 7]);
+        }
+    }
+    sda.sort();
+    let lines = [line("SCL", 1, b.scl.clone()), line("SDA", 1, sda)];
+    let short = |v: &[Value]| -> Vec<(String, i64, i64, Value)> {
+        v.iter()
+            .map(|f| {
+                let at = |k: &str| f[k].as_i64().unwrap();
+                (
+                    f["kind"].as_str().unwrap().to_string(),
+                    at("s"),
+                    at("e"),
+                    f["addr"].clone(),
+                )
+            })
+            .collect()
+    };
+    let shape = Shape::of("final");
+    let (_, _, whole) = analyze_found(&lines, &Default::default(), HZ, n, &json!({}), &shape).unwrap();
+    let count = |k: &str| whole.iter().filter(|f| f["kind"] == json!(k)).count();
+    assert_eq!(
+        (count("no_answer"), count("address_busy"), count("clock_stretch")),
+        (10, 8, 10)
+    );
+    assert!(count("spike") > 5);
+    let o = Options {
+        max_edges: 4000,
+        min_edges: 500,
+        overlap_edges: 300,
+        ..Default::default()
+    };
+    let mut src = wireskein_io::stream::MemSource::new(&lines, n);
+    let got = analyze(
+        &mut src,
+        HZ,
+        &json!({}),
+        &o,
+        None,
+        &Default::default(),
+        None,
+        "protocol",
+        &Default::default(),
+    );
+    let Split::Pieces(claims, split, found) = got.unwrap() else {
+        panic!("read whole")
+    };
+    assert!(split["pieces"].as_array().is_some_and(|p| p.len() > 3), "{split}");
+    let read = claims[0]["result"]["transactions"].as_array().map_or(0, |t| t.len());
+    assert_eq!(read, 400, "{split:#} {:#}", claims[0]["fit_pieces"]);
+    assert_eq!(short(&found), short(&whole));
+}
+
+/// Something else on the lines part way through a long recording: that stretch is told as not read.
+#[test]
+fn a_stretch_not_read_is_said() {
+    use wireskein_analysis::split::{Options, Split, analyze};
+    let mut b = Bus::new();
+    (0..200).for_each(|k| b.write(0x40, &[k as u8, 0x34], 0));
+    let from = b.t;
+    for _ in 0..12_000 {
+        b.scl.push(b.t);
+        b.t += Q;
+    }
+    let to = b.t;
+    b.t += 600;
+    (0..200).for_each(|k| b.write(0x40, &[k as u8, 0x34], 0));
+    let n = b.t + 1000;
+    let lines = [line("SCL", 1, b.scl), line("SDA", 1, b.sda)];
+    let o = Options {
+        max_edges: 4000,
+        min_edges: 500,
+        overlap_edges: 300,
+        ..Default::default()
+    };
+    let mut src = wireskein_io::stream::MemSource::new(&lines, n);
+    let got = analyze(
+        &mut src,
+        HZ,
+        &json!({}),
+        &o,
+        None,
+        &Default::default(),
+        None,
+        "protocol",
+        &Default::default(),
+    );
+    let Split::Pieces(_, split, found) = got.unwrap() else {
+        panic!("read whole")
+    };
+    let at: Vec<(i64, i64)> = found
+        .iter()
+        .filter(|f| f["kind"] == json!("not_read"))
+        .map(|f| (f["s"].as_i64().unwrap(), f["e"].as_i64().unwrap()))
+        .collect();
+    let [(s, e)] = at[..] else {
+        panic!("{at:?} of {from}..{to}: {}", split["doubtful"])
+    };
+    let mid = (from + to) / 2;
+    assert!(s <= mid && mid < e, "{s}..{e} of {from}..{to}");
 }

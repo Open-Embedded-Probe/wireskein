@@ -228,10 +228,13 @@ def test_gui_tools_ask_the_app(mcp):
     assert _App.seen[0][3]["command"] == {"ExportTool": {"table": {"Terminal": 2}, "format": "Json"}}
     assert mcp.call("gui_export", what="list")["isError"]                  # list_id needed
     _App.seen.clear()
-    r = mcp.call("gui_marker", at="1.5ms", name="here", note="the glitch")["structuredContent"]
+    r = mcp.call("gui_marker", at="1.5ms", name="here", note="the glitch",
+                 line="SCL")["structuredContent"]
     assert r["marker"]["at"]["t"] == 1500 and r["marker"]["note"] == "the glitch"
+    assert r["marker"]["line"] == "SCL"
     sent = [s[3]["command"] for s in _App.seen if s[1] == "/api/command"]
-    assert sent == [{"AddMarker": {"t": 1500, "name": "here"}}, {"SetMarkerNote": {"id": 1, "note": "the glitch"}}]
+    assert sent == [{"AddMarker": {"t": 1500, "name": "here"}}, {"SetMarkerNote": {"id": 1, "note": "the glitch"}},
+                    {"SetMarkerLine": {"id": 1, "line": "SCL"}}]
     _App.seen.clear()
     mcp.call("gui_marker", t=10, t1=5, save=True)
     sent = [s[3]["command"] for s in _App.seen if s[1] == "/api/command"]

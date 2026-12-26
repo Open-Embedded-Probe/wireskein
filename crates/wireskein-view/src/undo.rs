@@ -198,10 +198,10 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
         | C::PointCallout { id, .. }
         | C::ResizeCallout { id, .. }
         | C::PointCalloutArrow { id, .. } => Some((T::Marks, "edit.what.move_callout", Some(Moving::Callout(*id)))),
-        C::AddMarker { .. } | C::AddSpanMarker { .. } => plain(T::Marks, "edit.what.add_marker"),
+        C::AddMarker { .. } | C::AddSpanMarker { .. } | C::MarkItem(_) => plain(T::Marks, "edit.what.add_marker"),
         C::RemoveMarker(_) => plain(T::Marks, "edit.what.remove_marker"),
         C::SnapMarker { .. } => plain(T::Marks, "edit.what.move_marker"),
-        C::RenameMarker { .. } | C::SetMarkerNote { .. } | C::SetMarkerColor { .. } => {
+        C::RenameMarker { .. } | C::SetMarkerNote { .. } | C::SetMarkerColor { .. } | C::SetMarkerLine { .. } => {
             plain(T::Marks, "edit.what.marker")
         }
         C::HideMarker { .. } | C::ShowMarkers => plain(T::Marks, "edit.what.hide_marker"),

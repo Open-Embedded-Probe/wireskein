@@ -10,7 +10,7 @@
 //! - `buses[]`: each claim (`claim`: its index), its protocol, roles, verdict, score, settings, its result's items a
 //!   layer (as final mode gives it: the app, the CLI and MCP alike), `errors` (items whose checks did not hold),
 //!   `unread` (stretches no item read), `restored`, `off_usual` (a UART's rate near a usual one but off it),
-//!   `no_answer` (who did not answer, where somebody did not);
+//!   `no_answer` (who did not answer, where somebody did not), `findings` (what is worth a look, by kind);
 //! - `quality`: from each claim's `reading` and `undersampled` (docs/analysis-format.md §3.1): `undersampled`
 //!   (the rate a clock needs), `noisy` (a line's share of glitches or ringing over 1 %), `stopped` (a line silent
 //!   while the bus went on, or oscillating);
@@ -121,6 +121,55 @@ pub struct Bus {
     /// what nobody answered (absent: nobody missing)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_answer: Option<NoAnswer>,
+    /// what the analysis found worth a look on it, by kind (absent: nothing)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Found>,
+}
+
+/// A kind of thing found worth a look on a bus (docs/analysis-format.md §4.2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Found {
+    pub kind: String,
+    /// "note", "warn", "error": the worst of them
+    pub level: String,
+    pub count: usize,
+    /// where the first is, in seconds from the start, and on which lines
+    pub first: f64,
+    pub lines: Vec<String>,
+}
+
+/// What was found on claim `i`, an entry for each kind in the order of their first; of a recording of `rate` ticks a
+/// second.
+fn found_on(findings: &[crate::findings::Finding], i: usize, rate: f64) -> Vec<Found> {
+    let mut out: Vec<(crate::ann::Status, Found)> = vec![];
+    for f in findings.iter().filter(|f| f.claim == i) {
+        let at = out.iter().position(|(_, x)| x.kind == f.kind).unwrap_or_else(|| {
+            out.push((
+                f.level,
+                Found {
+                    kind: f.kind.clone(),
+                    level: String::new(),
+                    count: 0,
+                    first: f.s as f64 / rate,
+                    lines: f.lines.clone(),
+                },
+            ));
+            out.len() - 1
+        });
+        out[at].0 = out[at].0.max(f.level);
+        out[at].1.count += 1;
+    }
+    out.into_iter()
+        .map(|(level, f)| Found {
+            level: match level {
+                crate::ann::Status::Error => "error",
+                crate::ann::Status::Warn => "warn",
+                _ => "note",
+            }
+            .into(),
+            ..f
+        })
+        .collect()
 }
 
 /// The usual rate a UART's is off, and by how much (`lane_info::off_usual`), as the document has it:
@@ -439,13 +488,21 @@ pub fn bus_of(i: usize, c: &Claim, rate: f64) -> Bus {
         restored: k.restored,
         off_usual: OffUsual::of(&c.protocol, &c.params, rate),
         no_answer: c.unanswered.as_ref().map(NoAnswer::from),
+        findings: vec![],
     }
 }
 
 /// The claims of the session's analysis as the buses of its summary.
 fn buses_of(a: &Analysis, s: &Session) -> Vec<Bus> {
     let rate = s.doc.as_ref().map_or(0.0, |d| d.tick_hz);
-    a.claims.iter().enumerate().map(|(i, c)| bus_of(i, c, rate)).collect()
+    a.claims
+        .iter()
+        .enumerate()
+        .map(|(i, c)| Bus {
+            findings: found_on(&a.findings, i, rate),
+            ..bus_of(i, c, rate)
+        })
+        .collect()
 }
 
 fn line_of_role(roles: &[(String, String)], role: &str) -> Option<String> {
@@ -1097,6 +1154,7 @@ pub fn bus_of_document(i: usize, c: &Value, rate: f64) -> Bus {
             .as_object()
             .and_then(|o| crate::analysis::unanswered(c["protocol"].as_str().unwrap_or(""), o))
             .map(|u| NoAnswer::from(&u)),
+        findings: vec![],
     }
 }
 
@@ -1141,6 +1199,7 @@ impl Summary {
             quality_add(&mut q, i, &roles_of(c, "roles"), &c["reading"], &c["undersampled"]);
         }
         let rate = recording.rate_hz as f64;
+        let found = p.map(crate::findings::of_part).unwrap_or_default();
         Summary {
             format: FORMAT.into(),
             recording: Some(recording),
@@ -1148,7 +1207,10 @@ impl Summary {
                 claims
                     .iter()
                     .enumerate()
-                    .map(|(i, c)| bus_of_document(i, c, rate))
+                    .map(|(i, c)| Bus {
+                        findings: found_on(&found, i, rate),
+                        ..bus_of_document(i, c, rate)
+                    })
                     .collect(),
             ),
             quality: Some(q),
@@ -1246,6 +1308,23 @@ impl Summary {
                 }
                 if let Some(n) = &b.no_answer {
                     tail += &format!(", {}", n.text(Lang::En));
+                }
+                let look: Vec<String> = b
+                    .findings
+                    .iter()
+                    // (said by `off_usual` or `no_answer` already, where the bus has it)
+                    .filter(|f| match f.kind.as_str() {
+                        "speed_off" => b.off_usual.is_none(),
+                        "no_answer" | "no_ack" => b.no_answer.is_none(),
+                        _ => true,
+                    })
+                    .map(|f| match (wireskein_analysis::findings::name(&f.kind), f.count) {
+                        (name, 1) => name.to_string(),
+                        (name, n) => format!("{name} x{n}"),
+                    })
+                    .collect();
+                if !look.is_empty() {
+                    tail += &format!("; worth a look: {}", look.join(", "));
                 }
                 out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, b.verdict));
             }

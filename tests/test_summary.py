@@ -4,6 +4,7 @@ side by side are in test_rust_cli.py. The truth: the examples' truth files and d
 import contextlib
 import io
 import json
+import os
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -11,11 +12,12 @@ from pathlib import Path
 import demo_run
 import pytest
 
-from wireskein import capture as wc, cli
+from wireskein import _rust, capture as wc, cli
 from wireskein.runlog import square
 from wireskein.verify import with_defaults
 
 DATA = Path(__file__).resolve().parent / "data"
+FINDS = _rust.built() and os.environ.get("WIRESKEIN_RUST") != "none"      # (Python's own engine finds nothing yet)
 
 
 def run(*args) -> tuple[str, str, int]:
@@ -77,6 +79,14 @@ def test_an_address_that_never_answers_is_said(tmp_path, sent, silent):
     assert b.get("no_answer") == ({"addr": silent} if silent else None), b
     text = run("summary", f)[0]
     assert ("no answer from 0x48" in text) == bool(silent), text
+    # (and among what was found worth a look, how often and where first)
+    found = {x["kind"]: x for x in b.get("findings", [])}
+    if not FINDS:
+        assert not found
+        return
+    alone = [a for a, _ in sent if not any(ok for x, ok in sent if x == a)]
+    assert found.get("no_answer", {}).get("count", 0) == len(alone), b
+    assert ("worth a look: no answer x4" in text) == (len(alone) == 4), text       # (more than `no_answer` lists)
 
 
 def test_a_can_node_with_nobody_to_acknowledge_it_is_said():

@@ -425,7 +425,7 @@ impl AnalysisWork {
     pub fn document(&self) -> Result<Value, String> {
         let p = &self.input;
         let total: u64 = p.lines.iter().map(|l| l.edges.len() as u64).sum();
-        let mut claims: Option<Vec<Value>> = None;
+        let mut claims: Option<(Vec<Value>, Vec<Value>)> = None;
         let mut lines_owned = None;
         if self.segment.is_some() {
             if total > SPLIT_ABOVE {
@@ -447,13 +447,14 @@ impl AnalysisWork {
                 &p.head(),
                 gf.as_ref(),
                 "protocol",
+                &p.volts,
             )? {
-                wireskein_analysis::split::Split::Pieces(c, _) => claims = Some(c),
+                wireskein_analysis::split::Split::Pieces(c, _, f) => claims = Some((c, f)),
                 wireskein_analysis::split::Split::Whole(ls) => lines_owned = Some(ls),
             }
         }
         let (claims, relations, findings) = match claims {
-            Some(c) => (c, vec![], vec![]),
+            Some((c, f)) => (c, vec![], f),
             None => {
                 // as `wireskein analyze --mode all` gives a part read whole: the claims shaped, the relations (a
                 // UART pair's SCPI) beside them
