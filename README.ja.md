@@ -10,6 +10,10 @@ WireSkein は、ロジックアナライザの取り込みデータを**テス�
 - **中身の分からない取り込みデータをデコードする。** `wireskein analyze` は、どのピンが I2C、SPI（とシリアルフラッシュの dual・quad のコマンド）、UART、RVSWD / SWIO、SWD、JTAG（と cJTAG）、MDIO、I2S（と TDM）、CAN（と CAN FD）、LIN、DMX512、USB（Low / Full Speed）、USB Power Delivery、PS/2、Wiegand、SWIM（STM8）、HDMI CEC、S/PDIF、DALI、DCC、SENT、SAE J1850 VPW、SD（SD モードの CMD 線）、RGB LED（WS2812）、1-Wire、DHT11 / DHT22、IR（NEC、実験的）を運んでいるかを見つけ、デコードします。その上の層（NMEA、Modbus、既知の I2C / SPI デバイス、SPI モードの SD カード）も試します。
 - **取り込み、保存、表示。** `wireskein capture` でプローブから取り込み、`.wireskein` として保存し、`wireskein gui` でブラウザに表示します。
 
+[![UART・I2C・SPI の波形と、その下に読み取った内容](https://raw.githubusercontent.com/Open-Embedded-Probe/wireskein/main/docs/images/reading.svg)](https://open-embedded-probe.github.io/wireskein/)
+
+**インストールなしで、すぐに試せます。** [ブラウザ版](https://open-embedded-probe.github.io/wireskein/)を開いて「デモで試す」を押すと、この絵の記録が出ます。手元の `.wireskein`・`.sr`・`.vcd`・`.csv` をドロップしても開けます（ファイルはブラウザの外に出ません）。プロトコル・ピン・速度は指定していません。自動で見つけたものです。おかしい波形の見え方は、[解説付きサンプル波形集](https://open-embedded-probe.github.io/wireskein-samples/README.ja.html)にあります。
+
 ステータス: **ベータ版**です。バージョン 1 までは互換性のない変更が入ります。[安定性](#安定性)を参照してください。
 
 ## なぜ WireSkein か

@@ -10,6 +10,10 @@ WireSkein turns logic-analyzer captures into **tests and analysis** (MIT license
 - **Decoding unknown captures.** `wireskein analyze` finds which pins carry I2C, SPI (and a serial flash's dual and quad commands), UART, RVSWD / SWIO, SWD, JTAG (and cJTAG), MDIO, I2S (and TDM), CAN (and CAN FD), LIN, DMX512, USB (low / full speed), USB Power Delivery, PS/2, Wiegand, SWIM (STM8), HDMI CEC, S/PDIF, DALI, DCC, SENT, SAE J1850 VPW, SD (SD mode's CMD line), RGB LED (WS2812), 1-Wire, DHT11 / DHT22 or IR (NEC, experimental), and decodes them. Upper layers (NMEA, Modbus, known I2C / SPI devices, SD cards in SPI mode) are tried on top.
 - **Capturing, storing, viewing.** `wireskein capture` takes captures from a probe, stores them as `.wireskein`, and `wireskein gui` shows them in the browser.
 
+[![A UART, an I2C and an SPI, each with what it says written under it](https://raw.githubusercontent.com/Open-Embedded-Probe/wireskein/main/docs/images/reading.svg)](https://open-embedded-probe.github.io/wireskein/)
+
+**Try it now, with nothing to install**: open the [browser version](https://open-embedded-probe.github.io/wireskein/) and press *Try the demo* for the recording in this picture, or drop a `.wireskein`, `.sr`, `.vcd` or `.csv` of your own on it (the file stays in your browser). No protocol, pin or speed is set: they are found. What a fault looks like is in [sample waveforms, explained](https://open-embedded-probe.github.io/wireskein-samples/).
+
 Status: **beta**. Until version 1, breaking changes happen; see [Stability](#stability).
 
 ## Why WireSkein
