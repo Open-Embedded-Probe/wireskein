@@ -45,6 +45,7 @@ const ROM: [u8; 9] = [0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F];
 const OVERDRIVE_ROM: [u8; 2] = [0x3C, 0x69]; // Overdrive Skip ROM, Overdrive Match ROM
 const OVERDRIVE_LOOK: usize = 8; // lows after such a command whose pace tells the switch
 const PRESENCE: f64 = 2.0; // presence pulses seen: this many count as every reset answered
+const ALONE: f64 = 0.75; // no presence pulse at all, but a command a master opens with after each reset: as many answered
 const PACE: f64 = 0.25; // a slot period within this of the median keeps the master's pace
 
 struct Reset {
@@ -167,7 +168,12 @@ fn score_of(r: &Read, rate: f64) -> Option<f64> {
         return None;
     }
     let n_pres = rs.iter().filter(|z| z.presence).count() as f64;
-    let pres = (n_pres / rs.len() as f64).max(n_pres / PRESENCE).min(1.0);
+    let opens = |z: &Reset| z.bits.len() >= 8 && ROM.contains(&to_bytes(&z.bits, true).0[0]);
+    let opened = rs.iter().all(opens);
+    let mut pres = (n_pres / rs.len() as f64).max(n_pres / PRESENCE).min(1.0);
+    if n_pres == 0.0 && opened && rs.len() >= 2 {
+        pres = ALONE;
+    }
     let whole = rs
         .iter()
         .filter(|z| z.bits.len() % 8 == 0 && !z.bits.is_empty())
@@ -190,11 +196,10 @@ fn score_of(r: &Read, rate: f64) -> Option<f64> {
     }
     // every reset followed by one of the commands a master opens with (9 of 256), a device there: a conversion started,
     // a scratchpad read, are twice as much
-    let opens = |z: &Reset| z.bits.len() >= 8 && ROM.contains(&to_bytes(&z.bits, true).0[0]);
     // (a motor's PWM: lows of every length, not of a code's few: a 1's, a 0's of the master, of the device)
     let lows = [r.low_0.as_slice(), &r.low_1].concat();
     let alike = few(lows, 3, 1.4, (1e-6 * rate).max(2.0));
-    let told = if n_pres > 0.0 && rs.iter().all(opens) { 2.0 } else { 1.0 };
+    let told = if n_pres > 0.0 && opened { 2.0 } else { 1.0 };
     Some(
         (0.6 + 0.4 * pres)
             * whole
@@ -459,6 +464,28 @@ fn said(data: &[u8], presence: bool) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_master_no_device_answers() {
+        // a conversion started and the scratchpad read, twice, on a line with no sensor: all it reads is ones
+        let (mut e, mut t) = (vec![], 1000i64);
+        for bytes in [&[0xCCu8, 0x44][..], &[0xCC, 0xBE, 0xFF, 0xFF]].repeat(2) {
+            e.extend([t, t + 480]);
+            t += 960;
+            for k in 0..8 * bytes.len() {
+                e.extend([t, t + if bytes[k / 8] >> (k % 8) & 1 == 1 { 6 } else { 60 }]);
+                t += 70;
+            }
+            t += 5000;
+        }
+        let v = View::new(1e6, t, vec![Channel::new("DQ", 1, &e)]).unwrap();
+        let c = crate::analyze(&v, &Value::Null);
+        assert_eq!(
+            (c[0].protocol.as_str(), c[0].verdict.as_str()),
+            ("onewire", "confirmed"),
+            "{c:?}"
+        );
+    }
 
     #[test]
     fn resets_presence_and_bytes() {

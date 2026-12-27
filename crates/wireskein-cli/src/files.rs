@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use wireskein_io::j::{J, py_str};
 use wireskein_io::markers::{cut_extras, entries, extras, read_header};
 use wireskein_io::pyfmt::g;
-use wireskein_io::{Capture, Kind, Line, Part};
+use wireskein_io::{Capture, Kind, Line, Part, table};
 
 /// Python's `str(Fraction(n, d))`.
 fn frac(n: i64, d: i64) -> String {
@@ -418,14 +418,15 @@ pub fn convert(args: &[String]) -> ExitCode {
         Ok(a) => a,
         Err(e) => return usage_error("convert", &e),
     };
-    let [input, output] = a.pos.as_slice() else {
+    let Some((output, inputs)) = a.pos.split_last().filter(|(_, i)| !i.is_empty()) else {
         return usage_error("convert", "give IN and OUT");
     };
+    let inputs: Vec<&Path> = inputs.iter().map(Path::new).collect();
     let num = |k: &str| -> Result<Option<f64>, ExitCode> {
-        match a.get(k).map(|v| v.parse::<f64>()) {
+        match a.get(k).map(|v| (v, crate::time_of(v))) {
             None => Ok(None),
-            Some(Ok(x)) => Ok(Some(x)),
-            Some(Err(_)) => Err(usage_error("convert", &format!("argument {k}: invalid float value"))),
+            Some((_, Some(x))) => Ok(Some(x)),
+            Some((v, None)) => Err(usage_error("convert", &format!("argument {k}: not a time: {v}"))),
         }
     };
     let (t0, t1, every) = match (num("--from"), num("--to"), num("--every")) {
@@ -437,22 +438,26 @@ pub fn convert(args: &[String]) -> ExitCode {
         Some(Ok(k)) => Some(k),
         Some(Err(_)) => return usage_error("convert", "argument --part: invalid int value"),
     };
-    match convert_file(
-        Path::new(input),
-        Path::new(output),
-        t0,
-        t1,
-        names(a.get("--pins")),
-        part,
-        every,
-    ) {
+    match convert_file(&inputs, Path::new(output), t0, t1, names(a.get("--pins")), part, every) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("convert", &e),
     }
 }
 
+/// CSVs of one time named to be made one recording.
+fn read_joined(inputs: &[&Path]) -> Result<Capture, String> {
+    let mut texts = vec![];
+    for p in inputs {
+        let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        texts.push((p.display().to_string(), String::from_utf8_lossy(&b).into_owned()));
+    }
+    let of: Vec<(&str, &str)> = texts.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+    let (_, text) = wireskein_io::joined::csv(&of, true)?;
+    wireskein_io::csv::read(&text).map_err(|e| format!("{}: {e}", inputs[0].display()))
+}
+
 fn convert_file(
-    input: &Path,
+    inputs: &[&Path],
     output: &Path,
     t0: Option<f64>,
     t1: Option<f64>,
@@ -460,6 +465,7 @@ fn convert_file(
     part: Option<usize>,
     every: Option<f64>,
 ) -> Result<(), String> {
+    let input = inputs[0];
     let kind = wireskein_io::sniff_path(input);
     let is_csv = output
         .extension()
@@ -467,6 +473,18 @@ fn convert_file(
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
     if every.is_some() && !is_csv {
         return Err("--every: rows at an interval are a CSV's (OUT.csv)".into());
+    }
+    if output.is_file() {
+        // `convert F0001CH*.CSV`, no output named: the last of the files is not written over
+        use std::io::Read;
+        let mut head = vec![];
+        let read = std::fs::File::open(output).and_then(|f| f.take(table::HEAD as u64).read_to_end(&mut head));
+        if read.is_ok() && table::looks_like(&head) && !head.starts_with(b"time_s,tick,") {
+            return Err(format!(
+                "{}: an instrument's CSV is not written over; name a new file last",
+                output.display()
+            ));
+        }
     }
     if part.is_none() && kind == Some(Kind::WireSkein) {
         let head = read_header(input)?;
@@ -487,6 +505,7 @@ fn convert_file(
             }
             c
         }
+        None if inputs.len() > 1 => read_joined(inputs)?,
         None => wireskein_io::read(input)?,
     };
     let rate = cap.rate();
@@ -661,6 +680,7 @@ fn convert_file(
         );
         return Ok(());
     }
+    let said: Vec<String> = inputs.iter().map(|p| p.display().to_string()).collect();
     let slow: Vec<String> = p
         .lines
         .iter()
@@ -669,7 +689,7 @@ fn convert_file(
         .collect();
     println!(
         "{} -> {}: {}, {} ticks at {} Hz{}",
-        input.display(),
+        said.join(", "),
         output.display(),
         count(p),
         p.ticks,

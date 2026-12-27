@@ -79,6 +79,41 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {n} changes, too fast for the sampling rate",
         "{line}: 変化 {n} 回。サンプリングレートに対して速すぎます",
     ),
+    (
+        "does.pulses",
+        "{line}: pulses of {long}, at {freq}",
+        "{line}: {long} のパルス、{freq}",
+    ),
+    (
+        "does.low_pulses",
+        "{line}: low pulses of {long}, at {freq}",
+        "{line}: {long} の Low のパルス、{freq}",
+    ),
+    (
+        "does.bursts",
+        "{line}: {bursts} bursts of a wave of {freq}, each {long} long",
+        "{line}: {freq} の波のかたまりが {bursts} 個、それぞれ {long}",
+    ),
+    (
+        "does.bursts_remote",
+        "{line}: {bursts} bursts of a wave of {freq} (an infrared remote's carrier?), each {long} long",
+        "{line}: {freq} の波のかたまりが {bursts} 個、それぞれ {long}（赤外線リモコンの信号?）",
+    ),
+    (
+        "does.encoder",
+        "{line}: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {steps} steps, {most} one way, {least} the other",
+        "{line}: 4 分の 1 周期ずれた 2 本（ロータリーエンコーダーやステッピングモーターなど）。{steps} ステップ、片方へ {most}、逆へ {least}",
+    ),
+    (
+        "does.encoder_one_way",
+        "{line}: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {steps} steps, all one way",
+        "{line}: 4 分の 1 周期ずれた 2 本（ロータリーエンコーダーやステッピングモーターなど）。{steps} ステップ、すべて同じ向き",
+    ),
+    (
+        "does.as_uart",
+        "{line}: {n} changes; read as a UART at {baud} baud: {chars}",
+        "{line}: 変化 {n} 回。{baud} baud の UART として読むと {chars}",
+    ),
     ("does.once", "{line}: changes once", "{line}: 変化 1 回"),
     ("does.moves", "{line}: {n} changes", "{line}: 変化 {n} 回"),
     (

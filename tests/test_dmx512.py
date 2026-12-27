@@ -101,3 +101,29 @@ def test_square_bursts_of_nine_bits_are_no_dmx():
             w.set(t + half, 1)
             t += 2 * half
     assert not any(c["protocol"] == "dmx512" for c in _claims({"CLK": w}, t + 100e-6))
+
+
+def test_rdm_messages_among_the_packets():
+    """RDM (start code CC) on the line: with DMX512's own packets and alone; one whose checksum fails is said so."""
+    def rdm(to, of, kind, pid, data=b"", spoil=0):
+        b = bytes([0xCC, 1, 24 + len(data)]) + bytes.fromhex(to) + bytes.fromhex(of) + bytes([1, 1, 0, 0, 0, kind])
+        b += pid.to_bytes(2, "big") + bytes([len(data)]) + data
+        return b + (sum(b) + spoil & 0xFFFF).to_bytes(2, "big")
+
+    def packets(sent):
+        w, t = gen.Wave(1), 20e-6
+        for b in sent:
+            w.set(t, 0)
+            w.set(t + 176e-6, 1)
+            t = gen.uart(w, t + 188e-6, b, 250e3, stop_bits=2) + 200e-6
+        (c,) = _claims({"DMX": w}, t)
+        assert (c["protocol"], c["verdict"]) == ("dmx512", "confirmed")
+        return [(p["start_code"], p.get("ok")) for p in c["result"]["packets"]]
+
+    ask = rdm("123456789abc", "4845aabbccdd", 0x20, 0x60)
+    answer = rdm("4845aabbccdd", "123456789abc", 0x21, 0x60, bytes(range(19)))
+    levels = bytes([0]) + bytes(range(100))
+    assert packets([levels, ask, answer, levels]) == [(0, None), (0xCC, True), (0xCC, True), (0, None)]
+    assert packets([ask, answer]) == [(0xCC, True)] * 2
+    assert packets([levels, ask, rdm("4845aabbccdd", "123456789abc", 0x21, 0xF0, b"\0\5", 1), levels, levels, levels,
+                    levels, levels])[1:3] == [(0xCC, True), (0xCC, False)]

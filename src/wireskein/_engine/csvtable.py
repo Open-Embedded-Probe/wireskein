@@ -106,6 +106,15 @@ class Table:
             src = next((r[1] for r in said if len(r) > 1 and r[0].lower() == "source"), "")
             self.names = ["", src] if src else []
 
+    def start(self) -> float:
+        """The first row's time in seconds, 0 where the file has none."""
+        first = _number(self.rows[0][1][0]) or 0.0
+        if self.step is not None and self.counted:
+            j = next((j for j, n in enumerate(self.names) if n.lower() == "start"), None)
+            at = _number(self.units[j]) if j is not None and j < len(self.units) else None
+            return (at or 0.0) + first * self.step
+        return first * self.seconds() if self.timed else 0.0
+
     def levels_first(self) -> bool:
         """Whether what would be the times are a line's 0s and 1s: nothing says they are times (a name, a time between
         samples), and there is no other number among them."""
@@ -195,8 +204,8 @@ def _round_rate(rate: float, off: float) -> Fraction:
 
 
 def read(text: str):
-    """(names, units, columns of text, the rows' ticks from 0, ticks a second, line numbers) of such a table; None: not
-    one."""
+    """(names, units, columns of text, the rows' ticks from 0, ticks a second, line numbers, the first row's time in
+    seconds) of such a table; None: not one."""
     t = _table(text, True)
     if t is None:
         return None
@@ -247,4 +256,4 @@ def read(text: str):
         names.append(name)
         units.append(unit)
         cols.append(col)
-    return names, units, cols, ticks, hz, [at for at, _ in t.rows]
+    return names, units, cols, ticks, hz, [at for at, _ in t.rows], t.start()

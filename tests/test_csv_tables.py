@@ -105,3 +105,41 @@ def test_a_line_with_something_wrong_is_named(tmp_path, more, why):
     p.write_text("Time,V\n0,1.5\n0.1,2.5\n0.2,1.5\n" + more)
     with pytest.raises(ValueError, match=why):
         csvio.read_csv(p)
+
+
+def _of_i2c(tmp_path, names, heads=("CH1", "CH2")):
+    """An I2C bus's two lines, a file each."""
+    from wireskein._engine import gen
+    w = [gen.Wave(1), gen.Wave(1)]
+    end = gen.i2c(*w, 100e-6, [dict(addr=0x48, rw="write", bytes=b"\x01\x60"),
+                               dict(addr=0x48, rw="read", bytes=b"\x19\x80")], 100e3) + 100e-6
+    out = []
+    for name, head, x in zip(names, heads, w):
+        t = np.arange(int(end * 2e6)) / 2e6
+        level = (x.initial if hasattr(x, "initial") else 1) ^ (np.searchsorted(x.times, t, "right") & 1)
+        p = tmp_path / name
+        p.write_text(f"TIME,{head}\n" + "".join(f"{a - 1e-3:.7f},{3.3 * b + 0.02:.2f}\n" for a, b in zip(t, level)))
+        out.append(p)
+    return out
+
+
+def test_a_file_a_channel_is_joined(tmp_path, monkeypatch):
+    from wireskein import cli
+    a, b = _of_i2c(tmp_path, ("F0001CH1.CSV", "F0001CH2.CSV"))
+    out = tmp_path / "both.wireskein"
+    monkeypatch.setattr("sys.argv", ["wireskein", "convert", str(a), str(b), str(out)])
+    cli.main()
+    c = decode.analyze_file(out)["parts"][0]["claims"]
+    assert [x["protocol"] for x in c] == ["i2c"] and set(c[0]["roles"].values()) == {"CH1", "CH2"}
+
+
+def test_what_is_joined_and_how_it_is_named(tmp_path):
+    from wireskein._engine import csvjoin
+    a, b = ("a/F0001CH1.CSV", "Time,V\n0,0.5\n1,2\n2,3\n"), ("a/F0001CH2.CSV", "Time,V\n0,1.5\n1,2\n2,3\n")
+    name, text = csvjoin.joined([a, b], False)
+    assert name == "F0001.csv" and text.startswith("time_s,tick,CH1 (V),CH2 (V)\n0.0,0,0.5,1.5\n")
+    with pytest.raises(ValueError, match="a line of one name in two files"):
+        csvjoin.joined([a, ("a/F0002CH1.CSV", b[1])], False)
+    assert csvjoin.joined([("SCL.csv", a[1]), ("SDA.csv", b[1])], True)[1].startswith("time_s,tick,SCL (V),SDA (V)\n")
+    with pytest.raises(ValueError, match="its times are not those of a"):
+        csvjoin.joined([("a", a[1]), ("b", "Time,V\n5,1.5\n6,2\n7,3\n")], True)

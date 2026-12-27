@@ -4,7 +4,7 @@
 
 import { createSignal } from 'solid-js';
 import { activeKey, cmd, frontStateNow, openRunCaptureBytes, pageWasm, requestDraw, requestTab, sayNotOpened, served, setLastError, st, t, tabsShown, tabToOpenIn } from './core';
-import { keepEtag, openFile, openFiles, openedAt, originOf } from './files';
+import { keepEtag, openEach, openFiles, openedAt, originOf } from './files';
 import { asFile, type Folder, pickFolder } from './places';
 import { lately } from './recent';
 import { sendWasm } from './wasm';
@@ -152,13 +152,8 @@ export async function openFolder(f: Folder): Promise<string | null> {
   if (!names.length) return no('folder.none');
   if (names.length > MANY) return no('folder.many', names.length);
   names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const why: string[] = [];
-  for (const n of names) {
-    const at = await f.file(n);
-    const w = at && (await openFile(at));
-    if (w) why.push(w);
-  }
-  return why.join('\n') || null;
+  const all = await Promise.all(names.map((n) => f.file(n)));
+  return (await openEach(all.flatMap((x) => (x ? [x] : [])))).join('\n') || null;
 }
 
 /** The folder of a test run asked for, and opened. */

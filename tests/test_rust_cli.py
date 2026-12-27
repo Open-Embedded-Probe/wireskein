@@ -25,7 +25,7 @@ import pytest
 from wireskein import _engines, _fileformat as fileformat, _rust, cli
 from wireskein.decode import _load
 
-from test_csv_tables import SHAPES
+from test_csv_tables import SHAPES, _of_i2c
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "tests" / "data"
@@ -600,6 +600,24 @@ def test_convert_from_a_bad_other_csv(tmp_path, text):
     assert (p[1], p[2]) == (r[1], r[2]) and p[2] != 0, (p, r)
 
 
+def test_files_of_one_time_are_joined(tmp_path):
+    a, b = _of_i2c(tmp_path, ("F0001CH1.CSV", "F0001CH2.CSV"), ("V", "V"))
+    out = []
+    for run, name in ((py, "py"), (rs, "rs")):
+        o = tmp_path / f"{name}.wireskein"
+        r = run("convert", a, b, o)
+        assert r[1:] == ("", 0) and "0 logic + 2 analog channels" in r[0], r
+        out.append((r[0].replace(str(o), "OUT"), _view(o)))
+    assert out[0] == out[1]
+    c = tmp_path / "c.csv"
+    c.write_text("TIME,V\n0,1.5\n1,2.5\n2,1\n")
+    p, r = py("convert", a, c, tmp_path / "x.wireskein"), rs("convert", a, c, tmp_path / "x.wireskein")
+    assert p == r and p[2] == 1 and "its times are not those of" in p[1]
+    # the output not named: the last of the files stays
+    was, p, r = b.read_bytes(), py("convert", a, b), rs("convert", a, b)
+    assert p == r and p[2] == 1 and "is not written over" in p[1] and b.read_bytes() == was
+
+
 def test_a_file_without_a_command_is_its_summary(tmp_path):
     for args in ([EXAMPLES[0]], [EXAMPLES[0], "--json"], [tmp_path / "gone.sr"]):
         p, r, full = py(*args), rs(*args), py("summary", *args)
@@ -607,6 +625,30 @@ def test_a_file_without_a_command_is_its_summary(tmp_path):
         assert p[0] == r[0]
     p, r = py(), rs()
     assert p[2] == r[2] == 2 and p[1].startswith("Start here:") and r[1].startswith("Start here:")
+
+
+def test_what_cannot_be_done_is_said_plainly(tmp_path):
+    f = EXAMPLES[0]
+    (tmp_path / "run").mkdir()
+    for args, said in ((["sumary", f], "no such command: 'sumary', did you mean summary? (choose from analyze, "),
+                       (["frobnicate"], "no such command: 'frobnicate' (choose from analyze, "),
+                       (["image", f, "-o", tmp_path / "a.png"], "a.png: the picture is an SVG, not a PNG"),
+                       (["image", f, "-o", "-", "--from", "5"], "nothing at 5 s: the recording ends at 0.0"),
+                       (["image", f, "-o", "-", "--from", "2ms", "--to", "1ms"], "from 0.002 s to 0.001 s"),
+                       (["convert", f, tmp_path / "a.sr", "--from", "1 apple"], "--from: not a time: 1 apple"),
+                       (["summary", f, "--window", "0", "x"], "--window: not a time: "),
+                       (["summary", tmp_path / "run"], "no run.json in it"),
+                       (["summary", tmp_path / "gone.csv"], "gone.csv: no such file")):
+        for out, err, code in (py(*args), rs(*args)):
+            assert code and said in err and not out, (args, err)
+
+
+def test_a_time_is_written_with_its_unit_or_in_seconds(tmp_path):
+    f, a, b = EXAMPLES[0], tmp_path / "a.csv", tmp_path / "b.csv"
+    for run in (py, rs):
+        assert run("convert", f, a, "--from", "1ms", "--to", "1500us")[2] == 0
+        assert run("convert", f, b, "--from", "1e-3", "--to", "0.0015")[2] == 0
+        assert a.read_text() == b.read_text() and len(a.read_text().splitlines()) > 2
 
 
 def test_convert_from_sr_and_a_part(tmp_path):

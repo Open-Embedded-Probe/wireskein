@@ -465,7 +465,7 @@ def _read(text: str) -> Capture:
             or [h.strip() for h in head[:2]] == ["time_s", "tick"]):
         t = csvtable.read(whole)
         if t is not None:
-            names, units, cols, ticks, tick_hz, _ = t
+            names, units, cols, ticks, tick_hz = t[:5]
             return _build(names, cols, ticks, tick_hz, units)
     try:
         recs = [r for r in csv.reader(io.StringIO(text, newline=""), strict=True) if r and r != [""]]

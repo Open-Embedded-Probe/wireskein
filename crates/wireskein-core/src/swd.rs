@@ -10,6 +10,40 @@ use serde_json::{Value, json};
 
 pub const EVIDENCE_BITS: f64 = 8.0;
 
+// A debugger's try to connect that no target answers (ADIv5 / ADIv6): a line reset (50 ones or more, then zeros), the
+// first read a target takes after it (DPIDR), and an ACK of three ones, the line's pull-up: no target drove it. Before
+// the first there may be the switch from JTAG (16 bits, 0xE79E LSB first) between two line resets. A request alone, with
+// three ones after it, is little; behind a line reset it is a debugger's.
+pub const RESET_ONES: usize = 50;
+const DPIDR: [u8; 8] = [1, 0, 1, 0, 0, 1, 0, 1]; // start, DP, R, A 00, parity, stop, park
+const SWITCH: [u8; 16] = [0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1];
+pub const TRY_BITS: usize = 11; // the request and the ACK
+
+/// (The reads of DPIDR no target answers, as packets; the switches from JTAG) of a clock's bits, all its bursts in one:
+/// a clock may stop between the line reset and the request.
+fn tries(bits: &[u8], t: &[i64]) -> (Vec<Value>, usize) {
+    let (mut out, mut switches) = (vec![], 0usize);
+    let mut a = 0usize;
+    while a < bits.len() {
+        let end = |from: usize| from + bits[from..].iter().take_while(|&&b| b == bits[from]).count();
+        let z = end(a);
+        if bits[a] == 1 && z - a >= RESET_ONES && z < bits.len() {
+            let on = z + 13; // (the switch's last three ones begin the next line reset)
+            let p = end(z);
+            if bits[z..].starts_with(&SWITCH) && bits[on..].iter().take_while(|&&b| b == 1).count() >= RESET_ONES {
+                switches += 1;
+            } else if bits[p..].starts_with(&DPIDR) && bits.get(p + 9..p + 12).is_some_and(|k| k == [1, 1, 1]) {
+                out.push(
+                    json!({"s": t[p], "e": t[p + 11], "apndp": "DP", "rnw": "R", "a": 0, "ack": "NONE", "data": null,
+                           "answered": false}),
+                );
+            }
+        }
+        a = z;
+    }
+    (out, switches)
+}
+
 fn lsb(b: &[u8]) -> u64 {
     b.iter().enumerate().fold(0u64, |a, (i, &x)| a | ((x as u64) << i))
 }
@@ -96,13 +130,15 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     let de = deglitch(dio.edges, k);
     let cc = Channel::new(clk.name, clk.initial, &ce);
     let dc = Channel::new(dio.name, dio.initial, &de);
-    if crate::sync::keeping(&de, &cc) < 0.5 {
-        return None;
-    }
+    let kept = crate::sync::keeping(&de, &cc) >= 0.5;
     let rises = edges_to(&cc, 1);
     // SWDIO at each rise as the host latches it: where the target drives its bits on the rise itself (its changes
     // on the rise's own sample, a share of them), the level before (`clocked::sample`, Python's sync_bits)
     let sampled = crate::clocked::sample(dc.initial, &de, &rises, &edges_to(&cc, 0));
+    let (nobody, switches) = tries(&sampled, &rises);
+    if !kept && nobody.is_empty() {
+        return None;
+    }
     let (mut all, mut info, mut clocked, mut covered, mut busy) = (vec![], 0.0, 0usize, 0usize, 0usize);
     let mut keys: Vec<Vec<u8>> = vec![];
     for (a, b) in bursts(&ce) {
@@ -118,8 +154,40 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
         covered += c;
         busy += active(&bits);
     }
-    if all.len() < 2 {
-        return None;
+    let mut params = serde_json::Map::new();
+    params.insert("clock_hz".into(), json!(view.rate / (2.0 * half)));
+    let mut evidence = serde_json::Map::new();
+    let done = |score: f64, params, evidence, packets: Vec<Value>| Candidate {
+        protocol: "swd".into(),
+        roles: [
+            ("swclk".to_string(), clk.name.to_string()),
+            ("swdio".to_string(), dio.name.to_string()),
+        ]
+        .into(),
+        score,
+        alt: None,
+        params,
+        evidence,
+        layers: crate::claim::raw(serde_json::to_string(&json!({ "packets": packets })).unwrap()),
+    };
+    let known = TRY_BITS * nobody.len() + SWITCH.len() * switches;
+    let alone = if nobody.is_empty() || nobody.len() + switches < 2 {
+        0.0
+    } else {
+        (1.0 - 0.5f64.powf(known as f64 / EVIDENCE_BITS)) * (known as f64 / busy.max(1) as f64).min(1.0)
+    };
+    let only_tries = |evidence: &mut serde_json::Map<String, Value>| {
+        evidence.insert("tries".into(), json!(nobody.len()));
+        evidence.insert("switches".into(), json!(switches));
+    };
+    if !kept || all.len() < 2 {
+        // (how SWDIO keeps to the clock is not asked of a debugger's tries: a line that rests for most of them has few
+        // changes to tell it by)
+        if alone <= 0.0 {
+            return None;
+        }
+        only_tries(&mut evidence);
+        return Some(done(alone, params, evidence, nobody));
     }
     // a periodic line read as packets repeats one packet; real traffic varies (Python's declarative `degenerate` term:
     // the share of the commonest packet, every field of it - request, ACK, data and the bits between - down to 0.05 as
@@ -146,9 +214,11 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     let unit = median(&rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
     let divided = crate::kernels::divided(&de, unit, view.channel(dio.name).map(|c| c.edges));
     let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage * divided;
-    let mut params = serde_json::Map::new();
-    params.insert("clock_hz".into(), json!(view.rate / (2.0 * half)));
-    let mut evidence = serde_json::Map::new();
+    if alone > score {
+        // (a few packets read by chance in the switches and the tries)
+        only_tries(&mut evidence);
+        return Some(done(alone, params, evidence, nobody));
+    }
     evidence.insert("packets".into(), json!(all.len()));
     evidence.insert("clocks".into(), json!(clocked));
     evidence.insert("coverage".into(), json!(coverage));
@@ -156,19 +226,18 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     if divided < 1.0 {
         evidence.insert("divided".into(), json!(divided));
     }
-    Some(Candidate {
-        protocol: "swd".into(),
-        roles: [
-            ("swclk".to_string(), clk.name.to_string()),
-            ("swdio".to_string(), dio.name.to_string()),
-        ]
-        .into(),
-        score,
-        alt: None,
-        params,
-        evidence,
-        layers: crate::claim::raw(serde_json::to_string(&json!({ "packets": all })).unwrap()),
-    })
+    // the tries no target answered, among the packets of those it did
+    let tick = |p: &Value, k: &str| p[k].as_i64().unwrap_or(0);
+    for x in nobody {
+        if all
+            .iter()
+            .all(|r| tick(&x, "e") < tick(r, "s") || tick(&x, "s") > tick(r, "e"))
+        {
+            all.push(x);
+        }
+    }
+    all.sort_by_key(|p| tick(p, "s"));
+    Some(done(score, params, evidence, all))
 }
 
 /// The SWD readings of a part: each clock of 24 changes or more with each other line keeping to it.
@@ -286,6 +355,47 @@ mod tests {
                 .map(|c| (c.protocol, c.roles))
                 .collect();
             assert!(sure.is_empty(), "{rate}: {sure:?}");
+        }
+    }
+
+    #[test]
+    fn reads_a_debugger_no_target_answers() {
+        // three tries: a line reset, the switch from JTAG, a line reset, DPIDR asked and 33 bits read, idle clocks
+        for idle in [2usize, 8] {
+            let mut bits: Vec<u8> = vec![];
+            for _ in 0..3 {
+                bits.extend([1; 51]);
+                bits.extend(SWITCH);
+                bits.extend([1; 51]);
+                bits.extend(vec![0; idle]);
+                bits.extend(DPIDR);
+                bits.extend([1; 37]);
+                bits.extend([0; 8]);
+            }
+            let (mut clk, mut dio, mut t, mut ld) = (vec![], vec![], 100i64, 1u8);
+            for &x in &bits {
+                if x != ld {
+                    dio.push(t + 2);
+                    ld = x;
+                }
+                clk.extend([t + 20, t + 40]);
+                t += 40;
+            }
+            let v = View::new(
+                1e6,
+                t + 100,
+                vec![Channel::new("SWCLK", 0, &clk), Channel::new("SWDIO", 1, &dio)],
+            )
+            .unwrap();
+            let c = crate::analyze(&v, &Value::Null);
+            assert_eq!(
+                (c[0].protocol.as_str(), c[0].verdict.as_str()),
+                ("swd", "confirmed"),
+                "{c:?}"
+            );
+            let lay: Value = serde_json::from_str(c[0].layers.get()).unwrap();
+            let p = lay["packets"].as_array().unwrap();
+            assert!(p.len() == 3 && p.iter().all(|p| p["answered"] == false), "{lay}");
         }
     }
 

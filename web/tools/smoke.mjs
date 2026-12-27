@@ -3121,6 +3121,11 @@ await section('3y', async () => {
   await page.evaluate(() => window.__wsk.cmd({ Screen: { Fold: false } }));
   await pause(500);
   check(await page.evaluate(() => /notes\.txt/.test(document.querySelector('footer .message .err')?.textContent ?? '')), 'missing: and it stays long enough to be read');
+  // an oscilloscope's CSVs of one shot, a channel each: one recording
+  const wave = (k) => 'Time,V\n' + Array.from({ length: 40 }, (_, i) => `${i / 1000},${(i >> k) & 1 ? 3.28 : 0.04}\n`).join('');
+  await drop([['F0007CH2.CSV', wave(2)], ['F0007CH1.CSV', wave(1)]]);
+  const shot = await until(() => page.evaluate(() => { const d = window.__wsk.state()?.doc; return d?.title === 'F0007.csv' && JSON.stringify(d.analog?.map((a) => a.name ?? a)); }));
+  check(!!shot && /CH1.*CH2/.test(shot), `missing: two channels' files of one shot open as one recording (${shot})`);
   await page.close();
 });
 

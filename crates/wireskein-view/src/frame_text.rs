@@ -104,6 +104,11 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
                 p.push("RTR".into());
             }
             p.extend(bytes(it, "data"));
+            // (a car's diagnostics: what is asked and answered)
+            if let Some(t) = word(it, "text") {
+                p.push(format!("({t})"));
+                short = Some(t.into());
+            }
             if is(it, "ack", false) {
                 p.push("no ACK".into());
             }
@@ -111,11 +116,28 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         "lin" => {
             p.push(hex(it, "id", 2)?);
             p.extend(bytes(it, "data"));
+            // (the two identifiers kept for the master's requests and their answers)
+            let said = match (num(it, "id")?, raw(it, "data").first()) {
+                (0x3C, Some(0)) => Some("go to sleep"),
+                (0x3C, _) => Some("diagnostic request"),
+                (0x3D, _) => Some("diagnostic answer"),
+                _ => None,
+            };
+            p.extend(said.map(|t| format!("({t})")));
+            if is(it, "answered", false) {
+                p.push("no answer".into());
+            }
         }
         "dmx512" => {
-            p.push(format!("SC {:02x}:", num(it, "start_code")?));
-            p.extend(bytes(it, "data"));
-            short = Some("DMX".into());
+            let start = num(it, "start_code")?;
+            if let Some(t) = names::rdm(&raw(it, "data")).filter(|_| start == 0xCC) {
+                p.push(t);
+                short = Some("RDM".into());
+            } else {
+                p.push(format!("SC {start:02x}:"));
+                p.extend(bytes(it, "data"));
+                short = Some("DMX".into());
+            }
         }
         "mdio" => {
             let op = word(it, "op")?;
@@ -129,11 +151,25 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
                 p.push(format!("dev {d}"));
                 p.extend(hex(it, "addr", 4).map(|a| format!("[{a}]")));
             }
-            p.extend(hex(it, "data", 4));
+            let nobody = is(it, "answered", false);
+            p.extend(if nobody {
+                Some("no answer".into())
+            } else {
+                hex(it, "data", 4)
+            });
             let named = num(it, "reg").and_then(names::phy_register);
             p.extend(named.map(|n| format!("({n})")));
         }
-        "ps2" => p.push(hex(it, "data", 2)?),
+        "ps2" => {
+            if is(it, "host", true) {
+                p.push("host:".into());
+            }
+            p.push(hex(it, "data", 2)?);
+            if let Some(t) = word(it, "text") {
+                p.push(t.into());
+                short = Some(t.into());
+            }
+        }
         "usb" => {
             // (a packet, or a transaction: its token, its data, its handshake)
             p.push(word(it, "token").or(word(it, "pid"))?.into());
@@ -286,6 +322,7 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             for k in ["arg", "ocr", "reg0", "reg1", "reg2", "reg3"] {
                 p.extend(hex(it, k, if k == "reg3" { 6 } else { 8 }));
             }
+            p.extend(is(it, "answered", false).then(|| "no answer".into()));
         }
         // (a reading of the second input says so; the first's gains do not change what it is of)
         "hx711" => {
@@ -477,6 +514,11 @@ mod tests {
             ),
             (
                 "mdio",
+                json!({"op": "R", "phy": 4, "reg": 27, "data": 65535, "answered": false}),
+                "R phy 4 reg 27 no answer",
+            ),
+            (
+                "mdio",
                 json!({"op": "R", "phy": 1, "dev": 3, "addr": 18, "data": 1, "ok": true}),
                 "R phy 1 dev 3 [0x0012] 0x0001",
             ),
@@ -506,6 +548,38 @@ mod tests {
                 "addr 0x04 cmd 0x08",
             ),
             ("ir_nec", json!({"repeat": true}), "repeat"),
+            (
+                "lin",
+                json!({"id": 0x11, "data": "", "answered": false}),
+                "0x11 no answer",
+            ),
+            (
+                "lin",
+                json!({"id": 0x3C, "data": "00ffffffffffffff"}),
+                "0x3c 00 ff ff ff ff ff ff ff (go to sleep)",
+            ),
+            (
+                "dmx512",
+                json!({"start_code": 0xCC, "data": "0118123456789abccba987654321000100000020006000040d"}),
+                "RDM GET device info, to 1234:56789abc",
+            ),
+            (
+                "dmx512",
+                json!({"start_code": 0xCC, "data": "011a1234"}),
+                "SC cc: 01 1a 12 34",
+            ),
+            (
+                "can",
+                json!({"id": 0x7E8, "ide": 0, "dlc": 4, "data": "03410d32", "text": "speed 50 km/h", "ack": true}),
+                "0x7e8 03 41 0d 32 (speed 50 km/h)",
+            ),
+            ("ps2", json!({"data": 0x1C, "text": "A", "ok": true}), "0x1c A"),
+            ("ps2", json!({"data": 0xE0, "ok": true}), "0xe0"),
+            (
+                "ps2",
+                json!({"data": 0xED, "text": "set LEDs", "host": true, "ok": true}),
+                "host: 0xed set LEDs",
+            ),
             (
                 "cec",
                 json!({"initiator": 0, "destination": 4, "opcode": 0x36, "data": "", "acked": true}),

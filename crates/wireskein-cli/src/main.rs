@@ -11,7 +11,7 @@
 //!     wireskein-rs verify RUN_DIR [--junit FILE] [--json FILE] [--log] [--allow-unchecked] [-v] [--mark]
 //!     wireskein-rs survey CAPTURE [--part K] [--pins A,B] [--bins N] [--top N] [--plan] [--split S] [--json]
 //!                  [--out FILE]
-//!     wireskein-rs convert IN OUT [--from S] [--to S] [--pins A,B] [--part K] [--every S]
+//!     wireskein-rs convert IN... OUT [--from S] [--to S] [--pins A,B] [--part K] [--every S]
 //!     wireskein-rs info FILE.wireskein
 //!     wireskein-rs states FILE|RUN_DIR [--section GLOB] [--pin P ...] [--part K] [--tol X] [--min-periods N]
 //!                  [--max-odd N] [--json]
@@ -619,6 +619,44 @@ fn stdout_closed(e: &(dyn std::any::Any + Send)) -> bool {
         .is_some_and(|s| s.starts_with("failed printing to stdout") && codes.iter().any(|c| s.ends_with(c)))
 }
 
+/// A time of the command line, in seconds: a number, or one with its unit ("1.5ms", "300us"; Python's `cli._time`).
+fn time_of(t: &str) -> Option<f64> {
+    let x = t
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .or_else(|| wireskein_analysis::seconds(t))?;
+    x.is_finite().then_some(x)
+}
+
+/// Every command, in the order Python's `--help` lists them.
+const COMMANDS: [&str; 18] = [
+    "analyze", "decode", "segments", "verify", "survey", "convert", "capture", "gui", "mcp", "states", "measure",
+    "image", "summary", "info", "note", "attach", "annotate", "align",
+];
+
+/// The command a word that is none was meant to be: two letters apart at most (Python's `cli._with_command`).
+fn meant(word: &str) -> Option<&'static str> {
+    let apart = |to: &str| {
+        let to: Vec<char> = to.chars().collect();
+        let mut row: Vec<usize> = (0..=to.len()).collect();
+        for (i, x) in word.chars().enumerate() {
+            let mut last = std::mem::replace(&mut row[0], i + 1);
+            for (j, y) in to.iter().enumerate() {
+                let new = (row[j + 1] + 1).min(row[j] + 1).min(last + usize::from(x != *y));
+                last = std::mem::replace(&mut row[j + 1], new);
+            }
+        }
+        row[to.len()]
+    };
+    COMMANDS
+        .iter()
+        .map(|c| (apart(c), *c))
+        .filter(|(d, _)| *d <= 2)
+        .min()
+        .map(|(_, c)| c)
+}
+
 fn main() -> ExitCode {
     // the reader of stdout gone: no more to say, and no fault of the command's. Ended quietly, with the code a shell
     // gives a program SIGPIPE ends (141)
@@ -717,13 +755,16 @@ fn run() -> ExitCode {
             &format!("{cmd} is not in the Rust command line yet: use `wireskein {cmd}`"),
         ),
         // a file named without a command
-        f if !f.starts_with('-') && (f.contains(['.', '/', '\\']) || std::path::Path::new(f).is_file()) => summary::summary(&args),
+        f if !f.starts_with('-') && (f.contains(['.', '/', '\\']) || std::path::Path::new(f).is_file()) => {
+            summary::summary(&args)
+        }
         _ => usage_error(
             "",
             &format!(
-                "argument cmd: invalid choice: {} (choose from analyze, decode, segments, verify, survey, convert, \
-                 info, states, annotate, align, note, attach, capture, measure, summary, image)",
-                wireskein_io::j::py_str_repr(cmd)
+                "no such command: {}{} (choose from {})",
+                wireskein_io::j::py_str_repr(cmd),
+                meant(cmd).map_or(String::new(), |m| format!(", did you mean {m}?")),
+                COMMANDS.join(", ")
             ),
         ),
     }

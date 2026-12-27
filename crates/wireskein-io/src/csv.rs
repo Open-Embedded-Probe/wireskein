@@ -1141,7 +1141,7 @@ fn read_ours(head: &[String], rows: &[Vec<String>]) -> Result<Capture, String> {
 }
 
 /// Whether a column is a logic line's.
-fn is_logic(col: &[String]) -> bool {
+pub(crate) fn is_logic(col: &[String]) -> bool {
     col.iter().all(|x| x == "0" || x == "1")
 }
 

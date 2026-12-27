@@ -42,7 +42,8 @@
     "does": {
       "required": {"line": "str", "does": "str"},
       "optional": {"level": "int", "volts": "num", "freq_hz": "num", "duty": "num", "changes": "int", "low": "num",
-                   "high": "num", "unit": "str", "duty_range": "[num]", "high_s": "[num]", "channels_s": "[num]"}
+                   "high": "num", "unit": "str", "duty_range": "[num]", "high_s": "[num]", "channels_s": "[num]", "as_uart": "dict",
+                   "low_s": "[num]", "bursts": "int", "burst_s": "[num]", "with": "str", "steps": "[int]"}
     },
     "line": {
       "required": {"pin": "str", "initial": "int", "edges": "[int]"}

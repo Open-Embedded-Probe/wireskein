@@ -169,6 +169,8 @@ pub enum AnnShape {
 
 /// A text cut short has this many characters or more besides the short text's.
 const CUT_MORE: usize = 4;
+/// A short text cut keeps so many characters at least.
+const CUT_LEAST: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
@@ -176,7 +178,18 @@ pub enum Fit {
     /// so many bytes of the full text and "…"
     Cut(u16),
     Short,
+    /// so many bytes of the short text and "…"
+    CutShort(u16),
     None,
+}
+
+/// How many bytes of `t`, cut between words, go in `room` characters with "…" (up to two characters wide).
+fn cut_at(t: &str, room: usize) -> usize {
+    let end = t.char_indices().nth(room.saturating_sub(2)).map_or(t.len(), |c| c.0);
+    let whole = t[end..].starts_with(' ');
+    // (a word cut rather than most of the room left empty: "A rele…", not "A…")
+    let space = t[..end].rfind(' ').filter(|&s| !whole && 2 * s >= end);
+    t[..space.unwrap_or(end)].trim_end_matches([' ', ',', ':']).len()
 }
 
 impl Track {
@@ -287,23 +300,24 @@ impl Track {
         &self.buf[self.off[2 * i + 1] as usize..self.off[2 * i + 2] as usize]
     }
     /// What of item `i`'s text `room` characters hold: the full text, what of it goes in where that says `CUT_MORE`
-    /// more than the short one (cut between words), the short one.
+    /// more than the short one (cut between words), the short one, what of that goes in
+    /// (`CUT_LEAST` characters or more).
     fn fit(&self, i: usize, room: usize) -> Fit {
-        let (text, short) = (self.text(i), self.short(i).chars().count());
+        let (text, short) = (self.text(i), self.short(i));
         if text.chars().count() <= room {
             return Fit::Full;
         }
-        // ("…" is up to two characters wide)
-        let end = text
-            .char_indices()
-            .nth(room.saturating_sub(2))
-            .map_or(text.len(), |c| c.0);
-        let whole = text[end..].starts_with(' ');
-        let cut = text[..end].rfind(' ').filter(|_| !whole).unwrap_or(end);
-        let cut = text[..cut].trim_end_matches([' ', ',', ':']);
-        match u16::try_from(cut.len()) {
-            Ok(n) if cut.chars().count() >= short + CUT_MORE => Fit::Cut(n),
-            _ if short <= room => Fit::Short,
+        let said = short.chars().count();
+        let cut = cut_at(text, room);
+        if let (Ok(n), true) = (u16::try_from(cut), text[..cut].chars().count() >= said + CUT_MORE) {
+            return Fit::Cut(n);
+        }
+        if said <= room {
+            return Fit::Short;
+        }
+        let cut = cut_at(short, room);
+        match u16::try_from(cut) {
+            Ok(n) if short[..cut].chars().count() >= CUT_LEAST => Fit::CutShort(n),
             _ => Fit::None,
         }
     }
@@ -313,6 +327,7 @@ impl Track {
             Fit::Full => Some(self.text(i).into()),
             Fit::Cut(n) => Some(format!("{}…", &self.text(i)[..n as usize])),
             Fit::Short => Some(self.short(i).into()),
+            Fit::CutShort(n) => Some(format!("{}…", &self.short(i)[..n as usize])),
             Fit::None => None,
         }
     }

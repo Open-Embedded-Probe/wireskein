@@ -90,6 +90,27 @@ impl WebCore {
     pub fn apply(&mut self, cmd: &str) -> String {
         self.core.apply_json(cmd).to_string()
     }
+    /// Files opened together, by the recordings they are (`wireskein_io::joined::together`; `names`: a JSON list,
+    /// `bytes`: the files' one after another, `sizes` long): a list of {"files": [places], "name", "text"}, the last
+    /// two for a channel a file made one.
+    pub fn together(&self, names: &str, bytes: &[u8], sizes: &[u32]) -> String {
+        let names: Vec<String> = serde_json::from_str(names).unwrap_or_default();
+        let mut rest = bytes;
+        let files: Vec<(&str, &[u8])> = (names.iter().zip(sizes))
+            .map(|(n, &k)| {
+                let (one, after) = rest.split_at((k as usize).min(rest.len()));
+                rest = after;
+                (n.as_str(), one)
+            })
+            .collect();
+        let all: Vec<serde_json::Value> = (wireskein_io::joined::together(&files).into_iter())
+            .map(|(of, one)| match one {
+                Some((name, text)) => serde_json::json!({"files": of, "name": name, "text": text}),
+                None => serde_json::json!({"files": of}),
+            })
+            .collect();
+        serde_json::Value::Array(all).to_string()
+    }
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>, part: usize) -> String {
         self.core.open_bytes(name, bytes, part).to_string()
     }

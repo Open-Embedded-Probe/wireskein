@@ -36,6 +36,7 @@ import numpy as np
 
 from . import canbus
 from . import kernels as K
+from . import swd_connect
 from . import typed
 from .scoring import divided
 from .stack import Node, Stream
@@ -737,6 +738,7 @@ def parse_sequence(seq: dict, bits: np.ndarray, pos: int, end: int, fail_fast: b
         else:
             raise ValueError(f"unknown check kind {chk['kind']!r} (parity, crc)")
         passed += good
+    info += min(STUFF_BITS, rd.removed)        # (each stuff bit is as it has to be)
     rec["ok"] = passed == checked
     # (every check held but the one bit an error flag cuts the frame at: read, its evidence as whole a frame's)
     cut = seq.get("cut")
@@ -787,6 +789,7 @@ def _refined_bitrate(nb, spans) -> float:
     return nb.rate * bits_n / samples if samples else nb.bitrate()
 
 
+STUFF_BITS = 8             # a frame's stuff bits counted as evidence, a bit each, up to so many
 SCAN_MIN_PERIOD = 4       # samples: a clock this slow at least for a scan to read its lines' fields
 
 
@@ -1260,6 +1263,7 @@ class DeclarativePlugin:
             if ck is not None and (ck.period or 0) < SCAN_MIN_PERIOD:
                 return []
         recs, n_ok, n_tried, used, active = [], 0, 0, 0, 0
+        tail = int(sp.get("score", {}).get("tail", 0))
         spans, rec_bits = [], []
         info = 0.0
         starts = prefix_positions(seqs, bits) if scan else None
@@ -1267,8 +1271,9 @@ class DeclarativePlugin:
         active = _active_bits_in(bits, [(a, b) for a, b in bounds if b > a])
         flag, broken, line = None if scan else seqs[0].get("error_flag"), [], bits
         bits = bits.tolist() if isinstance(bits, np.ndarray) else bits    # read bit by bit below: a list is faster
+        whole = 0                                # bursts that are frames from their first clock to their last
         for a, b in bounds:
-            p = a
+            p, used0 = a, used
             while p < b:
                 if starts is not None:           # skip to the next position the fixed leading bits allow
                     i = bisect.bisect_left(starts, p)
@@ -1295,6 +1300,7 @@ class DeclarativePlugin:
                         info += bits_i if held else 0
                         used += k if held else 0
                         if held:
+                            used += next((z for z in range(tail) if a + k + z >= b or bits[a + k + z] != 1), tail)
                             spans.append((a, k))
                     break
                 if got is None:
@@ -1309,6 +1315,7 @@ class DeclarativePlugin:
                 info += bits_i
                 used += k
                 p += k
+            whole += scan and b > a and used - used0 == b - a
         if n_ok < sp.get("score", {}).get("least", 2):
             return []
         # what an error flag ended is no misreading (as many as were read: what no frame bears out is no bus's)
@@ -1324,6 +1331,11 @@ class DeclarativePlugin:
         if scan:
             tries = max(0, active - used) + n_ok
             info = max(0.0, info - n_ok * math.log2(max(1.0, tries / n_ok)))
+        usual, at_usual = sp.get("score", {}), 0.0
+        if "usual_rates" in usual and not hasattr(src, "source"):
+            r = _refined_bitrate(src, spans)
+            at_usual = usual["usual_bits"] * any(abs(r / u - 1) <= usual["usual_near"] for u in usual["usual_rates"])
+        info += at_usual
         evidence = 1 - 0.5 ** (info / float(sp.get("score", {}).get("evidence_bits", 8)))
         if scan:
             score = cover * evidence
@@ -1353,7 +1365,7 @@ class DeclarativePlugin:
             if sp.get("score", {}).get("repeats") == "once" and not scan:
                 # frames a check (a CRC) holds are no periodic line's whatever their repeating: a frame sent again
                 # tells nothing new, so each distinct frame's bits count once
-                first, info_u = set(), 0.0
+                first, info_u = set(), at_usual
                 for r, b in zip(recs, rec_bits):
                     key = tuple(v for k, v in r.items() if k not in ("start", "end", "ok", "error"))
                     if (r["ok"] or "error" in r) and key not in first:
@@ -1362,6 +1374,8 @@ class DeclarativePlugin:
                 ev_u = 1 - 0.5 ** (info_u / float(sp.get("score", {}).get("evidence_bits", 8)))
                 score *= ev_u / evidence if evidence > 0 else 0.0
                 m["evidence_bits"] = round(info_u, 1)
+            elif sp.get("score", {}).get("whole") and whole >= max(2, 0.9 * len(bounds)):
+                pass                             # (the clock runs for the frames and stops: no periodic line's)
             else:
                 score *= 1.0 if top <= 0.5 else max(0.05, 1 - (top - 0.5) / 0.5)
         if "divided" in sp.get("score", {}).get("terms", []) and hasattr(src, "source"):
@@ -1407,7 +1421,30 @@ class DeclarativePlugin:
         else:
             nodes = self._run_layout(c, fr, g) if "layout" in self.spec else self._run_words(c, fr, g)
         adapt = ADAPTERS.get(self.name)
-        return [adapt(c, fr, n) for n in nodes] if adapt else nodes
+        nodes = [adapt(c, fr, n) for n in nodes] if adapt else nodes
+        return self._swd_tries(c, sb, fr.bounds.tolist(), nodes) if self.name == "swd" else nodes
+
+    def _swd_tries(self, c, sb, bounds, nodes):
+        """A debugger's tries to connect that no target answers (swd_connect): among the packets of those it does, or,
+        with none, SWD by themselves."""
+        got, switches = swd_connect.tries(sb.bits[0], sb.t)
+        if not got:
+            return nodes
+        # (how SWDIO keeps to the clock is not asked: a line that rests for most of it has few changes to tell it by)
+        score = swd_connect.alone(len(got), switches, _active_bits_in(sb.bits[0], bounds, 8))
+        # (a few packets may be read by chance in the switches and the tries)
+        if nodes and max(n.total for n in nodes) >= score:
+            for n in nodes:
+                rows = n.output.items
+                rows += [x for x in got if all(x["end"] < r["start"] or x["start"] > r["end"] for r in rows)]
+                rows.sort(key=lambda r: r["start"])
+            return nodes
+        if score <= 0:
+            return []
+        m = {"tries": len(got), "switches": switches}
+        return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext},
+                     {"swclk": sb.clock, "swdio": sb.data[0]}, Stream("swd.packets", got), m, layer_score=score,
+                     total=score)]
 
 
 def load_dir(root: Path) -> list[DeclarativePlugin]:
@@ -1493,7 +1530,11 @@ def _adapt_swd(c, fr, n):
 
 
 def _adapt_mdio(c, fr, n):
-    n.output = Stream("mdio.frames", [r for r in n.output.items if r["ok"]])
+    rows = [r for r in n.output.items if r["ok"]]
+    for r in rows:
+        if r.pop("none", None) is not None:
+            r["answered"] = False                      # a read no PHY answers: the pull-up's ones
+    n.output = Stream("mdio.frames", rows)
     return n
 
 

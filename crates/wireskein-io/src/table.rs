@@ -16,7 +16,7 @@ use crate::csv::{gcd, reduced};
 use crate::pyfmt::repr_f64;
 
 /// Bytes looked at to tell such a table.
-const HEAD: usize = 4096;
+pub const HEAD: usize = 4096;
 const INTERVALS: [&str; 5] = ["sample interval", "xinc", "x inc", "x increment", "xincrement"];
 
 /// A decimal number as written, nothing else (`inf`, `1_000`, `0x10`).
@@ -199,6 +199,20 @@ impl Table {
         t
     }
 
+    /// The first row's time in seconds, 0 where the file has none.
+    fn start(&self) -> f64 {
+        let first = self.rows.first().and_then(|(_, r)| number(r.first()?)).unwrap_or(0.0);
+        let head = (self.names.iter()).position(|n| n.to_lowercase() == "start");
+        match self.step {
+            Some(step) if self.counted => {
+                let from = head.and_then(|j| number(self.units.get(j)?)).unwrap_or(0.0);
+                from + first * step
+            }
+            _ if self.timed => first * self.seconds(),
+            _ => 0.0,
+        }
+    }
+
     /// Whether what would be the times are a line's 0s and 1s: nothing says they are times (a name, a time between
     /// samples), and there is no other number among them.
     fn levels_first(&self) -> bool {
@@ -341,6 +355,8 @@ pub struct Read {
     /// from 0
     pub ticks: Vec<i64>,
     pub tick_hz: (i64, i64),
+    /// the first row's time as the file has it, in seconds (0 where it has none)
+    pub start: f64,
 }
 
 /// The table read; None: the text is none.
@@ -424,6 +440,7 @@ pub fn read(text: &str) -> Result<Option<Read>, String> {
         cols,
         ticks,
         tick_hz,
+        start: t.start(),
     }))
 }
 

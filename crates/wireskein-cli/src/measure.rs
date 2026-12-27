@@ -53,10 +53,10 @@ pub fn measure(args: &[String]) -> ExitCode {
     };
     let mut secs = [None, None];
     for (k, opt) in ["--from", "--to"].iter().enumerate() {
-        match a.get(opt).map(|v| v.parse::<f64>()) {
+        match a.get(opt).map(|v| (v, crate::time_of(v))) {
             None => {}
-            Some(Ok(x)) if x.is_finite() => secs[k] = Some(x),
-            Some(_) => return usage_error("measure", &format!("argument {opt}: invalid float value")),
+            Some((_, Some(x))) => secs[k] = Some(x),
+            Some((v, None)) => return usage_error("measure", &format!("argument {opt}: not a time: {v}")),
         }
     }
     let files = measure_files(a.all("--measures"));

@@ -455,6 +455,10 @@ export const fitChips = (chips: { room: number; chips: number[]; more: number; o
   request<{ chips: { shown: number[]; more: number } | null }>({ t: 'fit', asked: { chips } }).then((r) => r.chips);
 export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
   request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
+/** Files opened together, by the recordings they are: their places in the list and, of tables of one time that are a
+ * channel each (an oscilloscope's CSVs), the one CSV they make. */
+export const together = (names: string[], bytes: ArrayBuffer, sizes: number[]) =>
+  request<{ files: number[]; name?: string; text?: string }[]>({ t: 'together', names, bytes, sizes }, [bytes]);
 /** A recording's bytes opened, in a tab of its own (the one in front when it holds none; `inPlace`: in the one in
  * front, through its question about what is unsaved); `origin`: the URL they were fetched from (a save goes back
  * there when served by `wireskein gui`). */

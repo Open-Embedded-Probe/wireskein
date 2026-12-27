@@ -33,6 +33,19 @@ fields = [
   { name = "data", width = 16 },
 ]
 
+# a clause 22 read no PHY answers: the turnaround and the data all the pull-up's ones
+[[sequence]]
+order = "msb"
+fields = [
+  { name = "pre",  width = 32, expect = 4294967295, hide = true },
+  { name = "st",   width = 2, expect = 1, hide = true },
+  { name = "op",   width = 2, valid = [2], enum = { "2" = "R" } },
+  { name = "phy",  width = 5 },
+  { name = "reg",  width = 5 },
+  { name = "none", width = 2, expect = 3 },
+  { name = "data", width = 16, expect = 65535 },
+]
+
 [[sequence]]
 order = "msb"
 fields = [
@@ -48,6 +61,9 @@ fields = [
 
 [score]
 terms = ["degenerate"]
+# whole: bursts of the clock that are frames from their first bit to their last are no periodic line's, though the frame
+# is the same again and again (a link's status polled)
+whole = true
 # MDIO keeps to MDC this well at least (the pair's data score; the Rust core's mdio::DATA_KEEPS): a line mostly idling
 # high (a PS/2 clock) sampled by a free clock meets the preamble's ones by itself (rust plan notes §69)
 data_keeps = 0.5

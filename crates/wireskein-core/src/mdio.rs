@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 pub const DATA_KEEPS: f64 = 0.5; // MDIO keeps to MDC this well at least
 pub const STEP_CHANGES: u64 = 2; // a frame's bits changing this often at most: a step, no fields
+pub const WHOLE: f64 = 0.9; // bursts that are a frame from first clock to last, this share: no periodic line's
 pub const SCALE: f64 = 2.0; // frames counted as 1 - exp(-n / SCALE): each holds 34 fixed bits
 
 fn bits_msb(b: &[u8]) -> u32 {
@@ -45,10 +46,12 @@ fn frames_in(bits: &[u8], ticks: &[i64]) -> Vec<Value> {
             let after = &bits[st0 + 32..(st0 + 40).min(bits.len())];
             let released = after.iter().all(|&b| b == 1);
             let ok22 = st == 1 && (op == 1 || op == 2) && ta2 == 0 && released;
+            // a read no PHY answers: the turnaround and the data all the pull-up's ones
+            let nobody = st == 1 && op == 2 && ta1 == 1 && ta2 == 1 && data == 0xFFFF && released;
             // (clause 45's turnaround is taken as 10, as Python's `decl/mdio.toml`: its start, 00 after the ones, is
             // what a select line's fall gives, a CS read by a free-running clock, whose bits stay 0 through it)
             let ok45 = st == 0 && ta1 == 1 && ta2 == 0 && released;
-            if ok22 || ok45 {
+            if ok22 || ok45 || nobody {
                 let name = if st == 1 {
                     ["?", "W", "R", "?"][op as usize]
                 } else {
@@ -62,6 +65,9 @@ fn frames_in(bits: &[u8], ticks: &[i64]) -> Vec<Value> {
                 m.insert("phy".into(), json!(phy));
                 m.insert(if st == 1 { "reg" } else { "dev" }.into(), json!(reg));
                 m.insert("data".into(), json!(data));
+                if nobody {
+                    m.insert("answered".into(), json!(false));
+                }
                 m.insert("_changes".into(), json!(f.windows(2).filter(|w| w[0] != w[1]).count()));
                 out.push(Value::Object(m));
                 i = st0 + 32;
@@ -124,6 +130,7 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     let rises = edges_to(&cc, 1);
     let mut frames = vec![];
     let mut windows = 0usize;
+    let mut whole = 0usize;
     for (a, b) in bursts(&ce) {
         let lo = rises.partition_point(|&x| x < a);
         let hi = rises.partition_point(|&x| x <= b);
@@ -133,7 +140,9 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
         windows += 1;
         let t = &rises[lo..hi];
         let bits: Vec<u8> = t.iter().map(|&x| dc.level_at(x)).collect();
-        frames.extend(frames_in(&bits, t));
+        let got = frames_in(&bits, t);
+        whole += (got.len() == 1 && bits.len() == 64) as usize;
+        frames.extend(got);
     }
     if frames.is_empty() {
         return None;
@@ -141,8 +150,19 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     follow_addresses(&mut frames);
     let fit = (frames.len() as f64 / windows.max(1) as f64).min(1.0);
     let quantity = 1.0 - (-(frames.len() as f64) / SCALE).exp();
-    let datas: Vec<i64> = frames.iter().filter_map(|f| f["data"].as_i64()).collect();
-    let degenerate = {
+    // (a read nobody answers is told from another by what it asks)
+    let datas: Vec<i64> = frames
+        .iter()
+        .filter_map(|f| match f["answered"] == json!(false) {
+            true => Some(-1 - (f["phy"].as_i64()? << 5) - f["reg"].as_i64()?),
+            false => f["data"].as_i64(),
+        })
+        .collect();
+    // the same again and again is a periodic line's, but where the clock runs for a frame and stops: a link's status
+    // polled, the same each time
+    let degenerate = if whole >= 2 && whole as f64 >= WHOLE * windows as f64 {
+        1.0
+    } else {
         let mut c = std::collections::HashMap::new();
         for &v in &datas {
             *c.entry(v).or_insert(0usize) += 1;
@@ -214,6 +234,67 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frames of 64 bits, MDC at 20 ticks a bit and stopped between them, MDIO at rest high.
+    fn sent(frames: &[[u32; 5]]) -> Vec<crate::Claim> {
+        let (mut mdc, mut mdio, mut t, mut ld) = (vec![], vec![], 100i64, 1u8);
+        for &[op, phy, reg, ta, data] in frames {
+            let mut b = vec![1u8; 32];
+            for (v, n) in [(1, 2), (op, 2), (phy, 5), (reg, 5), (ta, 2), (data, 16)] {
+                b.extend((0..n).rev().map(|k| ((v >> k) & 1) as u8));
+            }
+            for x in b.into_iter().chain([1]).enumerate() {
+                if x.1 != ld {
+                    mdio.push(t);
+                    ld = x.1;
+                }
+                if x.0 < 64 {
+                    mdc.extend([t + 10, t + 20]);
+                }
+                t += 20;
+            }
+            t += 500;
+        }
+        let v = View::new(
+            1e6,
+            t + 100,
+            vec![Channel::new("MDC", 0, &mdc), Channel::new("MDIO", 1, &mdio)],
+        )
+        .unwrap();
+        crate::analyze(&v, &Value::Null)
+    }
+
+    #[test]
+    fn reads_no_phy_answers() {
+        // a scan of the addresses, and one register asked again and again: the pull-up's ones for the turnaround and
+        // the data (read as SPI, likely, before)
+        let scan: Vec<[u32; 5]> = (0..8).map(|p| [2, p, 2, 3, 0xFFFF]).collect();
+        for frames in [&scan[..], &[[2, 0, 1, 3, 0xFFFF]; 8]] {
+            let c = sent(frames);
+            assert_eq!(
+                (c[0].protocol.as_str(), c[0].verdict.as_str()),
+                ("mdio", "confirmed"),
+                "{c:?}"
+            );
+            let lay: Value = serde_json::from_str(c[0].layers.get()).unwrap();
+            let f = lay["frames"].as_array().unwrap();
+            assert!(
+                f.len() == frames.len() && f.iter().all(|f| f["answered"] == false),
+                "{lay}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_status_polled_is_no_periodic_line() {
+        // a link's status read again and again, the same each time (confirmed as SPI before)
+        let c = sent(&[[2, 1, 1, 2, 0x782D]; 20]);
+        assert_eq!(
+            (c[0].protocol.as_str(), c[0].verdict.as_str()),
+            ("mdio", "confirmed"),
+            "{c:?}"
+        );
+    }
 
     #[test]
     fn reads_clause_22() {

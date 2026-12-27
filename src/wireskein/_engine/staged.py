@@ -552,8 +552,8 @@ class UartPlugin:
             if ch is None or len(ch.breaks) < 1:
                 continue
             lk = UL.lin(ch)["checks"]
-            if lk["frames"] >= 2 and len(ch.breaks) >= 2:
-                framed = max(framed, (lk["sync"] + lk["pid_parity"] + lk["checksum"]) / (3 * lk["frames"]))
+            if UL.lin_enough(lk) and len(ch.breaks) >= 2:
+                framed = max(framed, UL.lin_passed(lk))
             dk = UL.dmx512(ch)["checks"]
             if (abs(c.cap.rate / u / DMX_BAUD - 1) < DMX_RATE_TOL
                     and (dk["packets"] >= 2 or (dk["packets"] == 1 and dk["chars"] >= DMX_ONE_PACKET))):
@@ -890,20 +890,26 @@ class LinPlugin:
         for (s0, s1, u), cands, ch in blocks:
             if ch is None or len(ch.breaks) < 2:
                 continue
+            if ch.bits != DMX_CHAR_BITS:
+                # (its characters are 8 bits: a few headers alone read as shorter ones as well)
+                ch = typed.chars(c.cap, typed.async_symbols_segment(c.cap, c.sv, rb.pin, s0, s1, u, rb.idle),
+                                 DMX_CHAR_BITS)
+                if len(ch.breaks) < 2:
+                    continue
             r = UL.lin(ch, u)
             ck = r["checks"]
-            if ck["frames"] < 2:
+            if not UL.lin_enough(ck):
                 continue
             # LIN runs at 1 to 20 kbit/s (ISO 17987): a clock's bursts read as frames at 330 kbaud are none
             # (2026-11-21, synth-protocols-151)
             if not LIN_MIN_BAUD <= c.cap.rate / u <= LIN_MAX_BAUD:
                 continue          # (and 1 kbit/s at least: a mouse's quadrature line read at 189 baud, sigrok-dumps' adns_2051)
-            passed = (ck["sync"] + ck["pid_parity"] + ck["checksum"]) / (3 * ck["frames"])
+            passed = UL.lin_passed(ck)
             # the evidence in bits, as the declared protocols count it: what random characters pass by chance (the
             # sync byte 8, the PID's parity 2, the checksum 8); three whole frames are 54 bits, not a count of 3
-            info = 8 * ck["sync"] + 2 * ck["pid_parity"] + 8 * ck["checksum"]
+            info = 8 * ck["sync"] + 2 * ck["pid_parity"] + 8 * ck["checksum"] + 10 * ck["silent"]
             # frames of 0x55 alone are what a clock's bursts give as well: no evidence of LIN
-            score = passed * (1 - 0.5 ** (info / EVIDENCE_BITS)) * (1 - ck["alternating"] / ck["frames"])
+            score = passed * (1 - 0.5 ** (info / EVIDENCE_BITS)) * (1 - ck["alternating"] / (ck["frames"] + ck["silent"]))
             out.append(Node("lin", {"baud": c.cap.rate / u, "idle": rb.idle}, {"data": rb.pin},
                             Stream("lin.frames", r["frames"]), dict(ck), layer_score=score, total=score))
         return out[:1]
@@ -1040,13 +1046,13 @@ class DmxPlugin:
             act = length[1:-1][level[1:-1] != rb.idle] / u
             between = int(np.sum((act > DMX_SLOT_ACTIVE + 0.5) & (act < DMX_BREAK_S * DMX_BAUD * 0.97)))
             ck["between"] = between
-            # the evidence in bits: a start code of 0 is 8 a packet
+            # the evidence in bits: a start code of 0 is 8 a packet, an RDM message's checksum 16 more
             # the slots' changes on the grid of 4 us: a UART of another rate read at 250 kbaud (its idle a break of the
             # other level) frames nine characters in ten by luck, its changes anywhere in the bits
             grid = _on_grid(c.cap.channel(rb.pin), [((s0, s1, u), cands, ch)])
             ck["on_grid"] = grid
             gridded = float(np.clip((grid - DMX_GRID_CHANCE) / DMX_GRID_SPAN, 0, 1)) if grid is not None else 1.0
-            info = 8 * ck["start_code_0"] + (DMX_RATE_BITS if rate_ok == 1.0 else 0)
+            info = 8 * ck["start_code_0"] + 16 * ck["rdm"] + (DMX_RATE_BITS if rate_ok == 1.0 else 0)
             # and slots in them: a packet carries up to 512 (the bench's lines 30 or more a packet); breaks that
             # spikes make on another line hold two or three characters each
             score = ((ck["start_code_0"] / ck["packets"]) * (max(0, ck["framing_ok"] - between) / max(1, ck["chars"])) * rate_ok
@@ -1060,7 +1066,7 @@ class DmxPlugin:
 # declared in decl/*.toml (docs/design.ja.md §3.2)
 PLUGINS = ([SyncUnknownPlugin(), UartPlugin(), LinPlugin(), DmxPlugin(), CanFdPlugin(), SwioPlugin(), RgbLedPlugin(), DshotPlugin(), OokPlugin(),
             OneWirePlugin(), NecPlugin(), I2sPlugin(), JtagPlugin(), CjtagPlugin(), DhtPlugin(), SwimPlugin(), CecPlugin(), UsbPdPlugin(), SpdifPlugin(), DaliPlugin(), DccPlugin(), SentPlugin(), J1850Plugin(), SdmmcPlugin()]
-           + load_all(["i2c", "spi", "rvswd"]) + load_all(["swd", "can", "mdio", "ps2"]))
+           + load_all(["i2c", "spi", "rvswd"]) + load_all(["swd", "can", "mdio"]))
 def _slow_at(edges: np.ndarray, k: int, rises: np.ndarray, raw_rises: np.ndarray | None = None,
              clock: np.ndarray | None = None, noise: np.ndarray | None = None,
              broken: np.ndarray | None = None, periods: float | None = None) -> np.ndarray:
@@ -2000,7 +2006,7 @@ def _external_plugins() -> list:
     internal hook, no extension point - docs/protocols.md §5); a name of WireSkein's own is refused."""
     from .declarative import load_dir
     out = []
-    own = {p.name for p in PLUGINS}
+    own = {p.name for p in PLUGINS} | {"ps2"}
     for d in PROTOCOL_TABLES:
         for p in load_dir(d):
             if p.name in own:
@@ -2954,6 +2960,25 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         if k:
                             n.params["deglitch"] = k
                         roots.append(n)
+    # a keyboard's or a mouse's port: two lines resting high, the clock changing more
+    if run_sync and (not allowed or "ps2" in allowed):
+        from .ps2 import Ps2Plugin
+        names = [ch.name for ch in cap.channels if ch.initial == 1 and len(ch.edges) >= 4]
+        for a in names:
+            for b in names:
+                if a == b:
+                    continue
+                best = None
+                for vcap, k in _pair_views(cap, a, b):
+                    if len(vcap.channel(a).edges) < max(22, len(vcap.channel(b).edges)):
+                        continue
+                    runs += 1
+                    for n in Ps2Plugin().run(c if vcap is cap else Ctx(vcap, c.tx, c.sv), a, b):
+                        if k:
+                            n.params["deglitch"] = k
+                        if best is None or n.total > best.total:
+                            best = n
+                roots += [best] if best is not None else []
     # a load cell's converter: a clock resting low in groups of 25 to 27, and its data line
     if run_sync and (not allowed or "hx711" in allowed):
         from .hx711 import Hx711Plugin, clocks_so, together

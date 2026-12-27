@@ -1024,8 +1024,8 @@ def not_known(path: str | Path) -> str:
         return "not allowed to read it"
     except (OSError, zipfile.BadZipFile, ValueError, NotImplementedError):
         return "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
-    return ("not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines (another format: convert it to a "
-            "WireSkein file with wireskein.capture)")
+    return ("not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of times and values (another format: convert "
+            "it to a WireSkein file with wireskein.capture)")
 
 
 TICKS_MAX = 1 << 56           # the longest a part can be, and the largest tick a file may name (§3.4)

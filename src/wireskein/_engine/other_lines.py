@@ -19,7 +19,16 @@ PPM_CHANNELS = (4, 12)           # a radio receiver's channels, one after anothe
 PPM_S = (0.7e-3, 2.3e-3)         # ... each told by the time from its pulse to the next, ...
 PPM_REST_S = 2.7e-3              # ... then a rest
 PPM_PULSE_S = (0.1e-3, 0.6e-3)   # the pulses, of one length
-FAST = 16        # of so many changes and more, half within two samples of the one before: too fast for the rate
+BAUDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000)
+OFF = (0.1, 0.015)               # a character's change off its bit's end, in bits: so much, and more each bit
+TELLING = 6                      # a character of so many changes among them: fewer fit a rate by chance
+FAST = 16        # of so many changes and more, three in five within three samples of the one before: too fast for the
+                 # rate (half are of a line of thin pulses)
+BURSTS = (3, 4)  # a wave in bursts: so many and more, of so many periods each and more
+PULSES = 0.1     # its high (or its low) this share of the time or less: pulses, told by how long they are
+QUARTER = (8, 0.85, 0.75, 0.2)   # two lines a quarter of a period apart: so many changes, this share of them one line's
+                                 # and the other's in turn, and this share so near the middle of the two around it
+EVEN = (0.4, 0.6, 0.6)           # two steady waves are so only where each is high about half the time, and nearer
 
 
 def _s(ticks, rate: float) -> float:
@@ -49,6 +58,51 @@ def _ppm(lead, trail, rate: float) -> dict | None:
             "channels_s": [_s(float(np.median(f[:, k])), rate) for k in range(f.shape[1])]}
 
 
+def _as_uart(seen, step: int, rate: float) -> dict | None:
+    """The characters (8N1, at a usual rate) every change of a line that rests high fits, too few of them or too alike
+    for a UART to be claimed: one sent each second, say. Their rate, the first ones and how many."""
+    e = seen.tolist()
+    for baud in BAUDS:
+        bit = rate / baud
+        if bit < 6 * step:
+            break
+        got, i, most = [], 0, 0
+        while i < len(e):
+            bits, k0, level, j = 0, 0, 0, i + 1
+            while j < len(e) and e[j] < e[i] + 9.5 * bit:
+                at = (e[j] - e[i]) / bit
+                k = math.floor(at + 0.5)
+                if k <= k0 or abs(at - k) > OFF[0] + OFF[1] * k + step / bit:
+                    break
+                bits |= ((1 << k) - (1 << k0)) * level
+                k0, level, j = k, 1 - level, j + 1
+            if not level or (j < len(e) and e[j] < e[i] + 9.5 * bit):
+                break
+            got.append((bits | (1 << 10) - (1 << k0)) >> 1 & 0xFF)
+            most, i = max(most, j - i), j
+        if i >= len(e) and most >= TELLING:
+            one = all(x == got[0] for x in got)
+            return {"baud": baud, "hex": bytes(got[:1 if one else 16]).hex(), "count": len(got)}
+    return None
+
+
+def _bursts(rises, falls, m: int, step: int, rate: float) -> dict | None:
+    """A wave of one period `m`, in bursts with rests between them (an infrared remote's carrier): its frequency, how
+    many bursts and how long the shortest and the longest are."""
+    per = np.diff(rises)
+    rest = per > 2 * m
+    if m < 8 * step or np.any(10 * np.abs(per[~rest] - m) > max(m, 10 * step)):
+        return None
+    ends = np.flatnonzero(rest)
+    first, last = np.concatenate(([0], ends + 1)), np.concatenate((ends, [len(rises) - 1]))
+    if len(first) < BURSTS[0] or (last - first)[:-1].min() + 1 < BURSTS[1]:
+        return None
+    # (to its last period's end)
+    long = rises[last] - rises[first] + m
+    return {"freq_hz": rate * int(np.count_nonzero(~rest)) / float(per[~rest].sum()), "bursts": len(first),
+            "burst_s": [_s(int(long[:-1].min()), rate), _s(int(long[:-1].max()), rate)]}
+
+
 def _logic(c, rate: float) -> dict:
     """A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), `fast`
     for its rate, or `moves` (so many times)."""
@@ -70,15 +124,51 @@ def _logic(c, rate: float) -> dict:
             if (SERVO_HZ[0] <= d["freq_hz"] <= SERVO_HZ[1] and SERVO_S[0] * rate <= least
                     and most <= SERVO_S[1] * rate):
                 return {**d, "does": "servo", "high_s": [_s(least, rate), _s(most, rate)]}
+            if d["duty"] <= PULSES:
+                return {**d, "does": "pulses", "high_s": [_s(least, rate), _s(most, rate)]}
+            if d["duty"] >= 1 - PULSES:
+                lows = rises[1:] - falls[:len(rises) - 1]
+                return {**d, "does": "pulses", "low_s": [_s(int(lows.min()), rate), _s(int(lows.max()), rate)]}
             if most - least > max(STEADY * m, 2 * step):
                 d["duty_range"] = [math.floor(min(x / m, 1.0) * 1e4 + 0.5) / 1e4 for x in (least, most)]
             return d
+        if (d := _bursts(rises, falls, m, step, rate)) is not None:
+            return {"line": c.name, "does": "bursts", **d}
     for k in (int(c.initial), 1 - int(c.initial)):      # (its pulses high, or low)
         if (d := _ppm(seen[k::2], seen[k + 1::2], rate)) is not None:
             return {"line": c.name, "does": "ppm", **d}
     gaps = np.sort(np.diff(seen))
-    fast = n >= FAST and int(gaps[len(gaps) // 2]) <= 2 * step
-    return {"line": c.name, "does": "fast" if fast else "moves", "changes": n}
+    fast = n >= FAST and int(gaps[len(gaps) * 3 // 5]) <= 3 * step
+    d = {"line": c.name, "does": "fast" if fast else "moves", "changes": n}
+    if not fast and c.initial == 1 and (u := _as_uart(seen, step, rate)):
+        d["as_uart"] = u
+    return d
+
+
+def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
+    """The steps one way and the other of two lines a quarter of a period apart, as a rotary encoder's are; None where
+    they are not. `steady`: both are a steady wave, a PWM's as likely."""
+    ea, eb = np.asarray(a.edges[:MOST], np.int64), np.asarray(b.edges[:MOST], np.int64)
+    if min(len(ea), len(eb)) * 2 < QUARTER[0]:
+        return None
+    t = np.concatenate((ea, eb))
+    of_b = np.concatenate((np.zeros(len(ea), bool), np.ones(len(eb), bool)))[np.argsort(t, kind="stable")]
+    t = np.sort(t)
+    turn = of_b[1:] != of_b[:-1]
+    if len(t) < QUARTER[0] or np.count_nonzero(turn) < QUARTER[1] * len(turn):
+        return None
+    # (a change between two of the other line's, near the middle of them: two halves of a bridge change together)
+    g = np.diff(t)
+    amid = turn[1:] & turn[:-1]
+    near = np.minimum(g[1:], g[:-1])[amid] >= (EVEN[2] if steady else QUARTER[3]) * np.maximum(g[1:], g[:-1])[amid]
+    if np.count_nonzero(near) < QUARTER[2] * len(near):
+        return None
+    n = np.arange(1, len(t) + 1)
+    la = (int(a.initial) + np.cumsum(~of_b)) % 2
+    lb = (int(b.initial) + n - np.cumsum(~of_b)) % 2
+    # (after its change a line is as the other, or not: which one leads)
+    ahead = np.where(of_b, la == lb, la != lb)
+    return int(np.count_nonzero(ahead)), int(np.count_nonzero(~ahead))
 
 
 def _voltage(name: str, unit: str, low: float, high: float) -> dict:
@@ -95,6 +185,16 @@ def of(cap, claims: list = ()) -> list[dict]:
     are told by it)."""
     used = {line for c in claims for line in c["roles"].values()}
     out = [_logic(c, float(cap.rate)) for c in cap.channels if c.name not in used]
+    free = {c.name: c for c in cap.channels if c.name not in used}
+    told = {d["line"]: d for d in out if d["does"] == "moves" or EVEN[0] <= d.get("duty", 0) <= EVEN[1]}
+    for k, x in enumerate(a := list(told)):
+        for y in a[k + 1:]:
+            steady = "duty" in told[x] and "duty" in told[y]
+            if "with" not in told[x] and "with" not in told[y] and (n := _encoder(free[x], free[y], steady)):
+                for me, other, steps in ((x, y, n), (y, x, n[::-1])):
+                    changes = len(free[me].edges)
+                    told[me].clear()
+                    told[me].update(line=me, does="encoder", changes=changes, steps=list(steps), **{"with": other})
     names = {c.name for c in cap.channels}
     for a in cap.analog:
         if a.name not in names and (v := a.volts()) is not None and len(v):

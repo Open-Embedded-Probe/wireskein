@@ -35,9 +35,14 @@ def _split_on_breaks(ch):
 
 
 def lin(ch, u: float = 0.0) -> dict:
-    """LIN: break, sync 0x55, PID with parity, data, enhanced checksum (`u`: a bit, for the frames' ends)."""
-    frames, checks = [], {"sync": 0, "pid_parity": 0, "checksum": 0, "frames": 0, "alternating": 0}
+    """LIN: break, sync 0x55, PID with parity, data, a checksum of the identifier and the data (enhanced) or of the data
+    alone (classic, LIN 1's); a header alone where no slave answers (`u`: a bit, for the frames' ends)."""
+    frames, checks = [], {"sync": 0, "pid_parity": 0, "checksum": 0, "frames": 0, "alternating": 0, "silent": 0}
     for t, v, ok, last in _split_on_breaks(ch):
+        if len(v) == 2 and v[0] == 0x55 and lin_pid(int(v[1]) & 0x3F) == v[1]:
+            checks["silent"] += 1
+            frames.append({"s": t, "e": last + int(10 * u + 0.5), "id": int(v[1]) & 0x3F, "data": "", "ok": True,
+                           "answered": False})
         if len(v) < 3:
             continue
         checks["frames"] += 1
@@ -45,24 +50,49 @@ def lin(ch, u: float = 0.0) -> dict:
         # parity hold on it (0x55 is a valid PID), and the checksum by its length's luck
         checks["alternating"] += bool((v == 0x55).all())
         sync, pid, data, cs = int(v[0]), int(v[1]), bytes(int(x) for x in v[2:-1]), int(v[-1])
-        good = (sync == 0x55, lin_pid(pid & 0x3F) == pid, lin_checksum(data, pid) == cs)
+        enhanced = lin_checksum(data, pid) == cs
+        good = (sync == 0x55, lin_pid(pid & 0x3F) == pid, enhanced or lin_checksum(data, 0) == cs)
         checks["sync"] += good[0]
         checks["pid_parity"] += good[1]
         checks["checksum"] += good[2]
-        frames.append({"s": t, "e": last + int(10 * u + 0.5), "id": pid & 0x3F, "data": data.hex(), "ok": all(good)})
+        frames.append({"s": t, "e": last + int(10 * u + 0.5), "id": pid & 0x3F, "data": data.hex(), "ok": all(good),
+                       # (the diagnostic frames' is classic in every LIN)
+                       **({"checksum": "classic"} if all(good) and not enhanced and pid & 0x3F < 0x3C else {})})
     return {"frames": frames, "checks": checks}
+
+
+def lin_passed(ck: dict) -> float:
+    """The share of LIN's checks that hold: three a frame, two a header nobody answers."""
+    n = 3 * ck["frames"] + 2 * ck["silent"]
+    return (ck["sync"] + ck["pid_parity"] + ck["checksum"] + 2 * ck["silent"]) / n if n else 0.0
+
+
+def lin_enough(ck: dict) -> bool:
+    """Whether there are frames enough to tell LIN: two, or three headers with no answer at all."""
+    return ck["frames"] >= 2 or ck["frames"] + ck["silent"] >= 3
+
+
+def rdm_ok(v) -> bool:
+    """Whether a packet's characters (its start code first) are an RDM message whose checksum holds: start code CC, 01,
+    its length to the checksum's two bytes (what follows is the answer to a search, without a break)."""
+    if len(v) < 26 or v[0] != 0xCC or v[1] != 1 or not 24 <= v[2] <= len(v) - 2:
+        return False
+    n = int(v[2])
+    return sum(int(x) for x in v[:n]) & 0xFFFF == int(v[n]) << 8 | int(v[n + 1])
 
 
 def dmx512(ch, u: float = 0.0) -> dict:
     """DMX512: break, start code, up to 512 slots (`u`: a bit, for the packets' ends)."""
-    packets, checks = [], {"packets": 0, "start_code_0": 0, "framing_ok": 0, "chars": 0}
+    packets, checks = [], {"packets": 0, "start_code_0": 0, "rdm": 0, "framing_ok": 0, "chars": 0}
     for t, v, ok, last in _split_on_breaks(ch):
         if len(v) < 2:
             continue
         checks["packets"] += 1
-        checks["start_code_0"] += int(v[0]) == 0
+        rdm = rdm_ok(v)
+        checks["start_code_0"] += int(v[0]) == 0 or rdm
+        checks["rdm"] += rdm
         checks["framing_ok"] += int(ok.sum())
         checks["chars"] += len(ok)
         packets.append({"s": t, "e": last + int(10 * u + 0.5), "start_code": int(v[0]),
-                        "data": bytes(int(x) for x in v[1:]).hex()})
+                        "data": bytes(int(x) for x in v[1:]).hex(), **({"ok": rdm} if v[0] == 0xCC else {})})
     return {"packets": packets, "checks": checks}

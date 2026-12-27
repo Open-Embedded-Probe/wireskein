@@ -43,8 +43,14 @@ checks = [
 ]
 
 [score]
+# the end of a frame and what is between two (7 and 3 recessive bits) are its own as well, not bits nobody read
+tail = 10
 terms = ["degenerate"]
 # a frame sent again (the CRC holds it) counts once, not as a periodic line's (a capture of one message repeated)
 repeats = "once"
+# a bit rate this near (a share) one of those buses use is so many bits of evidence more, once for the line
+usual_rates = [10e3, 20e3, 33333.3, 50e3, 83333.3, 100e3, 125e3, 250e3, 500e3, 800e3, 1e6]
+usual_near = 0.01
+usual_bits = 4
 # one frame is a reading (its CRC and fixed bits hold it)
 least = 1

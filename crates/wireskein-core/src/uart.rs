@@ -72,30 +72,106 @@ pub fn lin_checksum(data: &[i64], pid: i64) -> i64 {
     !s & 0xFF
 }
 
+/// What a break's characters are as a LIN frame: a sync 0x55, an identifier with its parity, data, a checksum of the
+/// identifier and the data (enhanced) or of the data alone (classic, LIN 1's).
+struct LinFrame {
+    sync: bool,
+    parity: bool,
+    checksum: bool,
+    classic: bool,
+    /// a header alone: no slave answers
+    silent: bool,
+}
+
+/// None: too few characters for a frame, and no header.
+fn lin_frame(v: &[i64]) -> Option<LinFrame> {
+    let &[first, pid, ..] = v else { return None };
+    let (sync, parity) = (first == 0x55, lin_pid(pid & 0x3F) == pid);
+    if v.len() == 2 {
+        return (sync && parity).then_some(LinFrame {
+            sync,
+            parity,
+            checksum: false,
+            classic: false,
+            silent: true,
+        });
+    }
+    let (data, cs) = (&v[2..v.len() - 1], v[v.len() - 1]);
+    let enhanced = lin_checksum(data, pid) == cs;
+    let classic = !enhanced && lin_checksum(data, 0) == cs;
+    Some(LinFrame {
+        sync,
+        parity,
+        checksum: enhanced || classic,
+        classic,
+        silent: false,
+    })
+}
+
+/// LIN's frames counted: the whole ones and the headers nobody answers, and what held of their checks (three a frame,
+/// two a header).
+#[derive(Default)]
+struct LinCount {
+    frames: usize,
+    silent: usize,
+    sync: usize,
+    parity: usize,
+    checksum: usize,
+}
+
+impl LinCount {
+    fn add(&mut self, f: &LinFrame) {
+        if f.silent {
+            self.silent += 1;
+            return;
+        }
+        self.frames += 1;
+        self.sync += f.sync as usize;
+        self.parity += f.parity as usize;
+        self.checksum += f.checksum as usize;
+    }
+
+    fn passed(&self) -> f64 {
+        let held = self.sync + self.parity + self.checksum + 2 * self.silent;
+        held as f64 / (3 * self.frames + 2 * self.silent).max(1) as f64
+    }
+
+    /// Whether there are enough to tell LIN: two frames, or three headers with no answer at all.
+    fn enough(&self) -> bool {
+        self.frames >= 2 || self.frames + self.silent >= 3
+    }
+}
+
+/// Whether a DMX512 packet's characters (its start code first) are an RDM message whose checksum holds: start code CC,
+/// 01, its length to the checksum's two bytes (what follows is the answer to a search, without a break).
+fn rdm_ok(v: &[i64]) -> bool {
+    if v.len() < 26 || v[0] != 0xCC || v[1] != 1 || v[2] < 24 || v[2] as usize > v.len() - 2 {
+        return false;
+    }
+    let n = v[2] as usize;
+    v[..n].iter().sum::<i64>() & 0xFFFF == v[n] << 8 | v[n + 1]
+}
+
 /// How far the characters are framed by breaks the way LIN or DMX512 frames them (`UartPlugin`'s framed_by_breaks):
-/// the share of LIN's checks that hold, or of DMX512 packets with start code 0 at its rate; 0 with no breaks.
+/// the share of LIN's checks that hold, or of DMX512 packets with start code 0 (or RDM's) at its rate; 0 with no breaks.
 fn framed_by_breaks(ch: &Chars, baud: f64) -> f64 {
     if ch.breaks.is_empty() {
         return 0.0;
     }
     let segs = split_on_breaks(ch);
     let mut framed: f64 = 0.0;
-    // LIN: sync 0x55, the PID's parity, the enhanced checksum
-    let (mut frames, mut good) = (0usize, 0usize);
-    for (v, _) in segs.iter().filter(|(v, _)| v.len() >= 3) {
-        frames += 1;
-        let (pid, cs) = (v[1], v[v.len() - 1]);
-        good += (v[0] == 0x55) as usize + (lin_pid(pid & 0x3F) == pid) as usize;
-        good += (lin_checksum(&v[2..v.len() - 1], pid) == cs) as usize;
+    let mut lin = LinCount::default();
+    for f in segs.iter().filter_map(|(v, _)| lin_frame(v)) {
+        lin.add(&f);
     }
-    if frames >= 2 && ch.breaks.len() >= 2 {
-        framed = framed.max(good as f64 / (3 * frames) as f64);
+    if lin.enough() && ch.breaks.len() >= 2 {
+        framed = framed.max(lin.passed());
     }
     // DMX512: start code 0, at 250 kbaud
     let (mut packets, mut zero, mut chars) = (0usize, 0usize, 0usize);
     for (v, ok) in segs.iter().filter(|(v, _)| v.len() >= 2) {
         packets += 1;
-        zero += (v[0] == 0) as usize;
+        zero += (v[0] == 0 || rdm_ok(v)) as usize;
         chars += ok.len();
     }
     if (baud / DMX_BAUD - 1.0).abs() < DMX_RATE_TOL && (packets >= 2 || (packets == 1 && chars >= DMX_ONE_PACKET)) {
@@ -1197,8 +1273,7 @@ fn q4(n: f64) -> f64 {
     1.0 - (-n / 4.0).exp()
 }
 
-/// LIN on a UART reading's characters (`staged.LinPlugin`): break, sync 0x55, the PID's parity, the enhanced
-/// checksum; scored by the bits of evidence they hold, frames of 0x55 alone (a clock's bursts) none.
+/// LIN on a UART reading's characters (`staged.LinPlugin`): break, sync 0x55, the PID's parity, the checksum; scored by the bits of evidence they hold, frames of 0x55 alone (a clock's bursts) none.
 fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Option<crate::Candidate> {
     if chs.breaks.len() < 2 {
         return None;
@@ -1209,31 +1284,35 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
     }
     let mut b = chs.breaks.clone();
     b.push(i64::MAX);
-    let (mut frames, mut sync, mut par, mut cks, mut alt) = (vec![], 0usize, 0usize, 0usize, 0usize);
+    let (mut frames, mut count, mut alt) = (vec![], LinCount::default(), 0usize);
     for w in b.windows(2) {
         let lo = chs.start.partition_point(|&s| s <= w[0]);
         let hi = chs.start.partition_point(|&s| s < w[1]);
-        if hi < lo + 3 {
+        let v: Vec<i64> = chs.values[lo.min(hi)..hi].iter().map(|&x| x & 0xFF).collect();
+        let Some(f) = lin_frame(&v) else { continue };
+        count.add(&f);
+        let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
+        let id = v[1] & 0x3F;
+        if f.silent {
+            frames.push(json!({"s": w[0], "e": e, "id": id, "data": "", "ok": true, "answered": false}));
             continue;
         }
-        let v: Vec<i64> = chs.values[lo..hi].iter().map(|&x| x & 0xFF).collect();
         alt += v.iter().all(|&x| x == 0x55) as usize;
-        let (pid, cs) = (v[1], v[v.len() - 1]);
-        let data = &v[2..v.len() - 1];
-        let good = (v[0] == 0x55, lin_pid(pid & 0x3F) == pid, lin_checksum(data, pid) == cs);
-        sync += good.0 as usize;
-        par += good.1 as usize;
-        cks += good.2 as usize;
-        let hex: String = data.iter().map(|x| format!("{x:02x}")).collect();
-        let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
-        frames.push(json!({"s": w[0], "e": e, "id": pid & 0x3F, "data": hex, "ok": good.0 && good.1 && good.2}));
+        let hex: String = v[2..v.len() - 1].iter().map(|x| format!("{x:02x}")).collect();
+        let ok = f.sync && f.parity && f.checksum;
+        let mut one = json!({"s": w[0], "e": e, "id": id, "data": hex, "ok": ok});
+        // (the diagnostic frames' is classic in every LIN)
+        if ok && f.classic && id < 0x3C {
+            one["checksum"] = json!("classic");
+        }
+        frames.push(one);
     }
     let n = frames.len();
-    if n < 2 {
+    if !count.enough() {
         return None;
     }
-    let passed = (sync + par + cks) as f64 / (3 * n) as f64;
-    let info = 8.0 * sync as f64 + 2.0 * par as f64 + 8.0 * cks as f64;
+    let passed = count.passed();
+    let info = (8 * count.sync + 2 * count.parity + 8 * count.checksum + 10 * count.silent) as f64;
     let score = passed * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * (1.0 - alt as f64 / n as f64);
     let mut params = Map::new();
     params.insert("baud".into(), json!(baud));
@@ -1241,11 +1320,12 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
     params.insert("deglitch".into(), json!(k));
     let mut evidence = Map::new();
     for (key, x) in [
-        ("frames", n),
-        ("sync", sync),
-        ("pid_parity", par),
-        ("checksum", cks),
+        ("frames", count.frames),
+        ("sync", count.sync),
+        ("pid_parity", count.parity),
+        ("checksum", count.checksum),
         ("alternating", alt),
+        ("silent", count.silent),
     ] {
         evidence.insert(key.into(), json!(x));
     }
@@ -1284,6 +1364,7 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
     let mut b = chs.breaks.clone();
     b.push(i64::MAX);
     let (mut packets, mut zero, mut framing_ok, mut nchars) = (vec![], 0usize, 0usize, 0usize);
+    let mut rdms = 0usize;
     let mut slots = vec![];
     for w in b.windows(2) {
         let lo = chs.start.partition_point(|&s| s <= w[0]);
@@ -1292,13 +1373,19 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
             continue;
         }
         let v: Vec<i64> = chs.values[lo..hi].iter().map(|&x| x & 0xFF).collect();
-        zero += (v[0] == 0) as usize;
+        let rdm = rdm_ok(&v);
+        zero += (v[0] == 0 || rdm) as usize;
+        rdms += rdm as usize;
         framing_ok += chs.ok[lo..hi].iter().filter(|&&o| o).count();
         nchars += hi - lo;
         slots.push((v.len() - 1) as f64);
         let hex: String = v[1..].iter().map(|x| format!("{x:02x}")).collect();
         let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
-        packets.push(json!({"s": w[0], "e": e, "start_code": v[0], "data": hex}));
+        let mut p = json!({"s": w[0], "e": e, "start_code": v[0], "data": hex});
+        if v[0] == 0xCC {
+            p["ok"] = json!(rdm);
+        }
+        packets.push(p);
     }
     if slots.is_empty() || median(&slots) < DMX_MIN_SLOTS {
         return None;
@@ -1340,7 +1427,8 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
     // bit of the grid by chance; a DMX512 line's 0.9 and more through the bench's noise (all but the worst bounces)
     let grid = on_grid(ch.edges, &[(0, n, u, chs)]);
     let gridded = grid.map_or(1.0, |g| ((g - DMX_GRID_CHANCE) / DMX_GRID_SPAN).clamp(0.0, 1.0));
-    let info = 8.0 * zero as f64 + if rate_ok == 1.0 { DMX_RATE_BITS } else { 0.0 };
+    // (a start code of 0 is 8 bits a packet, an RDM message's checksum 16 more)
+    let info = 8.0 * zero as f64 + 16.0 * rdms as f64 + if rate_ok == 1.0 { DMX_RATE_BITS } else { 0.0 };
     let score = (zero as f64 / np as f64)
         * (framing_ok.saturating_sub(between) as f64 / nchars.max(1) as f64)
         * rate_ok
@@ -1355,6 +1443,7 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
     for (key, x) in [
         ("packets", np),
         ("start_code_0", zero),
+        ("rdm", rdms),
         ("framing_ok", framing_ok),
         ("chars", nchars),
         ("between", between),
@@ -1647,6 +1736,12 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
                 if !r.chars.breaks.is_empty() {
                     let idle = r.params["idle"].as_u64().unwrap_or(1) as u8;
                     extra.extend(dmx_of(view, &vch, idle, r.unit, k));
+                    // (LIN's characters are 8 bits: a few headers alone read as shorter ones as well)
+                    if r.chars.bits != DMX_CHAR_BITS {
+                        let (start, length, level) = runs(&vch, n);
+                        let chs = chars(&start, &length, &level, idle, 0, n, r.unit, DMX_CHAR_BITS);
+                        extra.extend(lin_of(view, ch.name, &chs, r.unit, idle, k));
+                    }
                 }
             }
             // DMX512 at its own 250 kbaud too, where the line has its breaks (slots of one value give no bit time)

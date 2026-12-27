@@ -152,6 +152,7 @@ class RgbLedPlugin:
 # the commands a 1-Wire master opens with after a reset: Read, Match, Skip and Search ROM, Alarm Search, Resume, the
 # two at overdrive speed, and the DS1990's own Read ROM
 ONEWIRE_ROM = frozenset((0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F))
+ONEWIRE_ALONE = 0.75     # no presence pulse at all, but a command a master opens with after each reset: as many answered
 ONEWIRE_PRESENCE = 2     # presence pulses seen: this many count as every reset answered
 ONEWIRE_PACE = 0.25   # a slot period within this of the median keeps the master's pace
 
@@ -213,6 +214,9 @@ class OneWirePlugin:
             # for devices, one gone): two answers seen count as all
             n_pres = sum(bool(z["presence"]) for z in rs)
             pres = min(1.0, max(n_pres / len(rs), n_pres / ONEWIRE_PRESENCE))
+            opened = all(z["data"] and int(z["data"][:2], 16) in ONEWIRE_ROM for z in rs)
+            if not n_pres and opened and len(rs) >= 2:
+                pres = ONEWIRE_ALONE
             whole = float(np.mean([z["leftover_bits"] == 0 and z["bits"] > 0 for z in rs]))
             if whole < 0.5:
                 continue
@@ -227,7 +231,7 @@ class OneWirePlugin:
                                                               for z in rs])
             # every reset followed by one of the commands a master opens with (9 of 256), a device there: a conversion
             # started, a scratchpad read, are twice as much
-            told = 2 if n_pres and all(z["data"] and int(z["data"][:2], 16) in ONEWIRE_ROM for z in rs) else 1
+            told = 2 if n_pres and opened else 1
             score = ((0.6 + 0.4 * pres) * whole * q(told * bits / 8, 2) * q(told * len(rs), 1)
                      * float(np.clip((paced - 0.5) / 0.3, 0, 1)) * degenerate(data))
             # (a motor's PWM: lows of every length, not of a code's few: a 1's, a 0's of the master, of the device)

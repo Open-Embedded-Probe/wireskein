@@ -137,6 +137,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "No answer from unit {unit}",
         "機器 {unit} の応答なし",
     ),
+    ("finding.lin_no_answer", "No slave answers", "応答なし"),
+    ("finding.nobody_answers", "Nobody ever answers", "応答が一度もない"),
     ("finding.bad_checksum", "Checksum wrong", "チェックサムが合わない"),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (

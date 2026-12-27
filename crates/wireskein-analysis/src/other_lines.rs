@@ -12,8 +12,19 @@ const MOST: usize = 100_000;
 /// A clock: this many periods at least, and all but one in ODD of them alike.
 const PERIODS: usize = 5;
 const ODD: usize = 50;
-/// Of so many changes and more, half of them within two samples of the one before: too fast for the rate.
+/// Of so many changes and more, three in five within three samples of the one before: too fast for the rate (half are
+/// of a line of thin pulses).
 const FAST: usize = 16;
+/// A wave in bursts: so many and more, of so many periods each and more; the carriers infrared remotes use.
+const BURSTS: (usize, usize) = (3, 4);
+const REMOTE_HZ: (f64, f64) = (30e3, 60e3);
+/// Its high (or its low) this share of the time or less: pulses, told by how long they are.
+const PULSES: f64 = 0.1;
+/// Two lines a quarter of a period apart: so many changes, this share of them one line's and the other's in turn, and
+/// this share so near the middle of the two around it.
+const QUARTER: (usize, f64, f64, f64) = (8, 0.85, 0.75, 0.2);
+/// Two steady waves are so only where each is high about half the time, and nearer the middle.
+const EVEN: (f64, f64, f64) = (0.4, 0.6, 0.6);
 /// A clock's high told as one share: its least and its most this near.
 const STEADY: f64 = 0.02;
 /// Pulses so often, each so long: a servo's.
@@ -25,6 +36,13 @@ const PPM_CHANNELS: (usize, usize) = (4, 12);
 const PPM_S: (f64, f64) = (0.7e-3, 2.3e-3);
 const PPM_REST_S: f64 = 2.7e-3;
 const PPM_PULSE_S: (f64, f64) = (0.1e-3, 0.6e-3);
+/// A character now and then (`as_uart`): the rates tried, how far a change may be off its bit's end (in bits, and more
+/// each bit), and a character of so many changes among them (fewer fit a rate by chance).
+const BAUDS: [u32; 13] = [
+    1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000,
+];
+const OFF: (f64, f64) = (0.1, 0.015);
+const TELLING: usize = 6;
 /// The rows told in words at most (the rest counted).
 pub const MOST_SAID: usize = 16;
 
@@ -72,6 +90,99 @@ fn ppm(seen: &[i64], rate: f64) -> Option<(f64, Vec<f64>)> {
     Some((rate * (rests.len() - 1) as f64 / span, channels))
 }
 
+/// The characters (8N1, at a usual rate) every change of a line that rests high fits, too few of them or too alike for a
+/// UART to be claimed: one sent each second, say. Their rate, the first ones and how many.
+fn as_uart(e: &[i64], step: i64, rate: f64) -> Option<Value> {
+    for baud in BAUDS {
+        let bit = rate / f64::from(baud);
+        if bit < 6.0 * step as f64 {
+            break;
+        }
+        let (mut got, mut i, mut most) = (vec![], 0, 0);
+        while i < e.len() {
+            let (mut bits, mut k0, mut level, mut j) = (0u32, 0i64, 0u32, i + 1);
+            let inside = |j: usize| j < e.len() && (e[j] as f64) < e[i] as f64 + 9.5 * bit;
+            while inside(j) {
+                let at = (e[j] - e[i]) as f64 / bit;
+                let k = (at + 0.5).floor();
+                if k as i64 <= k0 || (at - k).abs() > OFF.0 + OFF.1 * k + step as f64 / bit {
+                    break;
+                }
+                bits |= ((1 << k as i64) - (1 << k0)) * level;
+                (k0, level, j) = (k as i64, 1 - level, j + 1);
+            }
+            if level == 0 || inside(j) {
+                break;
+            }
+            got.push(((bits | ((1 << 10) - (1 << k0))) >> 1) as u8);
+            most = most.max(j - i);
+            i = j;
+        }
+        if i >= e.len() && most >= TELLING {
+            let first = if got.iter().all(|x| *x == got[0]) { 1 } else { 16 };
+            let hex: String = got.iter().take(first).map(|x| format!("{x:02x}")).collect();
+            return Some(json!({"baud": baud, "hex": hex, "count": got.len()}));
+        }
+    }
+    None
+}
+
+/// The characters of a line's `as_uart` in words: 'H' 'i', 'A' x5 (one again and again), 0x0a.
+pub fn characters(u: &Value) -> String {
+    let hex = u["hex"].as_str().unwrap_or("");
+    let said: Vec<String> = (0..hex.len() / 2)
+        .filter_map(|k| u8::from_str_radix(hex.get(2 * k..2 * k + 2)?, 16).ok())
+        .map(|x| match x {
+            0x21..=0x7E => format!("'{}'", x as char),
+            _ => format!("0x{x:02x}"),
+        })
+        .collect();
+    match (&said[..], u["count"].as_u64().unwrap_or(0)) {
+        ([one], n) if n > 1 => format!("{one} x{n}"),
+        (s, n) if n > s.len() as u64 => format!("{} ...", s.join(" ")),
+        (s, _) => s.join(" "),
+    }
+}
+
+/// A wave of one period in bursts with rests between them (an infrared remote's carrier), told by its rises: its
+/// frequency, how many bursts and how long the shortest and the longest are.
+fn bursts(rises: &[i64], step: i64, rate: f64) -> Option<Value> {
+    if rises.len() <= PERIODS {
+        return None;
+    }
+    let per: Vec<i64> = rises.windows(2).map(|w| w[1] - w[0]).collect();
+    let mut sorted = per.clone();
+    sorted.sort_unstable();
+    let m = sorted[sorted.len() / 2];
+    let in_burst = |p: &&i64| **p <= 2 * m;
+    if m < 8 * step
+        || per
+            .iter()
+            .filter(in_burst)
+            .any(|p| 10 * (p - m).abs() > m.max(10 * step))
+    {
+        return None;
+    }
+    let all: Vec<&[i64]> = rises.chunk_by(|a, b| b - a <= 2 * m).collect();
+    let (_, whole) = all.split_last()?;
+    if all.len() < BURSTS.0 || whole.iter().any(|b| b.len() < BURSTS.1) {
+        return None;
+    }
+    // (to its last period's end)
+    let long = whole.iter().map(|b| b[b.len() - 1] - b[0] + m);
+    let (least, most) = long.fold((i64::MAX, 0), |r, x| (r.0.min(x), r.1.max(x)));
+    let (n, sum) = per.iter().filter(in_burst).fold((0, 0), |r, p| (r.0 + 1, r.1 + p));
+    Some(
+        json!({"does": "bursts", "freq_hz": rate * f64::from(n) / sum as f64, "bursts": all.len(),
+                "burst_s": [secs(least as f64, rate), secs(most as f64, rate)]}),
+    )
+}
+
+/// Whether a line's `bursts` are of a wave infrared remotes use.
+pub fn as_a_remote(d: &Value) -> bool {
+    (REMOTE_HZ.0..=REMOTE_HZ.1).contains(&d["freq_hz"].as_f64().unwrap_or(0.0))
+}
+
 /// A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), `fast` for its
 /// rate, or `moves` (so many times).
 fn logic(l: &Line, rate: f64) -> Value {
@@ -105,12 +216,28 @@ fn logic(l: &Line, rate: f64) -> Value {
             if servo && (SERVO_HZ.0..=SERVO_HZ.1).contains(&hz) {
                 d["does"] = json!("servo");
                 d["high_s"] = json!([secs(least as f64, rate), secs(most as f64, rate)]);
+            } else if high as f64 / span <= PULSES {
+                d["does"] = json!("pulses");
+                d["high_s"] = json!([secs(least as f64, rate), secs(most as f64, rate)]);
+            } else if high as f64 / span >= 1.0 - PULSES {
+                let lows = seen[l.initial as usize + 1..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| p[1] - p[0]);
+                let (least, most) = lows.fold((i64::MAX, 0), |r, x| (r.0.min(x), r.1.max(x)));
+                d["does"] = json!("pulses");
+                d["low_s"] = json!([secs(least as f64, rate), secs(most as f64, rate)]);
             } else if (most - least) as f64 > (STEADY * m as f64).max(2.0 * step as f64) {
                 let share = |x: i64| ((x as f64 / m as f64).min(1.0) * 1e4 + 0.5).floor() / 1e4;
                 d["duty_range"] = json!([share(least), share(most)]);
             }
             return d;
         }
+    }
+    if let Some(mut d) = bursts(&rises, step, rate) {
+        d["line"] = json!(l.name);
+        return d;
     }
     // (its pulses high, or low)
     if let Some((hz, channels)) = [l.initial as usize, 1 - l.initial as usize]
@@ -121,8 +248,46 @@ fn logic(l: &Line, rate: f64) -> Value {
     }
     let mut gaps: Vec<i64> = seen.windows(2).map(|w| w[1] - w[0]).collect();
     gaps.sort_unstable();
-    let fast = e.len() >= FAST && gaps[gaps.len() / 2] <= 2 * step;
-    json!({"line": l.name, "does": if fast { "fast" } else { "moves" }, "changes": e.len()})
+    let fast = e.len() >= FAST && gaps[gaps.len() * 3 / 5] <= 3 * step;
+    let mut d = json!({"line": l.name, "does": if fast { "fast" } else { "moves" }, "changes": e.len()});
+    if let Some(u) = (!fast && l.initial == 1).then(|| as_uart(seen, step, rate)).flatten() {
+        d["as_uart"] = u;
+    }
+    d
+}
+
+/// The steps one way and the other of two lines a quarter of a period apart, as a rotary encoder's are; None where they
+/// are not. `steady`: both are a steady wave, a PWM's as likely.
+fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
+    let of = |l: &Line| l.edges[..l.edges.len().min(MOST)].to_vec();
+    let (ea, eb) = (of(a), of(b));
+    if ea.len().min(eb.len()) * 2 < QUARTER.0 {
+        return None;
+    }
+    let mut t: Vec<(i64, bool)> = ea.into_iter().map(|x| (x, false)).collect();
+    t.extend(eb.into_iter().map(|x| (x, true)));
+    t.sort_by_key(|x| x.0);
+    let turn: Vec<bool> = t.windows(2).map(|w| w[0].1 != w[1].1).collect();
+    if (turn.iter().filter(|x| **x).count() as f64) < QUARTER.1 * turn.len() as f64 {
+        return None;
+    }
+    // (a change between two of the other line's, near the middle of them: two halves of a bridge change together)
+    let amid: Vec<(i64, i64)> = (1..turn.len())
+        .filter(|&k| turn[k] && turn[k - 1])
+        .map(|k| (t[k].0 - t[k - 1].0, t[k + 1].0 - t[k].0))
+        .collect();
+    let middle = if steady { EVEN.2 } else { QUARTER.3 };
+    let near = |x: &&(i64, i64)| x.0.min(x.1) as f64 >= middle * x.0.max(x.1) as f64;
+    if (amid.iter().filter(near).count() as f64) < QUARTER.2 * amid.len() as f64 {
+        return None;
+    }
+    let (mut at, mut ahead) = ([a.initial & 1, b.initial & 1], 0);
+    for &(_, of_b) in &t {
+        at[of_b as usize] ^= 1;
+        // (after its change a line is as the other, or not: which one leads)
+        ahead += ((at[0] == at[1]) == of_b) as usize;
+    }
+    Some((ahead, t.len() - ahead))
 }
 
 /// What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two.
@@ -143,6 +308,26 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
         .filter(|l| !used.contains(&l.name.as_str()))
         .map(|l| logic(l, rate))
         .collect();
+    for i in 0..out.len() {
+        for j in i + 1..out.len() {
+            let free = |k: usize| {
+                let l = lines.iter().find(|l| out[k]["line"] == l.name.as_str());
+                let duty = out[k]["duty"].as_f64();
+                l.filter(|_| out[k]["does"] == "moves" || duty.is_some_and(|d| (EVEN.0..=EVEN.1).contains(&d)))
+                    .map(|l| (l, duty.is_some()))
+            };
+            let (Some((a, x)), Some((b, y))) = (free(i), free(j)) else {
+                continue;
+            };
+            if let Some((n, back)) = encoder(a, b, x && y) {
+                let told = |me: &Line, other: &Line, steps: [usize; 2]| {
+                    json!({"line": me.name, "does": "encoder", "changes": me.edges.len(), "with": other.name,
+                           "steps": steps})
+                };
+                (out[i], out[j]) = (told(a, b, [n, back]), told(b, a, [back, n]));
+            }
+        }
+    }
     let asked = |a: &&Analog| pins.is_none_or(|p| p.is_empty() || p.contains(&a.name));
     for a in analog
         .iter()
@@ -188,6 +373,35 @@ pub fn alike(does: &[Value], what: impl Fn(&Value) -> String) -> Vec<(Vec<&str>,
     told.into_iter().map(|(_, names, d)| (names, d)).collect()
 }
 
+/// A time to three digits: "10 us", "1.5 ms".
+fn time(s: f64) -> String {
+    let (v, u) = match s {
+        s if s >= 1.0 => (s, "s"),
+        s if s >= 1e-3 => (s * 1e3, "ms"),
+        s => (s * 1e6, "us"),
+    };
+    format!("{} {u}", g(v, 3))
+}
+
+/// How long a line's `pulses` or `bursts` are: "10 us", "1 ms to 1.5 ms" with `to` between; first, whether the pulses
+/// are low ones.
+pub fn long(d: &Value, to: &str) -> (bool, String) {
+    let low = d["low_s"].is_array();
+    let v = match d["burst_s"].is_array() {
+        true => &d["burst_s"],
+        false => &d[if low { "low_s" } else { "high_s" }],
+    };
+    let mut t: Vec<String> = [0, 1].iter().map(|&k| time(v[k].as_f64().unwrap_or(0.0))).collect();
+    t.dedup();
+    (low, t.join(to))
+}
+
+/// An encoder's steps: all, and those of the way of most and of the other.
+pub fn steps(d: &Value) -> (u64, u64, u64) {
+    let n = |k: usize| d["steps"][k].as_u64().unwrap_or(0);
+    (n(0) + n(1), n(0).max(n(1)), n(0).min(n(1)))
+}
+
 /// The figures of a list, `by` times each, to three digits.
 pub fn list(v: &Value, by: f64) -> Vec<String> {
     let v = v.as_array().map_or(&[][..], |v| v);
@@ -205,6 +419,35 @@ fn what(d: &Value) -> String {
             hz(f("freq_hz")),
             list(&d["duty_range"], 1e2).join(" to ")
         ),
+        ("pulses", _) => {
+            let (low, long) = long(d, " to ");
+            format!(
+                "{}pulses of {long}, at {}",
+                if low { "low " } else { "" },
+                hz(f("freq_hz"))
+            )
+        }
+        ("bursts", _) => format!(
+            "{} bursts of a wave of {}{}, each {} long",
+            d["bursts"],
+            hz(f("freq_hz")),
+            if as_a_remote(d) {
+                " (an infrared remote's carrier?)"
+            } else {
+                ""
+            },
+            long(d, " to ").1
+        ),
+        ("encoder", _) => {
+            let (all, most, least) = steps(d);
+            let ways = match least {
+                0 => "all one way".into(),
+                _ => format!("{most} one way, {least} the other"),
+            };
+            format!(
+                "two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {all} steps, {ways}"
+            )
+        }
         ("servo", _) => {
             let mut ms = list(&d["high_s"], 1e3);
             ms.dedup();
@@ -220,12 +463,17 @@ fn what(d: &Value) -> String {
             hz(f("freq_hz")),
             g(f("duty") * 1e2, 3)
         ),
-        ("fast", Some(n)) => format!("{n} changes, most within 2 samples of the last: capture faster"),
+        ("fast", Some(n)) => format!("{n} changes, most within 3 samples of the last: capture faster"),
         ("voltage", _) => format!(
             "{} to {} {}, not a digital signal",
             g(f("low"), 4),
             g(f("high"), 4),
             d["unit"].as_str().unwrap_or("")
+        ),
+        (_, Some(n)) if d["as_uart"].is_object() => format!(
+            "{n} changes; read as a UART at {} baud: {}",
+            d["as_uart"]["baud"],
+            characters(&d["as_uart"])
         ),
         (_, Some(1)) => "1 change".into(),
         (_, n) => format!("{} changes", n.unwrap_or(0)),
@@ -273,6 +521,89 @@ mod tests {
     }
 
     #[test]
+    fn pulses_and_an_encoder() {
+        let ups = |n: i64, f: &dyn Fn(i64) -> [i64; 2]| -> Vec<i64> { (0..n).flat_map(f).collect() };
+        let trig = ups(6, &|k| [1000 + 10_000 * k, 1010 + 10_000 * k]);
+        // (40 steps one way, then 20 back; a half bridge's two halves, changing together)
+        let (mut a, mut b, mut x) = (vec![], vec![], 0);
+        for k in 0..60 {
+            let way = if k < 40 { 1 } else { -1 };
+            let of_a = (if way > 0 { x } else { x + 1 }) % 2 == 0;
+            if of_a { &mut a } else { &mut b }.push(1000 * (k + 1));
+            x += way;
+        }
+        let lines = [
+            line("TRIG", 0, trig.clone()),
+            line("ECHO", 0, ups(6, &|k| [1460 + 10_000 * k, 1960 + 10_100 * k])),
+            line("CS", 1, trig),
+            line("A", 0, a),
+            line("B", 0, b),
+            line("H", 0, ups(20, &|k| [1000 * k + 100, 1000 * k + 600])),
+            line("L", 1, ups(20, &|k| [1000 * k + 105, 1000 * k + 595])),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            [
+                "  TRIG: pulses of 10 us, at 100 Hz",
+                "  ECHO: pulses of 500 us to 1 ms, at 100 Hz",
+                "  CS: low pulses of 10 us, at 100 Hz",
+                "  A, B: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: 60 steps, 40 one way, 20 the other",
+                "  H: a steady square wave of 1 kHz, high 50 %",
+                "  L: a steady square wave of 1 kHz, high 51 %",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wave_in_bursts() {
+        // (Sony's marks of 2.4, 1.2 and 0.6 ms, of a format that is not read)
+        let (mut e, mut t) = (vec![], 1000);
+        for us in [2400, 1200, 600, 600, 1200, 600, 1200] {
+            e.extend((0..(us + 13) / 26).flat_map(|k| [t + 26 * k, t + 26 * k + 9]));
+            t += us + 600;
+        }
+        for idle in [0, 1] {
+            assert_eq!(
+                text(&of(&[line("IR", idle, e.clone())], &[], None, &[], 1e6), false)[1],
+                "  IR: 7 bursts of a wave of 38.46 kHz (an infrared remote's carrier?), each 598 us to 2.39 ms long"
+            );
+        }
+    }
+
+    #[test]
+    fn a_character_now_and_then() {
+        let sent = |data: &[u8], baud: f64| -> Vec<i64> {
+            let (mut e, bit) = (vec![], 1e6 / baud);
+            for (n, &x) in data.iter().enumerate() {
+                let (word, mut level) = ((u32::from(x) | 0x100) << 1, 1);
+                for k in 0..10 {
+                    if word >> k & 1 != level {
+                        e.push((1000.0 + 20_000.0 * n as f64 + k as f64 * bit).round() as i64);
+                        level ^= 1;
+                    }
+                }
+            }
+            e
+        };
+        let lines = [
+            line("A", 1, sent(b"AAAA", 9600.0)),
+            line("B", 1, sent(b".", 116300.0)),
+            line("C", 1, sent(b"OK\n", 1200.0)),
+            line("D", 1, sent(&[255; 3], 9600.0)),
+            line("E", 1, vec![100, 230, 700, 790, 1500, 1610]),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            [
+                "  A: 24 changes; read as a UART at 9600 baud: 'A' x4",
+                "  B: 6 changes; read as a UART at 115200 baud: '.'",
+                "  C: 20 changes; read as a UART at 1200 baud: 'O' 'K' 0x0a",
+                "  D, E: 6 changes"
+            ]
+        );
+    }
+
+    #[test]
     fn each_line_by_what_it_does() {
         let every = |p: &[i64], n: usize| -> Vec<i64> {
             (0..n)
@@ -299,7 +630,7 @@ mod tests {
                 "  SDA: stays low",
                 "  SCL: stays high",
                 "  PWM, HI: a steady square wave of 10 kHz, high 75 %",
-                "  CLK: 400 changes, most within 2 samples of the last: capture faster",
+                "  CLK: 400 changes, most within 3 samples of the last: capture faster",
                 "  RST: 1 change",
                 "  X: 4 changes",
             ]

@@ -766,6 +766,26 @@ def ps2(clk: Wave, dat: Wave, t: float, data: bytes, freq: float = 12.5e3, gaps:
     return t
 
 
+def ps2_host(clk: Wave, dat: Wave, t: float, byte: int, freq: float = 12.5e3, wait: float = 0.6e-3) -> float:
+    """PS/2 host to device: the host holds CLK low 120 us, DATA low with it (the start), and lets CLK go; `wait` after,
+    the device clocks: each bit set while CLK is low, read at its rise, and after the stop the device's 0."""
+    h = 0.5 / freq
+    clk.set(t, 0)
+    dat.set(t + 110e-6, 0)
+    clk.set(t + 120e-6, 1)
+    t += 120e-6 + wait
+    for b in _lsb(byte, 8) + [1 - (bin(byte).count("1") & 1), 1]:
+        clk.set(t, 0)
+        dat.set(t + 7e-6, b)
+        clk.set(t + h, 1)
+        t += 2 * h
+    dat.set(t - 0.4 * h, 0)
+    clk.set(t, 0)
+    clk.set(t + h, 1)
+    dat.set(t + h + 3e-6, 1)
+    return t + h + 1e-3
+
+
 USB_PID = {"OUT": 0x1, "IN": 0x9, "SOF": 0x5, "SETUP": 0xD, "DATA0": 0x3, "DATA1": 0xB, "ACK": 0x2, "NAK": 0xA,
            "STALL": 0xE}
 

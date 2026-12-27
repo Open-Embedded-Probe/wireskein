@@ -20,7 +20,13 @@ impl Files for Dir<'_> {
         crate::report::run_name(self.0)
     }
     fn run_json(&self) -> Result<String, String> {
-        std::fs::read_to_string(self.0.join("run.json")).map_err(|e| format!("{}: {e}", self.0.display()))
+        std::fs::read_to_string(self.0.join("run.json")).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound if self.0.is_dir() => format!(
+                "{}: no run.json in it (a directory is read as a test run; for a recording, name its file)",
+                self.0.display()
+            ),
+            _ => format!("{}: {e}", self.0.display()),
+        })
     }
     fn capture(&self, file: &str) -> Result<Capture, String> {
         wireskein_io::read(&self.0.join(file))

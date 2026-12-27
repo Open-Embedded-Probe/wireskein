@@ -212,7 +212,7 @@ impl Finding {
     pub fn of_all(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "speed_off" | "inverted" | "uneven_bits" | "led_timing" | "address_scan"
+            "speed_off" | "inverted" | "uneven_bits" | "led_timing" | "address_scan" | "nobody_answers"
         )
     }
 }

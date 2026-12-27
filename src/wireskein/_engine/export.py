@@ -17,6 +17,7 @@ import json
 import numpy as np
 
 from . import typed
+from .obd import said as obd_said
 from .onewire_said import said as onewire_said
 from .riscv_dm import NAMES as DM_NAMES
 
@@ -282,6 +283,8 @@ def layers_of(n, up=None) -> dict:
                 for x in (n.output.items or [])]
         if a == "mdio":
             _mdio_addresses(rows)
+        if a == "can":
+            obd_said(rows)
         out["packets" if a == "swd" else "frames"] = rows
         if n.broken:
             out["errors"] = n.broken

@@ -14,6 +14,18 @@ pub const SP: f64 = 0.75;
 pub const MAX_NOMINAL: f64 = 1.05e6;
 pub const FORBIDDEN_RUNS: f64 = 0.05;
 pub const EVIDENCE_BITS: f64 = 8.0;
+/// What a classic frame's reading is held by, in bits: its CRC and the three bits of one value alone (the start, the two
+/// delimiters), and each stuff bit there as it has to be, up to so many.
+pub const FRAME_BITS: f64 = 18.0;
+pub const STUFF_BITS: usize = 8;
+/// The bit rates buses use, and one this near: so many bits more, once for the line.
+pub const USUAL: [f64; 11] = [
+    10e3, 20e3, 33333.3, 50e3, 83333.3, 100e3, 125e3, 250e3, 500e3, 800e3, 1e6,
+];
+pub const USUAL_NEAR: f64 = 0.01;
+pub const USUAL_BITS: f64 = 4.0;
+/// (that figure, beside a frame until it is told)
+const HELD: &str = "_held";
 pub const MIN_EDGES: usize = 12; // the fewest changes a frame has (of no data; every base identifier tried)
 pub const GIVE_UP: usize = 16; // errors with no frame read, classic: a line of no CAN at this bit time
 pub const FD_GIVE_UP: usize = 2; // ... and at each nominal rate tried for CAN FD
@@ -363,6 +375,7 @@ fn read_frame(
     f.insert("dlc".into(), json!(dlc));
     f.insert("data".into(), json!(hex(&data)));
     f.insert("ok".into(), json!(true));
+    f.insert(HELD.into(), json!(FRAME_BITS + r.stuff.min(STUFF_BITS) as f64));
     ended(f, broken, r.edge)
 }
 
@@ -595,12 +608,21 @@ impl Bus {
     }
 
     fn layers(&self) -> Box<serde_json::value::RawValue> {
-        let mut lay = json!({ "frames": self.frames });
+        let mut frames = self.frames.clone();
+        for f in &mut frames {
+            f.remove(HELD);
+        }
+        crate::obd::said(&mut frames);
+        let mut lay = json!({ "frames": frames });
         if !self.broken.is_empty() {
             lay["errors"] = json!(self.broken);
         }
         crate::claim::raw(serde_json::to_string(&lay).unwrap())
     }
+}
+
+fn held(f: &Map<String, Value>) -> f64 {
+    f.get(HELD).and_then(|v| v.as_f64()).unwrap_or(0.0)
 }
 
 /// The share of a line's runs no CAN bus of bit time u has: stuffing keeps a frame's to 5 bits, and the bus idles 11
@@ -769,7 +791,7 @@ fn fd_reading(
             let n = FD_LENGTHS[f["dlc"].as_u64().unwrap() as usize];
             (if n <= 16 { 17.0 } else { 21.0 }) + FD_CHECK_BITS
         } else {
-            15.0
+            held(f)
         };
     }
     let rate = bus.rate();
@@ -924,10 +946,13 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
             // the evidence: each distinct frame's CRC once (a frame sent again tells nothing new; nor is it a periodic
             // line's, which no CRC holds: a node's one message sent again and again is a bus as good as any)
             let mut seen = std::collections::BTreeSet::new();
+            let near = |r: &f64| (view.rate / u / r - 1.0).abs() <= USUAL_NEAR;
+            let mut info = if USUAL.iter().any(near) { USUAL_BITS } else { 0.0 };
             for fr in frames {
-                seen.insert((fr["id"].to_string(), fr["data"].to_string()));
+                if seen.insert((fr["id"].to_string(), fr["data"].to_string())) {
+                    info += held(fr);
+                }
             }
-            let info = 15.0 * seen.len() as f64;
             let score = bus.rate() * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
             if best.as_ref().is_some_and(|b| b.score >= score) {
                 continue;
@@ -1040,7 +1065,7 @@ mod tests {
             let (e, end) = line_of(&parts);
             assert!(n > 1 || e.len() < 40);
             let c = sure(&e, end);
-            assert!(c.score > 0.7, "{n}: {}", c.score);
+            assert!(c.score > 0.85, "{n}: {}", c.score);
             assert_eq!(c.evidence["frames"], json!(n));
         }
     }

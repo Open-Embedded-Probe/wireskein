@@ -281,7 +281,7 @@ RUST = [False, pytest.param(True, marks=pytest.mark.skipif(not HAS_CORE, reason=
 def test_one_frame_alone_is_can(name, rust):
     cap, bitrate, sent = _truth(name)
     (c,) = _claims(cap, rust)
-    assert (c["protocol"], c["verdict"]) == ("can", "likely")
+    assert (c["protocol"], c["verdict"]) == ("can", "confirmed")
     assert c["params"]["bitrate"] == pytest.approx(bitrate, rel=0.01)
     assert [(f["id"], f["data"], f["ok"]) for f in c["result"]["frames"]] == [(sent[0]["id"], sent[0]["data"], True)]
 
@@ -291,7 +291,7 @@ def test_a_node_alone_is_can(rust):
     # its first 16 frames cut by its own error flag at the ACK delimiter, the CRC of each held; then 41 whole
     cap, _, sent = _truth("can_B_no_ack")
     (c,) = _claims(cap, rust)
-    assert (c["protocol"], c["verdict"]) == ("can", "likely")
+    assert (c["protocol"], c["verdict"]) == ("can", "confirmed")
     got = c["result"]["frames"]
     assert len(got) == 57 and {(f["id"], f["data"], f["ack"]) for f in got} == {(sent[0]["id"], "0102", False)}
     assert [f["ok"] for f in got] == [False] * 16 + [True] * 41
@@ -304,7 +304,7 @@ def test_one_message_again_and_again_is_can(rust):
     for _ in range(10):
         b.frame(0x181, b"\x01\x02\x03", ifs=400)
     (c,) = _claims(b.line(), rust)
-    assert (c["protocol"], c["verdict"]) == ("can", "likely") and len(c["result"]["frames"]) == 10
+    assert (c["protocol"], c["verdict"]) == ("can", "confirmed") and len(c["result"]["frames"]) == 10
 
 
 @pytest.mark.parametrize("rust", RUST)

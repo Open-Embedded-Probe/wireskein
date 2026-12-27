@@ -24,6 +24,7 @@
 use crate::Session;
 use crate::analysis::{Analysis, Claim, Unanswered};
 use crate::document::Document;
+use crate::plan::counted;
 use crate::run::{RunStatus, RunView};
 use crate::text::{Lang, tr};
 use serde::{Deserialize, Serialize};
@@ -570,15 +571,23 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "clock" => "does.clock",
         "servo" if d["high_s"][0] == d["high_s"][1] => "does.servo",
         "servo" => "does.servo_moves",
+        "pulses" if d["low_s"].is_array() => "does.low_pulses",
+        "pulses" => "does.pulses",
+        "bursts" if wireskein_analysis::other_lines::as_a_remote(d) => "does.bursts_remote",
+        "bursts" => "does.bursts",
+        "encoder" if wireskein_analysis::other_lines::steps(d).2 == 0 => "does.encoder_one_way",
+        "encoder" => "does.encoder",
         "ppm" => "does.ppm",
         "fast" => "does.fast",
         "voltage" => "does.voltage",
+        _ if d["as_uart"].is_object() => "does.as_uart",
         _ if d["changes"] == 1 => "does.once",
         _ => "does.moves",
     };
     let list = |k: &str, by: f64| wireskein_analysis::other_lines::list(&d[k], by);
     let ends = [list("duty_range", 1e2), list("high_s", 1e3)].concat();
     let ms = list("channels_s", 1e3);
+    let steps = wireskein_analysis::other_lines::steps(d);
     fill(
         tr(k, lang),
         &[
@@ -591,6 +600,16 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
             ("freq", crate::time::fmt_speed(f("freq_hz"))),
             ("duty", trim(f("duty") * 100.0, if f("duty") < 0.01 { 4 } else { 1 })),
             ("n", d["changes"].as_u64().unwrap_or(0).to_string()),
+            (
+                "long",
+                wireskein_analysis::other_lines::long(d, if lang == Lang::Ja { "〜" } else { " to " }).1,
+            ),
+            ("bursts", d["bursts"].to_string()),
+            ("steps", steps.0.to_string()),
+            ("most", steps.1.to_string()),
+            ("least", steps.2.to_string()),
+            ("baud", d["as_uart"]["baud"].to_string()),
+            ("chars", wireskein_analysis::other_lines::characters(&d["as_uart"])),
             ("low", trim(f("low"), 2)),
             ("high", trim(f("high"), 2)),
             ("unit", d["unit"].as_str().unwrap_or("").into()),
@@ -1381,11 +1400,11 @@ impl Summary {
         let mut out = vec![];
         if let Some(r) = &self.recording {
             let mut head = format!(
-                "{}: {} s at {}, {} channels",
+                "{}: {} s at {}, {}",
                 r.file,
                 g(r.seconds, 6),
                 fmt_rate(r.rate_hz as f64),
-                r.channels.len()
+                counted(r.channels.len(), "channels")
             );
             if let Some(k) = r.part {
                 head += &format!(", part {k} of {}", r.parts);
@@ -1404,7 +1423,11 @@ impl Summary {
                 out.push(s);
             }
             if r.lost_more > 0 {
-                out.push(format!("  ... {} more losses", r.lost_more));
+                out.push(format!(
+                    "  ... {} more {}",
+                    r.lost_more,
+                    if r.lost_more == 1 { "loss" } else { "losses" }
+                ));
             }
         }
         if let Some(bs) = &self.buses {
@@ -1428,11 +1451,11 @@ impl Summary {
                 if let Some(d) = b.params.get("device").and_then(|v| v.as_str()) {
                     what += &format!(" {d}");
                 }
-                let mut items: Vec<String> = b.items.iter().map(|(l, n)| format!("{n} {l}")).collect();
+                let mut items: Vec<String> = b.items.iter().map(|(l, n)| counted(*n, l)).collect();
                 if items.is_empty() {
                     items.push("no items".into());
                 }
-                let mut tail = format!("{}, {} errors", items.join(", "), b.errors);
+                let mut tail = format!("{}, {}", items.join(", "), counted(b.errors, "errors"));
                 if b.unread > 0 {
                     tail += &format!(", {} unread", b.unread);
                 }

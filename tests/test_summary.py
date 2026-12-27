@@ -53,6 +53,16 @@ def test_summary_of_an_example():
     assert lines[-1].startswith("quality: ")
 
 
+def test_one_thing_is_said_as_one():
+    from wireskein import summary
+
+    bus = {"protocol": "i2c", "verdict": "confirmed", "roles": {"scl": "A"}, "params": {}, "score": 1.0, "unread": 0,
+           "restored": 0, "items": {"transactions": 1}, "errors": 1}
+    said = summary.text({"buses": [bus, {**bus, "items": {"transactions": 2}, "errors": 0}]})
+    assert "1 transaction, 1 error" in said[0] and "2 transactions, 0 errors" in said[1]
+    assert [summary._counted(1, w) for w in ("accesses", "status", "bytes")] == ["1 access", "1 status", "1 byte"]
+
+
 def i2c_file(path, transactions):
     """An I2C bus written by the maker of test waveforms: (address, its address acknowledged)."""
     import numpy as np

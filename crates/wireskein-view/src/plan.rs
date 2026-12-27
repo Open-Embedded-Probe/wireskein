@@ -728,9 +728,48 @@ pub fn demo_buses() -> Vec<PlanBus> {
 pub fn fill(template: &str, args: &[(&str, String)]) -> String {
     let mut s = template.to_string();
     for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+        let at = format!("{{{k}}}");
+        if v == "1" {
+            s = one_counted(&s, &at);
+        }
+        s = s.replace(&at, v);
     }
     s
+}
+
+/// The word of one thing: "errors" is "error", "losses" "loss" (what is no plural stays).
+pub fn singular(word: &str) -> &str {
+    let kept = ["ss", "us", "is"].iter().any(|e| word.ends_with(e));
+    match word.strip_suffix("sses") {
+        Some(_) => &word[..word.len() - 2],
+        None if kept || word.len() < 4 => word,
+        None => word.strip_suffix('s').unwrap_or(word),
+    }
+}
+
+/// `n` things as they are said: "1 error", "2 errors".
+pub fn counted(n: usize, word: &str) -> String {
+    format!("{n} {}", if n == 1 { singular(word) } else { word })
+}
+
+/// The words of a template counted by `at` ("{n} errors", "{n} more losses") as of one.
+fn one_counted(template: &str, at: &str) -> String {
+    let mut parts = template.split(at);
+    let mut out = parts.next().unwrap_or("").to_string();
+    for p in parts {
+        out += at;
+        let skip = if p.starts_with(" more ") { 6 } else { 1 };
+        let len = p.bytes().skip(skip).take_while(u8::is_ascii_lowercase).count();
+        match p.starts_with(' ') && len > 0 {
+            true => {
+                out += &p[..skip];
+                out += singular(&p[skip..skip + len]);
+                out += &p[skip + len..];
+            }
+            false => out += p,
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -745,6 +784,32 @@ mod tests {
                 on: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn one_thing_is_said_as_one() {
+        let said = |t: &str, n: &str| fill(t, &[("n", n.to_string())]);
+        assert_eq!(said("{n} errors", "1"), "1 error");
+        assert_eq!(said("{n} errors", "21"), "21 errors");
+        assert_eq!(said("Read, with {n} errors", "1"), "Read, with 1 error");
+        assert_eq!(said("{n} more losses", "1"), "1 more loss");
+        assert_eq!(
+            said("{n} lines: a change goes to all", "1"),
+            "1 line: a change goes to all"
+        );
+        for same in [
+            "{n} did not answer",
+            "{n} s",
+            "{n} ms",
+            "エラー {n} 件",
+            "{n}",
+            "{n} unread",
+        ] {
+            assert_eq!(said(same, "1"), same.replace("{n}", "1"));
+        }
+        assert_eq!(counted(1, "transactions"), "1 transaction");
+        assert_eq!(counted(0, "bytes"), "0 bytes");
+        assert_eq!(counted(1, "accesses"), "1 access");
     }
 
     #[test]

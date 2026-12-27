@@ -151,7 +151,7 @@ When it ends, the recording opens, the analysis starts by itself, and the line o
 
 ## 5. Opening a recording
 
-To look at a recording you have, choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the window, or double-click it: WireSkein recordings (`.wireskein`), sigrok's (`.sr`), VCD (`.vcd`) and CSV (`.csv`: WireSkein's, other analyzers', and what an oscilloscope saves, its voltages read as digital lines by themselves). Several files dropped or chosen at once open each in a tab of its own. A file that does not open is named with why. A folder opens too: a test run a test recorded (with its `run.json`), verified as it opens, or else the recordings in it.
+To look at a recording you have, choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the window, or double-click it: WireSkein recordings (`.wireskein`), sigrok's (`.sr`), VCD (`.vcd`) and CSV (`.csv`: WireSkein's, other analyzers', and what an oscilloscope saves, its voltages read as digital lines by themselves). Several files dropped or chosen at once open each in a tab of its own, except an oscilloscope's CSVs of one shot saved a file a channel (`F0001CH1.CSV`, `F0001CH2.CSV`): those open as one recording, so a bus on two of them is read. A file that does not open is named with why. A folder opens too: a test run a test recorded (with its `run.json`), verified as it opens, or else the recordings in it.
 
 A recording opened is analyzed by itself and the line of results shows what was found, as with a capture.
 

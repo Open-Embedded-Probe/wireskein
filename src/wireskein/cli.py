@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import zipfile
 import sys
@@ -124,6 +125,9 @@ def measure_cmd(args) -> None:
 def image_cmd(args) -> None:
     """The waveform alone as an SVG picture, drawn by the apps' core, as `wireskein-rs image` gives it (the same code:
     wireskein._core.picture_file)."""
+    kind = Path(args.out).suffix[1:].upper()
+    if kind in ("PNG", "JPG", "JPEG", "GIF", "PDF", "WEBP", "BMP"):
+        args.parser.error(f"argument -o/--output: {args.out}: the picture is an SVG, not a {kind}")
     from . import _rust
     lines = [x.strip() for x in (args.lines or "").split(",") if x.strip()]
     try:
@@ -542,6 +546,20 @@ def _seconds(text: str) -> float:
     if not m:
         raise ValueError(f"not a time: {text!r}")
     return float(m.group(1)) * {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, None: 1.0}[m.group(2)]
+
+
+def _time(text: str) -> float:
+    """A time of the command line, in seconds: a number, or one with its unit ("1.5ms", "300us")."""
+    try:
+        x = float(text)
+    except ValueError:
+        try:
+            x = _seconds(text)
+        except ValueError:
+            x = float("nan")
+    if not math.isfinite(x):
+        raise argparse.ArgumentTypeError(f"not a time: {text}")
+    return x
 
 
 def annotate_cmd(args) -> None:
@@ -1105,11 +1123,20 @@ def _fewer(raw: dict, req) -> None:
 
 def convert(args) -> None:
     from .decode import _load as load_file, _save as save
+    inputs = getattr(args, "inputs", None) or [args.input]
+    args.input, said = inputs[0], ", ".join(map(str, inputs))
     part = getattr(args, "part", None)
     every = getattr(args, "every", None)
     if every is not None and Path(args.output).suffix.lower() != ".csv":
         raise ValueError("--every: rows at an interval are a CSV's (OUT.csv)")
     from . import _fileformat as fileformat
+    if Path(args.output).is_file():
+        # `convert F0001CH*.CSV`, no output named: the last of the files is not written over
+        from ._engine import csvtable
+        with open(args.output, "rb") as f:
+            head = f.read(csvtable.HEAD)
+            if csvtable.looks_like(head) and not head.startswith(b"time_s,tick,"):
+                raise ValueError(f"{args.output}: an instrument's CSV is not written over; name a new file last")
     if part is None and fileformat.sniff(args.input) == "wireskein":
         head = fileformat.read_header(args.input)
         if len(head["parts"]) > 1:
@@ -1117,7 +1144,10 @@ def convert(args) -> None:
                              f"them (from 0); a .sr or a VCD holds one gapless run")
     t0, t1 = getattr(args, "from_s", None), getattr(args, "to_s", None)
     cap = None
-    if fileformat.sniff(args.input) == "sr":
+    if len(inputs) > 1:
+        from ._engine.csvjoin import read_joined
+        cap = read_joined(inputs)
+    elif fileformat.sniff(args.input) == "sr":
         from ._engine import srio
         import zipfile
         with zipfile.ZipFile(args.input) as z:
@@ -1133,8 +1163,9 @@ def convert(args) -> None:
                 out, n, names, r = got
                 print(f"{args.input} -> {out}: {len(names)} logic channels, {n} ticks at {r:g} Hz")
                 return
-    if cap is None:
-        cap = load_file(args.input, part) if part is not None else load(args.input)
+    if cap is None or len(inputs) > 1:
+        if cap is None:
+            cap = load_file(args.input, part) if part is not None else load(args.input)
         s0, s1 = 0, cap.n_samples
         if getattr(args, "pins", None):
             from .decode import only
@@ -1181,7 +1212,7 @@ def convert(args) -> None:
     else:
         out = save(args.output, cap, **meta)
     slow = [f"{c.name}/{c.step}" for c in cap.channels if c.step != 1]
-    print(f"{args.input} -> {out}: {_count(cap)}, {cap.n_samples} ticks at {cap.rate:g} Hz"
+    print(f"{said} -> {out}: {_count(cap)}, {cap.n_samples} ticks at {cap.rate:g} Hz"
           + (f", decimated: {', '.join(slow)}" if slow else ""))
     for c in cap.meta.get("vcd_not_read", []):
         print(f"note: {c['name']} not read ({c['encoding']})")
@@ -1301,7 +1332,22 @@ def _with_command(argv: list[str], commands) -> list[str]:
     a = argv[k]
     if a not in commands and not a.startswith("-") and (set(a) & set("./\\") or Path(a).is_file()):
         return [*argv[:k], "summary", *argv[k:]]
+    if a not in commands and not a.startswith("-"):
+        meant = [c for _, c in sorted((_apart(a, c), c) for c in commands) if _apart(a, c) <= 2][:1]
+        said = f", did you mean {meant[0]}?" if meant else ""
+        print(f"wireskein: error: no such command: {a!r}{said} (choose from {', '.join(commands)})", file=sys.stderr)
+        sys.exit(2)
     return argv
+
+
+def _apart(a: str, b: str) -> int:
+    """How many letters two words are apart: put in, left out or changed."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+    return row[-1]
 
 
 def main() -> None:
@@ -1339,7 +1385,7 @@ def _main() -> None:
     a.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")
-    a.add_argument("--window", nargs=2, type=_seconds, metavar=("FROM", "TO"), default=None,
+    a.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                    help="only items inside this time range (e.g. 1ms 5ms; a plain number is seconds)")
     a.add_argument("--segment", default=None, metavar="PATH",
                    help='only items inside a marker segment, e.g. "session/pwm/1kHz-25[1]" (glob; first match)')
@@ -1409,16 +1455,17 @@ def _main() -> None:
     sv.add_argument("--json", action="store_true", help="the document (default: lines to read)")
     sv.add_argument("--out", type=Path, default=None, help="write the document here")
     cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr / .vcd / .csv, else WireSkein)")
-    cv.add_argument("input", type=Path)
+    cv.add_argument("inputs", type=Path, nargs="+", metavar="input",
+                    help="a recording; or CSVs saved at one time, a file a channel (an oscilloscope's), made one")
     cv.add_argument("output", type=Path)
-    cv.add_argument("--from", dest="from_s", type=float, default=None,
+    cv.add_argument("--from", dest="from_s", type=_time, default=None,
                     help="seconds from the capture's start: write from there (an excerpt; meta.excerpt says where)")
-    cv.add_argument("--to", dest="to_s", type=float, default=None, help="seconds from the capture's start: write up to there")
+    cv.add_argument("--to", dest="to_s", type=_time, default=None, help="seconds from the capture's start: write up to there")
     cv.add_argument("--pins", default=None, help=PINS_HELP + "; written without the others")
     cv.add_argument("--part", type=int, default=None,
                     help="of a capture in parts (wireskein-format §3.4): write this one (from 0) on its own; .sr and "
                          "VCD hold one gapless run")
-    cv.add_argument("--every", type=float, default=None,
+    cv.add_argument("--every", type=_time, default=None,
                     help="seconds: a CSV (OUT.csv) of a row at each such interval (rounded to whole ticks), each "
                          "line's level and value there, instead of a row where any changes")
     cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)")
@@ -1515,9 +1562,9 @@ def _main() -> None:
                     help="each section the recording keeps (verify/verdicts.json, written by verify --mark) as a window")
     ms.add_argument("--section", default=None, metavar="GLOB",
                     help="only the sections whose path matches (a glob, e.g. 'pwm*/value=*'; by section by itself)")
-    ms.add_argument("--from", dest="start", type=float, default=None,
+    ms.add_argument("--from", dest="start", type=_time, default=None,
                     help="the window's start, seconds (by section: from each section's start)")
-    ms.add_argument("--to", dest="end", type=float, default=None,
+    ms.add_argument("--to", dest="end", type=_time, default=None,
                     help="the window's end, seconds (by section: from each section's start, cut at its end)")
     ms.add_argument("--measures", action="append", default=None, metavar="FILE.py",
                     help="a file of Python's functions for the items of provider python (repeatable; "
@@ -1532,6 +1579,7 @@ def _main() -> None:
     ms.add_argument("--out", default=None, help="write it to this file")
     im = sub.add_parser("image", help="a recording's waveform alone as a picture (SVG): the ruler, the lanes, the "
                                       "buses read; in color on white or black, or black and greys for print")
+    im.set_defaults(parser=im)
     im.add_argument("file", type=Path)
     im.add_argument("-o", "--output", dest="out", required=True, metavar="OUT.svg", help="- for stdout")
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
@@ -1551,7 +1599,7 @@ def _main() -> None:
     sm.add_argument("target", type=Path, help="a recording, or a run's directory (its verdict)")
     sm.add_argument("--json", action="store_true", help="the document (default: lines to read)")
     sm.add_argument("--part", type=int, default=None, help="the part (from 0) of a recording in parts (default: 0)")
-    sm.add_argument("--window", nargs=2, type=_seconds, metavar=("FROM", "TO"), default=None,
+    sm.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                     help="only the items inside this time range of the part")
     sm.add_argument("--hint", default=None, help=HINT_HELP)
     sm.add_argument("--allow-unchecked", action="store_true", help="a run's checks not made do not fail it")

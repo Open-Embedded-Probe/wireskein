@@ -13,6 +13,7 @@ pub const POLY: u8 = 0x09;
 pub const ANSWERED: f64 = 0.3; // commands answered, this share at least
 pub const RESPONSES_ANSWERING: f64 = 0.5; // responses following a command, this share for a whole score
 pub const EVIDENCE_BITS: f64 = 8.0;
+pub const ALONE_COMMANDS: usize = 3; // commands with no card to answer them, this many at least
 pub const R2_AFTER: [u64; 3] = [2, 9, 10];
 pub const R3_AFTER: [u64; 1] = [41];
 
@@ -152,20 +153,61 @@ fn answered(fr: &[Frame]) -> (usize, usize) {
     (ans, cmds)
 }
 
-fn read(g: &crate::clocked::Group, best: &mut std::collections::BTreeMap<Vec<(String, String)>, Candidate>) {
+/// A host's commands with no card in the slot: CMD0 (its argument 0) and others, never a response, and CMD at its
+/// pull-up's 1 all the time between them (a chance CRC's frame leaves the line's other bits to nobody).
+fn nobody(fr: &[Frame], bits: &[u8]) -> bool {
+    if fr.len() < ALONE_COMMANDS || fr.iter().any(|f| f.dir != "CMD") {
+        return false;
+    }
+    let asks: std::collections::BTreeSet<_> = fr.iter().map(|f| (f.index, f.item["arg"].as_u64())).collect();
+    if asks.len() < 2 || !asks.contains(&(Some(0), Some(0))) {
+        return false;
+    }
+    let mut at = 0;
+    for f in fr {
+        if bits[at..f.i].contains(&0) {
+            return false;
+        }
+        at = f.i + f.n;
+    }
+    !bits[at..].contains(&0)
+}
+
+/// Another line changes between the commands and in none of them: a chip select, the card on SPI.
+fn selected(view: &View, fr: &[Frame], pins: [&str; 2]) -> bool {
+    view.channels.iter().filter(|c| !pins.contains(&c.name)).any(|c| {
+        let at = |f: &Frame, k: &str| c.edges.partition_point(|&x| x < f.item[k].as_i64().unwrap());
+        let spans: Vec<(usize, usize)> = fr.iter().map(|f| (at(f, "s"), at(f, "e"))).collect();
+        let between = spans.windows(2).filter(|w| w[1].0 > w[0].1).count();
+        spans.iter().all(|x| x.0 == x.1) && between * 2 >= fr.len() - 1
+    })
+}
+
+fn read(
+    view: &View,
+    g: &crate::clocked::Group,
+    best: &mut std::collections::BTreeMap<Vec<(String, String)>, Candidate>,
+) {
     let unit = crate::kernels::median(&g.rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
     for l in &g.lines {
         let bits = g.bits(l, true);
-        let f = frames(&g.rises, &bits);
+        let mut f = frames(&g.rises, &bits);
         if f.len() < 2 {
             continue;
         }
         let (ans, ncmd) = answered(&f);
-        if ans < 1 || (ans as f64) < ANSWERED * ncmd as f64 {
+        let alone = ans == 0 && nobody(&f, &bits) && !selected(view, &f, [g.clock, l.name]);
+        if !alone && (ans < 1 || (ans as f64) < ANSWERED * ncmd as f64) {
             continue;
         }
         let info = 7.0 * f.len() as f64 + 6.0 * ans as f64;
-        let mut score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * (0.6 + 0.4 * ans as f64 / ncmd.max(1) as f64);
+        let share = if alone { 1.0 } else { ans as f64 / ncmd.max(1) as f64 };
+        let mut score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * (0.6 + 0.4 * share);
+        if alone {
+            for x in &mut f {
+                x.item.insert("answered".into(), json!(false));
+            }
+        }
         let n_rsp = f.iter().filter(|x| x.dir != "CMD").count();
         if n_rsp >= 2 {
             score *= (ans as f64 / n_rsp as f64 / RESPONSES_ANSWERING).min(1.0);
@@ -207,13 +249,13 @@ fn read(g: &crate::clocked::Group, best: &mut std::collections::BTreeMap<Vec<(St
 
 /// The SD / MMC readings of a part: each clock's data lines as CMD, read on its rises.
 pub fn candidates(view: &View) -> Vec<Candidate> {
-    candidates_of(&groups(view))
+    candidates_of(&groups(view), view)
 }
 
-pub fn candidates_of(gs: &[Group]) -> Vec<Candidate> {
+pub fn candidates_of(gs: &[Group], view: &View) -> Vec<Candidate> {
     let mut best = Default::default();
     for g in gs {
-        read(g, &mut best);
+        read(view, g, &mut best);
     }
     best.into_values().collect()
 }
@@ -231,6 +273,32 @@ mod tests {
         b.extend((0..7).rev().map(|k| (c >> k) & 1));
         b.push(1);
         b
+    }
+
+    #[test]
+    fn reads_an_empty_slot() {
+        let mut bits = vec![1u8; 10];
+        for (i, a) in [(0, 0), (8, 0x1aa), (55, 0), (55, 0), (1, 0)] {
+            bits.extend(frame(1, i, a));
+            bits.extend([1u8; 8]);
+        }
+        let (clk, l, n) = crate::jtag::tests::lines_of(&[&bits]);
+        let read = |extra: Option<&[i64]>| {
+            let mut c = vec![Channel::new("CLK", 0, &clk), Channel::new("CMD", 1, &l[0])];
+            c.extend(extra.map(|e| Channel::new("CS", 1, e)));
+            candidates(&View::new(1e6, n, c).unwrap())
+        };
+        let c = read(None).into_iter().next().expect("an SD reading");
+        let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
+        let f = lay["frames"].as_array().unwrap().clone();
+        assert!(f.len() == 5 && f.iter().all(|f| f["answered"] == false), "{lay}");
+        assert!(c.score > 0.9, "{:?}", c.evidence);
+        // a select around each command: the card on SPI, no CMD line
+        let cs: Vec<i64> = f
+            .iter()
+            .flat_map(|f| [f["s"].as_i64().unwrap() - 5, f["e"].as_i64().unwrap() + 5])
+            .collect();
+        assert!(read(Some(&cs)).is_empty());
     }
 
     #[test]

@@ -17,13 +17,14 @@
 pub mod attach;
 pub mod csv;
 pub mod j;
+pub mod joined;
 pub mod markers;
 pub mod mathexpr;
 pub mod pyfmt;
 pub mod sound;
 pub mod sr;
 pub mod stream;
-mod table;
+pub mod table;
 pub mod vcd;
 pub mod write;
 pub mod wsk;
@@ -225,7 +226,7 @@ impl std::fmt::Display for NotRead {
             NotRead::Cut => {
                 "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
             }
-            NotRead::Other => "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines",
+            NotRead::Other => "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of times and values",
             NotRead::Disk(e) => e,
         })
     }

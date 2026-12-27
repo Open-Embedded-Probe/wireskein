@@ -186,6 +186,16 @@ fn annotations_fold_their_text_and_merge_when_dense() {
         };
         assert_eq!(long.said(0, fit).as_deref(), Some(said));
     }
+    // where not even the short one has room, what of it has, three characters or more
+    let long = (*t.item(0), "1c A released".to_string(), "A released".to_string());
+    let long = Track::new("keys", vec![long]);
+    for (px, said) in [(80.0, Some("A released")), (65.0, Some("A rele…")), (40.0, None)] {
+        long.layout(&Viewport::new(0.0, 80.0 / px, 800.0), 7.0, &mut out);
+        let AnnShape::Box { fit, .. } = out[0] else {
+            panic!("{:?}", out[0])
+        };
+        assert_eq!(long.said(0, fit).as_deref(), said, "{px}");
+    }
     // 40 px an item: the short text
     t.layout(&Viewport::new(0.0, 2.0, 800.0), 7.0, &mut out);
     assert!(matches!(out[0], AnnShape::Box { fit: Fit::Short, .. }));

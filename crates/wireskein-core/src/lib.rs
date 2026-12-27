@@ -30,6 +30,7 @@ pub mod kernels;
 pub mod lcd;
 pub mod lcdbus;
 pub mod mdio;
+pub mod obd;
 mod oled;
 pub mod onewire;
 pub mod ps2;
@@ -302,7 +303,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
-            ("sdmmc", &|| sdmmc::candidates_of(&groups)),
+            ("sdmmc", &|| sdmmc::candidates_of(&groups, view)),
             ("i2s", &|| i2s::candidates_of(&groups, view)),
             ("usb", &|| usb::candidates(view)),
             ("cec", &|| cec::candidates(view)),
@@ -357,7 +358,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     let mut specific = mdio::candidates(view);
     specific.extend(jtag::candidates_of(&groups));
     specific.extend(cjtag::candidates(view));
-    specific.extend(sdmmc::candidates_of(&groups));
+    specific.extend(sdmmc::candidates_of(&groups, view));
     specific.extend(i2s::candidates_of(&groups, view));
     specific.extend(usb::candidates(view));
     specific.retain(|c| h.allows(c));

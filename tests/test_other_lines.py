@@ -25,7 +25,7 @@ def test_each_line_by_what_it_does():
         "  SDA: stays low",
         "  SCL: stays high",
         "  PWM: a steady square wave of 10 kHz, high 25 %",
-        "  CLK: 400 changes, most within 2 samples of the last: capture faster",
+        "  CLK: 400 changes, most within 3 samples of the last: capture faster",
         "  RST: 1 change",
         "  VDD: stays at 3.29 V",
         "  IN: 0.2 to 1.4 V, not a digital signal",
@@ -40,6 +40,62 @@ def test_nothing_moves_and_a_long_list():
     assert said[:4] == ["no bus found", "  D0, L: stays low", "  D1: 1 change", "  D2: 2 changes"]
     assert said[-1] == "  ... 4 more lines" and len(said) == 18
     assert summary.other_lines_text([does[0], does[-1]], False) == ["no bus found: no line moves", "  D0, L: stays low"]
+
+
+def test_a_character_now_and_then():
+    """One character each 50 ms is too little for a UART to be claimed: it is said what it would be."""
+    def line(data, baud, off=0.0):
+        e, bit = [], 1e6 / baud * (1 + off)
+        for n, x in enumerate(data):
+            word, level = (x | 0x100) << 1, 1
+            for k in range(10):
+                if (word >> k & 1) != level:
+                    e.append(round(1000 + 20_000 * n + k * bit))
+                    level ^= 1
+        return e
+    does = other_lines.of(_cap([("A", 1, line(b"A" * 4, 9600)), ("B", 1, line(b".", 115200, 0.01)),
+                                ("C", 1, line(b"OK\n", 1200)), ("D", 1, line(b"\xff" * 3, 9600)),
+                                ("E", 1, [100, 230, 700, 790, 1500, 1610])]))
+    assert [d.get("as_uart") for d in does] == [
+        {"baud": 9600, "hex": "41", "count": 4}, {"baud": 115200, "hex": "2e", "count": 1},
+        {"baud": 1200, "hex": "4f4b0a", "count": 3}, None, None]
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  A: 24 changes; read as a UART at 9600 baud: 'A' x4", "  B: 6 changes; read as a UART at 115200 baud: '.'",
+        "  C: 20 changes; read as a UART at 1200 baud: 'O' 'K' 0x0a", "  D, E: 6 changes"]
+
+
+def test_pulses_and_an_encoder():
+    """Thin pulses are told by how long they are; two lines a quarter of a period apart by their steps."""
+    trig = [x for k in range(6) for x in (1000 + 10_000 * k, 1010 + 10_000 * k)]
+    echo = [x for k in range(6) for x in (1460 + 10_000 * k, 1960 + 10_000 * k + 100 * k)]
+    # (40 steps one way, then 20 back; a half bridge's two halves, changing together)
+    a, b, x = [], [], 0
+    for k, way in enumerate([1] * 40 + [-1] * 20):
+        (a if (x if way > 0 else x + 1) % 2 == 0 else b).append(1000 * (k + 1))
+        x += way
+    high = [x for k in range(20) for x in (1000 * k + 100, 1000 * k + 600)]
+    low = [x for k in range(20) for x in (1000 * k + 105, 1000 * k + 595)]
+    does = other_lines.of(_cap([("TRIG", 0, trig), ("ECHO", 0, echo), ("CS", 1, trig), ("A", 0, a), ("B", 0, b),
+                                ("H", 0, high), ("L", 1, low)]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  TRIG: pulses of 10 us, at 100 Hz", "  ECHO: pulses of 500 us to 1 ms, at 100 Hz",
+        "  CS: low pulses of 10 us, at 100 Hz",
+        "  A, B: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: "
+        "60 steps, 40 one way, 20 the other",
+        "  H: a steady square wave of 1 kHz, high 50 %", "  L: a steady square wave of 1 kHz, high 51 %"]
+    assert (does[3]["with"], does[4]["with"]) == ("B", "A")
+
+
+def test_a_wave_in_bursts():
+    """An infrared remote's carrier (Sony's marks of 2.4, 1.2 and 0.6 ms), of a format that is not read."""
+    e, t = [], 1000
+    for ms in [2.4] + [1.2, 0.6, 0.6, 1.2, 0.6, 1.2]:
+        for k in range(round(ms * 1000 / 26)):
+            e += [t + 26 * k, t + 26 * k + 9]
+        t += round(ms * 1000) + 600
+    for idle in (0, 1):
+        assert summary.other_lines_text(other_lines.of(_cap([("IR", idle, e)])), False)[1:] == [
+            "  IR: 7 bursts of a wave of 38.46 kHz (an infrared remote's carrier?), each 598 us to 2.39 ms long"]
 
 
 def test_beside_a_bus():

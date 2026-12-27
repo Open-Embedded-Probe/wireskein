@@ -25,6 +25,12 @@ pub fn image(args: &[String]) -> ExitCode {
     let Some(out) = a.get("-o").or(a.get("--output")) else {
         return usage_error("image", "the following arguments are required: -o/--output");
     };
+    if let Some(kind) = other_picture(out) {
+        return usage_error(
+            "image",
+            &format!("argument -o/--output: {out}: the picture is an SVG, not a {kind}"),
+        );
+    }
     let part = match a.get("--part").map(|v| v.parse::<usize>()) {
         None => 0,
         Some(Ok(k)) => k,
@@ -81,6 +87,14 @@ pub fn image(args: &[String]) -> ExitCode {
         },
         Err(e) => fail("image", &e),
     }
+}
+
+/// The kind of picture a file's name says, if it is one this does not write.
+fn other_picture(out: &str) -> Option<String> {
+    let kind = Path::new(out).extension()?.to_str()?.to_uppercase();
+    ["PNG", "JPG", "JPEG", "GIF", "PDF", "WEBP", "BMP"]
+        .contains(&kind.as_str())
+        .then_some(kind)
 }
 
 fn names(v: &str) -> Vec<String> {

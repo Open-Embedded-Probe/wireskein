@@ -116,12 +116,18 @@ pub fn file(r: &Request) -> Result<String, String> {
     let tick = |t: Option<&str>, or: crate::Tick| -> Result<f64, String> {
         let Some(t) = t else { return Ok(or as f64) };
         let s = crate::time::parse_secs(t, false).ok_or_else(|| format!("not a time: {t}"))?;
-        Ok((s * hz).clamp(0.0, n as f64))
+        Ok(s * hz)
     };
-    let (a, b) = (tick(r.from, 0)?, tick(r.to, n)?);
-    if b <= a {
-        return Err(format!("an empty range: {} .. {} s", a / hz, b / hz));
+    let (a, b) = (tick(r.from, 0)?.max(0.0), tick(r.to, n)?);
+    let said = |t: f64| wireskein_io::pyfmt::g(t / hz, 6);
+    if a >= n as f64 {
+        let end = said(n as f64);
+        return Err(format!("nothing at {} s: the recording ends at {end} s", said(a)));
     }
+    if b <= a {
+        return Err(format!("an empty range: from {} s to {} s", said(a), said(b)));
+    }
+    let b = b.min(n as f64);
     let names: Vec<String> = doc
         .lines
         .iter()

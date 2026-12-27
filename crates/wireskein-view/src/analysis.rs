@@ -559,6 +559,9 @@ pub fn item_text(it: &Value) -> (String, String) {
         };
         let mut short = format!("{}{} {:X}", &port[..1.min(port.len())], rnw, a * 4);
         // (an answer that is no data's: what is wrong)
+        if it.get("answered").is_some_and(|a| a == false) {
+            return (format!("{s} no answer"), "no answer".into());
+        }
         if let Some(ack) = it.get("ack").and_then(|v| v.as_str()).filter(|a| *a != "OK") {
             s += " ";
             s += ack;
@@ -1398,6 +1401,8 @@ mod tests {
     fn an_swd_packet_is_written_as_a_debugger_writes_it() {
         let it = serde_json::json!({"a": 3, "ack": "FAULT", "apndp": "DP", "data": null, "rnw": "W", "s": 1, "e": 2});
         assert_eq!(item_text(&it), ("DP W TARGETSEL FAULT".into(), "FAULT".into()));
+        let it = serde_json::json!({"a": 0, "ack": "NONE", "answered": false, "apndp": "DP", "data": null, "rnw": "R"});
+        assert_eq!(item_text(&it), ("DP R DPIDR no answer".into(), "no answer".into()));
         let it = serde_json::json!({"a": 1, "ack": "OK", "apndp": "AP", "data": 305419896, "rnw": "R"});
         assert_eq!(item_text(&it), ("AP R 0x04 0x12345678".into(), "AR 4".into()));
     }

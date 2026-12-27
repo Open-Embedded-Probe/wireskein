@@ -21,8 +21,36 @@
 - (JA) 波形の上で項目を押しても、倍率が変わらないようにしました。I2C の S・Sr・P は、一覧から選んでも変わりません。幅のない瞬間のできごとなのに、いちばん大きい倍率まで拡大していました。
 - (EN) **An oscilloscope's CSV opens**, and so does any table of numbers with their times first: the voltages are read as digital lines by themselves and the buses on them found. Units, names and the time between samples are taken from the head, whatever else it has; semicolons, tabs and decimal commas are read too (docs/interface.md §2, `convert`).
 - (JA) **オシロスコープが保存した CSV を開けるようになりました**。時刻が先頭にある数字の表なら、手で作ったものも開けます。電圧の信号は自動でデジタルの線になり、載っているバスも見つけます。単位・名前・サンプルの間隔は見出しから取り、見出しにほかのことが書いてあっても構いません。セミコロンやタブ区切り、小数点がカンマのものも読めます（docs/interface.ja.md §2 の `convert`）。
+- (EN) An oscilloscope's CSVs of one shot, saved a file a channel, open as one recording when they are opened together, so an I2C or SPI bus on them is read; `wireskein convert CH1.csv CH2.csv OUT` does it on the command line.
+- (JA) オシロスコープがチャンネルごとに分けて保存した CSV を、まとめて開くと 1 つの記録になるようにしました。I2C や SPI のように複数の線を使うバスも読めます。コマンドでは `wireskein convert CH1.csv CH2.csv 出力` です。
 - (EN) `wireskein FILE` says what a recording holds (it is `wireskein summary FILE`), and `wireskein` alone what to start with; both were a usage error.
 - (JA) `wireskein ファイル名` だけで、記録の要約が出るようになりました（`wireskein summary` と同じ）。`wireskein` だけなら、最初に使うコマンドを示します。前はどちらも使い方のエラーでした。
+- (EN) **A car's diagnostics on CAN (OBD-II) in words**: `engine speed?` and `engine speed 1726 rpm`, trouble codes (`P0133`), the VIN put together from its frames, a request refused and why. In the documents: `text` and `values`.
+- (JA) **CAN に載る車の診断（OBD-II）を言葉で表示します**。`engine speed?` と `engine speed 1726 rpm`、故障コード（`P0133`）、数フレームに分かれた VIN、断られた問い合わせとその理由など。文書には `text` と `values` が入ります。
+- (EN) On the waveform too: a LIN bus told to sleep and its diagnostic frames, and what an RDM message on a DMX512 line asks or answers (`RDM GET device info, to 1234:56789abc`).
+- (JA) 波形の上では、LIN のスリープの指示と診断のフレーム、DMX512 に載る RDM のメッセージの内容（`RDM GET device info, to 1234:56789abc`）も言葉で表示します。
+- (EN) **PS/2 keyboards and mice in words**: `A`, `A released`, `Caps Lock`, a mouse's `left, x +5, y -2`, and the commands (`set LEDs`, `LEDs: Caps`). In the documents: `text` and `host`.
+- (JA) **PS/2 のキーボードとマウスの中身を言葉で表示します**。`A`、`A released`、`Caps Lock`、マウスの `left, x +5, y -2`、コマンドの `set LEDs`、`LEDs: Caps` など。文書には `text` と `host` が入ります。
+- (EN) LIN: a bus of the older, classic checksum reads as surely as one of the newer; a header no slave answers is shown and pointed at, and a master alone on its line, all its headers unanswered, is LIN and no UART.
+- (JA) LIN: 古い方式（クラシック）のチェックサムのバスも、新しい方式と同じ確かさで読みます。どのスレーブも応答しないヘッダーを表示して知らせます。スレーブのいないマスターだけの線も、UART ではなく LIN と読みます。
+- (EN) Fixed: a DMX512 line with RDM messages on it was read as a UART.
+- (JA) 直した: RDM のメッセージが混ざった DMX512 を UART と読んでいました。
+- (EN) **A host with nobody on the other side is told as that**: MDIO with no PHY, a debugger's SWD with no target, an SD slot with no card. They were read as SPI or not at all; now the reads and commands nobody answers are shown so, and pointed at. In the documents: `answered: false`, and the finding `nobody_answers`.
+- (JA) **相手がいないバスを、そのとおりに伝えます**。PHY のいない MDIO、ターゲットのいない SWD、カードの入っていない SD です。これまでは SPI と読むか、何も読めませんでした。応答のない読み出しやコマンドをそのように表示し、「見ておくとよい所」でも知らせます。文書には `answered: false` と、気づいた点 `nobody_answers` が入ります。
+- (EN) Fixed: MDIO polling one register, the same value each time (a link's status), was read as SPI.
+- (JA) 直した: 同じレジスタを繰り返し読み、値も毎回同じ MDIO（リンクの状態の確認）を SPI と読んでいました。
+- (EN) A line that sends one character now and then (`.` each second, say) is too little to be claimed as a UART, but is no longer just "30 changes": what it would be as one is said (`read as a UART at 115200 baud: '.' x5`).
+- (JA) ときどき 1 文字だけ送る線（毎秒 `.` を出すなど）は、UART と言い切るには足りませんが、「変化 30 回」とだけ言うのをやめ、UART として読んだ結果を添えるようにしました（`115200 baud の UART として読むと '.' x5`）。
+- (EN) Of the lines in no bus, thin pulses are told by how long they are (`pulses of 1 ms to 1.5 ms, at 16.7 Hz`: a distance sensor's echo), two lines a quarter of a period apart as a rotary encoder's or a stepper motor's, with the steps each way, an infrared remote's carrier by its bursts, and a line sampled too slowly at three samples a bit too.
+- (JA) バスに入らない線の説明を増やしました。細いパルスは長さで伝えます（`1 ms〜1.5 ms のパルス、16.7 Hz`。距離センサーのエコーなど）。4 分の 1 周期ずれた 2 本は、ロータリーエンコーダーやステッピングモーターとして左右のステップ数を伝えます。赤外線リモコンの搬送波は、周波数とかたまりの数で伝えます。サンプリングが遅すぎる線も、1 ビット 3 サンプルのものまで知らせます。
+- (EN) A CAN bus with one message on it, sent again and again (one node, a heartbeat), is confirmed, no longer only likely.
+- (JA) 同じメッセージだけが繰り返し流れる CAN（ノード 1 つ、ハートビートなど）を、「有力」止まりではなく「確定」と読みます。
+- (EN) On the waveform a box too narrow for even the short text shows what of it fits (`A rele…`) instead of nothing.
+- (JA) 波形の上の箱が短い書き方にも足りない幅のとき、空白にせず、入る分だけ書きます（`A rele…`）。
+- (EN) Fixed: PS/2's bytes from the host (a keyboard's LEDs set, a mouse started) were marked as errors, with a bit wrong at times; and a port whose host holds the clock low after each byte, as many do, was read as an unknown bus.
+- (JA) 直した: PS/2 でホストが送ったバイト（キーボードの LED の指示、マウスの開始）がエラーになり、値がずれることもありました。また、1 バイトごとにホストがクロックを Low に保つ機器（よくあります）では、種類の分からないバスと読んでいました。
+- (EN) The command line says plainly what cannot be done: a mistyped command with the one that was meant, a picture asked for as PNG (it is an SVG; one was written under that name), a time after the recording's end, a directory with no `run.json`. One of a thing is counted as one (`1 error`), in the app too.
+- (JA) コマンドラインで、できないことをわかりやすく伝えるようにしました。打ち間違えたコマンドには近い候補を示し、PNG を指定した画像（中身は SVG なのに、その名前で書いていました）、記録の終わりより後の時刻、`run.json` のないディレクトリも、それと言います。英語の表示では、1 件のものを `1 error` のように単数で書きます（アプリも同じです）。
 - (EN) **What a 1-Wire device is told and answers is written in words**: `skip ROM, read scratchpad: 25.0625 °C`, a device by its number (`match ROM DS18B20 28ff641e8d1603bd`), with the checksums. Its three usual troubles are pointed at: nobody answers the reset, a checksum that does not hold, and 85 °C, which a DS18B20 says before it has measured. In the documents: `text`, `rom`, `checksum_ok` and `values` (docs/analysis-format.md §3.2).
 - (JA) **1-Wire の部品への指令と返事が、言葉で出るようになりました**。`skip ROM, read scratchpad: 25.0625 °C` のように温度も読め、部品は番号で分かります（`match ROM DS18B20 28ff641e8d1603bd`）。チェックサムも確かめます。よくある困りごと 3 つは気づいた点として出します。リセットにだれも答えない、チェックサムが合わない、温度が 85 ℃（DS18B20 がまだ測っていないときの値）です。文書では `text`、`rom`、`checksum_ok`、`values` です（docs/analysis-format.ja.md §3.2）。
 - (EN) More buses are written in words on the waveform: CEC (`TV → all: Active Source: 1.0.0.0`), DALI (`broadcast: level 128`), DCC (`loco 3: speed 4 of 126, forward`), an SD card's commands, a debugger's registers (`DP W SELECT`), a PHY's, and an infrared remote's address and command. A frame of LIN, J1850, DCC, DShot, NEC or DHT whose checksum does not hold is pointed at.

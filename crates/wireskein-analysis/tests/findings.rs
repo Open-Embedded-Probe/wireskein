@@ -655,6 +655,42 @@ fn a_modbus_request_refused_and_one_nobody_answers() {
 }
 
 #[test]
+fn a_lin_header_no_slave_answers() {
+    // 19200 baud: a break of 13 bits, the sync, the identifier with its parity, and the answer or none
+    let sent = |headers: &[(u8, bool)]| {
+        let (mut e, mut t) = (vec![], 20_000.0f64);
+        let bit = HZ / 19200.0;
+        for &(pid, answered) in headers {
+            e.push(t as i64);
+            t += 13.0 * bit;
+            e.push(t as i64);
+            t += bit;
+            let data = [0x55u8, pid, 1, 2, 3, !6];
+            for x in &data[..if answered { 6 } else { 2 }] {
+                let mut level = 1;
+                for k in 0..10 {
+                    let l = if k == 0 { 0 } else { (*x as u16 | 0x100) >> (k - 1) & 1 };
+                    if l != level {
+                        e.push(t.round() as i64);
+                        level = l;
+                    }
+                    t += bit;
+                }
+            }
+            t += 50_000.0;
+        }
+        found(vec![line("LIN", 1, e)], t as i64)
+    };
+    let (a, b, c) = (0x50, 0x11, 0x92); // (10, 11 and 12 with their parity)
+    assert_eq!(sent(&[(a, true), (b, true), (c, true)]), Vec::<Value>::new());
+    // (the last one's answer may come after the recording)
+    assert_eq!(sent(&[(a, true), (b, true), (c, false)]), Vec::<Value>::new());
+    let f = sent(&[(a, true), (b, false), (c, true)]);
+    assert_eq!(kinds(&f), ["lin_no_answer"], "{f:?}");
+    assert_eq!((&f[0]["id"], &f[0]["lines"]), (&json!(0x11), &json!(["LIN"])));
+}
+
+#[test]
 fn a_receiver_that_lost_its_transmitter() {
     // SBUS: 100000 baud, 8E2, upside down, a frame each 7 ms
     let sent = |flags: &[u8]| {
@@ -728,4 +764,34 @@ fn a_thermometer_asked_too_early_and_one_that_is_gone() {
         said,
         [("power_on_value", early), ("bad_checksum", wrong), ("no_device", gone)]
     );
+}
+
+#[test]
+fn a_bus_with_nobody_on_it() {
+    // MDIO reads of registers 2 and 3 of each address, the data the pull-up's ones or, at address 1, a PHY's
+    let read = |phy: bool| {
+        let (mut mdc, mut mdio, mut t, mut level) = (vec![], vec![], 1000i64, 1u32);
+        for (addr, reg) in (0..4u32).flat_map(|a| [(a, 2u32), (a, 3)]) {
+            let answer = if phy && addr == 1 { 0x2_0007 } else { 0x3_FFFF };
+            let sent: u64 = 0xFFFF_FFFF << 32 | u64::from(0b0110 << 28 | addr << 23 | reg << 18 | answer);
+            for k in (0..64).rev() {
+                let b = (sent >> k & 1) as u32;
+                if b != level {
+                    mdio.push(t);
+                    level = b;
+                }
+                mdc.extend([t + 10, t + 20]);
+                t += 20;
+            }
+            if level == 0 {
+                mdio.push(t + 5);
+                level = 1;
+            }
+            t += 1000;
+        }
+        found(vec![line("MDC", 0, mdc), line("MDIO", 1, mdio)], t)
+    };
+    assert_eq!(kinds(&read(true)), Vec::<&str>::new());
+    let f = read(false);
+    assert_eq!(kinds(&f), ["nobody_answers"], "{f:?}");
 }

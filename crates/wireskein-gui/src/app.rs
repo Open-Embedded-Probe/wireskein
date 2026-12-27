@@ -935,15 +935,23 @@ impl App {
     /// tab they left empty, would hide why.
     pub fn open_paths(&mut self, paths: &[String]) {
         let mut why: Vec<String> = vec![];
+        let mut files = vec![];
         for p in paths {
-            let files = recordings_in(p, self.s.lang).unwrap_or_else(|e| {
-                why.push(e);
-                vec![]
-            });
-            for f in files {
-                self.open_path(&f);
-                why.extend(self.t.not_opened.take());
+            match recordings_in(p, self.s.lang) {
+                Ok(f) => files.extend(f),
+                Err(e) => why.push(e),
             }
+        }
+        for f in joined(files) {
+            match f {
+                Opened::Path(p) => self.open_path(&p),
+                // (what a shot's files make is no file: it has no place to be saved back to)
+                Opened::Made { name, text } => {
+                    let bytes = text.into_bytes();
+                    self.open_with(Command::OpenBytes { name, bytes, part: 0 }, None);
+                }
+            }
+            why.extend(self.t.not_opened.take());
         }
         if why.is_empty() {
             return;
@@ -2194,6 +2202,44 @@ pub(crate) fn keys(ui: &egui::Ui, cx: &mut Ctx) -> bool {
         }
     }
     bound
+}
+
+/// What is opened in a tab: a file, or the CSV made of a shot's files.
+enum Opened {
+    Path(String),
+    Made { name: String, text: String },
+}
+
+/// The files to open, those of one shot that are a channel each (an oscilloscope's CSVs) made one: a bus on two of
+/// them cannot be read apart.
+fn joined(files: Vec<String>) -> Vec<Opened> {
+    let is_csv = |f: &String| f.to_lowercase().ends_with(".csv");
+    if files.iter().filter(|f| is_csv(f)).count() < 2 {
+        return files.into_iter().map(Opened::Path).collect();
+    }
+    // (one that cannot be read is said so as it is opened)
+    let bytes: Vec<Vec<u8>> = (files.iter())
+        .map(|f| {
+            if is_csv(f) {
+                std::fs::read(f).unwrap_or_default()
+            } else {
+                vec![]
+            }
+        })
+        .collect();
+    let all: Vec<(&str, &[u8])> = files
+        .iter()
+        .zip(&bytes)
+        .map(|(f, b)| (f.as_str(), b.as_slice()))
+        .collect();
+    let mut out = vec![];
+    for (of, made) in wireskein_io::joined::together(&all) {
+        match made {
+            Some((name, text)) => out.push(Opened::Made { name, text }),
+            None => out.extend(of.into_iter().map(|i| Opened::Path(files[i].clone()))),
+        }
+    }
+    out
 }
 
 /// The recordings a folder may hold to be opened all at once, each in a tab (the web's runs.ts).

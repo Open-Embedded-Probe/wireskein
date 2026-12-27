@@ -579,7 +579,7 @@ fn align_file(path: &Path, reference: &str, via: &str, a: &Args, max_ppm: f64) -
         match a.get("--max-offset") {
             None => Ok(None),
             Some(t) => Ok(Some(
-                wireskein_analysis::seconds(t).ok_or_else(|| format!("not a time: {}", J::from(t).repr()))? * rate,
+                crate::time_of(t).ok_or_else(|| format!("not a time: {}", J::from(t).repr()))? * rate,
             )),
         }
     };

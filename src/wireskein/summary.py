@@ -199,6 +199,7 @@ FOUND = {
     "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
     "led_paused": "paused in the middle", "led_timing": "LED pulse out of range",
     "modbus_refused": "Modbus request refused", "modbus_no_answer": "Modbus request not answered",
+    "lin_no_answer": "LIN header not answered", "nobody_answers": "nobody ever answers",
     "bad_checksum": "checksum wrong", "no_device": "no device answers the reset",
     "power_on_value": "85 degrees, the value at power-on",
     "rc_failsafe": "receiver in failsafe", "rc_lost": "radio frames lost",
@@ -437,6 +438,24 @@ def _hz(f: float) -> str:
     return f"{v:.4g} {u}"
 
 
+def _characters(u: dict) -> str:
+    """The characters of a line's `as_uart`: 'H' 'i', 'A' x5 (one again and again), 0x0a."""
+    b = bytes.fromhex(u["hex"])
+    said = [f"'{x:c}'" if 0x21 <= x <= 0x7E else f"0x{x:02x}" for x in b]
+    if len(set(b)) == 1:
+        return said[0] + (f" x{u['count']}" if u["count"] > 1 else "")
+    return " ".join(said) + (" ..." if u["count"] > len(b) else "")
+
+
+REMOTE_HZ = (30e3, 60e3)     # the carriers infrared remotes use
+
+
+def _time_text(s: float) -> str:
+    """A time to three digits: "10 us", "1.5 ms"."""
+    v, u = (s, "s") if s >= 1 else (s * 1e3, "ms") if s >= 1e-3 else (s * 1e6, "us")
+    return f"{v:.3g} {u}"
+
+
 def other_lines_text(does: list, buses: bool) -> list[str]:
     """In words for the command line (Rust's `other_lines::text`): what the lines in no bus do (the part's `other_lines`,
     docs/analysis-format.md §4.3), those that do the same together; where no bus was found (`buses` false) that first,
@@ -452,6 +471,19 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
         elif d["does"] == "clock":
             high = " to ".join(f"{x * 1e2:.3g}" for x in d.get("duty_range", [d["duty"]]))
             what = f"{'a PWM' if 'duty_range' in d else 'a steady square wave'} of {_hz(d['freq_hz'])}, high {high} %"
+        elif d["does"] == "pulses":
+            low = "low " if "low_s" in d else ""
+            a, b = (_time_text(x) for x in d.get("low_s", d.get("high_s")))
+            what = f"{low}pulses of {a if a == b else f'{a} to {b}'}, at {_hz(d['freq_hz'])}"
+        elif d["does"] == "bursts":
+            a, b = (_time_text(x) for x in d["burst_s"])
+            remote = " (an infrared remote's carrier?)" if REMOTE_HZ[0] <= d["freq_hz"] <= REMOTE_HZ[1] else ""
+            what = (f"{d['bursts']} bursts of a wave of {_hz(d['freq_hz'])}{remote}, each "
+                    f"{a if a == b else f'{a} to {b}'} long")
+        elif d["does"] == "encoder":
+            a, b = max(d["steps"]), min(d["steps"])
+            ways = f"{a} one way, {b} the other" if b else "all one way"
+            what = f"two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {a + b} steps, {ways}"
         elif d["does"] == "servo":
             a, b = (f"{x * 1e3:.3g}" for x in d["high_s"])
             what = f"a servo's pulses of {a if a == b else f'{a} to {b}'} ms, at {_hz(d['freq_hz'])}"
@@ -459,11 +491,13 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
             what = (f"a radio receiver's {len(d['channels_s'])} channels (PPM), at {_hz(d['freq_hz'])}: "
                     + ", ".join(f"{x * 1e3:.3g}" for x in d["channels_s"]) + " ms")
         elif d["does"] == "fast":
-            what = f"{d['changes']} changes, most within 2 samples of the last: capture faster"
+            what = f"{d['changes']} changes, most within 3 samples of the last: capture faster"
         elif d["does"] == "voltage":
             what = f"{d['low']:.4g} to {d['high']:.4g} {d['unit']}, not a digital signal"
         else:
             what = "1 change" if d["changes"] == 1 else f"{d['changes']} changes"
+            if u := d.get("as_uart"):
+                what += f"; read as a UART at {u['baud']} baud: {_characters(u)}"
         rows.setdefault(what, []).append(d["line"])
     told = list(rows.items())
     out += [f"  {', '.join(names)}: {what}" for what, names in told[:MOST_SAID]]
@@ -476,12 +510,22 @@ def _label(b: dict) -> str:
     return f"{b['protocol']}({', '.join(f'{r}={line}' for r, line in b['roles'].items())})"
 
 
+def _counted(n: int, word: str) -> str:
+    """`n` things as they are said: "1 error", "2 errors" (the view's plan::counted)."""
+    if n == 1 and word.endswith("sses"):
+        word = word[:-2]
+    elif n == 1 and len(word) >= 4 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    return f"{n} {word}"
+
+
 def text(s: dict) -> list[str]:
     """The summary as the command line prints it (docs/ai-guide.md §2.1); for people (programs read --json)."""
     out = []
     r = s.get("recording")
     if r:
-        head = f"{r['file']}: {_g(r['seconds'])} s at {fmt_rate(r['rate_hz'])}, {len(r['channels'])} channels"
+        head = f"{r['file']}: {_g(r['seconds'])} s at {fmt_rate(r['rate_hz'])}, "
+        head += _counted(len(r["channels"]), "channels")
         if "part" in r:
             head += f", part {r['part']} of {r['parts']}"
         out.append(head + (", complete" if r["complete"] else ", INCOMPLETE"))
@@ -493,7 +537,7 @@ def text(s: dict) -> list[str]:
                 line += ", stopped there"
             out.append(line + f": {x['reason']}")
         if r.get("lost_more"):
-            out.append(f"  ... {r['lost_more']} more losses")
+            out.append(f"  ... {r['lost_more']} more {'loss' if r['lost_more'] == 1 else 'losses'}")
     bs = s.get("buses")
     if bs is not None:
         if not bs:
@@ -511,8 +555,8 @@ def text(s: dict) -> list[str]:
                 what += f" mode {p['mode']}"
             if isinstance(p.get("device"), str):
                 what += f" {p['device']}"
-            items = [f"{n} {k}" for k, n in b["items"].items()] or ["no items"]
-            tail = f"{', '.join(items)}, {b['errors']} errors"
+            items = [_counted(n, k) for k, n in b["items"].items()] or ["no items"]
+            tail = f"{', '.join(items)}, {_counted(b['errors'], 'errors')}"
             if b["unread"]:
                 tail += f", {b['unread']} unread"
             if b["restored"]:

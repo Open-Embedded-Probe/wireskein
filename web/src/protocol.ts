@@ -36,6 +36,7 @@ export type ToCore = { id?: number } & (
   | { t: 'typed'; edit: string; text: string }
   // how what was measured fits its room (`Core::fit`: the band's groups, the line of results)
   | { t: 'fit'; asked: unknown }
+  | { t: 'together'; names: string[]; bytes: ArrayBuffer; sizes: number[] }
   // every text made longer by so many percent of its length (a screen tried for a language of longer words)
   | { t: 'stretch'; percent: number }
   // the ids of the sessions left open with the page's probes, by unit (usb.ts)

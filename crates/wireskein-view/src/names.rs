@@ -230,6 +230,55 @@ pub fn dcc_instruction(sent: &[u8]) -> Option<String> {
     })
 }
 
+/// An RDM message (DMX512's start code CC; `sent`: the bytes after it): what is asked or answered, and by whom.
+pub fn rdm(sent: &[u8]) -> Option<String> {
+    let (&class, pid) = (sent.get(19)?, u16::from_be_bytes([*sent.get(20)?, *sent.get(21)?]));
+    if sent[0] != 1 {
+        return None;
+    }
+    let (does, answers) = match class {
+        0x10 => ("discovery", false),
+        0x11 => ("discovery answer", true),
+        0x20 => ("GET", false),
+        0x21 => ("GET answer", true),
+        0x30 => ("SET", false),
+        0x31 => ("SET answer", true),
+        _ => return None,
+    };
+    let what = match pid {
+        0x0001 => "who is there".into(),
+        0x0002 => "mute".into(),
+        0x0003 => "unmute".into(),
+        0x0020 => "queued message".into(),
+        0x0030 => "status messages".into(),
+        0x0050 => "supported parameters".into(),
+        0x0060 => "device info".into(),
+        0x0080 => "model description".into(),
+        0x0081 => "manufacturer label".into(),
+        0x0082 => "device label".into(),
+        0x00C0 => "software version".into(),
+        0x00E0 => "personality".into(),
+        0x00F0 => "start address".into(),
+        0x0200 => "sensor definition".into(),
+        0x0201 => "sensor value".into(),
+        0x1000 => "identify".into(),
+        p => format!("{p:04x}"),
+    };
+    // (a device's number: its maker's, its own)
+    let who = if answers { &sent[8..14] } else { &sent[2..8] };
+    let who = match who {
+        [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF] => "everyone".into(),
+        w => format!(
+            "{:02x}{:02x}:{:02x}{:02x}{:02x}{:02x}",
+            w[0], w[1], w[2], w[3], w[4], w[5]
+        ),
+    };
+    Some(format!(
+        "RDM {does} {what}, {} {who}",
+        if answers { "from" } else { "to" }
+    ))
+}
+
 /// An SD card's command by its number, where the number alone tells (an application's own, after CMD55, share theirs:
 /// 41 is one everywhere).
 pub fn sd_command(n: i64) -> Option<&'static str> {

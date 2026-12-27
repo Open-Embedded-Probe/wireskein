@@ -495,9 +495,11 @@ pub fn analyze(args: &[String]) -> ExitCode {
     };
     let window = match a.list("--window") {
         None => None,
-        Some(w) => match (wireskein_analysis::seconds(&w[0]), wireskein_analysis::seconds(&w[1])) {
+        Some(w) => match (crate::time_of(&w[0]), crate::time_of(&w[1])) {
             (Some(x), Some(y)) => Some((x, y)),
-            _ => return usage_error("analyze", "argument --window: not a time"),
+            _ => {
+                return usage_error("analyze", &format!("argument --window: not a time: {}", w.join(" ")));
+            }
         },
     };
     let mut hints = match crate::hint_or_saved(a.get("--hint"), Path::new(file)) {

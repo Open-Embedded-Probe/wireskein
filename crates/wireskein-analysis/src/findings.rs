@@ -126,12 +126,15 @@ pub fn of(
 #[derive(Default)]
 pub(crate) struct Pieces {
     out: Vec<Found>,
-    /// (claim, address) of the I2C addresses that answered at least once
+    /// (claim, address) of the I2C addresses that answered at least once; (claim, `ANYBODY`) of a bus where one did
     answered: BTreeSet<(usize, i64)>,
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 4] = ["speed_off", "inverted", "uneven_bits", "led_timing"];
+const OF_ALL: [&str; 5] = ["speed_off", "inverted", "uneven_bits", "led_timing", "nobody_answers"];
+
+/// Somebody on the bus, whatever the address.
+const ANYBODY: i64 = -1;
 
 impl Pieces {
     /// What one bus tells by itself, of `lines` of `n` ticks.
@@ -161,6 +164,9 @@ impl Pieces {
             }
             "hx711" => scale(b, lines, rate, &mut self.out),
             "onewire" => onewire(b, &mut self.out),
+            "lin" => lin(b, &mut self.out),
+            "mdio" | "sdmmc" => nobody(b, "frames", self),
+            "swd" => nobody(b, "packets", self),
             _ => {}
         }
         checksums(b, &mut self.out);
@@ -230,6 +236,7 @@ impl Pieces {
         for f in std::mem::take(&mut self.out) {
             match f.kind {
                 "no_answer" => naks.entry(f.claim).or_default().push(f),
+                "nobody_answers" if self.answered.contains(&(f.claim, ANYBODY)) => {}
                 _ => self.out.push(f),
             }
         }
@@ -1012,6 +1019,43 @@ fn modbus(b: &Bus, out: &mut Vec<Found>) {
     }
 }
 
+/// A LIN master's headers that no slave answers (`lin_no_answer`): not the last of a recording, whose answer may come
+/// after it.
+fn lin(b: &Bus, out: &mut Vec<Found>) {
+    let fs = items(b.lay, "frames");
+    let asked = fs.split_last().map_or(&[][..], |x| x.1);
+    out.extend(asked.iter().filter(|m| m["answered"] == false).map(|m| Found {
+        kind: "lin_no_answer",
+        level: ERROR,
+        claim: b.i,
+        lines: b.roles.values().cloned().collect(),
+        s: tick(m, "s"),
+        e: tick(m, "e"),
+        more: json!({"id": m["id"]}),
+    }));
+}
+
+/// A bus where the host asks and nobody ever answers (`nobody_answers`): no PHY, no card in the slot, no target.
+fn nobody(b: &Bus, layer: &str, p: &mut Pieces) {
+    let asked = items(b.lay, layer);
+    let (Some(first), Some(last)) = (asked.first(), asked.last()) else {
+        return;
+    };
+    if asked.iter().any(|m| m["answered"] != false) {
+        p.answered.insert((b.i, ANYBODY));
+        return;
+    }
+    p.out.push(Found {
+        kind: "nobody_answers",
+        level: ERROR,
+        claim: b.i,
+        lines: b.roles.values().cloned().collect(),
+        s: tick(first, "s"),
+        e: tick(last, "e"),
+        more: json!({}),
+    });
+}
+
 /// What came with a checksum that does not hold (`bad_checksum`), where a bus's frames have one each.
 fn checksums(b: &Bus, out: &mut Vec<Found>) {
     let (layer, field) = match b.protocol {
@@ -1178,7 +1222,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 39] = [
+pub const NAMES: [(&str, &str); 41] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1202,6 +1246,8 @@ pub const NAMES: [(&str, &str); 39] = [
     ("led_timing", "LED pulse out of range"),
     ("modbus_refused", "Modbus request refused"),
     ("modbus_no_answer", "Modbus request not answered"),
+    ("lin_no_answer", "LIN header not answered"),
+    ("nobody_answers", "nobody ever answers"),
     ("bad_checksum", "checksum wrong"),
     ("no_device", "no device answers the reset"),
     ("power_on_value", "85 degrees, the value at power-on"),
