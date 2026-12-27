@@ -134,7 +134,14 @@ LEAST_SWING_V = 0.25           # a smaller swing in volts is no digital signal (
 _TWO_LEVELS = 0.87             # the share of the values' spread between the two levels, from which they are two levels
 _TWO_LEVELS_RESTING = 0.78     # ... or from which they are, resting at one of them for _REST of the time (open drain)
 _REST = 0.4
+# ... or, resting there for _REST_ROUNDED: a busy clock whose slow rises never level off (a sine: 0.81 and 0.10; four
+# levels: 0.80; a clock through a weak pull-up: 0.84-0.86 and 0.29-0.38)
+_TWO_LEVELS_ROUNDED = 0.83
+_REST_ROUNDED = 0.25
 _LEAST_CHANGES = 4
+_FEW_CHANGES = 2               # fewer are enough (a select's one window) for a line of two levels this plainly ...
+_FEW_LEVELS = 0.95
+_FEW_LOW = 1.0 / 3             # ... the low one this share of the high one or less (no supply that dips), in volts
 
 
 def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[float, float] | None:
@@ -173,7 +180,9 @@ def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[f
     if share < _TWO_LEVELS:
         w = min(max(math.ceil(0.05 * swing / width), 1), _BINS)
         c = np.concatenate([[0.0], np.cumsum(bins)])
-        if share < _TWO_LEVELS_RESTING or float((c[w:] - c[:-w]).max()) / n < _REST:
+        rest = float((c[w:] - c[:-w]).max()) / n
+        if not (share >= _TWO_LEVELS_RESTING and rest >= _REST
+                or share >= _TWO_LEVELS_ROUNDED and rest >= _REST_ROUNDED):
             return None
     steps = np.bincount(np.minimum((np.abs(np.diff(v)) / swing * 2000.0).astype(np.int64), 2000), minlength=2001)
     median = int(np.argmax(2 * np.cumsum(steps) >= n - 1)) / 2000.0
@@ -185,7 +194,9 @@ def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[f
 
     low, high = rounded((base + top) / 2 - half), rounded((base + top) / 2 + half)
     known = v[(v >= high) | (v <= low)] >= high
-    return (low, high) if np.count_nonzero(known[1:] != known[:-1]) >= _LEAST_CHANGES else None
+    few = least_swing > 0 and share >= _FEW_LEVELS and base <= _FEW_LOW * top
+    least = _FEW_CHANGES if few else _LEAST_CHANGES
+    return (low, high) if np.count_nonzero(known[1:] != known[:-1]) >= least else None
 
 
 # the share of the time two channels are at a level together from which they are one signal (_together)

@@ -108,6 +108,12 @@ fn lines(v: &[i64]) -> Option<Child> {
     }
     let word_share = words as f64 / v.len() as f64;
     let layer = pr.powi(4) * (newlines / 2.0).min(1.0) * (0.5 + 0.5 * (3.0 * word_share).min(1.0));
+    // (an answer and its line end, "OK" or "ok 42", with no word of three letters: shown, Python's)
+    let layer = if pr == 1.0 && b.len() >= 3 && b.last() == Some(&b'\n') {
+        layer.max(SHOWN)
+    } else {
+        layer
+    };
     let ls = split_lines(&b);
     let mk = markers(&ls);
     let mk_total = combine(mk, 0.0);

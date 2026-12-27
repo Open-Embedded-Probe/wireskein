@@ -153,6 +153,15 @@ def test_the_threshold_a_digital_signal_asks_for():
         v.append(x)
     low, high = auto_threshold(np.array(v))
     assert 0.1 < low < high < 2.5
+    x, v = 0.0, []
+    for i in range(20_000):                                     # a busy clock whose rises never level off
+        x += (3.3 - x) / 30 if (i // 50) % 2 else -x * 0.3
+        v.append(x)
+    low, high = auto_threshold(np.array(v) + rng.normal(0, 0.03, len(v)))
+    assert 0.3 < low < high < 2.0
+    select = np.where(np.arange(20_000) // 3000 == 2, 0.0, 3.3) + rng.normal(0, 0.03, 20_000)
+    low, high = auto_threshold(select)                          # a chip select's one window: two changes
+    assert 1.0 < low < high < 2.3
 
 
 def test_what_is_no_digital_signal_gets_no_threshold():
@@ -163,6 +172,7 @@ def test_what_is_no_digital_signal_gets_no_threshold():
                     "a sound": np.sin(t / 13) + np.sin(t / 29) + np.sin(t / 57), "a supply": np.full(len(t), 3.3),
                     "a ripple of 50 mV": 3.3 + 0.05 * (t % 40 < 20), "noise": rng.normal(0, 1, len(t)),
                     "a supply switched on": 3.3 * (1 - np.exp(-np.maximum(t - 5000, 0) / 800)),
+                    "a supply that dips": np.where((t > 5000) & (t < 7000), 2.2, 3.3),
                     "four levels": np.floor(t / 20) * 7 % 4, "nothing": np.full(100, np.nan)}.items():
         assert auto_threshold(v) is None, what
 

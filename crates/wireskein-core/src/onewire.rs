@@ -39,6 +39,9 @@ const OVERDRIVE: Speed = Speed {
     split: 2e-6,
     reset_detect: 48e-6,
 };
+/// The commands a master opens with after a reset: Read, Match, Skip and Search ROM, Alarm Search, Resume, the two at
+/// overdrive speed, and the DS1990's own Read ROM.
+const ROM: [u8; 9] = [0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F];
 const OVERDRIVE_ROM: [u8; 2] = [0x3C, 0x69]; // Overdrive Skip ROM, Overdrive Match ROM
 const OVERDRIVE_LOOK: usize = 8; // lows after such a command whose pace tells the switch
 const PRESENCE: f64 = 2.0; // presence pulses seen: this many count as every reset answered
@@ -180,11 +183,15 @@ fn score_of(r: &Read) -> Option<f64> {
             }
         }
     }
+    // every reset followed by one of the commands a master opens with (9 of 256), a device there: a conversion started,
+    // a scratchpad read, are twice as much
+    let opens = |z: &Reset| z.bits.len() >= 8 && ROM.contains(&to_bytes(&z.bits, true).0[0]);
+    let told = if n_pres > 0.0 && rs.iter().all(opens) { 2.0 } else { 1.0 };
     Some(
         (0.6 + 0.4 * pres)
             * whole
-            * q(bits as f64 / 8.0, 2.0)
-            * q(rs.len() as f64, 1.0)
+            * q(told * bits as f64 / 8.0, 2.0)
+            * q(told * rs.len() as f64, 1.0)
             * ((paced - 0.5) / 0.3).clamp(0.0, 1.0)
             * degenerate(&data),
     )

@@ -428,7 +428,7 @@ doc = analyze_file("run1/c0001.wireskein", {"protocols": ["uart"]})
 for claim in doc["parts"][0]["claims"]:
     print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"].get("lines", [])[:1])
 # uart confirmed {'data': 'TX'} ['Hello, wireskein!']
-# uart ambiguous {'data': 'RX'} []      （5 ms に `ok 42` が 1 つでは見分けるには少なすぎる: バイトだけ）
+# uart likely {'data': 'RX'} ['ok 42']      （5 ms に 1 行だけなので、確定にはならない）
 
 doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]})
 ```

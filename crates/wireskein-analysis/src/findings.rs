@@ -131,7 +131,7 @@ pub(crate) struct Pieces {
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 2] = ["speed_off", "inverted"];
+const OF_ALL: [&str; 3] = ["speed_off", "inverted", "uneven_bits"];
 
 impl Pieces {
     /// What one bus tells by itself, of `lines` of `n` ticks.
@@ -141,8 +141,14 @@ impl Pieces {
                 i2c(b, lines, n, self);
                 setup(b, lines, rate, &mut self.out);
             }
-            "uart" => uart(b, lines, rate, n, &mut self.out),
-            "can" => can(b, &mut self.out),
+            "uart" => {
+                uart(b, lines, rate, n, &mut self.out);
+                uneven(b, lines, "baud", rate, &mut self.out);
+            }
+            "can" => {
+                can(b, &mut self.out);
+                uneven(b, lines, "bitrate", rate, &mut self.out);
+            }
             "spi" => {
                 spi(b, &mut self.out);
                 clocks(b, lines, n, &mut self.out);
@@ -720,6 +726,40 @@ fn uart(b: &Bus, lines: &[Line], rate: f64, n: i64, out: &mut Vec<Found>) {
     }
 }
 
+/// A line's changes one way late by this share of a bit or more are told, its bits still read.
+const UNEVEN_FROM: f64 = 0.15;
+
+/// The changes of a line of bits coming late one way (`uneven_bits`, once a bus): every low longer than whole bits and
+/// every high as much shorter, or the other way round. A pull-up too weak, an opto-coupler, a level shifter, or a
+/// threshold far off the middle of the line's swing. `speed`: the parameter its bits' rate is.
+fn uneven(b: &Bus, lines: &[Line], speed: &str, rate: f64, out: &mut Vec<Found>) {
+    let bits = b.params.get(speed).and_then(|x| x.as_f64()).filter(|x| *x > 0.0);
+    let line = b.roles.values().find_map(|x| lines.iter().find(|l| &l.name == x));
+    let (Some(bits), Some(l)) = (bits, line) else {
+        return;
+    };
+    let idle = b.params.get("idle").and_then(|x| x.as_i64()).unwrap_or(1) as u8;
+    let ch = wireskein_core::Channel::new(&l.name, l.initial, &l.edges);
+    let Some((unit, off)) = wireskein_core::uart::uneven(&ch, idle, Some(rate / bits)) else {
+        return;
+    };
+    let share = off.abs() / unit;
+    if share < UNEVEN_FROM {
+        return;
+    }
+    // (pulses away from the idle level too long: back to it late)
+    let late = if (off > 0.0) == (idle == 1) { "rise" } else { "fall" };
+    out.push(Found {
+        kind: "uneven_bits",
+        level: WARN,
+        claim: b.i,
+        lines: vec![l.name.clone()],
+        s: l.edges[0],
+        e: l.edges[l.edges.len() - 1],
+        more: json!({"late": late, "late_ns": (off.abs() / rate * 1e9).round(), "percent": (share * 100.0).round()}),
+    });
+}
+
 fn can(b: &Bus, out: &mut Vec<Found>) {
     let line: Vec<String> = b.roles.values().cloned().collect();
     let mut add = |kind, f: &Value, more| {
@@ -855,7 +895,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 27] = [
+pub const NAMES: [(&str, &str); 28] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -868,6 +908,7 @@ pub const NAMES: [(&str, &str); 27] = [
     ("bounce", "bouncing edge"),
     ("speed_off", "speed off"),
     ("inverted", "rests low (inverted)"),
+    ("uneven_bits", "edges late one way"),
     ("bad_character", "bad stop bit or parity"),
     ("break", "break"),
     ("error_frame", "error frame"),

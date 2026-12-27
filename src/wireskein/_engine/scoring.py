@@ -112,7 +112,9 @@ class DefaultScorer:
     def _lines(self, m):
         if not m.get("bytes"):
             return 0.0
-        return (m["printable"] ** 4) * min(1.0, m["newlines"] / 2) * (0.5 + 0.5 * min(1.0, 3 * m["word_share"]))
+        s = (m["printable"] ** 4) * min(1.0, m["newlines"] / 2) * (0.5 + 0.5 * min(1.0, 3 * m["word_share"]))
+        # (an answer and its line end, "OK" or "ok 42", with no word of three letters: shown, _upper.SHOWN)
+        return max(s, 0.3) if m["printable"] == 1.0 and m["bytes"] >= 3 and m.get("ended") else s
 
     def _checked(self, m):
         ok, bad = m.get("checks_passed", 0), m.get("checks_failed", 0)

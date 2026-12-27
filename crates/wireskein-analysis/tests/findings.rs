@@ -197,6 +197,32 @@ fn a_uart_off_the_usual_speed() {
 }
 
 #[test]
+fn a_line_whose_changes_come_late_one_way() {
+    let sent = |rise: f64, fall: f64| {
+        let (bit, mut t, mut e, mut was) = (HZ / 115_200.0, 2000.0, vec![], 1u8);
+        for c in b"temp=25.5\r\nhumi=48.2\r\n" {
+            for b in std::iter::once(0).chain((0..8).map(|k| c >> k & 1)).chain([1]) {
+                if b != was {
+                    e.push((t + bit * if b == 1 { rise } else { fall }) as i64);
+                    was = b;
+                }
+                t += bit;
+            }
+        }
+        found(vec![line("TX", 1, e)], t as i64 + 2000)
+    };
+    assert_eq!(sent(0.0, 0.0), Vec::<Value>::new());
+    assert_eq!(sent(0.08, 0.0), Vec::<Value>::new());
+    for (rise, fall, late) in [(0.3, 0.0, "rise"), (0.0, 0.3, "fall")] {
+        let f = sent(rise, fall);
+        assert_eq!(kinds(&f), ["uneven_bits"], "{f:?}");
+        assert_eq!((&f[0]["late"], &f[0]["lines"]), (&json!(late), &json!(["TX"])));
+        let (ns, percent) = (f[0]["late_ns"].as_f64().unwrap(), f[0]["percent"].as_f64().unwrap());
+        assert!((ns - 2604.0).abs() < 100.0 && (percent - 30.0).abs() <= 1.0, "{f:?}");
+    }
+}
+
+#[test]
 fn i2c_data_settling_too_late() {
     // (100 kHz: 250 ns, twenty-five samples of these)
     let with = |late: i64| {

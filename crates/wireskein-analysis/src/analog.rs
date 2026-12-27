@@ -260,8 +260,17 @@ const TWO_LEVELS: f64 = 0.87;
 /// open drain whose slow rises never get to the top (0.82 to 0.85; a sine rests 14 % of the time).
 const TWO_LEVELS_RESTING: f64 = 0.78;
 const REST: f64 = 0.4;
+/// ... or, resting there for `REST_ROUNDED` of it: a busy clock whose slow rises never level off (a sine: 0.81 and 0.10;
+/// four levels: 0.80; a clock through a weak pull-up: 0.84-0.86 and 0.29-0.38).
+const TWO_LEVELS_ROUNDED: f64 = 0.83;
+const REST_ROUNDED: f64 = 0.25;
 /// The least changes of a line worth having (a supply switched on is one).
 const LEAST_CHANGES: usize = 4;
+/// Fewer are enough (a select's one window) for a line of two levels this plainly ...
+const FEW_CHANGES: usize = 2;
+const FEW_LEVELS: f64 = 0.95;
+/// ... the low one this share of the high one or less (no supply that dips), in volts.
+const FEW_LOW: f64 = 1.0 / 3.0;
 
 /// The threshold (low, high) an analog channel's samples ask for when they are a digital signal's, else None: the
 /// split into two sides the most alike within (Otsu's), the middle of their two levels with a hysteresis of four
@@ -313,10 +322,12 @@ pub fn auto_threshold(v: impl Iterator<Item = f64> + Clone, least_swing: f64) ->
         // resting at a level: the fullest 5 % of the swing
         let w = ((0.05 * swing / width).ceil() as usize).clamp(1, BINS);
         let rest = bins.windows(w).map(|b| b.iter().sum::<u64>()).max().unwrap_or(0) as f64 / n;
-        if share < TWO_LEVELS_RESTING || rest < REST {
+        if !(share >= TWO_LEVELS_RESTING && rest >= REST || share >= TWO_LEVELS_ROUNDED && rest >= REST_ROUNDED) {
             return None;
         }
     }
+    let few = least_swing > 0.0 && share >= FEW_LEVELS && base <= FEW_LOW * top;
+    let least = if few { FEW_CHANGES } else { LEAST_CHANGES };
     // the noise: the middle of the steps from sample to sample (most are within a level), in bins of a 2000th of the
     // swing
     let mut steps = vec![0u64; 2001];
@@ -355,7 +366,7 @@ pub fn auto_threshold(v: impl Iterator<Item = f64> + Clone, least_swing: f64) ->
         };
         if level.replace(to).is_some_and(|l| l != to) {
             changes += 1;
-            if changes >= LEAST_CHANGES {
+            if changes >= least {
                 return Some((low, high));
             }
         }
@@ -495,6 +506,19 @@ mod tests {
                 .collect();
             inside(&v, 0.1, top, "a weak pull-up");
         }
+        // a busy clock whose rises never level off, and a chip select's one window: two changes
+        let mut x = 0.0;
+        let v: Vec<f64> = (0..20_000)
+            .map(|i| {
+                x += if (i / 50) % 2 == 1 { (3.3 - x) / 30.0 } else { -x * 0.3 };
+                x + r.normal() * 0.03
+            })
+            .collect();
+        inside(&v, 0.3, 2.0, "slow rises");
+        let v: Vec<f64> = (0..20_000)
+            .map(|i| if i / 3000 == 2 { 0.0 } else { 3.3 } + r.normal() * 0.03)
+            .collect();
+        inside(&v, 1.0, 2.3, "a select");
     }
 
     #[test]
@@ -518,6 +542,10 @@ mod tests {
             (
                 "a supply switched on",
                 of(&mut |t| 3.3 * (1.0 - (-(t - 5000.0).max(0.0) / 800.0).exp())),
+            ),
+            (
+                "a supply that dips",
+                of(&mut |t| if (5000.0..7000.0).contains(&t) { 2.2 } else { 3.3 }),
             ),
             ("noise", of(&mut |_| r.normal())),
             ("four levels", of(&mut |t| ((t / 20.0).floor() * 7.0 % 4.0).floor())),

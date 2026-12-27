@@ -731,6 +731,24 @@ fn q(n: f64) -> f64 {
     1.0 - (-n / 8.0).exp()
 }
 
+/// The rates only UARTs are set to (the round ones, 500 k and 1 M, are other buses' too).
+pub const UART_OWN_RATES: [f64; 11] = [
+    1200.0, 2400.0, 4800.0, 9600.0, 19200.0, 38400.0, 57600.0, 115200.0, 230400.0, 460800.0, 921600.0,
+];
+pub const UART_OWN_RATE: f64 = 0.01; // a line's rate this near one of them, by chance once in 30: ...
+pub const UART_OWN_MOST: f64 = 0.8; // ... its characters say twice as much, up to this: a few words are likely, no more
+
+/// How much `n` characters say, 0 to 1. A word or two at a rate only UARTs are set to, 8N1 and every change of the line
+/// in it (`whole`), say more than their number (Python's `staged.uart_quantity`).
+fn quantity(n: usize, baud: f64, whole: bool) -> f64 {
+    let own = whole && UART_OWN_RATES.iter().any(|b| (baud / b - 1.0).abs() < UART_OWN_RATE);
+    if own {
+        q(n as f64).max(q(2.0 * n as f64).min(UART_OWN_MOST))
+    } else {
+        q(n as f64)
+    }
+}
+
 /// A line read as a UART under an idle level: the claim's parts, or None where nothing frames.
 struct Reading {
     score: f64,
@@ -1014,9 +1032,10 @@ fn read(
         .map(|c| c.edges)
         .filter(|e| e.len() != ch.edges.len());
     let divided = crate::kernels::divided(ch.edges, u, raw);
+    let whole = framing == 1.0 && coverage == 1.0 && grid == Some(1.0) && l == 10;
     let score = framing
         * coverage
-        * q(ok_n as f64)
+        * quantity(ok_n, view.rate / u, whole)
         * degenerate(&v8)
         * tv
         * (1.0 - clock_off)
@@ -1422,6 +1441,79 @@ pub(crate) fn views(ch: &Channel, f: &Features, n: i64) -> Vec<(Vec<i64>, i64)> 
     out
 }
 
+pub const UNEVEN_LEAST: f64 = 0.1; // a line's pulses this share of a bit too long or short, or more: read with that out too
+pub const UNEVEN_MOST: f64 = 0.45; // ... and at most (past it a pulse is as near the next length)
+pub const UNEVEN_CLEAR: f64 = 0.9; // ... the pulses gathering at one offset this closely (1: all at it)
+pub const UNEVEN_RUNS: usize = 12; // ... of this many of them, each under ...
+pub const UNEVEN_BITS: f64 = 12.0; // ... this many bits
+
+/// (the bit time, how much longer than whole bits the pulses away from the idle level are, in samples; negative:
+/// shorter) of a line whose changes one way come late: a slow rise through a pull-up, an opto-coupler, a level shifter,
+/// a threshold off the middle. From one change to the next of the same way is a whole number of bits still: the bit
+/// time is theirs. None: the line is even (under UNEVEN_LEAST of a bit), or its pulses gather at no one offset. `unit`:
+/// the bit time, where it is given. Python's `staged.uneven`.
+pub fn uneven(ch: &Channel, idle: u8, unit: Option<f64>) -> Option<(f64, f64)> {
+    let e = ch.edges;
+    if e.len() < UNEVEN_RUNS {
+        return None;
+    }
+    let unit = match unit {
+        Some(u) => u,
+        None => {
+            let two: Vec<i64> = e.windows(3).map(|w| w[2] - w[0]).collect();
+            let usual = median(&two.iter().map(|&x| x as f64).collect::<Vec<_>>());
+            let near: Vec<i64> = two.into_iter().filter(|&x| x as f64 <= 6.0 * usual).collect();
+            crate::features::estimate_units(&near, 12.0, 6).first()?.samples
+        }
+    };
+    // (each run between two changes: its length, and whether it is away from the idle level)
+    let short: Vec<(f64, bool)> = e
+        .windows(2)
+        .enumerate()
+        .map(|(i, w)| ((w[1] - w[0]) as f64, ch.initial ^ (((i + 1) & 1) as u8) != idle))
+        .filter(|&(r, _)| r <= UNEVEN_BITS * unit)
+        .collect();
+    if short.len() < UNEVEN_RUNS || unit < 3.0 {
+        return None;
+    }
+    let turn = 2.0 * std::f64::consts::PI / unit;
+    let (mut x, mut y) = (0.0, 0.0);
+    for &(r, away) in &short {
+        x += (turn * r).cos();
+        y += if away { (turn * r).sin() } else { -(turn * r).sin() };
+    }
+    let clear = x.hypot(y) / short.len() as f64;
+    let off = y.atan2(x) / turn;
+    if clear < UNEVEN_CLEAR || !(UNEVEN_LEAST * unit..=UNEVEN_MOST * unit).contains(&off.abs()) {
+        return None;
+    }
+    // (whole bits, one at least, with it taken out: a pulse of a fixed width is no bits)
+    let none = short
+        .iter()
+        .filter(|&&(r, away)| rnd((r - if away { off } else { -off }) / unit) < 1.0)
+        .count();
+    (none as f64 <= 0.02 * short.len() as f64).then_some((unit, off))
+}
+
+/// The line's changes with those back to its idle level `off` samples earlier (`uneven`): its pulses whole bits long. A
+/// start bit's change stays where it is. None where a change would pass another.
+pub fn straight(ch: &Channel, idle: u8, off: f64) -> Option<Vec<i64>> {
+    let d = rnd(off) as i64;
+    let e: Vec<i64> = ch
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| {
+            if ch.initial ^ (((i + 1) & 1) as u8) == idle {
+                x - d
+            } else {
+                x
+            }
+        })
+        .collect();
+    (e[0] >= 0 && e.windows(2).all(|w| w[0] < w[1])).then_some(e)
+}
+
 /// The UART readings of a part. Each line is read on each of its views under its idle level (and the other, where
 /// few characters frame and the line rests there); the best reading is the line's candidate, with the best reading
 /// that is no same one (another idle level, or a rate 3 % off or more) as its own alternative.
@@ -1496,6 +1588,28 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
             if edges.len() != f.n_edges && UART_VIEW_CLOCK < clock_like && clock_like < UART_RAW_CLOCK {
                 let fv = features(&vch, n);
                 clock_like = clock_like.min(fv.clock.max(fv.clock_local));
+            }
+            // the line with its bits evened out, where its changes one way come late by a tenth of a bit or more
+            // (at the other idle level too, where its characters look read upside down)
+            for idle in [idle, 1 - idle] {
+                let Some((unit, off)) = uneven(&vch, idle, hint.baud.map(|b| view.rate / b)) else {
+                    break;
+                };
+                let Some(e) = straight(&vch, idle, off) else {
+                    break;
+                };
+                let even = Channel::new(ch.name, ch.initial, &e);
+                let fe = features(&even, n);
+                let Some(mut r) = read(view, &even, &fe, idle, k, clock_like, &syncs, tight, &hint) else {
+                    break;
+                };
+                r.evidence.insert("uneven".into(), json!(off / unit));
+                let other =
+                    hint.baud.is_none() && hint.idle.is_none() && upside_down(&even, n, idle, unit, &r.chars.values);
+                readings.push(r);
+                if !other {
+                    break;
+                }
             }
             let Some(r) = read(view, &vch, &f, idle, k, clock_like, &syncs, tight, &hint) else {
                 continue;

@@ -322,6 +322,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `bounce` | warn | One edge crossed the threshold more than once | `changes` |
 | `speed_off` | warn | A UART 2 to 7.5 % off a usual speed (told from eight characters on) | `baud`, `usual`, `percent` |
 | `inverted` | note | A UART that rests low | |
+| `uneven_bits` | warn | The changes of a UART's or a CAN's line come late one way, by 15 % of a bit or more: its lows are longer than whole bits and its highs as much shorter, or the other way round. A weak pull-up, an opto-coupler or a level shifter does it; so does a threshold far off the middle of the swing. What was sent is read all the same; a receiver has less room for its error of speed | `late` (`rise`, `fall`), `late_ns`, `percent` (of a bit) |
 | `break` | note, warn | A UART's line away from its rest for longer than a character (a break); warn where it does not come back before the recording ends (its sender without power, a wire come off). One the recording starts in is not told | |
 | `bad_character` | warn | A character whose stop bit or parity is wrong | `value`, `parity` (it is the parity) |
 | `error_frame` | error | A CAN frame cut short by an error flag | `id`, `error` |

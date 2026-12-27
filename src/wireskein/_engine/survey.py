@@ -55,6 +55,7 @@ class PairRelation:
     n_real: int = 0                     # the clock's bursts of 2 bits or more
     selects_idle: np.ndarray | None = None   # those it frames at the other level (with other targets' transfers more
                                              # numerous than its own, its own may be there: taxonomy._select_set)
+    transfer: bool = False              # the two are one I2C transfer, whole (one_transfer)
 
     @property
     def keeps(self) -> float:
@@ -66,11 +67,29 @@ class PairRelation:
         # a phase concentration from a handful of edges is weak evidence
         n_inside = self.other_edges_per_burst * max(1, self.n_bursts)
         quantity = 1.0 - np.exp(-n_inside / 8.0)
-        return self.keeps * quantity
+        return max(self.keeps * quantity, TRANSFER_PAIR if self.transfer else 0.0)
 
     @property
     def select_score(self) -> float:
         return self.boundary
+
+
+TRANSFER_PAIR = 0.3       # (taxonomy.DATA_PAIR: read as clock and data)
+TRANSFER_CHANGES = 8      # a line of this many changes or fewer may be one transfer's SDA
+
+
+def one_transfer(scl, sda) -> bool:
+    """The two lines are one I2C transfer and nothing else: both high at rest, a START, whole bytes with their
+    acknowledges, a STOP, SDA else changing with SCL low only. An address whose ones are together (0x20, 0x3C) changes
+    SDA twice between the two: too few changes to tell how they keep to the clock, but nine clocks between a START and
+    a STOP are no chance (the Rust core's i2c::one_transfer)."""
+    c, d = np.asarray(scl.edges, np.int64), np.asarray(sda.edges, np.int64)
+    if not (scl.initial == sda.initial == 1 and 4 <= len(d) <= TRANSFER_CHANGES and len(d) % 2 == 0
+            and len(c) % 2 == 0 and d[0] < c[0] and c[-1] < d[-1]):
+        return False
+    high = np.searchsorted(c, d[1:-1], side="right") % 2 == 0
+    # (SCL's rises: a bit's each, and the STOP's)
+    return bool(not high.any() and len(c) >= 20 and (len(c) // 2 - 1) % 9 == 0)
 
 
 @dataclass
@@ -332,7 +351,7 @@ def pair_relation(cap: Capture, clk: ClockInfo, other: str) -> PairRelation:
     return PairRelation(clk.name, other, float(inside.mean()), pr, pf, coincide, boundary,
                         float(inside.sum() / max(1, len(clk.bursts))), int(len(clk.bursts)),
                         np.flatnonzero(framed & (lv == active)), int(len(framed)),
-                        np.flatnonzero(framed & (lv != active)))
+                        np.flatnonzero(framed & (lv != active)), one_transfer(c, d))
 
 
 def _despiked_select(cap: Capture, clk: ClockInfo, other: str, r: PairRelation) -> PairRelation:

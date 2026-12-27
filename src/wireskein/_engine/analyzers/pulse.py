@@ -39,6 +39,9 @@ RGB_BIT_MIN_S = 0.8e-6    # a bit this long at least
 RGB_T1H_MAX = 0.9         # a 1's high, this share of the bit at most
 RGB_T0H_MIN = 0.1         # a 0's high, this share of the bit at least
 RGB_CUT_HIGH_S = 2e-6     # a capture begun inside a bit: its first fall within this
+RGB_BOOK_BIT_S = (1.1e-6, 1.4e-6)   # the data sheets' times (WS2812B, SK6812, at 800 kHz), tolerances in them: a bit's,
+RGB_BOOK_T0H_S = (0.2e-6, 0.5e-6)   # a 0's high, ...
+RGB_BOOK_T1H_S = (0.55e-6, 1.0e-6)  # and a 1's
 RGB_SAME_FRAMES = 4     # frames of one length (a whole number of LEDs) for a dark string's evidence
 
 
@@ -127,7 +130,14 @@ class RgbLedPlugin:
         # T0H and T1H differ by about a third of the bit: under 5 samples a bit, a spike's tick is as wide as that
         # difference (a clock at 2 MS/s with spikes read as varied bits)
         resolvable = float(np.clip(r["bit"] - 4, 0, 1))
-        score = steady * whole * mixed * q(bits / 24, 2) * resolvable
+        # one LED alone (a board's own, lit once) is 24 bits: at the data sheets' times, every bit on the pace and every
+        # frame whole LEDs, they say twice as much
+        def booked(at, span) -> bool:
+            return bool(len(at)) and span[0] <= float(np.median([w for _, w in at])) / c.cap.rate <= span[1]
+        book = (RGB_BOOK_BIT_S[0] <= bit_s <= RGB_BOOK_BIT_S[1] and booked(r["t0h"], RGB_BOOK_T0H_S)
+                and booked(r["t1h"], RGB_BOOK_T1H_S) and steady == 1.0
+                and all(n % 24 == 0 or n % 32 == 0 for n in lens))
+        score = steady * whole * mixed * q(bits / 24, 1 if book else 2) * resolvable
         m = {"frames": len(fr), "bits": bits, "steady": steady, "whole_bytes": whole, "bit_s": bit_s,
              "rarer_bits": round(minor, 3), "samples_per_bit": round(float(r["bit"]), 2),
              **({"divided": dv} if dv < 1.0 else {})}
@@ -136,6 +146,9 @@ class RgbLedPlugin:
                      layer_score=score, total=score)]
 
 
+# the commands a 1-Wire master opens with after a reset: Read, Match, Skip and Search ROM, Alarm Search, Resume, the
+# two at overdrive speed, and the DS1990's own Read ROM
+ONEWIRE_ROM = frozenset((0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F))
 ONEWIRE_PRESENCE = 2     # presence pulses seen: this many count as every reset answered
 ONEWIRE_PACE = 0.25   # a slot period within this of the median keeps the master's pace
 
@@ -209,8 +222,11 @@ class OneWirePlugin:
             # A run of one value inside a reset (a blank memory page read: 0xff after 0xff) is one value there
             data = np.concatenate([np.zeros(0, np.uint8)] + [_runs_once(np.frombuffer(bytes.fromhex(z["data"]), np.uint8))
                                                               for z in rs])
-            score = ((0.6 + 0.4 * pres) * whole * q(bits / 8, 2) * q(len(rs), 1) * float(np.clip((paced - 0.5) / 0.3, 0, 1))
-                     * degenerate(data))
+            # every reset followed by one of the commands a master opens with (9 of 256), a device there: a conversion
+            # started, a scratchpad read, are twice as much
+            told = 2 if n_pres and all(z["data"] and int(z["data"][:2], 16) in ONEWIRE_ROM for z in rs) else 1
+            score = ((0.6 + 0.4 * pres) * whole * q(told * bits / 8, 2) * q(told * len(rs), 1)
+                     * float(np.clip((paced - 0.5) / 0.3, 0, 1)) * degenerate(data))
             if score >= 0.2 and (best is None or score > best[0]):
                 best = (score, speed, r, dg)
         if best is None:

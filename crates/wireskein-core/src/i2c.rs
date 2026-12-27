@@ -207,6 +207,28 @@ fn to_the_clock_s_end<'a>(scl: &Channel, sda: &Channel<'a>) -> Option<Channel<'a
     Some(Channel::new(sda.name, sda.initial, &sda.edges[..k + stop]))
 }
 
+pub const TRANSFER_CHANGES: usize = 8; // a line of this many changes or fewer may be one transfer's SDA
+
+/// Whether the two lines are one I2C transfer and nothing else: both high at rest, a START, whole bytes with their
+/// acknowledges, a STOP, SDA else changing with SCL low only. An address whose ones are together (0x20, 0x3C) changes
+/// SDA twice between the two: too few changes to tell how they keep to the clock, but nine clocks between a START and a
+/// STOP are no chance (Python's `survey.one_transfer`).
+fn one_transfer(scl: &Channel, sda: &Channel) -> bool {
+    let (c, d) = (scl.edges, sda.edges);
+    if scl.initial != 1 || sda.initial != 1 || !(4..=TRANSFER_CHANGES).contains(&d.len()) || d.len() % 2 == 1 {
+        return false;
+    }
+    // (SCL's rises: a bit's each, and the STOP's)
+    if c.len() < 20 || c.len() % 2 == 1 || !(c.len() / 2 - 1).is_multiple_of(9) {
+        return false;
+    }
+    d[0] < c[0]
+        && c[c.len() - 1] < d[d.len() - 1]
+        && d[1..d.len() - 1]
+            .iter()
+            .all(|&x| c.partition_point(|&e| e <= x) % 2 == 1)
+}
+
 pub const STATIC_SHARE: f64 = 0.95; // one value this share of the words at least ...
 pub const STATIC_DATA: f64 = 0.1; // ... a line held: the reading keeps this share of its score
 pub const REST: f64 = 8.0; // half periods: a high run this long is a rest (a bounced clock's runs merge to a few)
@@ -888,7 +910,9 @@ pub fn candidates_named(
                 let high = |idle: u8, c: &Channel| idle == 1 || c.initial == 1 || rests_at_high(c, n);
                 !fewer
                     && (high(settled[ia].1, a) && high(idle_b, b) || rest_together(a, b, n))
-                    && (named || crate::sync::pair_data_better(b.edges, a) >= crate::clocked::KEEPS_MIN)
+                    && (named
+                        || crate::sync::pair_data_better(b.edges, a) >= crate::clocked::KEEPS_MIN
+                        || one_transfer(a, b))
             };
             // (a clock that stopped part way: the two up to there, where the whole is no pair)
             let cut;
@@ -1015,6 +1039,23 @@ mod tests {
         assert!((tail(3, 1, 0.3) - (1.0 - 0.343)).abs() < 1e-12);
         assert!(tail(4113, 49, 0.3) > 0.999_999);
         assert!(tail(4113, 4000, 0.3) < 1e-300);
+    }
+
+    #[test]
+    fn a_transfer_alone_whose_data_hardly_changes() {
+        let (scl, sda, n) = i2c(&[(0x3c, &[])], 20);
+        let (c, d) = (Channel::new("SCL", 1, &scl), Channel::new("SDA", 1, &sda));
+        assert_eq!(sda.len(), 4);
+        assert!(one_transfer(&c, &d) && !one_transfer(&d, &c));
+        // (a clock more or less is no whole byte)
+        assert!(!one_transfer(&Channel::new("SCL", 1, &scl[2..]), &d));
+        let got = candidates(&View {
+            rate: 4e6,
+            n_samples: n,
+            channels: vec![c, d],
+        });
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].score >= 0.6, "{got:?}");
     }
 
     /// I2C writes: (addr, bytes), SCL period 2 * h ticks.

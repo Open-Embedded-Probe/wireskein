@@ -87,10 +87,12 @@ fn short_time(s: f64) -> String {
 }
 
 impl Finding {
-    /// Its words' key: its kind, a character's by what was wrong of it.
+    /// Its words' key: its kind, a character's by what was wrong of it, uneven bits' by which way comes late.
     fn key(&self) -> &str {
         match self.kind.as_str() {
             "bad_character" if self.more["parity"] == Value::Bool(true) => "bad_parity",
+            "uneven_bits" if self.more["late"] == "fall" => "late_fall",
+            "uneven_bits" => "late_rise",
             k => k,
         }
     }
@@ -127,6 +129,11 @@ impl Finding {
                 ("word", int("word")),
                 ("volts", m["volts"].as_f64().map(|v| v.to_string()).unwrap_or_default()),
                 ("rise", ns("rise_ns")),
+                ("late", ns("late_ns")),
+                (
+                    "percent",
+                    m["percent"].as_f64().map(|p| p.to_string()).unwrap_or_default(),
+                ),
                 ("setup", ns("setup_ns")),
                 ("limit", ns("limit_ns")),
                 ("sent", hue("sent")),
@@ -187,7 +194,10 @@ impl Finding {
     }
     /// It is of the whole recording (a speed, a line resting low): listed, not framed.
     pub fn of_all(&self) -> bool {
-        matches!(self.kind.as_str(), "speed_off" | "inverted" | "address_scan")
+        matches!(
+            self.kind.as_str(),
+            "speed_off" | "inverted" | "uneven_bits" | "address_scan"
+        )
     }
 }
 

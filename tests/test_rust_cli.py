@@ -1557,8 +1557,12 @@ def test_items_of_a_part_read_whole(env, tmp_path):
 def test_items_of_a_part_read_in_pieces_keep_its_columns(env, tmp_path):
     """`--items` on a part read in pieces: a layer not of items (an ambiguous UART's bytes, as columns) stays in the
     result as it does in a part read whole (both command lines alike)."""
+    from wireskein._engine import fileio, gen
     env.setenv(_engines.ENGINE_ENV, "rust")
-    f = _buses(tmp_path)
+    # (a word at a speed of no UART's own is ambiguous)
+    w = {"TX": gen.Wave(1), "RX": gen.Wave(1)}
+    end = gen.uart(w["RX"], gen.uart(w["TX"], 200e-6, b"Hello, wireskein!", 115200) + 1e-3, b"ok 42", 131000)
+    f = fileio.save(tmp_path / "two.wireskein", gen.quantize(w, 4e6, end + 1e-3, np.random.default_rng(0)))
     keys = {}
     for name, run in (("py", py), ("rs", rs)):
         for split in ("off", "max_edges=40"):

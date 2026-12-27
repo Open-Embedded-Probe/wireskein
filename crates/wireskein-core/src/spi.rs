@@ -328,6 +328,7 @@ pub const ROLE_MIN: usize = 8; // ... this many of them at least
 pub const ROLE_BITS: usize = 7; // the clock's periods in the frames at least: a byte's
 pub const ROLE_FEW: usize = 3; // ... or this many, every one at one place of the clock's period: this rarely by chance, ...
 pub const ROLE_CHANCE: f64 = 0.003;
+pub const ROLE_EVEN: f64 = 1e-6; // a reading with lines it found this much surer at least than one of the same lines
 pub const ROLE_NEAR: f64 = 0.01; // ... a line of no part in the bus moving in its frames only this often at least
 pub const ROLE_FREE: usize = 16; // a line as captured running on outside the frames, this many runs of it or more, ...
 pub const ROLE_STEADY: f64 = 0.9; // ... this share of them of each level's middle length: a free clock, no data line
@@ -1859,7 +1860,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 found.sort();
                                 c2.evidence.insert("roles_found".into(), json!(found));
                                 let key2: Vec<(String, String)> = c2.roles.clone().into_iter().collect();
-                                if best.get(&key2).is_none_or(|b| c2.score > b.0.score) {
+                                if best.get(&key2).is_none_or(|b| c2.score > b.0.score + ROLE_EVEN) {
                                     let t2 = if p2.rise { &ck.rises } else { &ck.falls };
                                     role_frames.insert(
                                         key2.clone(),
@@ -1880,7 +1881,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                             }
                         }
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
-                        if best.get(&key).is_none_or(|b| c.score > b.0.score) {
+                        // (as sure as a reading that found some of the lines: this one, which read them all)
+                        let even = |b: &Candidate| b.evidence.contains_key("roles_found") as u8 as f64 * ROLE_EVEN;
+                        if best.get(&key).is_none_or(|b| c.score > b.0.score - even(&b.0)) {
                             if c.score > crate::CLAIM_COST {
                                 let t = if p.rise { &ck.rises } else { &ck.falls };
                                 role_frames.insert(key.clone(), (t.to_vec(), p.frames.clone(), vec![]));

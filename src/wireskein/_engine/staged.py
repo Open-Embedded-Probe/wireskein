@@ -340,6 +340,10 @@ UART_SYNC_PERIODS = 32    # ... measured over this many of its periods or more
 UART_VIEW_CLOCK = 0.4     # a line this clock-like or more read on a view: its clock-likeness as the view has it
 UART_FIXED_BITS = 0.25    # bit positions holding one value in 0.95 of the characters, this share or more ...
 UART_PACED = 0.5          # ... at a character length three divides: a line of pulse-width bits, the score so much
+# the rates only UARTs are set to (the round ones, 500 k and 1 M, are other buses' too)
+UART_OWN_RATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
+UART_OWN_RATE = 0.01      # ... a line's rate this near one of them, by chance once in 30: ...
+UART_OWN_MOST = 0.8       # ... its characters say twice as much, up to this: a few words are likely, not confirmed
 UART_FRAMED = 0.35        # LIN / DMX512 framing past this share of the break-framed blocks counts against a plain UART
 
 
@@ -417,6 +421,13 @@ def uart_oversampled(line, u: float, clock, period: float | None) -> bool:
         e = np.asarray(e, np.int64)
         return len(e) < 2 or float(np.diff(e).min()) >= w
     return bool(period) and u >= UART_OVERSAMPLED * period and clean(line, u / 4) and clean(clock, period / 4)
+
+
+def uart_quantity(n: int, baud: float, whole: bool) -> float:
+    """How much n characters say, 0 to 1. A word or two at a rate only UARTs are set to, 8N1 and every change of the
+    line in it (`whole`), say more than their number (the Rust core's uart::quantity)."""
+    own = whole and any(abs(baud / b - 1) < UART_OWN_RATE for b in UART_OWN_RATES)
+    return max(q(n), min(q(2 * n), UART_OWN_MOST)) if own else q(n)
 
 
 class UartPlugin:
@@ -589,7 +600,9 @@ class UartPlugin:
         dv = divided(pin.edges, u_main, raw)
         if dv < 1.0:
             m["divided"] = dv
-        score = (framing * coverage * q(ok_n) * degenerate(v & 0xFF) * m["two_values"] * (1 - clock_off) * (1 - sync_off)
+        whole = framing == coverage == 1.0 and grid == 1.0 and m["L"] == 10
+        score = (framing * coverage * uart_quantity(ok_n, c.cap.rate / u_main, whole) * degenerate(v & 0xFF)
+                 * m["two_values"] * (1 - clock_off) * (1 - sync_off)
                  * (1 - float(np.clip((tight - 0.5) / 0.3, 0, 1))) * (1 - framed) * resolvable * gridded
                  * (UART_PACED if paced else 1.0) * dv)
         # one line of a USB pair (D+ / D-, low or full speed: NRZI bits, stuffed, read as characters of 12-13 bits) is
@@ -684,6 +697,73 @@ def _pair_views(cap, a: str, b: str) -> list:
         return out
     view = replace(cap, channels=[chans[0] if x.name == a else chans[1] if x.name == b else x for x in cap.channels])
     return out + [(view, max(ks))]
+
+
+UNEVEN_LEAST = 0.1        # a line's pulses this share of a bit too long or short, or more: read with that taken out too
+UNEVEN_MOST = 0.45        # ... and at most (past it a pulse is as near the next length)
+UNEVEN_CLEAR = 0.9        # ... the pulses gathering at one offset this closely (1: all at it)
+UNEVEN_RUNS = 12          # ... of this many of them, each under ...
+UNEVEN_BITS = 12          # ... this many bits
+
+
+def uneven(ch, n: int, idle: int, unit: float | None = None) -> tuple[float, float] | None:
+    """(the bit time, how much longer than whole bits the pulses away from the idle level are, in samples; negative:
+    shorter) of a line whose changes one way come late: a slow rise through a pull-up, an opto-coupler, a level
+    shifter, a threshold off the middle. From one change to the next of the same way is a whole number of bits still:
+    the bit time is theirs. None: the line is even (under UNEVEN_LEAST of a bit), or its pulses gather at no one
+    offset. unit: the bit time, where it is given. The Rust core's uart::uneven."""
+    from .features import estimate_units
+    e = np.asarray(ch.edges, np.int64)
+    if len(e) < UNEVEN_RUNS:
+        return None
+    runs = np.diff(e)
+    level = ch.initial ^ (np.arange(1, len(e)) & 1)              # (the level of each run between two changes)
+    if unit is None:
+        two = e[2:] - e[:-2]
+        usual = float(np.median(two))
+        units = estimate_units(two[two <= 6 * usual])
+        if not units:
+            return None
+        unit = units[0].samples
+    short = runs <= UNEVEN_BITS * unit
+    if np.count_nonzero(short) < UNEVEN_RUNS or unit < 3.0:
+        return None
+    r, away = runs[short], level[short] != idle
+    turn = 2j * np.pi / unit
+    z = np.exp(turn * r)
+    mean = np.where(away, z, np.conj(z)).mean()
+    off = float(np.angle(mean)) / (2 * np.pi) * unit
+    if abs(mean) < UNEVEN_CLEAR or not UNEVEN_LEAST * unit <= abs(off) <= UNEVEN_MOST * unit:
+        return None
+    # (whole bits, one at least, with it taken out: a pulse of a fixed width is no bits)
+    k = np.round((r - np.where(away, off, -off)) / unit)
+    return (unit, off) if np.count_nonzero(k < 1) <= 0.02 * len(k) else None
+
+
+def straight(ch, idle: int, off: float):
+    """The line with the changes back to its idle level `off` samples earlier: its pulses whole bits long. A start bit's
+    change stays where it is."""
+    e = np.asarray(ch.edges, np.int64).copy()
+    back = (ch.initial ^ ((np.arange(len(e)) + 1) & 1)) == idle
+    e[back] -= int(round(off))
+    return replace(ch, edges=e)
+
+
+def _straightened(c, view_cap, pin: str, idle: int, unit: float | None):
+    """(context, view) of the line with its uneven bits taken out (`uneven`), its features measured again; None where
+    it has none."""
+    from .features import channel_features
+    ch = view_cap.channel(pin)
+    got = uneven(ch, view_cap.n_samples, idle, unit)
+    if got is None:
+        return None
+    new = straight(ch, idle, got[1])
+    if np.any(np.diff(new.edges) <= 0) or new.edges[0] < 0:
+        return None
+    view = replace(view_cap, channels=[new if x.name == pin else x for x in view_cap.channels])
+    f = channel_features(view, new)
+    sv = replace(c.sv, features={**c.sv.features, pin: f})
+    return Ctx(view, c.tx, sv, raw=c.cap), view, got[1] / got[0]
 
 
 def _async_at(c, view_cap, g, k: int, rb, by_type, roots) -> int:
@@ -2801,6 +2881,26 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     runs += _async_at(c, view_cap, g, k, rb2, by_type, roots)
             if not baud:
                 runs += dmx_at_rate(c, view_cap, g.pin, k, rb, by_type, roots)
+            # the line with its bits evened out, where its changes one way come late by a tenth of a bit or more
+            # (at the other idle level too, where its characters look read upside down)
+            for idle in (rb.idle, 1 - rb.idle):
+                got = _straightened(c, view_cap, g.pin, idle, cap.rate / baud if baud else None)
+                if got is None:
+                    break
+                c3, view3, share = got
+                rb3 = typed.RateBlocks(g.pin, idle, rb.blocks) if baud else \
+                    typed.rate_blocks(view3, c3.sv, g.pin, idle=idle)
+                if not rb3.blocks:
+                    break
+                rb3.given = ug or None
+                n0 = len(roots)
+                runs += _async_at(c3, view3, g, k, rb3, by_type, roots)
+                for n in roots[n0:]:
+                    n.metrics["uneven"] = share
+                chars = [x for n in roots[n0:] if n.analyzer == "uart" for _, _, x in n.layers["chars"]
+                         if x is not None]
+                if baud or "idle" in ug or not _upside_down(view3, g.pin, rb3, chars):
+                    break
     t["async"] = time.perf_counter() - t0
     # USB low / full speed: two lines changing together, opposite at rest (a differential pair)
     if run_async:

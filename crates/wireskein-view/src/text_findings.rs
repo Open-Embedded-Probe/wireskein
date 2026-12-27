@@ -56,6 +56,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("finding.speed_off", "Speed off", "速度のずれ"),
     ("finding.speed_off.n", "{off}", "{off}"),
     ("finding.inverted", "Rests low (inverted)", "極性が逆（待機が Low）"),
+    ("finding.late_rise", "Rises late", "立ち上がりの遅れ"),
+    (
+        "finding.late_rise.n",
+        "Rises {late} late ({percent} % of a bit)",
+        "立ち上がりが {late} 遅れる（1 ビットの {percent} %）",
+    ),
+    ("finding.late_fall", "Falls late", "立ち下がりの遅れ"),
+    (
+        "finding.late_fall.n",
+        "Falls {late} late ({percent} % of a bit)",
+        "立ち下がりが {late} 遅れる（1 ビットの {percent} %）",
+    ),
     ("finding.bad_character", "Bad stop bit", "ストップビットの誤り"),
     ("finding.break", "Break", "ブレーク"),
     ("finding.break.n", "Break {time}", "ブレーク {time}"),

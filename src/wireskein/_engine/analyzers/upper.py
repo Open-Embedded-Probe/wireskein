@@ -42,6 +42,7 @@ class Lines:
             "newlines": int(np.sum(v == 0x0A)),
             "lines": len(complete),
             "bytes": int(len(v)),
+            "ended": bool(v[-1] & 0xFF == 0x0A),
             # words of letters: real text has them, random printable bytes rarely do
             "word_share": float(sum(len(w) for w in re.findall(r"[A-Za-z]{3,}", text)) / len(v)),
         }

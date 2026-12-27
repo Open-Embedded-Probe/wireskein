@@ -833,10 +833,25 @@ pub fn candidates_given(view: &View, bitrates: &std::collections::BTreeMap<Strin
                 views.push((e, k));
             }
         }
-        for (e, k) in views {
+        let given = bitrates.get(ch0.name).filter(|&&b| b > 0.0).map(|&b| view.rate / b);
+        // (and each with its bits evened out, where its changes one way come late: `uart::uneven`)
+        let mut views: Vec<(Vec<i64>, i64, f64)> = views.into_iter().map(|(e, k)| (e, k, 0.0)).collect();
+        for i in 0..views.len() {
+            let ch = Channel::new(ch0.name, ch0.initial, &views[i].0);
+            let idle = features(&ch, view.n_samples).idle;
+            if let Some((unit, off)) = crate::uart::uneven(&ch, idle, given)
+                && let Some(e) = crate::uart::straight(&ch, idle, off)
+            {
+                let k = views[i].1;
+                views.push((e, k, off / unit));
+            }
+        }
+        for (e, k, uneven) in views {
             let ch = Channel::new(ch0.name, ch0.initial, &e);
-            let given = bitrates.get(ch0.name).filter(|&&b| b > 0.0).map(|&b| view.rate / b);
             for mut c in read_line(view, &ch, given) {
+                if uneven != 0.0 {
+                    c.evidence.insert("uneven".into(), json!(uneven));
+                }
                 if k != 0 {
                     c.params.insert("deglitch".into(), json!(k));
                 }
