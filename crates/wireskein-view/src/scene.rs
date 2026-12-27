@@ -793,7 +793,7 @@ impl Session {
                 let hidden = &self.layout.hidden_claims;
                 (
                     crate::reads::marks_in(doc, &a.claims, hidden, &out, &vp, self.lang),
-                    crate::reads::bits_in(doc, &a.claims, hidden, &out, &vp, self.lang),
+                    crate::reads::bits_in(doc, &a.claims, &self.layout, &out, &vp, self.lang),
                 )
             }
             _ => (vec![], vec![]),

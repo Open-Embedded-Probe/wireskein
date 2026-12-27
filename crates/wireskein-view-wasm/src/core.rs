@@ -644,6 +644,7 @@ impl Core {
                     "x": m.bits.first().map(|b| a.plot_l + b.x),
                     "y": a.lanes_top - ptr.scroll_y + l.y + l.lane.height / 2.0,
                     "said": m.bits.first().map(|b| b.said.clone()),
+                    "cells": m.cells.len(),
                 })
             })
             .collect();

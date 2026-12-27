@@ -207,6 +207,28 @@ pub struct BitMarks {
     /// the claim read, an index of the analysis's
     pub claim: usize,
     pub bits: Vec<BitMark>,
+    /// where its bits begin by the sender's clock, in pixels: of a line with no clock beside it (UART, CAN), whose own
+    /// edges may come late or early of there
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<f32>,
+    /// the lane of the voltage the line was made of, where it is shown: its bits begin there too
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub over: Option<usize>,
+}
+
+/// Where the bits of lane `lane` begin, in pixels: on the line's own lane, and on that of the voltage it was made of.
+pub fn cells_on(marks: &[BitMarks], lane: usize) -> impl Iterator<Item = f32> + '_ {
+    let on = move |m: &&BitMarks| m.lane == lane || m.over == Some(lane);
+    marks.iter().filter(on).flat_map(|m| m.cells.iter().copied())
+}
+
+/// The strokes of a line at x between y0 and y1 that tells where a bit begins, as (y0, y1): thin dashes, so the
+/// waveform's own edges stay apart from it.
+pub fn cell_strokes(y0: f32, y1: f32) -> impl Iterator<Item = (f32, f32)> {
+    (0..((y1 - y0) / 4.0).ceil().max(0.0) as usize).map(move |k| {
+        let y = y0 + 4.0 * k as f32;
+        (y, (y + 2.0).min(y1))
+    })
 }
 
 /// What a bit is of its frame, where that is worth a word.
@@ -223,20 +245,24 @@ enum What {
 /// A bit read: when, what, and what it is.
 type Bit = (f64, u8, What);
 
+/// A line's bits in view, and where each begins (none where a clock or the line's own edges show it).
+type Bits = (Vec<Bit>, Vec<f64>);
+
 /// The bits every reading took of its data lines in view, each on that line's lane, where each has room (`BIT_PX`).
 /// A lane has the bits of one bus, the first of `claims` that reads it: two readings of a line are not written over
 /// each other. None on a thin lane, nor of a bus not shown (`hidden`).
 pub fn bits_in(
     doc: &Document,
     claims: &[Claim],
-    hidden: &[usize],
+    layout: &crate::layout::Layout,
     lanes: &[LaneScene],
     vp: &Viewport,
     lang: Lang,
 ) -> Vec<BitMarks> {
+    let hidden = &layout.hidden_claims;
     let mut out: Vec<BitMarks> = vec![];
     for (ci, c) in claims.iter().enumerate().filter(|(ci, _)| !hidden.contains(ci)) {
-        for (name, bits) in bits_of(doc, c, vp) {
+        for (name, (bits, cells)) in bits_of(doc, c, vp) {
             let Some(lane) = doc
                 .line_index(name)
                 .and_then(|line| (lanes.iter()).position(|l| l.lane.kind == LaneKind::Digital(line) && !l.lane.thin))
@@ -264,7 +290,16 @@ pub fn bits_in(
                     }
                 })
                 .collect();
-            out.push(BitMarks { lane, claim: ci, bits });
+            let from = layout.derived.iter().find(|d| d.name == name).map(|d| &d.from);
+            let over = from.and_then(|v| doc.analog.iter().position(|a| &a.name == v));
+            out.push(BitMarks {
+                lane,
+                claim: ci,
+                bits,
+                cells: cells.into_iter().map(|t| vp.x_of(t)).collect(),
+                over: over
+                    .and_then(|k| (lanes.iter()).position(|l| l.lane.kind == LaneKind::Analog(k) && !l.lane.thin)),
+            });
         }
     }
     out
@@ -280,7 +315,7 @@ fn of_a_word(c: &Claim) -> impl Fn(Tick) -> bool + '_ {
 }
 
 /// The bits of claim `c` in view, by its data line (none where they have no room, or its reading does not tell).
-fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Vec<Bit>)> {
+fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bits)> {
     if let Some(r) = &c.reads {
         let Some((first, end)) = r.roomy(vp, BIT_PX) else {
             return vec![];
@@ -292,7 +327,7 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Vec
                     .filter(|&i| of_word(r.t[i]))
                     .filter_map(|i| Some((r.t[i] as f64, (*v.get(i)? != 0) as u8, What::Data)))
                     .collect();
-                (name.as_str(), bits)
+                (name.as_str(), (bits, vec![]))
             })
             .collect();
     }
@@ -305,14 +340,18 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Vec
     let bits = match c.protocol.as_str() {
         "uart" => uart_bits(doc, c, line, vp),
         "can" => can_bits(doc, c, line, vp),
-        "rgb_led" => led_bits(doc, c, line, vp),
+        "rgb_led" => led_bits(doc, c, line, vp).map(|b| (b, vec![])),
         _ => None,
     };
     let (t0, t1) = (vp.t0, vp.t1());
-    let seen = |b: &Bit| t0 <= b.0 && b.0 <= t1;
-    bits.map(|b| (name, b.into_iter().filter(seen).collect()))
-        .into_iter()
-        .collect()
+    let seen = |t: f64| t0 <= t && t <= t1;
+    bits.map(|(mut b, mut cells)| {
+        b.retain(|b| seen(b.0));
+        cells.retain(|&t| seen(t));
+        (name, (b, cells))
+    })
+    .into_iter()
+    .collect()
 }
 
 /// Whether a bit of so many ticks has the room of a digit in view `vp`.
@@ -327,7 +366,7 @@ fn span(vp: &Viewport) -> (Tick, Tick) {
 
 /// A UART's data bits and its parity: at each one's middle, counted from its start bit's edge at the speed of the
 /// stretch the character is in.
-fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Bits> {
     let layer = |n: &str| c.layers.iter().find(|l| l.name == n);
     let chars = layer("chars").or_else(|| layer("bytes"))?;
     let told = c.params["baud"].as_f64().filter(|b| *b > 0.0).map(|b| doc.tick_hz / b);
@@ -344,7 +383,7 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
     };
     let low_rest = c.params["idle"].as_u64() == Some(0);
     let (a, b) = span(vp);
-    let mut out = vec![];
+    let (mut out, mut cells) = (vec![], vec![]);
     for i in chars.track.range(a, b) {
         let s = chars.track.item(i).s;
         let unit = unit_at(s)?;
@@ -356,6 +395,8 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
         let Some(value) = row["value"].as_u64().or_else(|| hex(&row["hex"])) else {
             continue;
         };
+        // (from its start bit's beginning to its stop bit's)
+        cells.extend((0..n + 2 + parity as usize).map(|k| s as f64 + unit * k as f64));
         let at = |k: usize| s as f64 + unit * (k as f64 + 1.5);
         out.extend((0..n).map(|k| (at(k), (value >> k & 1) as u8, What::Nth(k))));
         if parity {
@@ -363,20 +404,20 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
             out.push((at(n), (level != low_rest) as u8, What::Parity));
         }
     }
-    Some(out)
+    Some((out, cells))
 }
 
-/// A CAN's bits: at each one's middle, counted from the last edge as its receivers do; what is stuffed (after five
-/// alike; in a CAN FD's CRC, before every four bits) told apart. Of a frame sent at two speeds (CAN FD with BRS) its
-/// fast bits are left out until they have room too.
-fn can_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+/// A CAN's bits: at each one's middle, counted from the last edge to dominant as its receivers do; what is stuffed
+/// (after five alike; in a CAN FD's CRC, before every four bits) told apart. Of a frame sent at two speeds (CAN FD with
+/// BRS) its fast bits are left out until they have room too.
+fn can_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Bits> {
     let unit = doc.tick_hz / c.params["bitrate"].as_f64().filter(|b| *b > 0.0)?;
     if !room(unit, vp) {
         return None;
     }
     let frames = c.layers.iter().find(|l| l.name == "frames")?;
     let (a, b) = span(vp);
-    let mut out = vec![];
+    let (mut out, mut cells) = (vec![], vec![]);
     for i in frames.track.range(a, b) {
         let (row, it) = (frames.value(i), frames.track.item(i));
         let is = |k: &str| row[k].as_bool() == Some(true) || row[k].as_u64() == Some(1);
@@ -405,9 +446,14 @@ fn can_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewp
                 crc: if bytes <= 16 { 17 } else { 21 },
             }),
         };
-        out.extend(can_frame(it.s as f64, it.e as f64, unit, &edges, &shape));
+        let bits = can_frame(it.s as f64, it.e as f64, unit, &edges, &shape);
+        // (half way between two bits' middles; not over the fast ones left out)
+        cells.push(it.s as f64);
+        let near = |w: &&[Bit]| w[1].0 - w[0].0 < 1.5 * unit;
+        cells.extend(bits.windows(2).filter(near).map(|w| (w[0].0 + w[1].0) / 2.0));
+        out.extend(bits);
     }
-    Some(out)
+    Some((out, cells))
 }
 
 /// How a CAN frame's bits go on the line.
@@ -482,7 +528,8 @@ fn can_frame(s: f64, e: f64, unit: f64, edges: &[Tick], shape: &CanShape) -> Vec
         run = if bit == last && !extra { run + 1 } else { 1 };
         last = bit;
         at = match edges.get(k) {
-            Some(&x) if (x as f64) < at + long + now / 2.0 => x as f64,
+            // (an edge to dominant alone: the other way the bus goes back by its resistors, late)
+            Some(&x) if k % 2 == 1 && (x as f64) < at + long + now / 2.0 => x as f64,
             _ => at + long,
         };
     }

@@ -122,6 +122,16 @@ fn rect_x(mesh: &mut Mesh, x0: f32, x1: f32, y0: f32, y1: f32, c: Color32) {
     }
 }
 
+/// Where the bits read of lane `li` begin by the sender's clock (`reads::BitMarks::cells`): dashes down the lane `r`.
+fn bit_cells(mesh: &mut Mesh, scene: &wireskein_view::scene::Scene, li: usize, r: Rect, c: Color32) {
+    for x in wireskein_view::reads::cells_on(&scene.bits, li) {
+        let x = (r.left() + x).round();
+        for (y0, y1) in wireskein_view::reads::cell_strokes(r.top() + 1.0, r.bottom() - 1.0) {
+            rect_x(mesh, x, x + 1.0, y0, y1, c);
+        }
+    }
+}
+
 /// A line's shapes into the mesh at x = left + seg.x, clipped to [cl, cr] (as the prototype draws them: edges
 /// closer than 2 px one solid block, a stretch of busy blocks its two level lines once).
 #[allow(clippy::too_many_arguments)]
@@ -1465,6 +1475,7 @@ fn draw_lanes(
             LaneContent::Digital(segs) => {
                 n_shapes += segs.len();
                 let (y_hi, y_lo) = (pr.top() + 4.0, pr.bottom() - 4.0);
+                bit_cells(&mut mesh, scene, li, pr, pal.dim.gamma_multiply(0.7));
                 draw_segs(
                     &mut mesh,
                     segs,
@@ -1535,6 +1546,7 @@ fn draw_lanes(
                         pal.grid.gamma_multiply(0.5),
                     );
                 }
+                bit_cells(&mut mesh, scene, li, pr, pal.dim.gamma_multiply(0.7));
                 // where the digital line made of it changes: dashes at its thresholds
                 for &v in cuts.iter().filter(|v| lo <= **v && **v <= hi) {
                     let y = ymap(v);

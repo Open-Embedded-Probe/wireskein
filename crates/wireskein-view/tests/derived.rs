@@ -716,3 +716,51 @@ fn the_periods_and_delays_follow_a_new_threshold() {
     run_jobs(&mut s);
     assert_eq!(got(&s), (None, None));
 }
+
+/// Where no bus is found it is said why: no line moves (voltages alone, a digital line of none of them), or what each
+/// line does; the names as shown.
+#[test]
+fn no_bus_and_nothing_that_moves_is_said() {
+    use wireskein_view::results::Results;
+    let flat = |name: &str, v: f32| AnalogLine::new(name, "V", 0.0, 10.0, vec![v; 1000]);
+    // voltages alone
+    let mut d = analog_only();
+    d.analog = vec![flat("SDA", 0.0), flat("SCL", 3.3)];
+    let s = open(d);
+    let r = Results::of(&s);
+    assert_eq!(r.headline, "No line moves");
+    assert!(r.no_buses.unwrap().text.contains("pull-ups"));
+    let lines: Vec<&str> = r.lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(lines, ["SDA: stays at 0 V", "SCL: stays at 3.3 V"]);
+    // a sine beside them: it moves, as no digital signal
+    let mut d = analog_only();
+    d.analog.retain(|a| a.name == "SIN" || a.name == "VCC");
+    let r = Results::of(&open(d));
+    assert_eq!(r.headline, "No bus found");
+    assert!(r.lines[0].text.ends_with("V, not a digital signal"), "{:?}", r.lines);
+    // a recording with a bus says none of it
+    let r = Results::of(&open(analog_only()));
+    assert!(r.no_buses.is_none() && r.lines.is_empty());
+}
+
+/// Where a UART's bits begin is on the voltage's lane too, by the start bit and the speed, not by the edges.
+#[test]
+fn where_the_bits_begin_is_on_the_voltage_too() {
+    let mut s = open(doc().0);
+    derive(&mut s, "auto").unwrap();
+    run_jobs(&mut s);
+    let i = (s.analysis().unwrap().claims.iter())
+        .position(|c| c.protocol == "uart" && c.roles[0].1 == "A0_d")
+        .expect("the UART of the voltage");
+    s.apply(Command::ShowRange { t0: 950.0, t1: 2050.0 }).unwrap();
+    let sc = s.scene(wireskein_view::command::ViewId(1), 7.0).unwrap();
+    let m = sc.bits.iter().find(|m| m.claim == i).expect("its bits");
+    let over = m.over.expect("the voltage's lane");
+    assert_eq!(sc.lanes[over].lane.label, "A0");
+    assert_eq!(wireskein_view::reads::cells_on(&sc.bits, over).count(), m.cells.len());
+    // the first character: ten places, a bit (100 ticks) apart
+    let px = 100.0 / sc.viewport.tpp as f32;
+    for w in m.cells[..10].windows(2) {
+        assert!((w[1] - w[0] - px).abs() < 0.05 * px, "{:?}", m.cells);
+    }
+}

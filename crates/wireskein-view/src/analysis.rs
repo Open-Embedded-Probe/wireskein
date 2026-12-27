@@ -272,6 +272,8 @@ pub struct Analysis {
     pub relations: Vec<Value>,
     /// what was found worth a look, in time order (docs/analysis-format.md §4.2; `findings`)
     pub findings: Vec<crate::findings::Finding>,
+    /// where no bus was read: what each line does (docs/analysis-format.md §4.3)
+    pub no_bus: Vec<Value>,
     /// the outcomes of the protocol tables written in the app, run on this part (`crate::drafts::run_on`)
     pub tables: Vec<crate::drafts::TableRun>,
     /// what the marker dialects in use did on this part (`crate::drafts::markers_on`; None: none given)
@@ -304,6 +306,7 @@ impl Analysis {
             error: Some(e),
             relations: vec![],
             findings: vec![],
+            no_bus: vec![],
             tables: vec![],
             segments: None,
             segment: None,
@@ -1080,6 +1083,7 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         error: None,
         relations: p.and_then(|p| p["relations"].as_array()).cloned().unwrap_or_default(),
         findings: p.map(crate::findings::of_part).unwrap_or_default(),
+        no_bus: p.and_then(|p| p["no_bus"].as_array()).cloned().unwrap_or_default(),
         tables: p
             .and_then(|p| p.get("tables"))
             .and_then(|t| serde_json::from_value(t.clone()).ok())
@@ -1128,6 +1132,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         error: None,
         relations: vec![],
         findings: vec![],
+        no_bus: vec![],
         tables: vec![],
         segments: None,
         segment: None,

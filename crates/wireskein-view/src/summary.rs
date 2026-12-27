@@ -48,6 +48,9 @@ pub struct Summary {
     pub buses: Option<Vec<Bus>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<Quality>,
+    /// where no bus was found: what each line does (docs/analysis-format.md §4.3)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_bus: Vec<Value>,
     pub verdict: Option<Verdict>,
     /// the analysis is still running (the buses and the quality come when it ends)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -509,6 +512,63 @@ fn line_of_role(roles: &[(String, String)], role: &str) -> Option<String> {
     roles.iter().find(|(r, _)| r == role).map(|(_, l)| l.clone())
 }
 
+/// Where no bus was found in a session's recording: what each line does, by the names shown, its voltages with no
+/// digital line of their own too (a recording of voltages alone, none of them a digital signal, is not analysed).
+fn no_bus_of(s: &Session) -> Vec<Value> {
+    let (Some(d), a) = (&s.doc, s.analysis()) else {
+        return vec![];
+    };
+    if a.is_some_and(|a| !a.claims.is_empty() || a.error.is_some()) || (a.is_none() && !d.lines.is_empty()) {
+        return vec![];
+    }
+    let mut out = a.map(|a| a.no_bus.clone()).unwrap_or_default();
+    for x in &mut out {
+        if let Some(l) = x["line"].as_str() {
+            x["line"] = s.layout.shown_name(l).to_string().into();
+        }
+    }
+    for v in &d.analog {
+        if s.layout.derived.iter().any(|x| x.from == v.name) || !(v.min <= v.max) {
+            continue;
+        }
+        out.push(wireskein_analysis::no_bus::voltage(
+            &v.name,
+            &v.unit,
+            v.lo() as f64,
+            v.hi() as f64,
+        ));
+    }
+    out
+}
+
+/// What a line does (an entry of `no_bus`), in words.
+fn does_text(d: &Value, lang: Lang) -> String {
+    let f = |k: &str| d[k].as_f64().unwrap_or(0.0);
+    let k = match d["does"].as_str().unwrap_or("") {
+        "still" if d["volts"].is_number() => "does.volts",
+        "still" if f("level") > 0.0 => "does.high",
+        "still" => "does.low",
+        "clock" => "does.clock",
+        "fast" => "does.fast",
+        "voltage" => "does.voltage",
+        _ if d["changes"] == 1 => "does.once",
+        _ => "does.moves",
+    };
+    fill(
+        tr(k, lang),
+        &[
+            ("line", d["line"].as_str().unwrap_or("").into()),
+            ("volts", trim(f("volts"), 2)),
+            ("freq", crate::time::fmt_speed(f("freq_hz"))),
+            ("duty", trim(f("duty") * 100.0, 1)),
+            ("n", d["changes"].as_u64().unwrap_or(0).to_string()),
+            ("low", trim(f("low"), 2)),
+            ("high", trim(f("high"), 2)),
+            ("unit", d["unit"].as_str().unwrap_or("").into()),
+        ],
+    )
+}
+
 /// How well the claims read: each one's `undersampled` and `reading`.
 pub fn quality_of(a: &Analysis) -> Quality {
     let mut q = Quality::default();
@@ -755,6 +815,7 @@ impl Summary {
             recording: s.doc.as_ref().map(recording_of),
             buses: analysed.map(|a| buses_of(a, s)),
             quality: analysed.map(quality_of),
+            no_bus: if analysing { vec![] } else { no_bus_of(s) },
             verdict: verdict_of(s, lang),
             analysing,
             analysis_error: a.and_then(|a| a.error.clone()),
@@ -768,10 +829,16 @@ impl Summary {
             recording: None,
             buses: None,
             quality: None,
+            no_bus: vec![],
             verdict: run_verdict(r),
             analysing: !r.verified,
             analysis_error: r.error.clone(),
         }
+    }
+
+    /// Whether no bus was found because no line moves.
+    pub fn nothing_moves(&self) -> bool {
+        !self.no_bus.is_empty() && self.no_bus.iter().all(|d| d["does"] == "still")
     }
 
     /// As JSON.
@@ -863,6 +930,17 @@ impl Summary {
                     Level::Dim
                 };
                 out.push(row(S::Buses, level, text, None));
+            }
+            _ if !self.no_bus.is_empty() => {
+                let why = if self.nothing_moves() {
+                    "summary.still"
+                } else {
+                    "summary.no_buses"
+                };
+                out.push(row(S::Buses, Level::Warn, t(why).into(), None));
+                for d in self.no_bus.iter().take(wireskein_analysis::no_bus::MOST_SAID) {
+                    out.push(row(S::Buses, Level::Dim, does_text(d, lang), None));
+                }
             }
             Some(bs) if bs.is_empty() => out.push(row(S::Buses, Level::Warn, t("summary.no_buses").into(), None)),
             Some(bs) => {
@@ -956,7 +1034,9 @@ impl Summary {
                     );
                     out.push(row(S::Quality, Level::Warn, text, Some(Target::Tick { tick: x.tick })));
                 }
-                if q.undersampled.is_empty() && q.noisy.is_empty() && q.stopped.is_empty() {
+                if self.buses.as_ref().is_some_and(|b| b.is_empty()) {
+                    out.push(row(S::Quality, Level::Dim, t("summary.quality_none").into(), None));
+                } else if q.undersampled.is_empty() && q.noisy.is_empty() && q.stopped.is_empty() {
                     out.push(row(S::Quality, Level::Ok, t("summary.quality_ok").into(), None));
                 }
             }
@@ -1214,6 +1294,7 @@ impl Summary {
                     .collect(),
             ),
             quality: Some(q),
+            no_bus: p.and_then(|p| p["no_bus"].as_array()).cloned().unwrap_or_default(),
             verdict: None,
             analysing: false,
             analysis_error: None,
@@ -1227,6 +1308,7 @@ impl Summary {
             recording: None,
             buses: None,
             quality: None,
+            no_bus: vec![],
             verdict: Some(verdict_of_report(rep)),
             analysing: false,
             analysis_error: None,
@@ -1276,7 +1358,7 @@ impl Summary {
         }
         if let Some(bs) = &self.buses {
             if bs.is_empty() {
-                out.push("no bus found".into());
+                out.extend(wireskein_analysis::no_bus::text(&self.no_bus));
             }
             let pw = bs.iter().map(|b| b.protocol.chars().count()).max().unwrap_or(0);
             let vw = bs.iter().map(|b| b.verdict.chars().count()).max().unwrap_or(0);
@@ -1369,7 +1451,11 @@ impl Summary {
                     g(x.tick as f64 / rate, 6)
                 ));
             }
-            if q.undersampled.is_empty() && q.noisy.is_empty() && q.stopped.is_empty() {
+            if self.buses.as_ref().is_some_and(|b| !b.is_empty())
+                && q.undersampled.is_empty()
+                && q.noisy.is_empty()
+                && q.stopped.is_empty()
+            {
                 out.push("quality: the rate is enough for every clock, no noise, no line stopped".into());
             }
         }

@@ -13,6 +13,7 @@ from pathlib import Path
 FORMAT = "wireskein-summary/1"
 MAX_LISTED = 20         # the losses and the failed results listed at most (the rest counted)
 NOISY = 0.01            # a line's share of glitches or ringing over this is noisy (the analysis's own threshold)
+MOST_SAID = 16          # the lines of a recording no bus was found in told in words at most (the rest counted)
 ENCODINGS = ("bits", "events", "analog", "analog-f32", "any_high", "any_low", "change_latch")
 
 
@@ -304,7 +305,7 @@ def of_document(rec: dict, doc: dict) -> dict:
         if found:
             b["findings"] = found
     return {"format": FORMAT, "recording": rec, "buses": buses,
-            "quality": q, "verdict": None}
+            **({"no_bus": p["no_bus"]} if p.get("no_bus") else {}), "quality": q, "verdict": None}
 
 
 def verdict_of_report(rep: dict) -> dict:
@@ -420,6 +421,33 @@ def fmt_rate(hz: float) -> str:
     return f"{_trim(hz, 3)} S/s"
 
 
+def _hz(f: float) -> str:
+    """A frequency to four digits: "1 MHz", "32.77 kHz"."""
+    v, u = (f / 1e6, "MHz") if f >= 1e6 else (f / 1e3, "kHz") if f >= 1e3 else (f, "Hz")
+    return f"{v:.4g} {u}"
+
+
+def no_bus_text(does: list) -> list[str]:
+    """In words for the command line (Rust's `no_bus::text`): that no bus was found, why where it is plain, and what
+    each line does (the part's `no_bus`, docs/analysis-format.md §4.3)."""
+    out = ["no bus found: no line moves" if does and all(d["does"] == "still" for d in does) else "no bus found"]
+    for d in does[:MOST_SAID]:
+        if d["does"] == "still":
+            what = ("stays high" if d["level"] else "stays low") if "level" in d else f"stays at {d['volts']:.4g} V"
+        elif d["does"] == "clock":
+            what = f"a steady square wave of {_hz(d['freq_hz'])}, high {d['duty'] * 1e2:.3g} %"
+        elif d["does"] == "fast":
+            what = f"{d['changes']} changes, most within 2 samples of the last: capture faster"
+        elif d["does"] == "voltage":
+            what = f"{d['low']:.4g} to {d['high']:.4g} {d['unit']}, not a digital signal"
+        else:
+            what = "1 change" if d["changes"] == 1 else f"{d['changes']} changes"
+        out.append(f"  {d['line']}: {what}")
+    if len(does) > MOST_SAID:
+        out.append(f"  ... {len(does) - MOST_SAID} more lines")
+    return out
+
+
 def _label(b: dict) -> str:
     return f"{b['protocol']}({', '.join(f'{r}={line}' for r, line in b['roles'].items())})"
 
@@ -445,7 +473,7 @@ def text(s: dict) -> list[str]:
     bs = s.get("buses")
     if bs is not None:
         if not bs:
-            out.append("no bus found")
+            out += no_bus_text(s.get("no_bus") or [])
         pw = max((len(b["protocol"]) for b in bs), default=0)
         vw = max((len(b["verdict"]) for b in bs), default=0)
         for b in bs:
@@ -487,7 +515,7 @@ def text(s: dict) -> list[str]:
         for x in q["stopped"]:
             what = "oscillates from" if x.get("oscillating") else "stopped changing at"
             out.append(f"quality: {name(x['bus'])}: {x['line']} {what} {_g(x['tick'] / rate)} s")
-        if not (q["undersampled"] or q["noisy"] or q["stopped"]):
+        if bs and not (q["undersampled"] or q["noisy"] or q["stopped"]):
             out.append("quality: the rate is enough for every clock, no noise, no line stopped")
     v = s.get("verdict")
     if v:

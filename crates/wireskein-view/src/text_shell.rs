@@ -110,6 +110,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "The rate is too low for {clock}",
         "{clock} にはレートが足りません",
     ),
+    ("results.still", "No line moves", "どの線も動いていません"),
     ("results.analysis_failed", "The analysis failed", "解析に失敗しました"),
     ("results.add_bus", "+ Add a bus", "＋ バスを足す"),
     (

@@ -39,6 +39,32 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "解析に失敗しました: {e}",
     ),
     ("summary.no_buses", "No bus found", "バスは見つかりませんでした"),
+    (
+        "summary.still",
+        "No line moves. Check the wires, the ground, the supply and the pull-ups; if they are right, nothing was sent \
+         meanwhile",
+        "どの線も動いていません。配線、GND、電源、プルアップを確かめてください。正しければ、この間は何も送られていません",
+    ),
+    ("does.low", "{line}: stays low", "{line}: Low のまま"),
+    ("does.high", "{line}: stays high", "{line}: High のまま"),
+    ("does.volts", "{line}: stays at {volts} V", "{line}: {volts} V のまま"),
+    (
+        "does.clock",
+        "{line}: a steady square wave of {freq}, high {duty} %",
+        "{line}: {freq} の一定の繰り返し（High {duty} %）",
+    ),
+    (
+        "does.fast",
+        "{line}: {n} changes, too fast for the sampling rate",
+        "{line}: 変化 {n} 回。サンプリングレートに対して速すぎます",
+    ),
+    ("does.once", "{line}: changes once", "{line}: 変化 1 回"),
+    ("does.moves", "{line}: {n} changes", "{line}: 変化 {n} 回"),
+    (
+        "does.voltage",
+        "{line}: {low} to {high} {unit}, not a digital signal",
+        "{line}: {low}〜{high} {unit}。デジタルの信号ではないようです",
+    ),
     ("summary.errors", "{n} errors", "エラー {n} 件"),
     ("summary.unread", "{n} unread", "未解読 {n} 件"),
     ("summary.restored", "{n} restored", "復元 {n} 件"),

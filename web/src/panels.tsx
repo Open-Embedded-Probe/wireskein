@@ -614,6 +614,8 @@ interface Results {
   verdict: SummaryRow[];
   buses: BusRow[];
   no_buses: SummaryRow | null;
+  /** under it, what each line does */
+  lines: SummaryRow[];
   quality: SummaryRow[];
   recording: SummaryRow[];
   advice: string | null;
@@ -716,6 +718,7 @@ function Buses() {
   return (
     <>
       <Show when={results()?.no_buses}>{(n) => <Said level={n().level} text={n().text} />}</Show>
+      <For each={results()?.lines ?? []} keyed={false}>{(n) => <Said level={n().level} text={n().text} />}</For>
       <For each={results()?.buses ?? []} keyed={false}>
         {(b) => (
           <Item

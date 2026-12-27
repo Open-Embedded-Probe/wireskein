@@ -46,6 +46,8 @@ pub struct Results {
     pub buses: Vec<BusRow>,
     /// in the buses' place, why there are none (being analyzed, none found, the analysis failed)
     pub no_buses: Option<Row>,
+    /// under it, what each line does
+    pub lines: Vec<Row>,
     pub quality: Vec<Row>,
     pub recording: Vec<Row>,
     /// the capture just taken lost data: what to take it at instead (its link gone: said among the rows)
@@ -424,6 +426,13 @@ fn headline(s: &Session, sum: &Summary, n_buses: usize) -> (Level, String) {
     if sum.analysis_error.is_some() {
         return (Level::Fail, t("results.analysis_failed").into());
     }
+    if sum.nothing_moves() {
+        return (Level::Warn, t("results.still").into());
+    }
+    if let Some(d) = sum.no_bus.iter().find(|d| d["does"] == "fast") {
+        let line = d["line"].as_str().unwrap_or("").to_string();
+        return (Level::Warn, said("results.too_slow", "clock", line));
+    }
     if sum.buses.is_none() {
         return (Level::Dim, t("summary.not_analysed").into());
     }
@@ -495,6 +504,7 @@ impl Results {
             verdict: vec![],
             buses,
             no_buses: None,
+            lines: vec![],
             quality: vec![],
             recording: vec![],
             advice: advice(s),
@@ -505,6 +515,7 @@ impl Results {
                 Section::Verdict if judged => r.verdict.push(row),
                 Section::Verdict => {}
                 Section::Buses if r.buses.is_empty() && r.no_buses.is_none() => r.no_buses = Some(row),
+                Section::Buses if r.buses.is_empty() => r.lines.push(row),
                 Section::Buses => {}
                 // while it is being analyzed, said once (in the buses' place)
                 Section::Quality if row.level == Level::Dim => {}

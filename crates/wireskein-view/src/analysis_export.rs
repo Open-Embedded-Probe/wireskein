@@ -202,6 +202,10 @@ impl ExportWork {
                 &hints_in,
                 &wireskein_analysis::Shape::of("all"),
             )?;
+            if claims.is_empty() {
+                let does = wireskein_analysis::no_bus::of(lines, &[], p.tick_hz);
+                part.insert("no_bus".into(), Value::Array(does));
+            }
             part.insert("claims".into(), Value::Array(claims));
             if !relations.is_empty() {
                 part.insert("relations".into(), Value::Array(relations));

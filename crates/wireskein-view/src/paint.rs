@@ -358,6 +358,16 @@ impl Paint {
     }
 }
 
+/// Where the bits read of lane `li` begin by the sender's clock (`reads::BitMarks::cells`): dashes down the lane.
+fn bit_cells(p: &mut Paint, scene: &Scene, li: usize, left: f32, top: f32, bot: f32) {
+    for x in crate::reads::cells_on(&scene.bits, li) {
+        let x = (left + x).round();
+        for (y0, y1) in crate::reads::cell_strokes(top + 1.0, bot - 1.0) {
+            p.rect(x, y0, x + 1.0, y1, theme(pal::DIM), 0.7);
+        }
+    }
+}
+
 /// A line's shapes at x = left + seg.x, clipped to [cl, cr] (as the desktop app draws them: edges closer than 2 px
 /// one solid block, a stretch of busy blocks its two level lines once).
 #[allow(clippy::too_many_arguments)]
@@ -1338,6 +1348,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
         // the content
         p.with_clip(plot_clip, |p| match &l.content {
             LaneContent::Digital(segs) => {
+                bit_cells(p, scene, li, plot_l, top, bot);
                 draw_segs(p, segs, plot_l, plot_l, w, top + 4.0, bot - 4.0, c, ca);
                 // where its glitch filter hid pulses: a strip along the lane's foot
                 for &(_, x0, x1) in scene.hidden.iter().filter(|h| h.0 == li) {
@@ -1375,6 +1386,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     let y = ymap(v as f32);
                     p.rect(plot_l, y, w, y + 1.0, theme(pal::GRID), 0.5);
                 }
+                bit_cells(p, scene, li, plot_l, top, bot);
                 // where the digital line made of it changes: dashes at its thresholds
                 for &v in cuts.iter().filter(|v| lo <= **v && **v <= hi) {
                     let y = ymap(v);

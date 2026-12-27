@@ -168,6 +168,7 @@ const PART: &[&str] = &[
     "lines",
     "undeclared",
     "claims",
+    "no_bus",
     "findings",
     "split",
     "window",
@@ -176,6 +177,9 @@ const PART: &[&str] = &[
     "events",
     "thresholds_found",
     "skipped_channels",
+];
+const NO_BUS: &[&str] = &[
+    "line", "does", "level", "volts", "freq_hz", "duty", "changes", "low", "high", "unit",
 ];
 const CLAIM: &[&str] = &[
     "protocol",
@@ -467,6 +471,7 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         (_, "hints" | "spec") if parent == DOC => K::Core,
         (_, "claims") if parent == PART => K::Own(CLAIM),
         (_, "findings") if parent == PART => K::Own(FINDING),
+        (_, "no_bus") if parent == PART => K::Own(NO_BUS),
         (_, "buses") if parent == PART => K::Own(if cx.joined { BUS_JOINED } else { BUS }),
         (_, "lines") if parent == PART => K::Own(LINE),
         (_, "undeclared") if parent == PART => K::Own(UNDECLARED),

@@ -735,6 +735,13 @@ fn each_bit_read_is_written_on_its_data_line_whatever_the_bus() {
         let want = sc.viewport.x_of(c.s as f64) + tenth * (k as f32 + 1.5);
         assert!((b.x - want).abs() < tenth * 0.1, "bit {k}: {} {want}", b.x);
     }
+    // where each begins, from its start bit's beginning to its stop bit's: half a bit before each middle
+    assert_eq!((m.cells.len(), m.over), (10, None));
+    for (k, x) in m.cells.iter().enumerate() {
+        let want = sc.viewport.x_of(c.s as f64) + tenth * k as f32;
+        assert!((x - want).abs() < tenth * 0.1, "bit {k} begins: {x} {want}");
+    }
+    assert_eq!(wireskein_view::reads::cells_on(&sc.bits, m.lane).count(), 10);
     let b3 = &m.bits[3];
     assert_eq!(b3.said, format!("Read here: TX {} · bit 3", b3.bit));
     assert_eq!(

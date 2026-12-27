@@ -30,14 +30,19 @@
       "required": {"part": "int", "ticks": "int", "claims": "[claim]"},
       "optional": {"parts": "[int]", "tick0": "int", "start_ns": "int", "start_uncertainty_ns": "num", "boot_id": "str",
                    "relations": "[dict]", "window": "[int]", "segment": "dict", "events": "list", "split": "dict",
-                   "findings": "[finding]"}
+                   "findings": "[finding]", "no_bus": "[does]"}
     },
     "finding": {
       "required": {"kind": "str", "level": "str", "claim": "int", "lines": "[str]", "s": "int", "e": "int"},
       "optional": {"addr": "int", "rw": "str", "after": "int", "bit": "int", "silent": "int", "answered": "[int]",
                    "byte": "int", "changes": "int", "baud": "num", "usual": "int", "percent": "num", "value": "int",
                    "parity": "bool", "id": "int", "error": "str|null", "led": "int", "sent": "str", "got": "str",
-                   "volts": "num", "edges": "int", "rise_ns": "num", "limit_ns": "num"}
+                   "volts": "num", "edges": "int", "rise_ns": "num", "limit_ns": "num", "leds": "int", "high_ns": "num"}
+    },
+    "does": {
+      "required": {"line": "str", "does": "str"},
+      "optional": {"level": "int", "volts": "num", "freq_hz": "num", "duty": "num", "changes": "int", "low": "num",
+                   "high": "num", "unit": "str"}
     },
     "line": {
       "required": {"pin": "str", "initial": "int", "edges": "[int]"}

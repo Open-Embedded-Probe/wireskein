@@ -409,6 +409,10 @@ def _warn(doc: dict, key: str) -> None:
         _say_found(p, prefix, key == "claims")      # (decode reads only what its spec names: nothing to leave out)
         for x in p.get(key, []):
             _warn_one(x, prefix, "window" in p, split)
+        if key == "claims" and "no_bus" in p:
+            from .summary import no_bus_text
+            for line in no_bus_text(p["no_bus"]):
+                print(prefix + line, file=sys.stderr)
         _say_doubtful(p, prefix)
         _say_findings(p, prefix, (doc.get("capture") or {}).get("tick_hz"))
 

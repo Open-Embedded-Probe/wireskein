@@ -11,6 +11,7 @@ pub mod analog;
 pub mod annotate;
 pub mod decode;
 pub mod findings;
+pub mod no_bus;
 pub mod order;
 pub mod report;
 pub mod segments;
@@ -1123,6 +1124,9 @@ pub fn analyze_file_asked(
             let found = findings::of(&claims, lines, &volts, rate, p.ticks, window);
             if !found.is_empty() {
                 d.insert("findings".into(), Value::Array(found));
+            }
+            if claims.is_empty() && window.is_none() {
+                d.insert("no_bus".into(), Value::Array(no_bus::of(lines, &p.analog, rate)));
             }
         }
         if let Some((a, b)) = window {

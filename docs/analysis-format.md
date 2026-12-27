@@ -259,6 +259,7 @@ tried, `--hint` / `--devices`) in place of `spec`, and in each part, in place of
 | `relations[]` | Pairs of claims read together (a command line and its answers): `scpi` with its `exchanges`, and protocols of others on a UART pair (`uart_pair`, [protocols](protocols.md) §3.1) with their `messages`, `checks_passed`, `checks_failed` |
 | `thresholds_found` | The analog channels read as logic without being asked, being digital signals: `{NAME: [LOW, HIGH]}` in volts, the threshold found from the samples (`--threshold` sets one, or leaves the channel out) |
 | `findings` | What is worth a look (§4.2); left out when there is nothing |
+| `no_bus` | Where `claims` is empty: what each line does (§4.3) |
 | `analysis_seconds` | At the top: how long the analysis took (differs every run) |
 | `window`, `segment`, `events` | With `--window` / `--segment` (a range inside one part: `--part` names it when there are several) |
 
@@ -340,6 +341,22 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `slow_rise` | warn | An I2C line takes longer from 30 to 70 % than its speed allows (1000 ns up to 100 kHz, 300 ns up to 400 kHz, 120 ns up to 1 MHz): the pull-up is weak | `rise_ns` (the middle one of its rises), `limit_ns` |
 | `ringing` | warn | After an edge the voltage swings past its level and back, by more than 40 % of the way between the levels in all (told once a line, where it is widest) | `volts` (the swing), `edges` (after how many) |
 | `not_read` | warn | A stretch of a part read in pieces that the bus was read badly in, or not at all (`split.doubtful` says why): the bus changed its speed there, say, or something else took the lines | |
+
+### 4.3 Where no bus is read (no_bus)
+
+In a part with no claim (read whole, not in `--mode select`), what each of its lines does, an entry a line, from both engines: why there is no bus is often plain from it.
+
+```json
+"no_bus": [{"line": "SDA", "does": "still", "level": 0}, {"line": "SCL", "does": "still", "level": 1}]
+```
+
+| `does` | What it is | Its figures |
+| --- | --- | --- |
+| `still` | It never changes: a wire off, no ground, no supply, no pull-up, or nothing sent meanwhile | `level` (0, 1), or `volts` of a voltage |
+| `clock` | A steady square wave alone: a clock, a PWM | `freq_hz`, `duty` (its high's share of the period) |
+| `fast` | Half its changes come within two samples of the last: capture faster | `changes` |
+| `moves` | It changes, as no protocol known here | `changes` |
+| `voltage` | A voltage that is no digital signal | `low`, `high`, `unit` |
 
 ## 5. The field set, and the two engines
 

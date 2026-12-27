@@ -470,6 +470,10 @@ impl AnalysisWork {
             }
         };
         let mut part = json!({"part": p.part, "claims": claims});
+        if part["claims"].as_array().is_some_and(|c| c.is_empty()) {
+            let lines: &[wireskein_io::Line] = lines_owned.as_deref().unwrap_or(&p.lines);
+            part["no_bus"] = Value::Array(wireskein_analysis::no_bus::of(lines, &[], p.tick_hz));
+        }
         if !relations.is_empty() {
             part["relations"] = Value::Array(relations);
         }

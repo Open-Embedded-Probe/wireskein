@@ -1203,6 +1203,14 @@ def _file_sources(path: Path, pins):
     return out
 
 
+def _no_bus(claims: list, cap: Capture, mode: str, select) -> dict:
+    """{"no_bus": what each line does} of a part no bus was read in (docs/analysis-format.md §4.3), else {}."""
+    if claims or select or mode == "select":
+        return {}
+    from ._engine import no_bus
+    return {"no_bus": no_bus.of(cap)}
+
+
 def only(cap: Capture, pins: list[str] | None) -> Capture:
     """The capture with only these channels (the others dropped before anything reads them)."""
     if not pins:
@@ -1671,7 +1679,8 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
                     _note_given_clock(ex["claims"], hints, float(cap.rate))
                     if items is not None:
                         _items_of_whole(ex["claims"], items, src.head.get("part", k), res)
-                    got = {"claims": ex["claims"], **{x: ex[x] for x in ("relations",) if x in ex}}
+                    got = {"claims": ex["claims"], **_no_bus(ex["claims"], cap, mode, select),
+                           **{x: ex[x] for x in ("relations",) if x in ex}}
                 parts.append({**_part_head(src.head, k, src.n, None), **got})
             doc = {"format": FORMAT, "wireskein": __version__, "hints": hints,
                    "capture": _capture_of(path, srcs[0].raw), "parts": parts}
@@ -1722,6 +1731,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
         if items is not None:
             _items_of_whole(ex["claims"], items, heads[k].get("part", firsts[k]), res)
         out = {**_part_head(heads[k], firsts[k], cap.n_samples, spans[k]), "claims": ex["claims"],
+               **({} if window else _no_bus(ex["claims"], cap, mode, select)),
                **{x: ex[x] for x in ("window", "relations") if x in ex}}
         if hit:
             out["segment"] = {"path": hit[0].path(), "raw": hit[0].raw, "issues": hit[0].issues}
