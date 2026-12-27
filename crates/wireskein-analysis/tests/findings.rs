@@ -653,3 +653,79 @@ fn a_modbus_request_refused_and_one_nobody_answers() {
     assert_eq!(kinds(&f), ["modbus_no_answer"], "{f:?}");
     assert_eq!((&f[0]["unit"], &f[0]["lines"]), (&json!(5), &json!(["RX"])));
 }
+
+#[test]
+fn a_receiver_that_lost_its_transmitter() {
+    // SBUS: 100000 baud, 8E2, upside down, a frame each 7 ms
+    let sent = |flags: &[u8]| {
+        let (mut e, mut level) = (vec![], 0u8);
+        for (k, &f) in flags.iter().enumerate() {
+            let mut t = 20_000 + 70_000 * k as i64;
+            let sticks = (0..22u8).map(|x| x.wrapping_mul(37).wrapping_add(k as u8));
+            for x in [0x0F].into_iter().chain(sticks).chain([f, 0]) {
+                let bits = (x as u16) << 1 | ((x.count_ones() & 1) as u16) << 9 | 0b11 << 10;
+                for b in 0..12 {
+                    let l = (bits >> b & 1) as u8 ^ 1;
+                    if l != level {
+                        e.push(t);
+                        level = l;
+                    }
+                    t += 100;
+                }
+            }
+        }
+        found(vec![line("RX", 0, e)], 20_000 + 70_000 * flags.len() as i64)
+    };
+    // (it rests low by its rules: nothing to see)
+    assert_eq!(sent(&[0; 8]), Vec::<Value>::new());
+    let f = sent(&[0, 0, 4, 0, 4, 4, 12, 12, 12, 0]);
+    let said: Vec<_> = f
+        .iter()
+        .map(|x| (x["kind"].as_str().unwrap(), x["frames"].clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [("rc_lost", json!(1)), ("rc_lost", json!(2)), ("rc_failsafe", json!(3))]
+    );
+    assert_eq!(
+        (&f[2]["level"], &f[2]["s"]),
+        (&json!("error"), &json!(20_000 + 6 * 70_000))
+    );
+}
+
+#[test]
+fn a_thermometer_asked_too_early_and_one_that_is_gone() {
+    // a tick a microsecond: a reset, a presence pulse or none, bytes with the lowest bit first
+    let (mut e, mut t) = (vec![], 1000i64);
+    let mut ask = |there: bool, bytes: &[u8]| {
+        let s = t;
+        e.extend([t, t + 500]);
+        if there {
+            e.extend([t + 530, t + 650]);
+        }
+        t += 1000;
+        for b in bytes {
+            for k in 0..8 {
+                e.extend([t, t + if b >> k & 1 == 1 { 6 } else { 60 }]);
+                t += 70;
+            }
+        }
+        t += 2000;
+        s
+    };
+    let pad = |crc: u8| [0xCC, 0xBE, 0x50, 0x05, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10, crc];
+    ask(true, &[0xCC, 0x44]);
+    let early = ask(true, &pad(0x1C));
+    let wrong = ask(true, &pad(0x1D));
+    let gone = ask(false, &[0xCC, 0x44]);
+    let lines = [line("DQ", 1, e)];
+    let (_, _, f) = analyze_found(&lines, &Default::default(), 1e6, t, &json!({}), &Shape::of("final")).unwrap();
+    let said: Vec<_> = f
+        .iter()
+        .map(|x| (x["kind"].as_str().unwrap(), x["s"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(
+        said,
+        [("power_on_value", early), ("bad_checksum", wrong), ("no_device", gone)]
+    );
+}

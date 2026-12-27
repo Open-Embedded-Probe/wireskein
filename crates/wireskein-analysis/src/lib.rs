@@ -37,7 +37,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
         "lin" => &["frames"],
         "dmx512" => &["packets"],
         "rvswd" | "swio" => &["dm", "dmi"],
-        "sync_unknown" => &["summary"],
+        "sync_unknown" => &["transfers", "summary"],
         "swd" | "usb_pd" | "dcc" => &["packets"],
         "swim" => &["transactions"],
         "cec" | "sent" | "hd44780" => &["messages"],

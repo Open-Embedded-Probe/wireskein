@@ -1035,6 +1035,14 @@ fn read(
         .filter(|e| e.len() != ch.edges.len());
     let divided = crate::kernels::divided(ch.edges, u, raw);
     let whole = framing == 1.0 && coverage == 1.0 && grid == Some(1.0) && l == 10;
+    let [away, rest] = [1 - idle, idle].map(|x| crate::pulsecode::pulses(ch, x).1);
+    // (a line of 55 and AA alone is such a code too: at a rate UARTs run at, theirs)
+    let odd = |b: &f64| (view.rate / u / b - 1.0).abs() >= UART_OWN_RATE;
+    let coded = if UART_OWN_RATES.iter().all(odd) {
+        crate::kernels::coded(&away, &rest, u)
+    } else {
+        1.0
+    };
     let score = framing
         * coverage
         * quantity(ok_n, view.rate / u, whole)
@@ -1049,7 +1057,8 @@ fn read(
         * if paced { UART_PACED } else { 1.0 }
         * divided
         * crate::kernels::tones(ch.edges)
-        * crate::kernels::pulse_train(&crate::pulsecode::pulses(ch, 1 - idle).1, u, ok_n);
+        * crate::kernels::pulse_train(&away, u, ok_n)
+        * coded;
     let baud = view.rate / u;
     // an HDMI CEC line reads as characters too (each of its bits a 6-bit character of about 2000 baud): where CEC's
     // messages hold the line's low pulses, those are no UART's (Python's cec.covered)
@@ -1216,7 +1225,8 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
         par += good.1 as usize;
         cks += good.2 as usize;
         let hex: String = data.iter().map(|x| format!("{x:02x}")).collect();
-        frames.push(json!({"s": w[0], "id": pid & 0x3F, "data": hex, "ok": good.0 && good.1 && good.2}));
+        let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
+        frames.push(json!({"s": w[0], "e": e, "id": pid & 0x3F, "data": hex, "ok": good.0 && good.1 && good.2}));
     }
     let n = frames.len();
     if n < 2 {
@@ -1287,7 +1297,8 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
         nchars += hi - lo;
         slots.push((v.len() - 1) as f64);
         let hex: String = v[1..].iter().map(|x| format!("{x:02x}")).collect();
-        packets.push(json!({"s": w[0], "start_code": v[0], "data": hex}));
+        let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
+        packets.push(json!({"s": w[0], "e": e, "start_code": v[0], "data": hex}));
     }
     if slots.is_empty() || median(&slots) < DMX_MIN_SLOTS {
         return None;

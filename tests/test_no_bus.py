@@ -66,3 +66,36 @@ def test_a_radio_receivers_channels_are_no_uart(seed):
             t += c
     for rate in (1e6, 4e6):
         assert _claimed(rate, 0.3, {"PPM": ts}) == []
+
+
+def _remote(kind, r):
+    """Three or four presses of a remote: Sony's (12 to 20 bits, 0.6 ms and 1.2) or RC-5 (14 of Manchester)."""
+    ts, t = [], 5e-3
+    if kind == "sony":
+        bits = r.integers(0, 2, int(r.choice([12, 15, 20])))
+        for _ in range(3):
+            for width in [2.4e-3, *np.where(bits, 1.2e-3, 0.6e-3)]:
+                ts += [t, t + width]
+                t += width + 0.6e-3
+            t += 0.02
+        return ts, t
+    for _ in range(4):
+        level = 0
+        for b in [1, 1, 0, *r.integers(0, 2, 11)]:
+            for half in (0, 1) if b else (1, 0):
+                if half != level:
+                    ts.append(t)
+                    level = half
+                t += 889e-6
+        if level:
+            ts.append(t)
+        t += 0.089
+    return ts, t
+
+
+@pytest.mark.parametrize("kind", ["sony", "rc5"])
+def test_a_remotes_code_is_no_uart(kind):
+    r = np.random.default_rng(8)
+    for k in range(60):
+        ts, end = _remote(kind, r)
+        assert _claimed(1e6, end + 0.01, {"IR": ts}) == [], k

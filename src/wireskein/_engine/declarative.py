@@ -1288,7 +1288,7 @@ class DeclarativePlugin:
                         broken.append((a, b, z))
                     elif got is not None:
                         rec, k, _, _, bits_i = got
-                        rec["start"] = int(t[a])
+                        rec["start"], rec["end"] = int(t[a]), int(t[min(a + k, len(t)) - 1])
                         recs.append(rec)
                         rec_bits.append(bits_i if held else 0)
                         n_ok += held

@@ -48,7 +48,7 @@ from .cjtag import CjtagPlugin
 from .model import Capture
 from .pulsecode import pulses as code_pulses
 from . import survey as survey_mod
-from .scoring import DefaultScorer, degenerate, divided, pulse_train, tones, two_values, value_bits
+from .scoring import DefaultScorer, degenerate, divided, pulse_coded, pulse_train, tones, two_values, value_bits
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
 from .declarative import SELECT_USED, load_all
@@ -605,11 +605,14 @@ class UartPlugin:
         if dv < 1.0:
             m["divided"] = dv
         whole = framing == coverage == 1.0 and grid == 1.0 and m["L"] == 10
+        away, rest = (code_pulses(pin, c.cap.n_samples, x)[1] for x in (1 - rb.idle, rb.idle))
+        # (a line of 55 and AA alone is such a code too: at a rate UARTs run at, theirs)
+        odd = all(abs(c.cap.rate / u_main / b - 1) >= UART_OWN_RATE for b in UART_OWN_RATES)
         score = (framing * coverage * uart_quantity(ok_n, c.cap.rate / u_main, whole) * degenerate(v & 0xFF)
                  * m["two_values"] * (1 - clock_off) * (1 - sync_off)
                  * (1 - float(np.clip((tight - 0.5) / 0.3, 0, 1))) * (1 - framed) * resolvable * gridded
                  * (UART_PACED if paced else 1.0) * dv * tones(pin.edges)
-                 * pulse_train(code_pulses(pin, c.cap.n_samples, 1 - rb.idle)[1], u_main, ok_n))
+                 * pulse_train(away, u_main, ok_n) * (pulse_coded(away, rest, u_main) if odd else 1.0))
         # one line of a USB pair (D+ / D-, low or full speed: NRZI bits, stuffed, read as characters of 12-13 bits) is
         # no UART: the pair ends each packet with both lines low (SE0) for two bits, which a UART on a differential
         # pair (RS-485's A and B, always opposite) never does
@@ -887,7 +890,7 @@ class LinPlugin:
         for (s0, s1, u), cands, ch in blocks:
             if ch is None or len(ch.breaks) < 2:
                 continue
-            r = UL.lin(ch)
+            r = UL.lin(ch, u)
             ck = r["checks"]
             if ck["frames"] < 2:
                 continue
@@ -985,7 +988,8 @@ class CanFdPlugin:
         items = [{"start": f["tick"], "id": f["id"], "ide": int(f["ext"]), "dlc": f["dlc"], "data": f["data"],
                   "ack": f["ack"], "ok": "error" not in f, **({"error": f["error"]} if "error" in f else {}),
                   **({"fd": True, "brs": f["brs"], "esi": f["esi"]} if f.get("fd") else {}),
-                  **({"data_ratio": f["data_ratio"]} if "data_ratio" in f else {})} for f in frames]
+                  **({"data_ratio": f["data_ratio"]} if "data_ratio" in f else {}),
+                  **({"end": f["e"]} if "e" in f else {})} for f in frames]
         ratios = sorted({f["data_ratio"] for f in frames if "data_ratio" in f})
         params = {"bitrate": c.cap.rate / u, "fd": True, "idle": nb.idle,
                   **({"data_bitrate": c.cap.rate / u * ratios[0]} if len(ratios) == 1 else {})}
@@ -1009,7 +1013,7 @@ class DmxPlugin:
                 # lows 7 bits long fits 6 data bits, every slot 0) is no slot
                 ch = typed.chars(c.cap, typed.async_symbols_segment(c.cap, c.sv, rb.pin, s0, s1, u, rb.idle),
                                  DMX_CHAR_BITS)
-            r = UL.dmx512(ch)
+            r = UL.dmx512(ch, u)
             ck = r["checks"]
             # packets of a slot or two (a USB line's keep-alives between its idle gaps read as breaks) are no DMX512:
             # its controllers send a universe's channels, 24 and more a packet as a rule

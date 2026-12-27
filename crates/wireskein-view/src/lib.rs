@@ -83,6 +83,7 @@ pub mod math;
 pub mod measure;
 #[cfg(feature = "native")]
 pub mod measure_report;
+pub mod names;
 pub mod overview;
 pub mod paint;
 pub mod pattern;

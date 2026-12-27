@@ -63,7 +63,7 @@ fn after(l: &Line, i: usize) -> u8 {
 pub fn lower(protocol: &str) -> &'static str {
     match protocol {
         "i2c" | "swim" => "transactions",
-        "spi" => "transfers",
+        "spi" | "sync_unknown" => "transfers",
         "uart" => "bytes",
         "rvswd" | "swio" => "dmi",
         "swd" | "usb_pd" | "dcc" | "usb" | "dmx512" => "packets",
@@ -71,7 +71,6 @@ pub fn lower(protocol: &str) -> &'static str {
         "spdif" => "subframes",
         "jtag" => "scans",
         "dht" | "hx711" => "readings",
-        "sync_unknown" => "summary",
         "onewire" => "resets",
         _ => "frames",
     }

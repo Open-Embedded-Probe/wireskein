@@ -99,6 +99,30 @@ impl Sampled {
         o
     }
 
+    /// What each frame carries on each data line, in hex, its first bit the highest, and how many bits that is
+    /// (`"transfers"`): a bus's whose words' length is not known.
+    pub fn transfers(&self) -> String {
+        let mut o = String::from("\"transfers\":[");
+        for &(a, b) in self.frames.iter().filter(|&&(a, b)| b > a) {
+            if !o.ends_with('[') {
+                o.push(',');
+            }
+            let _ = write!(o, "{{\"s\":{},\"e\":{},\"bits\":{}", self.t[a], self.t[b - 1], b - a);
+            for (pin, row) in self.data.iter().zip(&self.values) {
+                let _ = write!(o, ",{}:\"", string(pin));
+                // (the first digit of the bits over a multiple of four)
+                let (over, whole) = row[a..b].split_at((b - a) % 4);
+                for four in Some(over).filter(|x| !x.is_empty()).into_iter().chain(whole.chunks(4)) {
+                    let _ = write!(o, "{:x}", four.iter().fold(0, |v, x| v << 1 | x));
+                }
+                o.push('"');
+            }
+            o.push('}');
+        }
+        o.push(']');
+        o
+    }
+
     /// The words (`export._words`): per data line, each frame's whole words of `word` bits, MSB first; a word's
     /// start and end its first and last sampling edge.
     fn words_json(&self) -> String {

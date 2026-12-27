@@ -7,7 +7,7 @@
 //! yet is read every frame until it is.
 
 use crate::analog::AnalogView;
-use crate::ann::{AnnShape, Fit, Status};
+use crate::ann::{AnnShape, Status};
 use crate::callouts::CalloutId;
 use crate::command::{Cursor, ViewId};
 use crate::digital::{LineView, read_view};
@@ -1235,11 +1235,7 @@ fn ann_content(
                     status,
                 } => {
                     let i = idx as usize;
-                    let text = match fit {
-                        Fit::Full => Some(l.track.text(i).to_string()),
-                        Fit::Short => Some(l.track.short(i).to_string()),
-                        Fit::None => None,
-                    };
+                    let text = l.track.said(i, fit);
                     let (hit, selected) = mark(i);
                     AnnBox {
                         x0,
@@ -1263,11 +1259,7 @@ fn ann_content(
                     room,
                 } => {
                     let i = idx as usize;
-                    let text = match fit {
-                        Fit::Full => Some(l.track.text(i).to_string()),
-                        Fit::Short => Some(l.track.short(i).to_string()),
-                        Fit::None => None,
-                    };
+                    let text = l.track.said(i, fit);
                     let h = crate::ann::MARK_HALF;
                     // its text's room: as wide as a frontend's font may draw it (its capitals wider than the
                     // digit `char_px` measures), within the room to the next mark

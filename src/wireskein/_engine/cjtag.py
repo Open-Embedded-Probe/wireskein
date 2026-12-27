@@ -140,7 +140,7 @@ class CjtagPlugin:
             # a probe activates OScan1 each time: activations of other codes are the line's own noise
             share = n_osc / max(1, len(r["activations"]))
             score = (1 - 0.5 ** (info / EVIDENCE_BITS)) * (1 - 0.5 ** (len(sc) / JTAG_SCANS)) * share
-            items = [{"s": s["s"], "type": s["type"], "bits": len(s["tdi"]), "tdi": _value(s["tdi"]),
+            items = [{"s": s["s"], "e": s["e"], "type": s["type"], "bits": len(s["tdi"]), "tdi": _value(s["tdi"]),
                       "tdo": _value(s["tdo"])} for s in sc]
             mets = {"scans": len(sc), "ir_scans": len(ir), "ir_bits": ir_len, "ir_same": same, "ir_capture_ok": ok01,
                     "escapes": len(r["escapes"]), "activations": len(r["activations"]), "oscan1": n_osc,

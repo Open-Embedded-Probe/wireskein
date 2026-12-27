@@ -317,9 +317,8 @@ fn read_frame(
     seen.field = "control";
     let mut f = Map::new();
     f.insert("s".into(), json!(sof));
-    f.insert("start".into(), json!(sof));
     f.insert("id".into(), json!(ident));
-    f.insert("ide".into(), json!(ide == 1));
+    f.insert("ide".into(), json!(ide));
     match fd_ratio {
         None => {
             r.bits(1)?; // r0
@@ -551,7 +550,7 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
                     x.insert("e".into(), json!(end));
                     if let Some((id, ide)) = saw.id {
                         x.insert("id".into(), json!(id));
-                        x.insert("ide".into(), json!(ide));
+                        x.insert("ide".into(), json!(ide as u8));
                     }
                     x.insert("ok".into(), json!(false));
                     x.insert("error".into(), json!(saw.field));

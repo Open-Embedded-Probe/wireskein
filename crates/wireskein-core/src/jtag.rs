@@ -87,6 +87,7 @@ pub fn walk(tms: &[u8]) -> Vec<i8> {
 #[derive(Debug, Clone)]
 pub struct Scan {
     pub s: i64,
+    pub e: i64,
     pub ir: bool,
     pub tdi: Vec<u8>,
     pub tdo: Vec<u8>,
@@ -110,13 +111,14 @@ pub fn scans(st: &[i8], t: &[i64], tdi: Option<&[u8]>, tdo: Option<&[u8]>, tms: 
     for (i, &s) in st.iter().enumerate() {
         let ends = tms.is_some_and(|m| m[i] == 1 && matches!(s, E1DR | E2DR | E1IR | E2IR));
         if ends && cur.is_some() {
-            out.push(cur.take().unwrap());
+            out.extend(cur.take().map(|c| Scan { e: t[i], ..c }));
             continue;
         }
         match s {
             CDR | CIR => {
                 cur = Some(Scan {
                     s: t[i],
+                    e: t[i],
                     ir: s == CIR,
                     tdi: vec![],
                     tdo: vec![],
@@ -133,9 +135,7 @@ pub fn scans(st: &[i8], t: &[i64], tdi: Option<&[u8]>, tdo: Option<&[u8]>, tms: 
                 }
             }
             UDR | UIR => {
-                if let Some(c) = cur.take() {
-                    out.push(c);
-                }
+                out.extend(cur.take().map(|c| Scan { e: t[i], ..c }));
             }
             _ => {}
         }
@@ -203,6 +203,7 @@ pub fn scan_items(sc: &[Scan], always: bool) -> Vec<Value> {
         .map(|s| {
             let mut m = Map::new();
             m.insert("s".into(), json!(s.s));
+            m.insert("e".into(), json!(s.e));
             m.insert("type".into(), json!(if s.ir { "IR" } else { "DR" }));
             m.insert("bits".into(), json!(s.bits()));
             if always || !s.tdi.is_empty() {

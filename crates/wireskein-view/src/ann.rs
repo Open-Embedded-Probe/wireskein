@@ -167,9 +167,14 @@ pub enum AnnShape {
     },
 }
 
+/// A text cut short has this many characters or more besides the short text's.
+const CUT_MORE: usize = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
     Full,
+    /// so many bytes of the full text and "…"
+    Cut(u16),
     Short,
     None,
 }
@@ -281,6 +286,36 @@ impl Track {
     pub fn short(&self, i: usize) -> &str {
         &self.buf[self.off[2 * i + 1] as usize..self.off[2 * i + 2] as usize]
     }
+    /// What of item `i`'s text `room` characters hold: the full text, what of it goes in where that says `CUT_MORE`
+    /// more than the short one (cut between words), the short one.
+    fn fit(&self, i: usize, room: usize) -> Fit {
+        let (text, short) = (self.text(i), self.short(i).chars().count());
+        if text.chars().count() <= room {
+            return Fit::Full;
+        }
+        // ("…" is up to two characters wide)
+        let end = text
+            .char_indices()
+            .nth(room.saturating_sub(2))
+            .map_or(text.len(), |c| c.0);
+        let whole = text[end..].starts_with(' ');
+        let cut = text[..end].rfind(' ').filter(|_| !whole).unwrap_or(end);
+        let cut = text[..cut].trim_end_matches([' ', ',', ':']);
+        match u16::try_from(cut.len()) {
+            Ok(n) if cut.chars().count() >= short + CUT_MORE => Fit::Cut(n),
+            _ if short <= room => Fit::Short,
+            _ => Fit::None,
+        }
+    }
+    /// Item `i`'s text as it fits (`fit`).
+    pub fn said(&self, i: usize, fit: Fit) -> Option<String> {
+        match fit {
+            Fit::Full => Some(self.text(i).into()),
+            Fit::Cut(n) => Some(format!("{}…", &self.text(i)[..n as usize])),
+            Fit::Short => Some(self.short(i).into()),
+            Fit::None => None,
+        }
+    }
     /// The items that overlap [t0, t1) are among this range (all of them, and with non-overlapping items only them).
     pub fn range(&self, t0: Tick, t1: Tick) -> std::ops::Range<usize> {
         let a = self.max_e.partition_point(|&e| e <= t0);
@@ -380,13 +415,7 @@ impl Track {
             }
             flush(&mut busy, out);
             let w = x1 - x0 - 6.0;
-            let fit = if self.text(i).chars().count() as f32 * char_px <= w {
-                Fit::Full
-            } else if self.short(i).chars().count() as f32 * char_px <= w {
-                Fit::Short
-            } else {
-                Fit::None
-            };
+            let fit = self.fit(i, (w / char_px) as usize);
             out.push(AnnShape::Box {
                 x0,
                 x1,
@@ -436,13 +465,7 @@ impl Track {
             let next = groups.get(k + 1).map_or(width, |g| g.0 - MARK_HALF - 2.0);
             let room = next - (xa + MARK_HALF + MARK_GAP) - 2.0;
             let i = idx as usize;
-            let fit = if self.text(i).chars().count() as f32 * char_px <= room {
-                Fit::Full
-            } else if self.short(i).chars().count() as f32 * char_px <= room {
-                Fit::Short
-            } else {
-                Fit::None
-            };
+            let fit = self.fit(i, (room.max(0.0) / char_px) as usize);
             out.push(AnnShape::Mark {
                 x: xa,
                 idx,

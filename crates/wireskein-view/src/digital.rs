@@ -617,8 +617,9 @@ pub fn read_view(src: &dyn EdgeSource, lod: &Lod, vp: &Viewport, max_exact: usiz
         }
         out.edges.clear();
     }
-    // the summary not built so far: a source in memory reads its columns itself
-    if tb > built && src.columns_direct(vp, &mut out.cols) {
+    // the summary not built so far, or its finest buckets wider than a pixel (bursts would be drawn as wide as the
+    // buckets they are in): a source in memory reads its columns itself
+    if (tb > built || vp.tpp < base as f64) && src.columns_direct(vp, &mut out.cols) {
         out.start_level = out.cols.first().map(|c| c.start).unwrap_or(0);
         out.level = -2;
         return;

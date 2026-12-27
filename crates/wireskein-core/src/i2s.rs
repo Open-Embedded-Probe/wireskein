@@ -241,14 +241,19 @@ fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8], ws_edges: &[i64]) -> Option<Read> {
         };
         vals.push(w);
         let lv = ws[(st + bits / 2).min(ws.len() - 1)];
+        // (to the edge its next slot begins at)
+        let e = json!(t[(st + slot).min(t.len() - 1)]);
         if lv == left_level {
             let mut m = Map::new();
             m.insert("s".into(), json!(t[st]));
+            m.insert("e".into(), e);
             m.insert("left".into(), json!(w));
             frames.push(m);
             open = true;
         } else if open && !frames.last().unwrap().contains_key("right") {
-            frames.last_mut().unwrap().insert("right".into(), json!(w));
+            let m = frames.last_mut().unwrap();
+            m.insert("e".into(), e);
+            m.insert("right".into(), json!(w));
         }
     }
     let mut params = Map::new();
@@ -372,7 +377,7 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
             })
             .collect();
         vals.extend(&words);
-        frames.push(json!({ "s": t[x], "slots": words }));
+        frames.push(json!({ "s": t[x], "e": t[(x + n_slots * slot).min(t.len() - 1)], "slots": words }));
     }
     // FS active for a bit (DSP mode A / B), a slot or half the frame (the usual shapes; a bit either way of a slot's or
     // the half's length): a pulse train of another duty, a PWM whose period by chance is near a whole number of bits,

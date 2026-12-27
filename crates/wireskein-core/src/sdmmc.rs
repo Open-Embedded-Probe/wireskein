@@ -62,8 +62,8 @@ fn frames(t: &[i64], bits: &[u8]) -> Vec<Frame> {
         }
         taken_to = i + 48;
         let mut m = Map::new();
-        m.insert("start".into(), json!(t[i]));
-        m.insert("end".into(), json!(t[i + 47]));
+        m.insert("s".into(), json!(t[i]));
+        m.insert("e".into(), json!(t[i + 47]));
         let (dir, index) = if r3 && !ok48 {
             m.insert("dir".into(), json!("R3"));
             m.insert("ocr".into(), json!(value(&bits[i + 8..i + 40])));
@@ -103,8 +103,8 @@ fn frames(t: &[i64], bits: &[u8]) -> Vec<Frame> {
             }
             out.retain(|f| f.i + f.n <= i || f.i >= i + 136);
             let mut m = Map::new();
-            m.insert("start".into(), json!(t[i]));
-            m.insert("end".into(), json!(t[i + 135]));
+            m.insert("s".into(), json!(t[i]));
+            m.insert("e".into(), json!(t[i + 135]));
             m.insert("dir".into(), json!("R2"));
             m.insert("reg0".into(), json!(value(&bits[i + 8..i + 40])));
             m.insert("reg1".into(), json!(value(&bits[i + 40..i + 72])));
@@ -144,8 +144,8 @@ fn answered(fr: &[Frame]) -> (usize, usize) {
         }
         cmds += 1;
         let Some(b) = fr.get(i + 1) else { continue };
-        let (as_, ae) = (a.item["start"].as_i64().unwrap(), a.item["end"].as_i64().unwrap());
-        let soon = b.item["start"].as_i64().unwrap() - ae < 2 * (ae - as_).max(1);
+        let (as_, ae) = (a.item["s"].as_i64().unwrap(), a.item["e"].as_i64().unwrap());
+        let soon = b.item["s"].as_i64().unwrap() - ae < 2 * (ae - as_).max(1);
         let same = b.dir == "R2" || b.dir == "R3" || (b.dir == "RSP" && b.index == a.index);
         ans += (soon && same) as usize;
     }

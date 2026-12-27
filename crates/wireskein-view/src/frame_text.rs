@@ -1,6 +1,7 @@
 //! What a bus's item reads as in its lane: as one writes it for that bus ("0x120 19 80 no ACK", "W phy 26 reg 27
 //! 0x5699"), not its fields' names. The rows of the window and of an export keep every field by its name.
 
+use crate::names;
 use serde_json::Value;
 
 fn num(it: &Value, k: &str) -> Option<i64> {
@@ -38,6 +39,14 @@ pub(crate) fn led_bytes(hex: &str) -> Option<usize> {
 
 fn bytes(it: &Value, k: &str) -> Option<String> {
     word(it, k).map(pairs)
+}
+
+/// A hex string's bytes.
+fn raw(it: &Value, k: &str) -> Vec<u8> {
+    let h = word(it, k).filter(|h| h.is_ascii()).unwrap_or("");
+    let two = h.as_bytes().as_chunks::<2>().0.iter();
+    two.filter_map(|x| u8::from_str_radix(std::str::from_utf8(x).ok()?, 16).ok())
+        .collect()
 }
 
 fn hex(it: &Value, k: &str, digits: usize) -> Option<String> {
@@ -121,6 +130,8 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
                 p.extend(hex(it, "addr", 4).map(|a| format!("[{a}]")));
             }
             p.extend(hex(it, "data", 4));
+            let named = num(it, "reg").and_then(names::phy_register);
+            p.extend(named.map(|n| format!("({n})")));
         }
         "ps2" => p.push(hex(it, "data", 2)?),
         "usb" => {
@@ -171,21 +182,29 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         "onewire" => {
             it.get("presence")?;
             p.push("RESET".into());
-            if is(it, "presence", false) {
+            // (in words, where its bytes are known)
+            if let Some(t) = word(it, "text") {
+                p.push(t.into());
+                let v = &it["values"][0];
+                short = v["value"]
+                    .as_f64()
+                    .map(|x| format!("{x} {}", v["unit"].as_str().unwrap_or("")));
+            } else if is(it, "presence", false) {
                 p.push("no device".into());
+            } else {
+                p.extend(bytes(it, "data"));
             }
-            p.extend(bytes(it, "data"));
         }
         "cec" => {
             let (a, b) = (num(it, "initiator")?, num(it, "destination")?);
-            p.push(format!("{a} \u{2192} {b}"));
             short = Some(format!("{a}\u{2192}{b}"));
-            match it.get("opcode") {
-                Some(Value::Number(n)) => p.extend(n.as_i64().map(|n| format!("{n:02x}"))),
-                Some(Value::String(s)) => p.push(s.clone()),
-                _ => {}
+            let (a, b) = (names::cec_device(a, true), names::cec_device(b, false));
+            p.push(format!("{a} \u{2192} {b}"));
+            if let Some(n) = num(it, "opcode") {
+                let said = names::cec_message(n, &raw(it, "data"));
+                p[0] += ":";
+                p.push(said.unwrap_or_else(|| format!("{n:02x} {}", bytes(it, "data").unwrap_or_default())));
             }
-            p.extend(bytes(it, "data"));
         }
         "swim" => {
             p.push(word(it, "cmd")?.into());
@@ -193,21 +212,47 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.extend(bytes(it, "data"));
         }
         "dali" => {
+            let v = num(it, "data")?;
             if word(it, "kind")? == "backward" {
-                p.push("answer".into());
+                p.push(format!("answer 0x{v:02x}"));
+                short = Some(format!("0x{v:02x}"));
+            } else if let Some((name, has)) = num(it, "addr_byte")
+                .filter(|_| word(it, "to") == Some("special"))
+                .and_then(names::dali_special)
+            {
+                p.push(name.into());
+                p.extend(has.then(|| format!("0x{v:02x}")));
             } else {
                 let to = word(it, "to").unwrap_or("?");
                 p.push(match num(it, "address") {
-                    Some(a) => format!("{to} {a}"),
-                    None => to.into(),
+                    Some(a) => format!("{to} {a}:"),
+                    None => format!("{to}:"),
+                });
+                p.push(match word(it, "selector") {
+                    Some("arc_power") if v == 255 => "stop fading".into(),
+                    Some("arc_power") => format!("level {v}"),
+                    Some("command") => names::dali_command(v).unwrap_or_else(|| format!("0x{v:02x}")),
+                    _ => format!("0x{v:02x}"),
                 });
             }
-            p.extend(hex(it, "data", 2));
         }
         "dcc" => {
             let b = bytes(it, "bytes")?;
-            p.extend(num(it, "address").map(|a| format!("{a}:")));
-            p.push(b);
+            let sent = raw(it, "bytes");
+            let address = num(it, "address");
+            // (a long address takes two bytes; the last is the check's)
+            let at = 1 + is(it, "long", true) as usize;
+            let said = address
+                .and(sent.get(at..sent.len().saturating_sub(1)))
+                .and_then(names::dcc_instruction);
+            if word(it, "address") == Some("idle") {
+                p.push("idle".into());
+            } else if let (Some(a), Some(t)) = (address, said) {
+                p.push(format!("loco {a}: {t}"));
+            } else {
+                p.extend(address.map(|a| format!("{a}:")));
+                p.push(b);
+            }
         }
         "sent" => {
             let data = it.get("data")?.as_array()?;
@@ -227,8 +272,15 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         "sdmmc" => {
             let dir = word(it, "dir")?;
             match num(it, "index").filter(|_| dir == "CMD" || dir == "RSP") {
-                Some(i) if dir == "CMD" => p.push(format!("CMD{i}")),
-                Some(i) => p.push(format!("RSP CMD{i}")),
+                Some(i) if dir == "CMD" => {
+                    p.push(format!("CMD{i}"));
+                    short = Some(p[0].clone());
+                    p.extend(names::sd_command(i).map(String::from));
+                }
+                Some(i) => {
+                    p.push(format!("RSP CMD{i}"));
+                    short = Some(format!("RSP {i}"));
+                }
                 None => p.push(dir.into()),
             }
             for k in ["arg", "ocr", "reg0", "reg1", "reg2", "reg3"] {
@@ -242,6 +294,20 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         }
         // a motor's command: how fast (0 to 2047; under 48 a command of its own, but 0: stop)
         "dshot" => p.push(num(it, "throttle")?.to_string()),
+        // (a remote's: held down it says that alone)
+        "ir_nec" => {
+            if is(it, "repeat", true) {
+                p.push("repeat".into());
+            } else {
+                p.push(format!(
+                    "addr {}",
+                    hex(it, "addr", if is(it, "ext", true) { 4 } else { 2 })?
+                ));
+                p.extend(hex(it, "cmd", 2).map(|c| format!("cmd {c}")));
+                p.extend(is(it, "cmd_ok", false).then(|| "ERROR".into()));
+                short = hex(it, "cmd", 2);
+            }
+        }
         "ook" => p.push(word(it, "value")?.into()),
         "hd44780" => p.push(word(it, "text")?.into()),
         "dht" => {
@@ -293,6 +359,18 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.push(commands_apart(sent, dc, usize::MAX));
             short = Some(commands_apart(sent, dc, 1));
         }
+        // (a clocked bus not known: what a transfer carries, and how long that is)
+        "sync_unknown" => {
+            let bits = num(it, "bits")?;
+            let lines = it.as_object()?.iter().filter_map(|(_, v)| v.as_str());
+            let sent = lines.collect::<Vec<_>>().join(" / ");
+            // (its framing alone: when, and how many)
+            if sent.is_empty() {
+                return None;
+            }
+            p.push(format!("{sent} ({bits} bits)"));
+            short = Some(sent);
+        }
         "spi" => match (word(it, "kind")?, word(it, "value")) {
             ("command", Some(v)) => p.push(v.to_uppercase()),
             ("address", Some(v)) => p.push(format!("0x{v}")),
@@ -317,14 +395,45 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
     if is(it, "complete", false) {
         p.push("...".into());
     }
-    let short = short.unwrap_or_else(|| p[0].trim_start_matches("0x").chars().take(8).collect());
+    let short = short.unwrap_or_else(|| first_words(p[0].trim_start_matches("0x")));
     Some((p.join(" "), short))
+}
+
+/// The first words of `t`, about eight characters of them; of a word longer than that its beginning and "…".
+fn first_words(t: &str) -> String {
+    let mut out = String::new();
+    for w in t.split(' ') {
+        if !out.is_empty() && out.chars().count() + 1 + w.chars().count() > 8 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    if out.chars().count() > 10 {
+        out = out.chars().take(8).chain(['\u{2026}']).collect();
+    }
+    out.trim_end_matches([':', ',']).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_short_text_is_whole_words() {
+        for (t, want) in [
+            ("loco 3: speed 4 of 126, forward", "loco 3"),
+            ("68 6a f1 01 00 17", "68 6a f1"),
+            ("scratchpad", "scratchpad"),
+            ("0123456789abcdef", "01234567\u{2026}"),
+            ("repeat", "repeat"),
+        ] {
+            assert_eq!(first_words(t), want);
+        }
+    }
 
     #[test]
     fn each_bus_s_item_reads_as_one_writes_it() {
@@ -387,6 +496,44 @@ mod tests {
             ("onewire", json!({"presence": true, "data": "cc44"}), "RESET cc 44"),
             ("onewire", json!({"presence": false}), "RESET no device"),
             (
+                "onewire",
+                json!({"presence": true, "data": "cc44", "text": "skip ROM, convert temperature"}),
+                "RESET skip ROM, convert temperature",
+            ),
+            (
+                "ir_nec",
+                json!({"addr": 4, "cmd": 8, "cmd_ok": true, "ext": false, "repeat": false}),
+                "addr 0x04 cmd 0x08",
+            ),
+            ("ir_nec", json!({"repeat": true}), "repeat"),
+            (
+                "cec",
+                json!({"initiator": 0, "destination": 4, "opcode": 0x36, "data": "", "acked": true}),
+                "TV \u{2192} Playback 1: Standby",
+            ),
+            (
+                "dali",
+                json!({"kind": "forward", "to": "short", "address": 3, "selector": "command", "addr_byte": 7, "data": 144}),
+                "short 3: query status",
+            ),
+            (
+                "dali",
+                json!({"kind": "forward", "to": "broadcast", "selector": "arc_power", "addr_byte": 254, "data": 128}),
+                "broadcast: level 128",
+            ),
+            ("dali", json!({"kind": "backward", "data": 232}), "answer 0xe8"),
+            (
+                "dcc",
+                json!({"address": 3, "bytes": "033f85b9", "ok": true}),
+                "loco 3: speed 4 of 126, forward",
+            ),
+            (
+                "dcc",
+                json!({"address": 3, "bytes": "03e404e3", "ok": true}),
+                "3: 03 e4 04 e3",
+            ),
+            ("dcc", json!({"address": "idle", "bytes": "ff00ff", "ok": true}), "idle"),
+            (
                 "rgb_led",
                 json!({"s": 1, "e": 9, "led": 0, "data": "ff0000"}),
                 "ff 00 00",
@@ -405,7 +552,7 @@ mod tests {
             (
                 "cec",
                 json!({"initiator": 4, "destination": 0, "acked": false, "complete": true}),
-                "4 \u{2192} 0 no ACK",
+                "Playback 1 \u{2192} TV no ACK",
             ),
             (
                 "spi",
@@ -433,13 +580,18 @@ mod tests {
             ),
             ("hx711", json!({"value": -1520, "input": "A128", "ok": true}), "-1520"),
             ("hx711", json!({"value": 377, "input": "B32", "ok": true}), "B: 377"),
+            (
+                "sync_unknown",
+                json!({"s": 0, "e": 9, "bits": 12, "D": "1a5"}),
+                "1a5 (12 bits)",
+            ),
             ("dshot", json!({"value": "0aa0", "throttle": 85, "ok": true}), "85"),
             ("ook", json!({"bits": 24, "value": "a5c3f1"}), "a5c3f1"),
             ("hd44780", json!({"command": "TEXT", "text": "\"Hi\""}), "\"Hi\""),
             (
                 "sdmmc",
                 json!({"dir": "CMD", "index": 17, "arg": 2048, "ok": true}),
-                "CMD17 0x00000800",
+                "CMD17 READ_SINGLE_BLOCK 0x00000800",
             ),
         ] {
             assert_eq!(of(protocol, it.clone()), want, "{protocol} {it}");

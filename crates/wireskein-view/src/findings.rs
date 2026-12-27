@@ -150,6 +150,7 @@ impl Finding {
                 ("got", hue("got")),
                 ("value", int("value")),
                 ("unit", int("unit")),
+                ("frames", int("frames")),
                 ("refusal", refusal()),
                 ("line", self.lines_shown(layout)),
                 (

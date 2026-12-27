@@ -63,7 +63,7 @@ def scans(st: np.ndarray, t: np.ndarray, tdi: np.ndarray | None, tdo: np.ndarray
         ends = set(np.flatnonzero(ex).tolist())
     for i, s in enumerate(st.tolist()):
         if i in ends and cur is not None:
-            out.append(cur)
+            out.append({**cur, "e": int(t[i])})
             cur = None
             continue
         if s in (CDR, CIR):
@@ -74,7 +74,7 @@ def scans(st: np.ndarray, t: np.ndarray, tdi: np.ndarray | None, tdo: np.ndarray
             if tdo is not None:
                 cur["tdo"].append(int(tdo[i]))
         elif s in (UDR, UIR) and cur is not None:
-            out.append(cur)
+            out.append({**cur, "e": int(t[i])})
             cur = None
     return out
 
@@ -177,7 +177,7 @@ class JtagPlugin:
                 roles["tdi"] = sb.data[tdi]
             if tdo is not None:
                 roles["tdo"] = sb.data[tdo]
-            items = [{"s": s["s"], "type": s["type"], "bits": len(s["tdi"] or s["tdo"]),
+            items = [{"s": s["s"], "e": s["e"], "type": s["type"], "bits": len(s["tdi"] or s["tdo"]),
                       **({"tdi": _value(s["tdi"])} if s["tdi"] else {}), **({"tdo": _value(s["tdo"])} if s["tdo"] else {})}
                      for s in sc]
             mets = {"scans": len(sc), "ir_scans": len(ir), "ir_bits": ir_len, "ir_same": same, "ir_capture_ok": ok01,

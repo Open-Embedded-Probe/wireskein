@@ -169,12 +169,15 @@ def onewire(ch: Channel, n: int, rate: float, speed: str = "standard") -> dict:
     out = {"resets": [], "low_0": [], "low_1": [], "slot": [], "recovery": [], "before_reset": 0}
     cur = None
     bits: list[int] = []
+    last_low = None                                # the end of the last low read, or of its slot
     last = None                                    # (start, width) of the previous slot
     mode = speed
     std_reset = ONEWIRE["standard"]["reset_detect"] * rate
 
     def close():
         if cur is not None:
+            # (its presence pulse, or its last slot to the least time one takes)
+            cur["e"] = int(cur["t"] + cur["reset"]) if last_low is None else int(last_low)
             cur["data"], cur["leftover_bits"] = (lambda d: (d[0].hex(), d[1]))(_bytes(bits, lsb_first=True))
             cur["bits"] = len(bits)
 
@@ -208,7 +211,7 @@ def onewire(ch: Channel, n: int, rate: float, speed: str = "standard") -> dict:
                 sp = ONEWIRE[mode]
             cur = {"t": s, "reset": x, "presence": False, **({"speed": mode} if mode != speed else {})}
             out["resets"].append(cur)
-            bits, last = [], None
+            bits, last, last_low = [], None, None
             continue
         if cur is None:
             out["before_reset"] += 1
@@ -216,9 +219,11 @@ def onewire(ch: Channel, n: int, rate: float, speed: str = "standard") -> dict:
         rel = cur["t"] + cur["reset"]
         if not cur["presence"] and not bits and s - rel <= 2 * sp["wait"][1] * rate and x >= sp["split"] * rate:
             cur.update(presence=True, wait=s - rel, presence_low=x)
+            last_low = s + x
             continue
         one = x < sp["split"] * rate
         bits.append(int(one))
+        last_low = s + max(x, int(sp["slot"][0] * rate))
         if mode == speed:
             out["low_1" if one else "low_0"].append((s, x))
             if last is not None and s - last[0] < 4 * sp["slot"][0] * rate:
@@ -289,7 +294,7 @@ def nec(ch: Channel, n: int, rate: float, tol: float = 0.25) -> dict:
             out["leader"].append((s, e - s))
             out["repeat_space"].append((e, sp))
             out["mark"].append((int(mk[i + 1, 0]), int(mk[i + 1, 1] - mk[i + 1, 0])))
-            out["frames"].append({"t": s, "repeat": True})
+            out["frames"].append({"t": s, "e": int(mk[i + 1, 1]), "repeat": True})
             i += 2
             continue
         if not near(sp, "space"):
@@ -313,7 +318,8 @@ def nec(ch: Channel, n: int, rate: float, tol: float = 0.25) -> dict:
         if len(bits) == 32 and j < len(mk):
             out["mark"].append((int(mk[j, 0]), int(mk[j, 1] - mk[j, 0])))          # the stop mark
         data, _ = _bytes(bits, lsb_first=True)
-        f = {"t": s, "repeat": False, "bits": len(bits)}
+        # (to its last mark's end, the stop's)
+        f = {"t": s, "e": int(mk[min(j, len(mk) - 1), 1]), "repeat": False, "bits": len(bits)}
         if len(data) == 4:
             a, na, c, nc = data
             ext = a ^ na != 0xFF

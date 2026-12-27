@@ -327,6 +327,31 @@ pub fn pulse_train(widths: &[i64], unit: f64, chars: usize) -> f64 {
     }
 }
 
+const CODED_PULSES: usize = 16; // fewer pulses tell no code
+
+/// 0.3 for a line whose bits are pulses, not levels, read as characters of bits of `unit`: by its pulses from rest
+/// (`active`) and the times between them (`rest`). A remote's code: the times between all one bit long, the pulses one
+/// or two (Sony's); or every run of the line one or two bits long (Manchester: RC-5, an RFID tag's). Else 1. Characters
+/// of any values have longer runs, of both levels. Python's `scoring.pulse_coded`.
+pub fn coded(active: &[i64], rest: &[i64], unit: f64) -> f64 {
+    let a: Vec<f64> = active.iter().map(|&x| x as f64 / unit).collect();
+    // (the longer: between the characters, or the codes)
+    let b: Vec<f64> = rest.iter().map(|&x| x as f64 / unit).filter(|&x| x <= 8.0).collect();
+    if a.len().min(b.len()) < CODED_PULSES {
+        return 1.0;
+    }
+    let share = |v: &[f64], f: &dyn Fn(f64) -> bool| v.iter().filter(|&&x| f(x)).count() as f64 / v.len() as f64;
+    let m = median(&b);
+    let alike = share(&b, &|x| (x - m).abs() <= (0.1 * m).max(1.0 / unit));
+    let two = share(&a, &|x| x <= 2.4);
+    let width = m <= 1.5 && alike >= 0.95 && two >= 0.9 && share(&a, &|x| x >= 1.6) >= 0.1;
+    if width || two >= 0.97 && share(&b, &|x| x <= 2.4) >= 0.97 {
+        0.3
+    } else {
+        1.0
+    }
+}
+
 /// 1 unless a line's runs (between its changes, `edges` as the reading sees the line) are nearly all of one length
 /// for each level, within half a bit (`unit`, the reading's bit time in ticks) of that level's median: then down to
 /// 0.05 as that share goes from 0.9 to 1 (the form of I2S's `square_words`). Such a line is a square wave or a pulse

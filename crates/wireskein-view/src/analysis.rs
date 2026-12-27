@@ -546,22 +546,27 @@ pub fn item_text(it: &Value) -> (String, String) {
     if let (Some(t), true) = (it.get("text").and_then(|h| h.as_str()), only(&["text"])) {
         return (t.to_string(), t.chars().take(8).collect());
     }
-    // an SWD packet: its port, read or write, the register's address (A[3:2] as a byte address), the target's
-    // answer and the word ("DP W 0x0C FAULT", "AP R 0x04 OK 0x12345678")
+    // an SWD packet: its port, read or write, the register (a DP's by name, an AP's by A[3:2] as a byte address), the
+    // target's answer where that is not OK, and the word ("DP W SELECT FAULT", "AP R 0x04 0x12345678")
     if let (Some(port), Some(rnw), Some(a)) = (
         it.get("apndp").and_then(|v| v.as_str()),
         it.get("rnw").and_then(|v| v.as_str()),
         it.get("a").and_then(|v| v.as_i64()),
     ) {
-        let mut s = format!("{port} {rnw} 0x{:02X}", a * 4);
-        if let Some(ack) = it.get("ack").and_then(|v| v.as_str()) {
+        let mut s = match crate::names::swd_dp(a * 4, rnw == "R").filter(|_| port == "DP") {
+            Some(name) => format!("{port} {rnw} {name}"),
+            None => format!("{port} {rnw} 0x{:02X}", a * 4),
+        };
+        let mut short = format!("{}{} {:X}", &port[..1.min(port.len())], rnw, a * 4);
+        // (an answer that is no data's: what is wrong)
+        if let Some(ack) = it.get("ack").and_then(|v| v.as_str()).filter(|a| *a != "OK") {
             s += " ";
             s += ack;
+            short = ack.into();
         }
         if let Some(d) = it.get("data").and_then(|v| v.as_i64()) {
             s += &format!(" 0x{d:08X}");
         }
-        let short = format!("{}{} {:X}", &port[..1.min(port.len())], rnw, a * 4);
         return (s, short);
     }
     // a START / STOP framing's event ({"s", "kind": "S" | "Sr" | "P"}): its name, not "kind=P"
@@ -1392,9 +1397,9 @@ mod tests {
     #[test]
     fn an_swd_packet_is_written_as_a_debugger_writes_it() {
         let it = serde_json::json!({"a": 3, "ack": "FAULT", "apndp": "DP", "data": null, "rnw": "W", "s": 1, "e": 2});
-        assert_eq!(item_text(&it).0, "DP W 0x0C FAULT");
+        assert_eq!(item_text(&it), ("DP W TARGETSEL FAULT".into(), "FAULT".into()));
         let it = serde_json::json!({"a": 1, "ack": "OK", "apndp": "AP", "data": 305419896, "rnw": "R"});
-        assert_eq!(item_text(&it), ("AP R 0x04 OK 0x12345678".into(), "AR 4".into()));
+        assert_eq!(item_text(&it), ("AP R 0x04 0x12345678".into(), "AR 4".into()));
     }
 
     #[test]

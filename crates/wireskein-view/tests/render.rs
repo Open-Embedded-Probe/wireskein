@@ -101,11 +101,27 @@ fn a_view_read_exactly_close_and_by_columns_far() {
     let vp = Viewport::fit(100_000, 500.0);
     read_view(&src, &lod, &vp, 0, &mut lv);
     assert!(!lv.exact);
-    assert!(lv.level >= 0);
-    // (level 0's buckets are wider than a pixel here: each spread over its pixels, at least 2 a pixel)
-    assert!(lv.cols.iter().all(|c| c.known && c.count >= 2));
+    // (level 0's buckets are wider than a pixel here: the changes of each pixel counted)
+    assert_eq!(lv.level, -2);
+    assert!(lv.cols.iter().skip(1).all(|c| c.known && c.count >= 19));
     digital_segs(&lv, &vp, &mut segs);
     assert!(segs.iter().all(|s| matches!(s, Seg::Busy { .. })), "{segs:?}");
+    // bursts of changes, a pixel or two each, far apart: busy where they are and nowhere else
+    let edges: Vec<i64> = (0..10)
+        .flat_map(|b| (0..200).map(move |k| b * 10_000 + 5000 + k))
+        .collect();
+    let src = VecEdges::new(1, 100_000, edges);
+    let lod = build_lod(&src, shift_for(100_000, src.approx_edges(), 32));
+    read_view(&src, &lod, &vp, 500, &mut lv);
+    digital_segs(&lv, &vp, &mut segs);
+    let busy = segs.iter().filter_map(|s| match s {
+        Seg::Busy { x0, x1, .. } => Some((*x0, *x1)),
+        _ => None,
+    });
+    let at: Vec<(f32, f32)> = (0..10)
+        .map(|b| (50.0 * b as f32 + 25.0, 50.0 * b as f32 + 26.0))
+        .collect();
+    assert_eq!(busy.collect::<Vec<_>>(), at);
     // a line made on the fly, its summary not built: what is not summarised reads as not known
     let syn = SynthEdges {
         line: 1,
@@ -160,6 +176,16 @@ fn annotations_fold_their_text_and_merge_when_dense() {
     // 80 ticks an item over 2 px a tick: 160 px, the full text fits at 7 px a character
     t.layout(&Viewport::new(0.0, 0.5, 800.0), 7.0, &mut out);
     assert!(matches!(out[0], AnnShape::Box { fit: Fit::Full, .. }));
+    // a longer text: as much of it as there is room for, between words, where that is more than the short one
+    let long = (*t.item(0), "SBUS: 1500 1200 988".to_string(), "SBUS".to_string());
+    let long = Track::new("rc", vec![long]);
+    for (px, said) in [(130.0, "SBUS: 1500 1200…"), (100.0, "SBUS: 1500…"), (60.0, "SBUS")] {
+        long.layout(&Viewport::new(0.0, 80.0 / px, 800.0), 7.0, &mut out);
+        let AnnShape::Box { fit, .. } = out[0] else {
+            panic!("{:?}", out[0])
+        };
+        assert_eq!(long.said(0, fit).as_deref(), Some(said));
+    }
     // 40 px an item: the short text
     t.layout(&Viewport::new(0.0, 2.0, 800.0), 7.0, &mut out);
     assert!(matches!(out[0], AnnShape::Box { fit: Fit::Short, .. }));

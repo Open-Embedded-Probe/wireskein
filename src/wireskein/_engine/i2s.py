@@ -186,12 +186,15 @@ def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray, ws_edges=None):
     lvl = ws[np.clip(s_ + bits // 2, 0, len(ws) - 1)]
     left_level = 0 if fmt == "i2s" else 1
     frames, cur = [], None
+
+    def ends(k):                      # (the edge the next slot begins at)
+        return int(t[min(k, len(t) - 1)])
     for st, w, lv in zip(s_.tolist(), words.tolist(), lvl.tolist()):
         if lv == left_level:
-            cur = {"s": int(t[st]), "left": int(w)}
+            cur = {"s": int(t[st]), "e": ends(st + slot), "left": int(w)}
             frames.append(cur)
         elif cur is not None and "right" not in cur:
-            cur["right"] = int(w)
+            cur["e"], cur["right"] = ends(st + slot), int(w)
     m = {"slot": slot, "regular": regular, "slots": int(len(s_)), "bits": bits}
     params = {"format": fmt, "slot_bits": slot, "word_bits": bits, **({"format_assumed": True} if assumed else {})}
     return frames, m, params
@@ -280,7 +283,8 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
     cells = cells[:, :, slot - bits:] if right else cells[:, :, :bits]
     words = (cells.astype(np.int64) << np.arange(bits - 1, -1, -1)).sum(2)
     words = np.where(words >= 1 << (bits - 1), words - (1 << bits), words)
-    frames = [{"s": int(t[st]), "slots": [int(w) for w in row]} for st, row in zip(s.tolist(), words.tolist())]
+    frames = [{"s": int(t[st]), "e": int(t[min(st + frame, len(t) - 1)]), "slots": [int(w) for w in row]}
+              for st, row in zip(s.tolist(), words.tolist())]
     # FS active for a bit (DSP mode A / B), a slot or half the frame (the usual shapes; a bit either way of a slot's or
     # the half's length): a pulse train of another duty, a PWM whose period by chance is near a whole number of bits,
     # frames nothing (audio-302: a PWM at 280.006 bits a period, active 18 bits, read as 35 slots of 8 bits beside the

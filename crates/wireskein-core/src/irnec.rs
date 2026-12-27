@@ -73,7 +73,11 @@ fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
             out.push(Frame {
                 repeat: true,
                 cmd_ok: None,
-                row: obj(vec![("s", json!(s)), ("repeat", json!(true))]),
+                row: obj(vec![
+                    ("s", json!(s)),
+                    ("e", json!(mk[i + 1].1)),
+                    ("repeat", json!(true)),
+                ]),
             });
             i += 2;
             continue;
@@ -95,7 +99,9 @@ fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
             j += 1;
         }
         let (data, _) = to_bytes(&bits, true);
-        let mut row = obj(vec![("s", json!(s)), ("repeat", json!(false))]);
+        // (to its last mark's end, the stop's)
+        let e = mk[j.min(mk.len() - 1)].1;
+        let mut row = obj(vec![("s", json!(s)), ("e", json!(e)), ("repeat", json!(false))]);
         let mut cmd_ok = None;
         if data.len() == 4 {
             let (a, na, c, nc) = (data[0], data[1], data[2], data[3]);

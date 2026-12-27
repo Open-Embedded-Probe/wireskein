@@ -16,6 +16,7 @@ const BIT_HIGH: f64 = 95e-6; // no bit's high is longer
 
 struct Reading {
     s: i64,
+    e: i64,
     b: [u8; 5],
     ok: bool,
 }
@@ -51,7 +52,12 @@ fn readings(ch: &Channel, n: i64, rate: f64) -> Vec<Reading> {
                 *v = bits[8 * x..8 * x + 8].iter().fold(0u8, |a, &y| (a << 1) | y);
             }
             let ok = b[..4].iter().fold(0u8, |a, &y| a.wrapping_add(y)) == b[4];
-            out.push(Reading { s: start[i], b, ok });
+            out.push(Reading {
+                s: start[i],
+                e: start[k],
+                b,
+                ok,
+            });
         }
         i = k;
     }
@@ -85,6 +91,7 @@ fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
             };
             obj(vec![
                 ("s", json!(r.s)),
+                ("e", json!(r.e)),
                 ("bytes", json!(hex(&b))),
                 ("checksum_ok", json!(r.ok)),
                 ("rh", json!(rh)),

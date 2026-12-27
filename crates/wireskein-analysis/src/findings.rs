@@ -144,6 +144,7 @@ impl Pieces {
             "uart" => {
                 uart(b, lines, rate, n, &mut self.out);
                 modbus(b, &mut self.out);
+                receiver(b, &mut self.out);
                 uneven(b, lines, "baud", rate, &mut self.out);
             }
             "can" => {
@@ -159,8 +160,10 @@ impl Pieces {
                 led_times(b, lines, rate, &mut self.out);
             }
             "hx711" => scale(b, lines, rate, &mut self.out),
+            "onewire" => onewire(b, &mut self.out),
             _ => {}
         }
+        checksums(b, &mut self.out);
         if let Some(unit) = shortest(b, rate) {
             thin(b, lines, unit, &mut self.out);
         }
@@ -687,7 +690,9 @@ fn uart(b: &Bus, lines: &[Line], rate: f64, n: i64, out: &mut Vec<Found>) {
             json!({"baud": baud.round(), "usual": usual, "percent": (off * 10.0).round() / 10.0}),
         );
     }
-    if b.params.get("idle").and_then(|x| x.as_i64()) == Some(0) {
+    // (SBUS is sent so)
+    let sbus = || items(b.lay, "rc").iter().any(|m| m["kind"] == "SBUS");
+    if b.params.get("idle").and_then(|x| x.as_i64()) == Some(0) && !sbus() {
         whole("inverted", NOTE, json!({}));
     }
     // the line away from its rest for longer than a character: no character can be that (one the recording starts in is
@@ -1007,6 +1012,74 @@ fn modbus(b: &Bus, out: &mut Vec<Found>) {
     }
 }
 
+/// What came with a checksum that does not hold (`bad_checksum`), where a bus's frames have one each.
+fn checksums(b: &Bus, out: &mut Vec<Found>) {
+    let (layer, field) = match b.protocol {
+        "lin" | "j1850" | "dshot" => ("frames", "ok"),
+        "dcc" => ("packets", "ok"),
+        "ir_nec" => ("frames", "cmd_ok"),
+        "dht" => ("readings", "checksum_ok"),
+        "onewire" => ("resets", "checksum_ok"),
+        _ => return,
+    };
+    for m in items(b.lay, layer).iter().filter(|m| m[field] == false) {
+        out.push(Found {
+            kind: "bad_checksum",
+            level: ERROR,
+            claim: b.i,
+            lines: b.roles.values().cloned().collect(),
+            s: tick(m, "s"),
+            e: tick(m, "e"),
+            more: json!({}),
+        });
+    }
+}
+
+/// A 1-Wire bus's resets that no device answers (`no_device`), and a thermometer's temperature that is the one it has
+/// before its first conversion (`power_on_value`: 85 degrees).
+fn onewire(b: &Bus, out: &mut Vec<Found>) {
+    for m in items(b.lay, "resets") {
+        let (kind, level, more) = if m["presence"] == false {
+            ("no_device", ERROR, json!({}))
+        } else if m["values"][0]["value"] == 85.0 {
+            ("power_on_value", WARN, json!({"value": 85}))
+        } else {
+            continue;
+        };
+        out.push(Found {
+            kind,
+            level,
+            claim: b.i,
+            lines: b.roles.values().cloned().collect(),
+            s: tick(m, "s"),
+            e: tick(m, "e"),
+            more,
+        });
+    }
+}
+
+/// What a radio receiver says of its own link in SBUS: `rc_failsafe` (it hears its transmitter no more and sends what
+/// it was told to send then) and `rc_lost` (frames it did not hear), the frames next to each other once.
+fn receiver(b: &Bus, out: &mut Vec<Found>) {
+    let of = |m: &Value| match () {
+        _ if m["failsafe"] == true => Some(("rc_failsafe", ERROR)),
+        _ if m["lost"] == true => Some(("rc_lost", WARN)),
+        _ => None,
+    };
+    for run in items(b.lay, "rc").chunk_by(|a, z| of(a) == of(z)) {
+        let Some((kind, level)) = of(&run[0]) else { continue };
+        out.push(Found {
+            kind,
+            level,
+            claim: b.i,
+            lines: b.roles.values().cloned().collect(),
+            s: tick(&run[0], "s"),
+            e: tick(&run[run.len() - 1], "e"),
+            more: json!({"frames": run.len()}),
+        });
+    }
+}
+
 /// The ends of an HX711's 24 bits: what it gives for a voltage past them.
 const FULL: [i64; 2] = [-0x80_0000, 0x7f_ffff];
 
@@ -1105,7 +1178,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 34] = [
+pub const NAMES: [(&str, &str); 39] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1129,6 +1202,11 @@ pub const NAMES: [(&str, &str); 34] = [
     ("led_timing", "LED pulse out of range"),
     ("modbus_refused", "Modbus request refused"),
     ("modbus_no_answer", "Modbus request not answered"),
+    ("bad_checksum", "checksum wrong"),
+    ("no_device", "no device answers the reset"),
+    ("power_on_value", "85 degrees, the value at power-on"),
+    ("rc_failsafe", "receiver in failsafe"),
+    ("rc_lost", "radio frames lost"),
     ("chip_off", "clock high too long, chip off"),
     ("out_of_range", "at the end of its range"),
     ("id_no_answer", "no answer to 9F"),

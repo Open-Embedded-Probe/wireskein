@@ -17,6 +17,7 @@ import json
 import numpy as np
 
 from . import typed
+from .onewire_said import said as onewire_said
 from .riscv_dm import NAMES as DM_NAMES
 
 
@@ -60,6 +61,11 @@ def _sync_layers(n) -> dict:
 
 
 REV8 = [int(f"{v:08b}"[::-1], 2) for v in range(256)]     # a byte's bits the other way round
+
+
+def _bits_hex(bits) -> str:
+    """Bits in hex, the first the highest."""
+    return f"{int(''.join('1' if b else '0' for b in bits), 2):0{(len(bits) + 3) // 4}x}"
 
 
 def first_bit_dc(out: dict, pins) -> None:
@@ -196,6 +202,10 @@ def layers_of(n, up=None) -> dict:
                 pass
     elif a == "sync_unknown":
         out["summary"] = {"frame_bits": n.metrics.get("frame_bits"), "delimiter": n.metrics.get("delimiter")}
+        fr, sb = n.layers["frames"], n.layers["bits"]
+        out["transfers"] = [{"s": int(sb.t[x]), "e": int(sb.t[y - 1]), "bits": y - x,
+                             **{d: _bits_hex(row[x:y]) for d, row in zip(sb.data, sb.bits)}}
+                            for x, y in fr.bounds.tolist() if y > x]
     elif a in ("rvswd", "swio"):
         if a == "swio" and getattr(n, "layers", None):
             ps = n.layers["pulses"]
@@ -287,11 +297,12 @@ def layers_of(n, up=None) -> dict:
         out["frames"] = [{"s": f["t"], "e": f["e"], "bits": f["bits"], "data": f["data"]}
                          for f in n.output.items["frames"]]
     elif a == "onewire":
-        out["resets"] = [{"s": z["t"], "reset_ticks": z["reset"], "presence": z["presence"], "data": z["data"],
-                          **{k: z[k] for k in ("speed", "overdrive_after_bits") if k in z}}
+        out["resets"] = [{"s": z["t"], "e": z["e"], "reset_ticks": z["reset"], "presence": z["presence"], "data": z["data"],
+                          **{k: z[k] for k in ("speed", "overdrive_after_bits") if k in z},
+                          **onewire_said(bytes.fromhex(z["data"]), z["presence"])}
                          for z in n.output.items]
     elif a == "ir_nec":
-        out["frames"] = [{"s": f["t"], **{k: f[k] for k in ("repeat", "addr", "ext", "cmd", "cmd_ok") if k in f}}
+        out["frames"] = [{"s": f["t"], "e": f["e"], **{k: f[k] for k in ("repeat", "addr", "ext", "cmd", "cmd_ok") if k in f}}
                          for f in n.output.items]
     return out
 
@@ -313,7 +324,7 @@ def _mdio_addresses(rows: list) -> None:
 
 
 FINAL = {"i2c": "transactions", "spi": ("sd", "commands", "transfers"), "uart": ("nmea", "modbus_rtu", "midi", "rc", "lines", "bytes"),
-         "lin": "frames", "dmx512": "packets", "rvswd": ("dm", "dmi"), "swio": ("dm", "dmi"), "sync_unknown": "summary",
+         "lin": "frames", "dmx512": "packets", "rvswd": ("dm", "dmi"), "swio": ("dm", "dmi"), "sync_unknown": ("transfers", "summary"),
          "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "can": "frames", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": ("transactions", "packets")}
 
@@ -408,7 +419,7 @@ def _window_items(lay: dict, s0: int, s1: int) -> dict:
 
 DEPTHS = ("transport", "frames", "protocol", "device")
 LOWER = {"i2c": "transactions", "spi": "transfers", "uart": "bytes", "lin": "frames", "dmx512": "packets",
-         "rvswd": "dmi", "swio": "dmi", "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "can": "frames", "sync_unknown": "summary", "rgb_led": "frames", "onewire": "resets",
+         "rvswd": "dmi", "swio": "dmi", "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "can": "frames", "sync_unknown": "transfers", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": "packets"}
 
 

@@ -49,6 +49,7 @@ const PACE: f64 = 0.25; // a slot period within this of the median keeps the mas
 
 struct Reset {
     t: i64,
+    e: i64,
     reset: i64,
     presence: bool,
     speed: Option<&'static str>,
@@ -108,6 +109,7 @@ fn decode(ch: &Channel, rate: f64, speed_over: bool) -> Read {
             }
             r.resets.push(Reset {
                 t: s,
+                e: s + x,
                 reset: x,
                 presence: false,
                 speed: (mode != speed_over).then_some(p.name),
@@ -127,10 +129,13 @@ fn decode(ch: &Channel, rate: f64, speed_over: bool) -> Read {
             && x as f64 >= p.split * rate
         {
             cur.presence = true;
+            cur.e = s + x;
             continue;
         }
         let one = (x as f64) < p.split * rate;
         cur.bits.push(one as u8);
+        // (to the least time its slot takes)
+        cur.e = s + x.max((p.slot_min * rate) as i64);
         if mode == speed_over {
             if one {
                 r.low_1.push(x as f64);
@@ -269,11 +274,13 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
         .resets
         .iter()
         .map(|z| {
+            let data = to_bytes(&z.bits, true).0;
             let mut m = obj(vec![
                 ("s", json!(z.t)),
+                ("e", json!(z.e)),
                 ("reset_ticks", json!(z.reset)),
                 ("presence", json!(z.presence)),
-                ("data", json!(hex(&to_bytes(&z.bits, true).0))),
+                ("data", json!(hex(&data))),
             ]);
             if let Some(s) = z.speed {
                 m.insert("speed".into(), json!(s));
@@ -281,6 +288,7 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
             if z.overdrive_after {
                 m.insert("overdrive_after_bits".into(), json!(8));
             }
+            m.extend(said(&data, z.presence));
             m
         })
         .collect();
@@ -309,6 +317,143 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
         .filter(|ch| ch.edges.len() >= 4)
         .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.n_samples, view.rate, k)))
         .collect()
+}
+
+/// Families of devices known by their ROM's first byte.
+fn family(code: u8) -> Option<&'static str> {
+    Some(match code {
+        0x01 => "DS1990A",
+        0x10 => "DS18S20",
+        0x22 => "DS1822",
+        0x28 => "DS18B20",
+        0x3B => "DS1825",
+        0x42 => "DS28EA00",
+        _ => return None,
+    })
+}
+const THERMOMETERS: [u8; 5] = [0x10, 0x22, 0x28, 0x3B, 0x42];
+
+/// The 1-Wire CRC (x^8 + x^5 + x^4 + 1, the lowest bit first): 0 over bytes and their CRC.
+fn crc8(b: &[u8]) -> u8 {
+    b.iter().fold(0, |c, x| {
+        (0..8).fold(c ^ x, |c, _| if c & 1 != 0 { c >> 1 ^ 0x8C } else { c >> 1 })
+    })
+}
+
+/// A ROM in words, noted in `more`.
+fn rom(b: &[u8], more: &mut Map<String, Value>) -> String {
+    let ok = crc8(b) == 0 && b.iter().any(|&x| x != 0);
+    more.insert("rom".into(), json!(hex(b)));
+    more.insert("checksum_ok".into(), json!(ok));
+    match family(b[0]).filter(|_| ok) {
+        Some(name) => format!("{name} {}", hex(b)),
+        None => hex(b),
+    }
+}
+
+/// The ROM a search went to: of each three slots (a bit, its inverse, the way taken) the third.
+fn found(b: &[u8]) -> [u8; 8] {
+    let mut out = [0; 8];
+    for k in 0..64 {
+        let at = 3 * k + 2;
+        out[k / 8] |= (b[at / 8] >> (at % 8) & 1) << (k % 8);
+    }
+    out
+}
+
+/// A thermometer's nine bytes in words, its temperature noted in `more`.
+fn scratchpad(b: &[u8], more: &mut Map<String, Value>) -> String {
+    let as_is = || format!("read scratchpad: {}", crate::serial::spaced(b));
+    if b.iter().all(|&x| x == 0xFF) {
+        return "read scratchpad: no answer".into();
+    }
+    let ok = crc8(b) == 0 && b.iter().any(|&x| x != 0);
+    if !ok || more.get("checksum_ok").is_none() {
+        more.insert("checksum_ok".into(), json!(ok));
+    }
+    if !ok {
+        return as_is();
+    }
+    let raw = i16::from_le_bytes([b[0], b[1]]);
+    let t = if b[4] & 0x9F == 0x1F {
+        // (the bits its resolution leaves unset)
+        (raw & -1 << (3 - (b[4] >> 5))) as f64 / 16.0
+    } else if b[4] == 0xFF && b[5] == 0xFF {
+        raw as f64 / 2.0
+    } else {
+        return as_is();
+    };
+    more.insert(
+        "values".into(),
+        json!([{"name": "temperature", "value": t, "unit": "\u{b0}C"}]),
+    );
+    format!("read scratchpad: {t} \u{b0}C")
+}
+
+/// What the bytes after a reset say (Python's `onewire_said.said`): the command that picks a device, the device's own
+/// command, a thermometer's (a DS18B20 and its kind) temperature. `text`, and `rom`, `checksum_ok` and `values` where
+/// it has them.
+fn said(data: &[u8], presence: bool) -> Map<String, Value> {
+    let mut more = Map::new();
+    let Some((&pick, mut rest)) = data.split_first() else {
+        if !presence {
+            more.insert("text".into(), json!("no device"));
+        }
+        return more;
+    };
+    let mut of = None;
+    let mut text: String = match pick {
+        0xCC | 0x3C => "skip ROM".into(),
+        0x55 | 0x69 if rest.len() >= 8 => {
+            let (r, after) = rest.split_at(8);
+            (of, rest) = (Some(r[0]), after);
+            format!("match ROM {}", rom(r, &mut more))
+        }
+        0x33 if rest.len() >= 8 => {
+            let (r, after) = rest.split_at(8);
+            rest = after;
+            format!("read ROM: {}", rom(r, &mut more))
+        }
+        0xF0 | 0xEC => {
+            let t = if pick == 0xF0 { "search ROM" } else { "search alarms" };
+            match rest.split_at_checked(24) {
+                Some((b, after)) => {
+                    rest = after;
+                    format!("{t}: {}", rom(&found(b), &mut more))
+                }
+                None => {
+                    rest = &[];
+                    t.into()
+                }
+            }
+        }
+        0xA5 => "resume".into(),
+        _ => {
+            more.insert("text".into(), json!(crate::serial::spaced(data)));
+            return more;
+        }
+    };
+    if let Some((&does, args)) = rest.split_first() {
+        let known = of.is_none_or(|f| THERMOMETERS.contains(&f));
+        text += ", ";
+        text += &match does {
+            0xBE if known && args.len() >= 9 => scratchpad(&args[..9], &mut more),
+            0xB4 if known && !args.is_empty() => {
+                let own = args[0] & 1 != 0;
+                format!("read power supply: {}", if own { "its own" } else { "the data line" })
+            }
+            0x4E if known && args.len() >= 2 => format!("write scratchpad: {}", crate::serial::spaced(args)),
+            0x44 if known => "convert temperature".into(),
+            0x48 if known => "copy scratchpad".into(),
+            0xB8 if known => "recall settings".into(),
+            _ => crate::serial::spaced(rest),
+        };
+    }
+    if !presence {
+        text += ", no device";
+    }
+    more.insert("text".into(), json!(text));
+    more
 }
 
 #[cfg(test)]
@@ -344,5 +489,33 @@ mod tests {
         assert_eq!(rs[1]["data"], "ccbe5005");
         assert!(rs.iter().all(|z| z["presence"] == json!(true)));
         assert!(c[0].score > 0.8, "{}", c[0].score);
+    }
+
+    #[test]
+    fn a_thermometers_bytes_in_words() {
+        let of = |b: &str| {
+            let b: Vec<u8> = (0..b.len())
+                .step_by(2)
+                .map(|k| u8::from_str_radix(&b[k..k + 2], 16).unwrap())
+                .collect();
+            let m = said(&b, true);
+            (m["text"].as_str().unwrap().to_string(), m.get("checksum_ok").cloned())
+        };
+        assert_eq!(of("cc44"), ("skip ROM, convert temperature".into(), None));
+        let ok = Some(json!(true));
+        assert_eq!(
+            of("ccbe91014b467fff0c1070"),
+            ("skip ROM, read scratchpad: 25.0625 \u{b0}C".into(), ok.clone())
+        );
+        assert_eq!(of("ccbe50054b467fff0c101c").0, "skip ROM, read scratchpad: 85 \u{b0}C");
+        assert_eq!(
+            of("ccbe91014b467fff0c1071"),
+            (
+                "skip ROM, read scratchpad: 91 01 4b 46 7f ff 0c 10 71".into(),
+                Some(json!(false))
+            )
+        );
+        assert_eq!(of("ccbeffffffffffffffffff").0, "skip ROM, read scratchpad: no answer");
+        assert_eq!(of("3328ff641e8d1603bd").0, "read ROM: DS18B20 28ff641e8d1603bd");
     }
 }

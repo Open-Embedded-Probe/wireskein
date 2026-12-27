@@ -24,7 +24,7 @@
 //! any is hidden. The bus's first row shown says how many are hidden (`Lane::more`).
 
 use crate::analysis::{Claim, Rows};
-use crate::ann::{AnnShape, Fit, MARK_GAP, MARK_HALF, Status, Tally};
+use crate::ann::{AnnShape, MARK_GAP, MARK_HALF, Status, Tally};
 use crate::layout::Layout;
 use crate::scene::{AnnBox, LaneContent};
 use crate::search::ItemRef;
@@ -648,11 +648,7 @@ pub fn merged_content(
             } => {
                 let i = idx as usize;
                 let Some(r) = words_shown(c, m, i, vp) else {
-                    let text = over_text(c, m, i, x1 - x0, char_px).unwrap_or_else(|| match f {
-                        Fit::Full => Some(tx.text(i).to_string()),
-                        Fit::Short => Some(tx.short(i).to_string()),
-                        Fit::None => None,
-                    });
+                    let text = over_text(c, m, i, x1 - x0, char_px).unwrap_or_else(|| tx.said(i, f));
                     let (hit, selected) = mark(m.over, i);
                     out.push(AnnBox {
                         x0,

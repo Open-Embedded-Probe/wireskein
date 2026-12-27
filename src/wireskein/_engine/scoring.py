@@ -93,6 +93,26 @@ def pulse_train(widths, unit: float, chars: int) -> float:
     return 0.5 if 4 <= chars < 30 and len(w) <= 1.2 * chars else 1.0
 
 
+CODED_PULSES = 16       # fewer pulses tell no code
+
+
+def pulse_coded(active, rest, unit: float) -> float:
+    """0.3 for a line whose bits are pulses, not levels, read as characters of bits of `unit`: by its pulses from rest
+    (`active`) and the times between them (`rest`). A remote's code: the times between all one bit long, the pulses
+    one or two (Sony's); or every run of the line one or two bits long (Manchester: RC-5, an RFID tag's). Else 1.
+    Characters of any values have longer runs, of both levels."""
+    a, b = (np.asarray(x, np.float64) / unit for x in (active, rest))
+    b = b[b <= 8]                       # (the longer: between the characters, or the codes)
+    if min(len(a), len(b)) < CODED_PULSES:
+        return 1.0
+    m = float(np.median(b))
+    alike = float(np.mean(np.abs(b - m) <= max(0.1 * m, 1 / unit)))
+    two = float(np.mean(a <= 2.4))
+    if m <= 1.5 and alike >= 0.95 and two >= 0.9 and float(np.mean(a >= 1.6)) >= 0.1:
+        return 0.3
+    return 0.3 if two >= 0.97 and float(np.mean(b <= 2.4)) >= 0.97 else 1.0
+
+
 TWO_VALUES = 0.6    # characters this share or less in their two commonest values: no penalty
 
 

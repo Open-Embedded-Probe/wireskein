@@ -288,7 +288,7 @@ DHT_BIT_HIGH = 95e-6      # s: no bit's high is longer
 
 def dht_frames(ch, n: int, rate: float) -> list[dict]:
     """The readings of a DHT11 / DHT22 (AM2302) line: after the host's long low and the sensor's 80 us low and
-    high, 40 bits told by each high's length; each {"s", "bytes" (hex), "checksum_ok"} (the fifth byte the sum of
+    high, 40 bits told by each high's length; each {"s", "e", "bytes" (hex), "checksum_ok"} (the fifth byte the sum of
     the four)."""
     start, length, level = ch.runs(n)
     dur = np.asarray(length, np.float64) / rate
@@ -310,7 +310,7 @@ def dht_frames(ch, n: int, rate: float) -> list[dict]:
             k += 2
         if len(bits) == 40:
             b = [sum(bits[8 * x + y] << (7 - y) for y in range(8)) for x in range(5)]
-            out.append({"s": int(start[i]), "bytes": bytes(b).hex(), "checksum_ok": (sum(b[:4]) & 0xFF) == b[4]})
+            out.append({"s": int(start[i]), "e": int(start[k]), "bytes": bytes(b).hex(), "checksum_ok": (sum(b[:4]) & 0xFF) == b[4]})
         i = k
     return out
 

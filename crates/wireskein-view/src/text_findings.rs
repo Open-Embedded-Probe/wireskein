@@ -137,6 +137,25 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "No answer from unit {unit}",
         "機器 {unit} の応答なし",
     ),
+    ("finding.bad_checksum", "Checksum wrong", "チェックサムが合わない"),
+    ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
+    (
+        "finding.power_on_value",
+        "85 \u{b0}C: the value at power-on, not measured yet",
+        "85 \u{b0}C: 起動直後の値（まだ測っていない）",
+    ),
+    ("finding.rc_failsafe", "Failsafe", "フェイルセーフ"),
+    (
+        "finding.rc_failsafe.n",
+        "Failsafe {time}: the receiver does not hear its transmitter",
+        "フェイルセーフ {time}（送信機の電波が受信機に届いていない）",
+    ),
+    ("finding.rc_lost", "Radio frames lost", "受信機のフレーム落ち"),
+    (
+        "finding.rc_lost.n",
+        "The receiver lost {frames} frames",
+        "受信機のフレーム落ち {frames} 個",
+    ),
     ("finding.chip_off", "Clock high too long", "クロックの High が長すぎる"),
     (
         "finding.chip_off.n",

@@ -190,9 +190,7 @@ fn read(g: &Group, lines: &[&crate::clocked::Line], out: &mut Kept) {
         evidence.insert("pair".into(), json!(pair));
         evidence.insert("known_fit".into(), json!(known));
         evidence.insert("changes_a_bit".into(), json!(ch_bit));
-        let layers = crate::claim::raw(
-            serde_json::to_string(&json!({ "summary": { "frame_bits": top4, "delimiter": delim } })).unwrap(),
-        );
+        let summary = json!({ "summary": { "frame_bits": top4, "delimiter": delim } }).to_string();
         let c = Candidate {
             protocol: "sync_unknown".into(),
             roles,
@@ -200,7 +198,7 @@ fn read(g: &Group, lines: &[&crate::clocked::Line], out: &mut Kept) {
             alt: None,
             params,
             evidence,
-            layers,
+            layers: crate::claim::raw(summary),
         };
         // (as `clocked::keep_best`: where it reads its roles better than one kept before)
         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
@@ -246,7 +244,7 @@ pub fn candidates_of(gs: &[Group]) -> Vec<Candidate> {
     }
     best.into_values()
         .map(|(mut c, s)| {
-            c.layers = crate::sampled::joined(&c.layers, &s.members(), "");
+            c.layers = crate::sampled::joined(&c.layers, &s.members(), &s.transfers());
             c
         })
         .collect()
@@ -296,5 +294,11 @@ mod tests {
         assert!(fr.iter().all(|f| f["bits"] == json!(12)), "{fr:?}");
         assert!(lay.get("words").is_none() && lay.get("conditions").is_none());
         assert_eq!(lay["summary"]["delimiter"], json!("gap"));
+        // what each frame carries, its first bit the highest
+        let bits = lay["bits"]["values"][0].as_array().unwrap();
+        let word = bits[12..24].iter().fold(0, |v, b| v << 1 | b.as_u64().unwrap());
+        let tr = lay["transfers"].as_array().unwrap();
+        assert_eq!((tr.len(), &tr[1]["bits"]), (10, &json!(12)));
+        assert_eq!((&tr[1]["D"], &tr[1]["s"]), (&json!(format!("{word:03x}")), &fr[1]["s"]));
     }
 }

@@ -236,8 +236,8 @@ engines = ["main"]
 [protocols.sync_unknown]
 kind = "bus"                     # a clocked bus whose framing is none of the above (verdict unknown-sync)
 roles = ["clk", "data+", "cs?"]
-layers = ["summary"]
-result = ["summary"]
+layers = ["transfers", "summary"]
+result = ["transfers"]
 engines = ["main"]
 
 [protocols.uart_pair]

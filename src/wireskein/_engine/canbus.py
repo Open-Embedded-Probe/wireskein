@@ -251,6 +251,7 @@ def _ended(frame: dict, raw, fixed) -> dict:
         x.frame = frame
         raise
     last, t = raw()                                       # a dominant last bit of the end of frame is an overload
+    frame["e"] = int(t)
     if last == 0:
         frame["overload"] = int(t)
     return frame
