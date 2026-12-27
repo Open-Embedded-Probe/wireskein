@@ -1105,6 +1105,33 @@ def can_fd(w: Wave, t: float, frames: list[dict], nominal: float, data_rate: flo
     return t
 
 
+def hd44780_eight(lines: dict[str, Wave], t: float, said: list[tuple[int, int]], step: float = 4e-6,
+                  busy: bool = False) -> float:
+    """The same on eight data lines, D0 to D7, a byte at once; `busy`: the display asked by R/W (RW) whether it still
+    works after each, its answer on D7 and its cursor on the others. Returns the end time."""
+    def one(rs, v, rw=0):
+        nonlocal t
+        lines["RS"].set(t, rs)
+        if busy:
+            lines["RW"].set(t + step / 2, rw)
+        for k in range(8):
+            t += step
+            lines[f"D{k}"].set(t, v >> k & 1)
+        lines["E"].set(t + step, 1)
+        lines["E"].set(t + 2 * step, 0)
+        t += 2 * step + 40e-6
+    at = 0
+    for rs, v in said:
+        one(rs, v)
+        at = v & 0x7F if not rs and v & 0x80 else at + 1 if rs else 0
+        if busy:
+            one(0, 0x80 | at, 1)
+            one(0, at, 1)
+        else:
+            t += 2e-3 if (rs, v) == (0, 1) else 0
+    return t
+
+
 def hd44780(lines: dict[str, Wave], t: float, said: list[tuple[int, int]], setup: bool = True, step: float = 4e-6) -> float:
     """A character display's bytes on four data lines, as Arduino's LiquidCrystal drives them: `lines` its RS, E, D4 to
     D7; `said` (RS, byte); first what puts it on four lines (`setup`). Returns the end time."""

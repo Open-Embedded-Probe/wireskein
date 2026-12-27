@@ -93,6 +93,8 @@
 - (JA) 修正: 1 本の 1-Wire に温度センサーを何個もつないだ記録（DS18B20 が 2 個など）が、CRC がすべて合っていても「あいまい」になる問題を直しました。デバイスごとに、0 を返す時間の長さが違うためです。また、チップセレクトのない SPI で、バイトの間の休みが短い数バイトだけのコマンド（AVR の書き込み器がヒューズを読むなど）を、SPI かもしれないもの（あいまい）として出します。前は何も出ませんでした。
 - (EN) Fixed: a meter's few lines on a UART (`000000;80:0`, five lines) came out ambiguous for the many zeros in them. Whole lines of text are text.
 - (JA) 修正: テスターなどが UART で送る短い行（`000000;80:0` を 5 行など）が、0 ばかりのために「あいまい」になっていました。改行まで揃った文字の行は、文字として読みます。
+- (EN) Fixed: a JTAG recorded too coarsely to be followed (its clock at under three samples a period) could be told as a *likely* SPI of three data lines. An SPI has one, two or four: three with no select are *ambiguous* at most, but where you name them yourself.
+- (JA) 修正: 粗すぎて追えない JTAG の記録（クロック 1 周期が 3 サンプル未満）が、データ線 3 本の SPI「有力」と出ることがありました。SPI のデータ線は 1、2、4 本なので、チップセレクトのない 3 本は「あいまい」までにします（自分で割り当てを指定したときは別です）。
 - (EN) Fix: an I2C chip whose answers' checksums all fail is no SHT30 (or the like) for its address and one command alone.
 - (JA) 修正: 応答のチェックサムがすべて合わない I2C の部品を、アドレスとコマンドが同じというだけで SHT30 などとみなさないようにしました。
 - (EN) Fix: an infrared remote's code of Sony's kind or RC-5 is no UART (at 1667 or 1125 baud; *confirmed* now and then), nor is any other line whose bits are pulses of one and two lengths.
@@ -153,6 +155,8 @@
 - (JA) 修正: ヒントでバスの線だけを指定したとき、Rust のエンジンが HX711 でその指定を使っていませんでした。
 - (EN) **And of a character display wired by itself**, on RS, E and four data lines (Arduino's LiquidCrystal): the same text and commands, on a bus of its own (`hd44780`). Which of the six lines is which is found from what they say, whatever the channels are called; where digits alone were written and two data lines the other way round would read as well, it is *likely*.
 - (JA) **液晶に直接つないだ場合も読みます**（RS、E、データ線 4 本。Arduino の LiquidCrystal の配線）。同じ文字とコマンドが、独立したバス（`hd44780`）として出ます。6 本のどれが何の線かは、チャンネルの名前に関係なく、中身から見つけます。数字しか書いていないなど、データ線を入れ替えても同じくらい読めるときは「有力」です。
+- (EN) **And on eight data lines** (`params.data_bits` 8): a display wired so was a parallel bus of unknown words. D0 to D7 are found in the recording's order or the other way round, wherever RS and E are, and what the display answers by R/W (whether it is busy) is left out of what it is told.
+- (JA) **データ線 8 本でつないだ文字液晶も読みます**（`params.data_bits` は 8）。前は、中身の分からないパラレルバスになっていました。D0〜D7 は記録の順でもその逆の順でもよく、RS と E はどこにあってもかまいません。R/W で処理中かどうかを聞いている場合、その答えは送った内容に含めません。
 - (EN) Fix: an I2C bus whose clock stops part way through the recording (a probe's glitch filter locked up, a wire come off) while SDA goes on was not read, or SDA was taken for a UART, once *confirmed*. It is read up to where the clock stopped, in both engines, and what analyze finds says so there: "Clock stopped, the data line goes on 0.8 s".
 - (JA) 修正: 記録の途中で I2C のクロックが止まり（プローブのグリッチフィルターの固着、配線の外れなど）、SDA だけが続いていると、バスとして読めないか、SDA を UART と取り違えて「確定」と出すことがありました。クロックが止まった所までを I2C として読むようにし（両方のエンジン）、止まった所を「気づいた点」が「クロックが停止、データ線は 0.8 s 続く」と知らせます。
 - (EN) Fix: with two SPI buses of different speeds at once, the select of the faster could be taken for a data line of the slower (each of its few changes fell between two of the slower's clock edges), and both were read wrong, the slower *confirmed*. A line that selects another clock's whole bytes is no data line now, in both engines.

@@ -58,6 +58,7 @@ def main(view, hints: dict | None = None):
     res.hints = hints
     displays_without_select(view, res.claims, hints)
     command_lines(view, res.claims, res.roots)
+    three_lines_and_no_select(res.claims, hints)
     mine = [c for c in res.claims if not c.bus and c.node.output is not None]
     ups, res.relations = _upper.run([reading(c.node, c.total) for c in mine], float(view.rate), hints)
     for c, up in zip(mine, ups):
@@ -72,6 +73,16 @@ def main(view, hints: dict | None = None):
     name_directions(res.claims)
     name_device(res.claims)
     return res
+
+
+def three_lines_and_no_select(claims, hints: dict | None) -> None:
+    """An SPI of three data lines and no select is no surer than ambiguous, but where the hints name its clock: an SPI
+    has one, two or four, and a JTAG too coarsely recorded to be followed is just such three (TMS, TDI, TDO), all in
+    whole bytes where its adapter clocks it by eights. As the Rust core's."""
+    named = (hints or {}).get("pins") or {}
+    for c in claims:
+        if c.protocol == "spi" and len(c.roles) == 4 and "data2" in c.roles and c.roles["clk"] not in named:
+            c.margin, c.verdict = 0.0, "ambiguous"
 
 
 DIRECTION_CHANCE = 0.01   # the most chance that two lines of random bits give one of them as many of an SPI bus's

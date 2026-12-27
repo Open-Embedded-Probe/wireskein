@@ -227,8 +227,8 @@ result = ["readings"]
 engines = ["main"]
 
 [protocols.hd44780]
-kind = "bus"                     # a character display (16 x 2, 20 x 4) on four data lines
-roles = ["e", "rs", "d4", "d5", "d6", "d7"]
+kind = "bus"                     # a character display (16 x 2, 20 x 4) on four data lines, or eight
+roles = ["e", "rs", "d4", "d5", "d6", "d7?", "d0?", "d1?", "d2?", "d3?", "rw?"]
 layers = ["messages"]
 result = ["messages"]
 engines = ["main"]

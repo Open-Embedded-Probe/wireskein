@@ -104,7 +104,11 @@ def told(got: list[tuple]) -> tuple[int, int, int, list[dict]] | None:
     """What is latched, where it works a display: how many bytes, how many of them not the one before again, how many
     latches made none, and the messages, the text of a row in one."""
     ways = [_bytes(got), _bytes(got[1:])]             # (a recording may begin between a byte's halves)
-    said, odd = min(ways, key=lambda x: (x[1], strange(x[0])))
+    return tell(*min(ways, key=lambda x: (x[1], strange(x[0]))))
+
+
+def tell(said: list[tuple], odd: int) -> tuple[int, int, int, list[dict]] | None:
+    """`told` of the bytes themselves, (start, end, is a character, value) each."""
     n = len(said)
     if odd > (1 - HELD) * n or any(not c and v == 0 for _, _, c, v in said):
         return None

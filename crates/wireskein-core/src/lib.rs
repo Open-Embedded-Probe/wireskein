@@ -431,9 +431,11 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(hx711::candidates(view, h));
     own.extend(pwmcode::dshot(view));
     own.extend(pwmcode::ook(view));
-    own.extend(lcdbus::candidates(view, h));
+    let letters = lcdbus::candidates(view, h);
     let lcds = lcd8080::candidates(view, h);
-    let strobes: Vec<String> = lcds.iter().filter_map(|c| c.roles.get("wr").cloned()).collect();
+    let strobe = |c: &Candidate| c.roles.get("wr").or(c.roles.get("e")).cloned();
+    let strobes: Vec<String> = lcds.iter().chain(&letters).filter_map(strobe).collect();
+    own.extend(letters);
     own.extend(lcds);
     own.extend(parallel::candidates(view, h, &strobes));
     own.extend(can::candidates_given(view, &h.can_bitrates()));
@@ -967,7 +969,21 @@ fn read_once(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
     let mut claims = choose(readings(view, hints));
     displays_without_select(view, hints, &mut claims);
     spi::command_lines_of_claims(view, &mut claims);
+    three_lines_and_no_select(hints, &mut claims);
     claims
+}
+
+/// An SPI of three data lines and no select is no surer than ambiguous, but where the hints name its clock: an SPI has
+/// one, two or four, and a JTAG too coarsely recorded to be followed is just such three (TMS, TDI, TDO), all in whole
+/// bytes where its adapter clocks it by eights (`_engines.three_lines_and_no_select`).
+fn three_lines_and_no_select(hints: &serde_json::Value, claims: &mut [Claim]) {
+    for c in claims.iter_mut().filter(|c| c.protocol == "spi" && c.roles.len() == 4) {
+        let named = c.roles.get("clk").is_some_and(|l| hints["pins"].get(l).is_some());
+        if !named && c.roles.contains_key("data2") {
+            c.margin = 0.0;
+            c.verdict = "ambiguous".into();
+        }
+    }
 }
 
 /// A display with no select of its own, claimed as two targets of one bus (what is sent while its command line is low,

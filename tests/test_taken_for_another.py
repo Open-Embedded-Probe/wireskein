@@ -119,3 +119,31 @@ def test_a_screen_filled_with_one_colour_is_still_the_bus():
     cap = gen.quantize({"CS": cs, "SCLK": clk, "MOSI": mosi, "DC": line}, 24e6, t, np.random.default_rng(1))
     c, = read(cap)
     assert (c["protocol"], c["roles"]) == ("spi", {"clk": "SCLK", "cs": "CS", "mosi": "MOSI", "dc": "DC"})
+
+
+def three_lines(hints=None):
+    """Bursts of whole bytes on a clock and three lines of data."""
+    rng = np.random.default_rng(3)
+    w = {n: gen.Wave(0) for n in ("TCK", "TMS", "TDI", "TDO")}
+    t = 1e-3
+    for _ in range(30):
+        for _ in range(8 * int(rng.integers(2, 12))):
+            for n in ("TMS", "TDI", "TDO"):
+                w[n].set(t, int(rng.integers(0, 2)))
+            w["TCK"].set(t + 5e-7, 1)
+            w["TCK"].set(t + 1e-6, 0)
+            t += 1e-6
+        t += 2e-3
+    cap = gen.quantize(w, 24e6, t, rng)
+    return decode.export(decode.analyze(cap, hints), cap, "all")["claims"]
+
+
+def test_three_data_lines_and_no_select_are_no_sure_spi():
+    """A JTAG too coarsely recorded to be followed looks so, where its adapter clocks it by eights."""
+    assert [c["verdict"] for c in three_lines() if c["protocol"] == "spi"] in ([], ["ambiguous"])
+
+
+def test_three_data_lines_the_hints_name_an_spi():
+    pins = {"TCK": "clk", "TMS": "data0", "TDI": "data1", "TDO": "data2"}
+    got = three_lines({"pins": {n: {"protocol": "spi", "role": r} for n, r in pins.items()}})
+    assert [(c["protocol"], c["verdict"]) for c in got] == [("spi", "confirmed")]

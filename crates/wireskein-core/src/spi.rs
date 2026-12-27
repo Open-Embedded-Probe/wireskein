@@ -1642,14 +1642,17 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 .map(|(c, e)| Channel::new(c.name, c.initial, e))
                 .collect();
             // (a clock of a few whole bytes and nothing else is a bus's by that: its lines' few changes gather as well as
-            // they can, a command of four bytes, 58 00 00 00)
-            let few = windows(ck, None, view.n_samples, None).is_some_and(|(w, _)| {
-                (BYTES_APART..=FEW_BYTES).contains(&w.len())
-                    && w.iter().all(|&(a, b)| {
-                        let k = ck.edges.partition_point(|&x| x < b) - ck.edges.partition_point(|&x| x < a);
-                        k > 0 && k.is_multiple_of(16)
-                    })
-            });
+            // they can, a command of four bytes, 58 00 00 00. Only where no line keeps to it well: a bus's is found then,
+            // and another's beside it would be a third)
+            let well = (0..lines.len()).any(|i| lines[i].name != clk.name && kmax[&(clk.name, i)] >= DATA_KEEPS);
+            let few = !well
+                && windows(ck, None, view.n_samples, None).is_some_and(|(w, _)| {
+                    (BYTES_APART..=FEW_BYTES).contains(&w.len())
+                        && w.iter().all(|&(a, b)| {
+                            let k = ck.edges.partition_point(|&x| x < b) - ck.edges.partition_point(|&x| x < a);
+                            k > 0 && k.is_multiple_of(16)
+                        })
+                });
             let least = if few { DATA_KEEPS_FEW } else { DATA_KEEPS };
             // (in the order they keep to the clock in this view: the best two read)
             let mut keep: Vec<(f64, &Channel)> = lines

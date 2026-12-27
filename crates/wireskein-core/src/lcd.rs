@@ -24,8 +24,8 @@ pub(crate) struct Latch {
 
 /// A byte the display was sent, from which latch to which.
 pub(crate) struct Sent {
-    from: usize,
-    to: usize,
+    pub from: usize,
+    pub to: usize,
     pub char: bool,
     pub value: u8,
 }
@@ -164,6 +164,14 @@ pub(crate) struct Told {
     pub messages: Vec<Map<String, Value>>,
 }
 
+impl Told {
+    /// How many characters were shown or drawn.
+    pub fn shown(&self) -> usize {
+        let bytes = |m: &Map<String, Value>| m.get("bytes")?.as_str().map(|b| b.len() / 2);
+        self.messages.iter().filter_map(bytes).sum()
+    }
+}
+
 pub(crate) fn told(got: &[Latch]) -> Option<Told> {
     let ports: Vec<u8> = got.iter().map(|g| g.port).collect();
     // (a recording may begin between a byte's halves)
@@ -172,6 +180,11 @@ pub(crate) fn told(got: &[Latch]) -> Option<Told> {
         .into_iter()
         .map(|k| (bytes(&ports[k..]), k))
         .min_by_key(|((said, odd), _)| (*odd, said.iter().filter(strange).count()))?;
+    tell(said, odd, &got[skipped..])
+}
+
+/// `told` of the bytes themselves, each from which of the latches to which.
+pub(crate) fn tell(said: Vec<Sent>, odd: usize, got: &[Latch]) -> Option<Told> {
     let n = said.len();
     let again = said
         .windows(2)
@@ -183,7 +196,7 @@ pub(crate) fn told(got: &[Latch]) -> Option<Told> {
     let mut out: Vec<Map<String, Value>> = vec![];
     let (mut drawing, mut row) = (false, vec![]);
     for x in said {
-        let (s, e) = (got[skipped + x.from].s.clone(), got[skipped + x.to].e.clone());
+        let (s, e) = (got[x.from].s.clone(), got[x.to].e.clone());
         if !x.char {
             let mut m = command(x.value).as_object()?.clone();
             drawing = m["command"] == "GLYPH";

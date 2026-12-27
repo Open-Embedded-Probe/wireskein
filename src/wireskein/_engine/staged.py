@@ -3032,7 +3032,9 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     # a bus of eight lines or more that a clock takes together
     if run_sync and (not allowed or "parallel" in allowed):
         from . import parallel
-        roots += parallel.nodes(cap, hints, {n.roles["wr"] for n in roots if n.analyzer == "lcd8080"})
+        strobe = {"lcd8080": "wr", "hd44780": "e"}
+        taken = {n.roles[strobe[n.analyzer]] for n in roots if n.analyzer in strobe}
+        roots += parallel.nodes(cap, hints, taken)
     # readings refused by the hints ("reject": that protocol on exactly those lines, a viewer's "not this") and lines
     # named one bus ("groups": a reading takes all its lines from inside a group or none)
     rejects, groups = _refused(hints)

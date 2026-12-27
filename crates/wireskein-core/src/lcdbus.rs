@@ -1,7 +1,7 @@
-//! A character display (an HD44780: 16 x 2, 20 x 4) wired by itself, on four data lines: RS, E and D4 to D7 (Python's
-//! `_engine/lcdbus.py`). Each fall of E latches what the five others are, and they hold while it is high. Which of
-//! them is which no line tells: every order is tried, and the one whose bytes are a display's commands and text is
-//! taken.
+//! A character display (an HD44780: 16 x 2, 20 x 4) wired by itself, on four data lines (RS, E and D4 to D7) or on
+//! eight (Python's `_engine/lcdbus.py`). Each fall of E latches what the others are, and they hold while it is high.
+//! Which of them is which no line tells: every order is tried (of eight, as they come in the recording or the other way
+//! round), and the one whose bytes are a display's commands and text is taken.
 
 use crate::Candidate;
 use crate::lcd::{self, Latch, RS, Sent};
@@ -12,6 +12,14 @@ use serde_json::json;
 const PULSES: usize = 16; // of E, at least
 const HELD: f64 = 0.98; // the share of them the other lines hold through
 const LINES: (usize, usize) = (5, 7); // so many lines that hold, at most (more: no telling which are the display's)
+/// ... of a display on eight (D7 may never move: no row but the first, no letter past ASCII's)
+const EIGHT: (usize, usize) = (8, 10);
+const PULSES_EIGHT: usize = 12; // of E there, at least: a byte each
+/// The share of the bytes sent there that R/W asks after at once, at least (the display's busy flag).
+const ASKED: f64 = 0.8;
+/// Bytes that move on by so little, `STEPS_SHARE` of them: a counter's, a wave's.
+const BY_STEPS: i32 = 3;
+const STEPS_SHARE: (f64, f64) = (0.95, 0.7); // on four data lines and on eight
 const LOOKED: usize = 200; // the latches the orders are compared on
 const MAKES_SENSE: f64 = 0.85; // the bytes' marks (`mark`), at least
 const CLOSE: f64 = 0.03; // another order's marks this near: which it is, is not sure
@@ -29,13 +37,22 @@ const BYTE_BITS: f64 = 3.0; // what a byte tells
 const USUAL: [u8; 21] = [
     1, 2, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x24, 0x28, 0x2C, 0x30,
 ];
+const SETUPS_EIGHT: [u8; 4] = [0x30, 0x34, 0x38, 0x3C];
 const ROLES: [&str; 5] = ["rs", "d4", "d5", "d6", "d7"];
 
 /// Which lines are RS, D4 to D7: places in the lines that hold.
 type Order = [usize; 5];
 
+/// A command usual on four data lines, and on eight.
+fn on_four(v: u8) -> bool {
+    USUAL.contains(&v)
+}
+fn on_eight(v: u8) -> bool {
+    v < 0x20 && USUAL.contains(&v) || SETUPS_EIGHT.contains(&v)
+}
+
 /// How much the bytes are what a display is sent, each 0 to 1, together.
-fn mark(said: &[Sent]) -> f64 {
+fn mark(said: &[Sent], usual: impl Fn(u8) -> bool) -> f64 {
     let (mut got, mut drawing) = (0.0, false);
     for x in said {
         let v = x.value;
@@ -47,7 +64,7 @@ fn mark(said: &[Sent]) -> f64 {
             (true, _) => -0.5, // (no letter of most displays)
             (false, 0x80..) => matches!(v & 0x7F, 0..0x28 | 0x40..0x68) as u8 as f64,
             (false, 0x40..) => 0.5,
-            (false, _) => USUAL.contains(&v) as u8 as f64,
+            (false, _) => usual(v) as u8 as f64,
         };
         if !x.char {
             drawing = (0x40..0x80).contains(&v);
@@ -62,7 +79,7 @@ fn marks(ports: &[u8]) -> f64 {
             let (mut said, odd) = lcd::bytes(p);
             // (a command given again says nothing more)
             said.dedup_by(|b, a| !b.char && !a.char && a.value == b.value);
-            mark(&said) / (said.len() + odd).max(1) as f64
+            mark(&said, on_four) / (said.len() + odd).max(1) as f64
         })
         .into_iter()
         .fold(0.0, f64::max)
@@ -113,9 +130,10 @@ fn just_before(lines: &[&[i64]], pulses: &[[i64; 2]], begun: bool) -> bool {
         let mut k = 0;
         for &x in *x {
             k += pulses[k..].partition_point(|p| p[0] < x); // (the rise after each change)
-            if (1..pulses.len()).contains(&k) {
+            // (not those while E is high, the few of a line that holds: before a controller has set its pins up)
+            if (1..pulses.len()).contains(&k) && x >= pulses[k - 1][1] {
                 ahead.push(pulses[k][0] - x);
-                let after = if begun { (x - pulses[k - 1][1]).abs() } else { i64::MAX };
+                let after = if begun { x - pulses[k - 1][1] } else { i64::MAX };
                 near.push((pulses[k][0] - x).min(after));
             }
         }
@@ -140,10 +158,13 @@ fn median(x: &mut [i64]) -> f64 {
     }
 }
 
-fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
+/// The lines a bus of the hints names, by their roles.
+type Roles = std::collections::BTreeMap<String, String>;
+
+fn read(e: &Channel, view: &View, given: &[&Roles]) -> Option<Candidate> {
     let edges = &e.edges[(e.initial as usize).min(e.edges.len())..];
     let pulses = edges.as_chunks::<2>().0;
-    if pulses.len() < PULSES {
+    if pulses.len() < PULSES_EIGHT {
         return None;
     }
     let (mut lines, mut levels): (Vec<&str>, Vec<Vec<u8>>) = (vec![], vec![vec![]; pulses.len()]);
@@ -165,7 +186,7 @@ fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
         calm -= (first <= STEPS) as usize;
         let n = pulses.len() as f64;
         if held as f64 >= HELD * n && calm as f64 >= HELD * (n - 1.0) {
-            if lines.len() == LINES.1 {
+            if lines.len() == EIGHT.1 {
                 return None;
             }
             lines.push(ch.name);
@@ -173,14 +194,17 @@ fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
             levels.iter_mut().zip(level).for_each(|(l, x)| l.push(x));
         }
     }
-    if lines.len() < LINES.0 {
+    if lines.len() >= EIGHT.0 {
+        return read_eight(e, pulses, &lines, &levels, &changes, given);
+    }
+    if lines.len() < LINES.0 || pulses.len() < PULSES {
         return None;
     }
-    let place = |g: &[&str; 5]| -> Option<Order> {
-        let at: Option<Vec<usize>> = g.iter().map(|n| lines.iter().position(|l| l == n)).collect();
-        at?.try_into().ok()
+    let place = |g: &Roles| -> Option<Order> {
+        let at = |r: &&str| lines.iter().position(|l| g.get(*r).is_some_and(|n| n == l));
+        ROLES.iter().map(at).collect::<Option<Vec<usize>>>()?.try_into().ok()
     };
-    let mut tried: Vec<Order> = given.iter().filter_map(place).collect();
+    let mut tried: Vec<Order> = given.iter().copied().filter_map(place).collect();
     if tried.is_empty() {
         let both = |i: &usize| {
             let high = levels.iter().filter(|l| l[*i] != 0).count() as f64;
@@ -213,6 +237,9 @@ fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
     let sure = marked.iter().filter(|m| m.0 == best).map(|m| m.1);
     let order = sure.min_by_key(|o| (!o[1..].is_sorted(), *o))?;
     let begun = set_up(&levels.iter().map(|l| port(l, &order)).collect::<Vec<_>>()).is_some();
+    if !begun && by_steps(&levels, STEPS_SHARE.0) {
+        return None;
+    }
     if !just_before(&order.map(|i| changes[i]), pulses, begun) {
         return None;
     }
@@ -224,8 +251,7 @@ fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
         })
         .collect();
     let said = lcd::told(&latches)?;
-    let shown = |m: &serde_json::Map<String, serde_json::Value>| m.get("bytes")?.as_str().map(|b| b.len() / 2);
-    let shown: usize = said.messages.iter().filter_map(shown).sum();
+    let shown = said.shown();
     let (least, new) = (NEW * said.bytes as f64, said.new as f64);
     // (seen set up from its start, a display may be sent the same again and again: a text that moves)
     if !begun && (new < least || said.bytes > SETTING_UP && (shown as f64) < least) {
@@ -234,11 +260,165 @@ fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
     let score = best.max(MAKES_SENSE) * evidence(new * BYTE_BITS) * if near > 1 { UNSURE } else { 1.0 };
     let mut roles = vec![("e", e.name)];
     roles.extend(ROLES.iter().zip(order).map(|(r, i)| (*r, lines[i])));
-    Some(candidate(
+    Some(display(&roles, score, 4, &said, near))
+}
+
+/// The roles of a display on eight data lines: places in the lines that hold, of the data lines from D0 on (seven where
+/// D7 never moves).
+struct Places {
+    rs: usize,
+    rw: Option<usize>,
+    data: Vec<(usize, usize)>,
+}
+
+impl Places {
+    /// Those a hint names of `lines`.
+    fn given(g: &Roles, lines: &[&str]) -> Option<Self> {
+        let at = |r: &str| lines.iter().position(|l| g.get(r).is_some_and(|n| n == l));
+        let data: Vec<_> = (0..8).filter_map(|k| Some((k, at(&format!("d{k}"))?))).collect();
+        (g.contains_key("d0")).then_some(Self {
+            rs: at("rs")?,
+            rw: at("rw"),
+            data,
+        })
+    }
+
+    /// Every one of `n` lines: RS any of them, D0 on the others as they come in the recording or the other way round,
+    /// R/W the one left where one is.
+    fn all(n: usize) -> Vec<Self> {
+        let mut out = vec![];
+        for rs in 0..n {
+            for rw in std::iter::once(None).chain((0..n).filter(|&i| i != rs).map(Some)) {
+                let data: Vec<usize> = (0..n).filter(|&i| i != rs && Some(i) != rw).collect();
+                if matches!(data.len(), 7 | 8) {
+                    let back: Vec<usize> = data.iter().rev().copied().collect();
+                    out.extend([data, back].map(|d| Self {
+                        rs,
+                        rw,
+                        data: d.into_iter().enumerate().collect(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether R/W is one: high after nearly every byte sent, RS low then (D7 is so for a row's start alone).
+    fn asks(&self, levels: &[Vec<u8>]) -> bool {
+        let Some(rw) = self.rw else { return true };
+        let after: Vec<bool> = levels
+            .windows(2)
+            .filter(|w| w[0][rw] == 0)
+            .map(|w| w[1][rw] == 1)
+            .collect();
+        let low: Vec<bool> = levels.iter().filter(|l| l[rw] == 1).map(|l| l[self.rs] == 0).collect();
+        let share = |v: &[bool]| v.iter().filter(|&&x| x).count() as f64 / v.len() as f64;
+        !after.is_empty() && share(&after) >= ASKED && share(&low) >= HELD
+    }
+
+    /// The bytes sent: one at each fall of E, none where R/W asks for one.
+    fn sent(&self, levels: &[Vec<u8>]) -> Vec<Sent> {
+        (levels.iter().enumerate())
+            .filter(|(_, l)| self.rw.is_none_or(|i| l[i] == 0))
+            .map(|(k, l)| Sent {
+                from: k,
+                to: k,
+                char: l[self.rs] == 1,
+                value: self.data.iter().fold(0, |v, &(bit, i)| v | l[i] << bit),
+            })
+            .collect()
+    }
+}
+
+/// Whether the lines together, the first the lowest bit or the last, go on by small steps (those that stay left out): a
+/// counter's or a converter's, whose values pass through the letters in turn. Without the highest as well: another's
+/// beside them.
+fn by_steps(levels: &[Vec<u8>], share: f64) -> bool {
+    let up = |l: &[u8]| l.iter().rfold(0i32, |v, &x| v << 1 | x as i32);
+    let down = |l: &[u8]| l.iter().fold(0i32, |v, &x| v << 1 | x as i32);
+    let small = |word: &dyn Fn(&[u8]) -> i32| {
+        let steps = levels
+            .windows(2)
+            .map(|w| (word(&w[0]) - word(&w[1])).abs())
+            .filter(|&d| d > 0);
+        let (small, all) = steps.fold((0, 0), |(s, n), d| (s + (d <= BY_STEPS) as usize, n + 1));
+        all > 0 && small as f64 >= share * all as f64
+    };
+    small(&up) || small(&down) || small(&|l| up(&l[..l.len() - 1])) || small(&|l| down(&l[1..]))
+}
+
+/// `read` of a display on eight data lines.
+fn read_eight(
+    e: &Channel,
+    pulses: &[[i64; 2]],
+    lines: &[&str],
+    levels: &[Vec<u8>],
+    changes: &[&[i64]],
+    given: &[&Roles],
+) -> Option<Candidate> {
+    let mut places: Vec<Places> = given.iter().filter_map(|g| Places::given(g, lines)).collect();
+    if places.is_empty() {
+        places = Places::all(lines.len());
+        places.retain(|p| p.asks(levels));
+    }
+    let looked = &levels[..levels.len().min(LOOKED)];
+    let marked = |p: Places| {
+        let mut said = p.sent(looked);
+        said.dedup_by(|b, a| !b.char && !a.char && a.value == b.value);
+        let x = mark(&said, on_eight) / said.len().max(1) as f64;
+        (2 * said.len() >= PULSES_EIGHT && x >= MAKES_SENSE).then_some((x, p))
+    };
+    let mut marked: Vec<(f64, Places)> = places.into_iter().filter_map(marked).collect();
+    // (where a line is R/W as well as a data line, R/W: a row's start before every letter is no program's way)
+    if marked.iter().any(|m| m.1.rw.is_some()) {
+        marked.retain(|m| m.1.rw.is_some());
+    }
+    let best = marked.iter().fold(0.0, |b: f64, m| b.max(m.0));
+    let near = marked.iter().filter(|m| m.0 > best - CLOSE).count();
+    // (as sure as each other: in the recording's order)
+    let p = (marked.into_iter().filter(|m| m.0 == best).map(|m| m.1))
+        .min_by_key(|p| (!p.data.is_sorted_by_key(|d| d.1), p.rs))?;
+    let mine: Vec<&[i64]> = [p.rs]
+        .into_iter()
+        .chain(p.rw)
+        .chain(p.data.iter().map(|d| d.1))
+        .map(|i| changes[i])
+        .collect();
+    if !just_before(&mine, pulses, false) {
+        return None;
+    }
+    let latches: Vec<Latch> = (pulses.iter())
+        .map(|p| Latch {
+            s: json!(p[0]),
+            e: json!(p[1]),
+            port: 0,
+        })
+        .collect();
+    if by_steps(levels, STEPS_SHARE.1) {
+        return None;
+    }
+    let said = lcd::tell(p.sent(levels), 0, &latches)?;
+    let (least, new) = (NEW * said.bytes as f64, said.new as f64);
+    if new < least || said.bytes > SETTING_UP && (said.shown() as f64) < least {
+        return None;
+    }
+    let score = best * evidence(new * BYTE_BITS) * if near > 1 { UNSURE } else { 1.0 };
+    let names: Vec<(String, &str)> = [("e".to_string(), e.name), ("rs".into(), lines[p.rs])]
+        .into_iter()
+        .chain(p.rw.map(|i| ("rw".into(), lines[i])))
+        .chain(p.data.iter().map(|&(k, i)| (format!("d{k}"), lines[i])))
+        .collect();
+    let roles: Vec<(&str, &str)> = names.iter().map(|(r, l)| (r.as_str(), *l)).collect();
+    Some(display(&roles, score, 8, &said, near))
+}
+
+/// The candidate of what is told.
+fn display(roles: &[(&str, &str)], score: f64, bits: u8, said: &lcd::Told, near: usize) -> Candidate {
+    candidate(
         "hd44780",
-        &roles,
+        roles,
         score,
-        obj(vec![("data_bits", json!(4))]),
+        obj(vec![("data_bits", json!(bits))]),
         obj(vec![
             ("bytes", json!(said.bytes)),
             ("odd", json!(said.odd)),
@@ -247,23 +427,17 @@ fn read(e: &Channel, view: &View, given: &[[&str; 5]]) -> Option<Candidate> {
         "messages",
         &said.messages,
         0,
-    ))
-}
-
-/// The lines a bus of the hints gives RS, D4 to D7 (None: not all of them).
-fn named(b: &crate::Setting) -> Option<[&str; 5]> {
-    let l: Option<Vec<&str>> = ROLES.iter().map(|r| b.roles.get(*r).map(|l| l.as_str())).collect();
-    l?.try_into().ok()
+    )
 }
 
 /// The displays of a part: each line with pulses enough as E, with the lines that hold while it is high.
 pub fn candidates(view: &View, h: &crate::Hints) -> Vec<Candidate> {
-    let of = |e: &str| -> Vec<[&str; 5]> {
+    let of = |e: &str| -> Vec<&Roles> {
         let on = |b: &&crate::Setting| b.protocol == "hd44780" && b.roles.get("e").is_some_and(|l| l == e);
-        h.buses.iter().filter(on).filter_map(named).collect()
+        h.buses.iter().filter(on).map(|b| &b.roles).collect()
     };
     (view.channels.iter())
-        .filter(|c| c.edges.len() >= 2 * PULSES)
+        .filter(|c| c.edges.len() >= 2 * PULSES_EIGHT)
         .filter_map(|e| read(e, view, &of(e.name)))
         .collect()
 }
