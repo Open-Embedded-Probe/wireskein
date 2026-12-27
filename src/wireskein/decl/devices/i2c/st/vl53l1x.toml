@@ -1,0 +1,48 @@
+# Written by hand from the data sheet: a distance sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "VL53L1X"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x29]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x010F
+value = 0xEACC
+bytes = 2
+
+[[register]]
+address = 0x0000
+name = "SOFT_RESET"
+
+[[register]]
+address = 0x0001
+name = "I2C_SLAVE_DEVICE_ADDRESS"
+
+[[register]]
+address = 0x0086
+name = "SYSTEM_INTERRUPT_CLEAR"
+
+[[register]]
+address = 0x0087
+name = "SYSTEM_MODE_START"
+
+[[register]]
+address = 0x0089
+name = "RESULT_RANGE_STATUS"
+
+[[register]]
+address = 0x0096
+name = "RESULT_FINAL_RANGE"
+
+[[register]]
+address = 0x010F
+name = "MODEL_ID"
+
+[[value]]
+name = "distance"
+of = [0x96]
+type = "u16"
+unit = "mm"

@@ -29,6 +29,7 @@ import ast
 import bisect
 import math
 import re
+from dataclasses import replace
 from . import defs
 from pathlib import Path
 
@@ -400,6 +401,7 @@ SWD_LOST = 0.5             # packets answered where no target answers (after_res
 SWD_SELECTED = 0.5         # SWD's packets framed by a chip select keep this share of their score
 STATIC_SHARE = 0.95        # ... one value this share of every data pin's words at least
 STATIC_DATA = 0.1          # a reading whose words are all one value keeps this share of its score
+WHOLE_SURE = 4             # a clock's bursts that are a frame each, this many: its data line's phase is not asked
 SELECT_USED = 0.5          # a select's windows, the share of them holding a transfer at least, for a whole score
 
 
@@ -1354,7 +1356,18 @@ class DeclarativePlugin:
             clk, pair = view_clk_pair(c, sb, clk, pair)
             # (a data line keeping to the clock less than the protocol's data does: no reading - MDIO's, as the Rust
             # core's mdio::DATA_KEEPS: a line mostly idling high meets the preamble's ones by itself)
-            if pair < float(sp.get("score", {}).get("data_keeps", 0.0)):
+            # (but where each burst of the clock is a frame, whole, the frames say it: the controller puts its bits out
+            # as MDC falls and the PHY as it rises, at a few samples a period at no one phase)
+            if sp.get("score", {}).get("whole") and whole >= max(WHOLE_SURE, 0.9 * len(bounds)):
+                pair = 1.0
+            # (nor where the packets hold nearly every bit of the bus: SWDIO's host changes it at SWCLK's fall, the
+            # target at its rise, about as often, and it keeps to no one phase of the clock; nor how even the clock is,
+            # at a few samples a period)
+            elif (filled := sp.get("score", {}).get("filled")) \
+                    and sum(r["ok"] and r.get("data") is not None for r in recs) >= filled["packets"] \
+                    and used >= filled["share"] * _active_bits_in(line, bounds, filled["idle"]):
+                clk = pair = 1.0
+            elif pair < float(sp.get("score", {}).get("data_keeps", 0.0)):
                 return []
             score *= (0.5 + 0.5 * clk) * (0.5 + 0.5 * pair)
             m.update(clk=clk, pair=pair)
@@ -1422,6 +1435,18 @@ class DeclarativePlugin:
             nodes = self._run_sequence(c, fr, g)
         else:
             nodes = self._run_layout(c, fr, g) if "layout" in self.spec else self._run_words(c, fr, g)
+        if self.name == "swd":
+            # SWDIO just before each rise: what the host latches, wherever the target drives its next bit from the rise
+            # itself (its changes on the rise's own sample) and the host its own from the fall. The better reading kept
+            ch = getattr(sb, "view", c.cap).channel(sb.data[0])
+            early = ((ch.initial + np.searchsorted(ch.edges, sb.t, side="left")) & 1).astype(np.uint8)[None, :]
+            if not np.array_equal(early, sb.bits):
+                before = replace(fr, source=replace(sb, bits=early))
+                if hasattr(sb, "view"):
+                    before.source.view = sb.view
+                other = self._run_sequence(c, before, g)
+                if max((n.total for n in other), default=0.0) > max((n.total for n in nodes), default=0.0):
+                    nodes, fr, sb = other, before, before.source
         adapt = ADAPTERS.get(self.name)
         nodes = [adapt(c, fr, n) for n in nodes] if adapt else nodes
         if self.name != "swd":
@@ -1446,10 +1471,11 @@ class DeclarativePlugin:
         """A debugger's tries to connect that no target answers (swd_connect): among the packets of those it does, or,
         with none, SWD by themselves."""
         got, switches = swd_connect.tries(sb.bits[0], sb.t)
-        if not got:
+        met = None if nodes else swd_connect.met(sb.bits[0], sb.t)
+        if not got and not met:
             return nodes
         # (how SWDIO keeps to the clock is not asked: a line that rests for most of it has few changes to tell it by)
-        score = swd_connect.alone(len(got), switches, _active_bits_in(sb.bits[0], bounds, 8))
+        score = swd_connect.alone(len(got), switches, _active_bits_in(sb.bits[0], bounds, 8), met is not None)
         # (a few packets may be read by chance in the switches and the tries)
         if nodes and max(n.total for n in nodes) >= score:
             for n in nodes:
@@ -1460,6 +1486,8 @@ class DeclarativePlugin:
         if score <= 0:
             return []
         m = {"tries": len(got), "switches": switches}
+        if met:
+            got = sorted([*got, met], key=lambda r: r["start"])
         return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext},
                      {"swclk": sb.clock, "swdio": sb.data[0]}, Stream("swd.packets", got), m, layer_score=score,
                      total=score)]

@@ -1,0 +1,74 @@
+# Written by hand from the data sheet: an air quality sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "CCS811"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5A, 0x5B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x20
+value = 0x81
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "MEAS_MODE"
+
+[[register]]
+address = 0x02
+name = "ALG_RESULT_DATA"
+
+[[register]]
+address = 0x03
+name = "RAW_DATA"
+
+[[register]]
+address = 0x05
+name = "ENV_DATA"
+
+[[register]]
+address = 0x10
+name = "THRESHOLDS"
+
+[[register]]
+address = 0x11
+name = "BASELINE"
+
+[[register]]
+address = 0x20
+name = "HW_ID"
+
+[[register]]
+address = 0x21
+name = "HW_VERSION"
+
+[[register]]
+address = 0xE0
+name = "ERROR_ID"
+
+[[register]]
+address = 0xF4
+name = "APP_START"
+
+[[register]]
+address = 0xFF
+name = "SW_RESET"
+
+[[value]]
+name = "CO2 equivalent"
+of = [0x02]
+type = "u16"
+unit = "ppm"
+
+[[value]]
+name = "volatile organics"
+of = [0x02]
+at = 2
+type = "u16"
+unit = "ppb"

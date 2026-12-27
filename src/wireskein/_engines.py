@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import _rust, _upper
-from ._engine import staged
+from ._engine import copies, staged
 
 ENGINE_ENV = "WIRESKEIN_ENGINE"
 ENGINES = ("python", "rust")
@@ -54,7 +54,7 @@ def main(view, hints: dict | None = None):
     """The main engine's claims, then the upper stage on them (wireskein._upper): each claim's upper readings
     (claim.upper), its score raised by them, its margin raised as much, its verdict made again by the engine's rule;
     the UART pairs' relations (res.relations)."""
-    res = staged.analyze(view, hints)
+    res = copies.settle(view, hints, staged.analyze(view, hints), lambda v: staged.analyze(v, hints))
     res.hints = hints
     displays_without_select(view, res.claims, hints)
     command_lines(view, res.claims, res.roots)

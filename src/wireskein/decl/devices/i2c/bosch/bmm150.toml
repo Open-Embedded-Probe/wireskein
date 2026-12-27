@@ -1,0 +1,53 @@
+# Written by hand from the data sheet: a magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "BMM150"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x10, 0x11, 0x12, 0x13]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x40
+value = 0x32
+
+[[register]]
+address = 0x40
+name = "CHIP_ID"
+
+[[register]]
+address = 0x42
+name = "DATA_X"
+
+[[register]]
+address = 0x48
+name = "DATA_READY"
+
+[[register]]
+address = 0x4B
+name = "POWER_CONTROL"
+
+[[register]]
+address = 0x4C
+name = "OP_MODE"
+
+[[register]]
+address = 0x51
+name = "REP_XY"
+
+[[register]]
+address = 0x52
+name = "REP_Z"
+
+[[register]]
+address = 0x5D
+name = "DIG_X1"
+
+[[register]]
+address = 0x62
+name = "DIG_Z4"
+
+[[register]]
+address = 0x68
+name = "DIG_Z2"

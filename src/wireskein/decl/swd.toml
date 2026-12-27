@@ -39,5 +39,8 @@ checks = [
 ]
 
 [score]
+# filled: packets answered OK, this many, that hold this share of the bits outside runs of `idle` equal ones: SWDIO's
+# phase to the clock is not asked (two drivers, one changing it at the clock's fall, the other at its rise)
+filled = { share = 0.9, packets = 6, idle = 8 }
 # divided: SWDIO's runs of one length for each level, the clock divided (a counter's bit), no data (rust plan notes §80)
 terms = ["degenerate", "divided"]

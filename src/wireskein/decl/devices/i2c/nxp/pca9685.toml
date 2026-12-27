@@ -1,0 +1,64 @@
+# Written by hand from the data sheet: sixteen channels of pulses (servos, LEDs), told by the bits that are never set.
+format = "wireskein-device/1"
+
+[device]
+name = "PCA9685"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "MODE1"
+
+[[register]]
+address = 0x01
+name = "MODE2"
+
+[[register]]
+address = 0x02
+name = "SUBADR1"
+
+[[register]]
+address = 0x03
+name = "SUBADR2"
+
+[[register]]
+address = 0x04
+name = "SUBADR3"
+
+[[register]]
+address = 0x05
+name = "ALLCALLADR"
+
+[[register]]
+address = 0x06
+name = "LED"
+every = 4
+count = 16
+bytes = 4
+clear = "00e000e0"
+
+[[register]]
+address = 0xFA
+name = "ALL_LED"
+bytes = 4
+clear = "00e000e0"
+
+[[register]]
+address = 0xFE
+name = "PRE_SCALE"
+
+[[value]]
+name = "on"
+of = [0x06, 0x0A, 0x0E, 0x12, 0x16, 0x1A, 0x1E, 0x22, 0x26, 0x2A, 0x2E, 0x32, 0x36, 0x3A, 0x3E, 0x42, 0xFA]
+type = "u16le"
+written = true
+
+[[value]]
+name = "off"
+of = [0x06, 0x0A, 0x0E, 0x12, 0x16, 0x1A, 0x1E, 0x22, 0x26, 0x2A, 0x2E, 0x32, 0x36, 0x3A, 0x3E, 0x42, 0xFA]
+at = 2
+type = "u16le"
+written = true

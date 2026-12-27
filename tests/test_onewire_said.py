@@ -55,3 +55,29 @@ def test_a_device_by_its_number():
                                               f"search ROM: {name}"]
     assert a["rom"] == c["rom"] == ROM.hex() and a["checksum_ok"] is True
     assert d["checksum_ok"] is False and "values" not in d
+
+
+def test_two_thermometers_on_one_line():
+    """The master's ones and zeros, its short start of each bit read, and each device's own length of a zero: four
+    lengths of low, where a code has two or three. The CRCs hold: it is sure."""
+    roms = [ROM, bytes.fromhex("28ee8754251602")]
+    roms[1] += bytes([crc(roms[1])])
+    w, t = gen.Wave(1), 1e-3
+    for k in range(4):
+        w.set(t, 0)
+        w.set(t + 490e-6, 1)
+        w.set(t + 520e-6, 0)
+        w.set(t + 640e-6, 1)
+        t += 1e-3
+        sent, back = b"\x55" + roms[k % 2] + b"\xbe", pad(0x0191 + k)
+        for data, one, zero in ((sent, 9e-6, 62e-6), (back, 2e-6, (27e-6, 38e-6)[k % 2])):
+            for x in data:
+                for n in range(8):
+                    w.set(t, 0)
+                    w.set(t + (one if x >> n & 1 else zero), 1)
+                    t += 72e-6
+        t += 5e-3
+    cap = gen.quantize({"DQ": w}, 1e6, t, np.random.default_rng(0))
+    (c,) = decode.export(decode.analyze(cap), cap)["claims"]
+    assert (c["protocol"], c["verdict"]) == ("onewire", "confirmed")
+    assert [r["rom"] for r in c["result"]["resets"]] == [roms[k % 2].hex() for k in range(4)]

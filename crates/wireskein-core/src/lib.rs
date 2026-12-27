@@ -11,6 +11,7 @@ pub mod cec;
 pub mod cjtag;
 pub mod claim;
 pub mod clocked;
+pub mod copies;
 pub mod dali;
 pub mod dcc;
 pub mod declared;
@@ -18,6 +19,7 @@ pub mod devices;
 pub mod dht;
 mod display;
 pub mod duplex;
+mod eeprom;
 pub mod features;
 pub mod flash;
 mod glcd;
@@ -86,6 +88,8 @@ pub struct Candidate {
 }
 
 pub const CLAIM_COST: f64 = 0.3;
+/// An I2C read this well is no SPI with a select.
+const I2C_SURE: f64 = 0.9;
 
 fn lines(c: &Candidate) -> std::collections::BTreeSet<&str> {
     c.roles.values().map(|s| s.as_str()).collect()
@@ -156,6 +160,23 @@ pub fn choose(mut cands: Vec<Candidate>) -> Vec<Claim> {
     // (a reading only - its evidence `reading_only`: one whose lines hold no framing of their own, read where a
     // caller names them, a test's or a spec's pins, never put up as a claim)
     cands.retain(|c| c.score > CLAIM_COST && c.evidence.get("reading_only") != Some(&serde_json::Value::Bool(true)));
+    // an SPI of the two lines that an I2C reads surely, with a third as its select, is no rival of it: its STARTs and
+    // STOPs change the data while the clock is high, as no SPI does, and a line that marks the exchange (a trigger's)
+    // is around its clocks whatever they are, eight at a time once in eight (an SHT21's, of sigrok-dumps)
+    // (either of the two taken for the clock)
+    let on = |c: &Candidate, a: &str, b: &str| {
+        let mut of = [c.roles.get(a).cloned(), c.roles.get(b).cloned()];
+        of.sort();
+        of
+    };
+    let sure: Vec<_> = (cands.iter())
+        .filter(|c| c.protocol == "i2c" && c.score >= I2C_SURE)
+        .map(|c| on(c, "scl", "sda"))
+        .collect();
+    cands.retain(|c| {
+        let one = c.protocol == "spi" && c.roles.len() == 3 && c.roles.contains_key("cs");
+        !(one && sure.contains(&on(c, "clk", "data0")))
+    });
     let value = |c: &Candidate| c.roles.len() as f64 * (c.score - CLAIM_COST);
     let mut order: Vec<usize> = (0..cands.len()).collect();
     order.sort_by(|&a, &b| value(&cands[b]).partial_cmp(&value(&cands[a])).unwrap().then(a.cmp(&b)));
@@ -938,6 +959,11 @@ pub fn analyze_with_packs(
 /// The engine's claims under the hints, before the upper stage (for a caller with an upper stage of its own:
 /// Python's, with its device packs and definitions directories).
 pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
+    let read = |v: &View| read_once(v, hints);
+    copies::settle(view, hints, read(view), read)
+}
+
+fn read_once(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
     let mut claims = choose(readings(view, hints));
     displays_without_select(view, hints, &mut claims);
     spi::command_lines_of_claims(view, &mut claims);
@@ -1034,6 +1060,26 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_round_an_i2c_is_no_select_whichever_line_is_the_clock() {
+        let c = |p: &str, score: f64, roles: &[(&str, &str)]| Candidate {
+            protocol: p.into(),
+            roles: roles.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect(),
+            score,
+            alt: None,
+            params: Default::default(),
+            evidence: Default::default(),
+            layers: claim::raw("{}".into()),
+        };
+        let i2c = |score| c("i2c", score, &[("scl", "A"), ("sda", "B")]);
+        for (clk, data) in [("A", "B"), ("B", "A")] {
+            let spi = || c("spi", 0.857, &[("clk", clk), ("data0", data), ("cs", "TRIG")]);
+            let read = |v: Vec<Candidate>| choose(v).into_iter().map(|c| c.protocol).collect::<Vec<_>>();
+            assert_eq!(read(vec![spi(), i2c(1.0)]), ["i2c"]);
+            assert_eq!(read(vec![spi(), i2c(0.7)]), ["spi"]);
+        }
+    }
 
     #[test]
     fn hints_keep_readings_to_them() {

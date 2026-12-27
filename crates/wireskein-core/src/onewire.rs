@@ -160,6 +160,9 @@ fn decode(ch: &Channel, rate: f64, speed_over: bool) -> Read {
     r
 }
 
+pub const CHECKED: usize = 2; // resets with a CRC that holds, at least, for the lows' lengths to say nothing ...
+pub const CHECKED_VALUES: usize = 5; // ... each with bytes of so many values
+
 /// A view's reading at one speed: (score, its reading), or None.
 fn score_of(r: &Read, rate: f64) -> Option<f64> {
     let rs = &r.resets;
@@ -198,7 +201,12 @@ fn score_of(r: &Read, rate: f64) -> Option<f64> {
     // a scratchpad read, are twice as much
     // (a motor's PWM: lows of every length, not of a code's few: a 1's, a 0's of the master, of the device)
     let lows = [r.low_0.as_slice(), &r.low_1].concat();
-    let alike = few(lows, 3, 1.4, (1e-6 * rate).max(2.0));
+    // (unless its checks hold: a bus of several devices has lows of as many lengths, each device's zeros its own)
+    let alike = if checked(rs) {
+        1.0
+    } else {
+        few(lows, 3, 1.4, (1e-6 * rate).max(2.0))
+    };
     let told = if n_pres > 0.0 && opened { 2.0 } else { 1.0 };
     Some(
         (0.6 + 0.4 * pres)
@@ -209,6 +217,21 @@ fn score_of(r: &Read, rate: f64) -> Option<f64> {
             * degenerate(&data)
             * ((alike - 0.7) / 0.15).clamp(0.0, 1.0),
     )
+}
+
+/// Resets whose bytes hold the CRC of a ROM or of a scratchpad, `CHECKED` of them at least and none wrong; one of a few
+/// values alone says nothing (all zeros have a CRC of zero).
+fn checked(rs: &[Reset]) -> bool {
+    let mut held = 0;
+    for z in rs {
+        let data = to_bytes(&z.bits, true).0;
+        match said(&data, z.presence).get("checksum_ok") {
+            Some(Value::Bool(false)) => return false,
+            Some(_) if data.iter().collect::<std::collections::BTreeSet<_>>().len() >= CHECKED_VALUES => held += 1,
+            _ => {}
+        }
+    }
+    held >= CHECKED
 }
 
 fn paced(slot: &[f64]) -> f64 {

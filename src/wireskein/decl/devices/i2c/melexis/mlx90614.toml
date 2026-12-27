@@ -1,0 +1,82 @@
+# Written by hand from the data sheet: an infrared thermometer: words, the lower byte first, each with a check of the whole transfer.
+format = "wireskein-device/1"
+
+[device]
+name = "MLX90614"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5A]
+pointer_bytes = 1
+register_bytes = 2
+pec = true
+
+[[register]]
+address = 0x06
+name = "TA"
+
+[[register]]
+address = 0x07
+name = "TOBJ1"
+
+[[register]]
+address = 0x08
+name = "TOBJ2"
+
+[[register]]
+address = 0x20
+name = "TO_MAX"
+
+[[register]]
+address = 0x21
+name = "TO_MIN"
+
+[[register]]
+address = 0x22
+name = "PWM_CTRL"
+
+[[register]]
+address = 0x24
+name = "EMISSIVITY"
+
+[[register]]
+address = 0x25
+name = "CONFIG_1"
+
+[[register]]
+address = 0x2E
+name = "SMBUS_ADDRESS"
+
+[[register]]
+address = 0xF0
+name = "FLAGS"
+
+[[register]]
+address = 0xFF
+name = "SLEEP"
+
+[[value]]
+name = "ambient temperature"
+of = [0x06]
+type = "u16le"
+scale = 0.02
+offset = -273.15
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "temperature"
+of = [0x07]
+type = "u16le"
+scale = 0.02
+offset = -273.15
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "temperature 2"
+of = [0x08]
+type = "u16le"
+scale = 0.02
+offset = -273.15
+digits = 2
+unit = "°C"

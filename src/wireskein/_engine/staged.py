@@ -48,8 +48,8 @@ from .cjtag import CjtagPlugin
 from .model import Capture
 from .pulsecode import pulses as code_pulses
 from . import survey as survey_mod
-from .scoring import (DefaultScorer, degenerate, divided, one_pulse, pulse_coded, pulse_train, tones, two_values,
-                      value_bits)
+from .scoring import (DefaultScorer, degenerate, divided, one_pulse, pulse_coded, pulse_train, steady, tones,
+                      lines_of_text, two_values, value_bits)
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
 from .declarative import SELECT_USED, load_all
@@ -58,6 +58,7 @@ from .rvswd import SwioPlugin
 
 
 CLAIM_COST = 0.3  # a hypothesis must beat this per channel to be worth claiming
+I2C_SURE = 0.9    # an I2C read this well is no SPI with a select
 
 
 @dataclass
@@ -574,7 +575,8 @@ class UartPlugin:
         grid = _on_grid(pin, blocks)
         m["on_grid"] = grid
         gridded = float(np.clip((grid - GRID_LOW) / GRID_SPAN, 0, 1)) if grid is not None else 1.0
-        m["two_values"] = two_values(v & 0xFF)
+        text = framing == 1.0 and lines_of_text(v & 0xFF)
+        m["two_values"] = 1.0 if text else two_values(v & 0xFF)
         # a line of pulse-width bits (an LED chain: each bit high a third or two thirds of it) reads as characters
         # three UART bits a bit, back to back, of a length three divides: the same bit positions hold the same value
         # in every character (0.3 to 0.57 of them through bounces; a real UART's 0 to 0.11 on the bench)
@@ -615,7 +617,8 @@ class UartPlugin:
         # transfer, where a UART's characters mostly follow one another)
         apart = len(at := np.concatenate(starts)) > 1 and np.median(np.diff(at)) > 2 * (m["L"] or 10) * u_main
         strange = odd and rb.idle == 0 and (m["L"] or 10) <= UART_SHORT and apart
-        score = (framing * coverage * uart_quantity(ok_n, c.cap.rate / u_main, whole) * degenerate(v & 0xFF)
+        score = (framing * coverage * uart_quantity(ok_n, c.cap.rate / u_main, whole)
+                 * (1.0 if text else degenerate(v & 0xFF))
                  * m["two_values"] * (1 - clock_off) * (1 - sync_off)
                  * (1 - float(np.clip((tight - 0.5) / 0.3, 0, 1))) * (1 - framed) * resolvable * gridded
                  * (UART_PACED if paced else 1.0) * dv * tones(pin.edges)
@@ -915,7 +918,9 @@ class LinPlugin:
             passed = UL.lin_passed(ck)
             # the evidence in bits, as the declared protocols count it: what random characters pass by chance (the
             # sync byte 8, the PID's parity 2, the checksum 8); three whole frames are 54 bits, not a count of 3
-            info = 8 * ck["sync"] + 2 * ck["pid_parity"] + 8 * ck["checksum"] + 10 * ck["silent"]
+            # (headers of one identifier over and over are one: any line that repeats itself gives the same again)
+            silent = len({f["id"] for f in r["frames"] if f.get("answered") is False})
+            info = 8 * ck["sync"] + 2 * ck["pid_parity"] + 8 * ck["checksum"] + 10 * silent
             # frames of 0x55 alone are what a clock's bursts give as well: no evidence of LIN
             score = passed * (1 - 0.5 ** (info / EVIDENCE_BITS)) * (1 - ck["alternating"] / (ck["frames"] + ck["silent"]))
             out.append(Node("lin", {"baud": c.cap.rate / u, "idle": rb.idle}, {"data": rb.pin},
@@ -1696,7 +1701,9 @@ def _select_holds(e, initial: int, a: int, first, last, period: float, cut=None)
     snug = 1.0
     if len(ws):
         f0, l0 = first[held & (w > 0)][at], last[held & (w > 0)][at]
-        snug = float(np.mean(f0 - e[ws - 1] <= (l0 - f0) + 2 * period))
+        # (or all of them the same time before it: scoring.steady)
+        lead = f0 - e[ws - 1]
+        snug = 1.0 if steady(lead) else float(np.mean(lead <= (l0 - f0) + 2 * period))
     if snug < ROLE_SNUG:
         return None
     return held, len(np.unique(w[held])), snug
@@ -3098,6 +3105,14 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     and k.total >= sp.total - SCAN_BELOW)
         roots_pack = [n for n in roots_pack if n.analyzer != "spi" or "cs" in n.roles
                       or not any(same_bits(n, k) for k in framed)]
+    # an SPI of the two lines that an I2C reads surely, with a third as its select, is no rival of it: its STARTs and
+    # STOPs change the data while the clock is high, as no SPI does, and a line that marks the exchange (a trigger's)
+    # is around its clocks whatever they are, eight at a time once in eight (the Rust core's `choose`)
+    # (either of them taken for the clock)
+    buses = [{n.roles.get("scl"), n.roles.get("sda")} for n in roots_pack
+             if n.analyzer == "i2c" and n.total >= I2C_SURE]
+    roots_pack = [n for n in roots_pack if not (n.analyzer == "spi" and len(n.roles) == 3 and "cs" in n.roles
+                                                and {n.roles.get("clk"), n.roles.get("data0")} in buses)]
     roots_pack = _whole_readings(roots_pack, tx.survey, cap)
     roots_pack += shared_buses(roots_pack, tx.survey, cap)
     twins = twin_lines(cap)

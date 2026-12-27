@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 const OFF_S: f64 = 60e-6; // a clock high this long turns the chip off
 const GAP_S: f64 = 200e-6; // a clock low this long, and GAP_PERIODS of its periods, ends a reading
 const GAP_PERIODS: f64 = 10.0;
+const BYTE_PERIODS: f64 = 3.0; // a clock this many periods after the one before it comes late
 const PERIOD_S: f64 = 1e-3; // a clock's usual period at most
 const KEEPS: f64 = 0.9; // the data's changes that come while the clock is high, at least
 const READING_BITS: f64 = 11.0; // what a reading tells: its clocks' number, the data low before it, high after it
@@ -26,6 +27,15 @@ fn asks(clocks: usize) -> Option<&'static str> {
         27 => Some("A64"),
         _ => None,
     }
+}
+
+/// Whether a group's clocks come in eights, a pause after each eight and nowhere else: bytes of an SPI, three and a bit
+/// of them.
+fn in_bytes(g: &[(i64, i64)]) -> bool {
+    let d: Vec<f64> = g.windows(2).map(|w| (w[1].0 - w[0].0) as f64).collect();
+    let m = median(&d);
+    let late: Vec<usize> = (0..d.len()).filter(|&i| d[i] > BYTE_PERIODS * m).collect();
+    late == [7, 15] || late == [7, 15, 23]
 }
 
 /// A clock's whole pulses, each its rise and its fall.
@@ -72,8 +82,8 @@ fn readings(clk: &Channel, dat: &Channel, n: i64, rate: f64) -> Option<Read> {
             continue;
         }
         let level: Vec<u8> = g.iter().map(|p| dat.level_at(p.1)).collect();
-        let Some(next) =
-            asks(g.len()).filter(|_| dat.level_at(first.0 - 1) == 0 && level[BITS..].iter().all(|&b| b == 1))
+        let Some(next) = asks(g.len())
+            .filter(|_| dat.level_at(first.0 - 1) == 0 && level[BITS..].iter().all(|&b| b == 1) && !in_bytes(g))
         else {
             // (one the recording cuts is no other thing)
             seen += (first.0 as f64 > gap && (n - last.1) as f64 > gap) as usize;

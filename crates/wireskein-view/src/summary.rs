@@ -579,8 +579,10 @@ fn other_lines_of(s: &Session) -> Vec<Value> {
     }
     let mut out = a.map(|a| a.other_lines.clone()).unwrap_or_default();
     for x in &mut out {
-        if let Some(l) = x["line"].as_str() {
-            x["line"] = s.layout.shown_name(l).to_string().into();
+        for k in ["line", "with"] {
+            if let Some(l) = x[k].as_str() {
+                x[k] = s.layout.shown_name(l).to_string().into();
+            }
         }
     }
     for v in &d.analog {
@@ -613,6 +615,11 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "bursts" if wireskein_analysis::other_lines::as_a_remote(d) => "does.bursts_remote",
         "bursts" => "does.bursts",
         "i2s_clocks" => "does.i2s_clocks",
+        "same" => match wireskein_analysis::other_lines::late(d) {
+            Some((_, true)) => "does.same_after",
+            Some(_) => "does.same_before",
+            None => "does.same",
+        },
         "encoder" if wireskein_analysis::other_lines::steps(d).2 == 0 => "does.encoder_one_way",
         "encoder" => "does.encoder",
         "ppm" => "does.ppm",
@@ -634,6 +641,11 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
             ("to", ends.last().cloned().unwrap_or_default()),
             ("channels", ms.len().to_string()),
             ("ms", ms.join(", ")),
+            ("with", d["with"].as_str().unwrap_or("").into()),
+            (
+                "late",
+                wireskein_analysis::other_lines::late(d).map_or(String::new(), |l| l.0),
+            ),
             ("volts", trim(f("volts"), 2)),
             ("freq", crate::time::fmt_speed(f("freq_hz"))),
             ("duty", trim(f("duty") * 100.0, if f("duty") < 0.01 { 4 } else { 1 })),

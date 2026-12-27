@@ -79,10 +79,22 @@ pub fn sample(initial: u8, edges: &[i64], t: &[i64], other: &[i64]) -> Vec<u8> {
         .collect()
 }
 
+/// The lines of a part a clocked bus is read with, and of them those that may be its clock: not one of a Gray code's
+/// (`kernels::one_by_one`).
+pub fn active<'v, 'a>(view: &'v View<'a>) -> (Vec<&'v Channel<'a>>, Vec<&'v Channel<'a>>) {
+    let act: Vec<&Channel<'a>> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
+    let counter = |c: &Channel| {
+        let others = act.iter().filter(|o| o.name != c.name).map(|o| o.edges);
+        crate::kernels::one_by_one(c.edges, others)
+    };
+    let clocks = act.iter().copied().filter(|c| !counter(c)).collect();
+    (act, clocks)
+}
+
 /// The groups of a part: each line of 16 changes or more as a clock, settled each way, with the lines keeping to it
 /// (changing no more than 1.5 times as often).
 pub fn groups<'a>(view: &View<'a>) -> Vec<Group<'a>> {
-    let act: Vec<&Channel<'a>> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
+    let (act, clocks) = active(view);
     let debounce: Clean = crate::kernels::debounce;
     let cleans: [(Clean, usize); 6] = [
         (crate::kernels::deglitch, 0),
@@ -94,7 +106,7 @@ pub fn groups<'a>(view: &View<'a>) -> Vec<Group<'a>> {
     ];
     let mut out = vec![];
     for (clean, how) in cleans {
-        for clk in &act {
+        for clk in &clocks {
             if clk.edges.len() < 16 || (how >= 3 && !bounced(clk.edges)) {
                 continue;
             }

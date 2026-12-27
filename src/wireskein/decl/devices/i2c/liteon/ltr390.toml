@@ -1,0 +1,59 @@
+# Written by hand from the data sheet: an ultraviolet and light sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "LTR390"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x53]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x06
+value = 0xB2
+
+[[register]]
+address = 0x00
+name = "MAIN_CTRL"
+
+[[register]]
+address = 0x04
+name = "MEAS_RATE"
+
+[[register]]
+address = 0x05
+name = "GAIN"
+
+[[register]]
+address = 0x06
+name = "PART_ID"
+
+[[register]]
+address = 0x07
+name = "MAIN_STATUS"
+
+[[register]]
+address = 0x0D
+name = "ALS_DATA"
+
+[[register]]
+address = 0x10
+name = "UVS_DATA"
+
+[[register]]
+address = 0x19
+name = "INT_CFG"
+
+[[register]]
+address = 0x1A
+name = "INT_PST"
+
+[[value]]
+name = "light"
+of = [0x0D]
+type = "u24le"
+
+[[value]]
+name = "ultraviolet"
+of = [0x10]
+type = "u24le"

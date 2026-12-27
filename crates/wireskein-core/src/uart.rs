@@ -753,6 +753,10 @@ fn value_bits(values: &[i64]) -> f64 {
         .sum()
 }
 
+pub const TEXT_CHARS: usize = 16; // characters that are lines of text: so many ...
+pub const TEXT_LINES: usize = 2; // ... line feeds among them ...
+pub const TEXT_VALUES: usize = 4; // ... and values
+
 /// 1 when the two commonest values are TWO_VALUES of them or less (`scoring.two_values`).
 fn two_values(values: &[i64]) -> f64 {
     if values.len() < 4 {
@@ -765,6 +769,15 @@ fn two_values(values: &[i64]) -> f64 {
     } else {
         (1.0 - (top - TWO_VALUES) / (1.0 - TWO_VALUES)).max(0.05)
     }
+}
+
+/// Characters that are lines of text: two lines and more, each to its line feed, of nothing but letters, digits and
+/// signs - whatever a meter's zeros are repeated in them (`scoring.lines_of_text`).
+fn lines_of_text(values: &[i64]) -> bool {
+    values.len() >= TEXT_CHARS
+        && values.iter().filter(|&&v| v == 0x0A).count() >= TEXT_LINES
+        && values.iter().all(|&v| matches!(v, 0x20..=0x7E | 0x09 | 0x0A | 0x0D))
+        && counts(values).len() >= TEXT_VALUES
 }
 
 /// 1, or down to 0.3 as over 0.9 up to all of the characters (six and more, of three values and more) are one pulse
@@ -1075,7 +1088,11 @@ fn read(
     let grid = on_grid(ch.edges, &blocks);
     let gridded = grid.map_or(1.0, |g| ((g - GRID_LOW) / GRID_SPAN).clamp(0.0, 1.0));
     let v8: Vec<i64> = v.iter().map(|&x| x & 0xFF).collect();
-    let tv = two_values(&v8);
+    let (dg, tv) = if framing == 1.0 && lines_of_text(&v8) {
+        (1.0, 1.0)
+    } else {
+        (degenerate(&v8), two_values(&v8))
+    };
     let nb = v
         .iter()
         .max()
@@ -1145,7 +1162,7 @@ fn read(
     let score = framing
         * coverage
         * quantity(ok_n, view.rate / u, whole)
-        * degenerate(&v8)
+        * dg
         * tv
         * (1.0 - clock_off)
         * (1.0 - sync_off)
@@ -1310,6 +1327,7 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
     let mut b = chs.breaks.clone();
     b.push(i64::MAX);
     let (mut frames, mut count, mut alt) = (vec![], LinCount::default(), 0usize);
+    let mut silent = std::collections::BTreeSet::new();
     for w in b.windows(2) {
         let lo = chs.start.partition_point(|&s| s <= w[0]);
         let hi = chs.start.partition_point(|&s| s < w[1]);
@@ -1319,6 +1337,7 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
         let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
         let id = v[1] & 0x3F;
         if f.silent {
+            silent.insert(id);
             frames.push(json!({"s": w[0], "e": e, "id": id, "data": "", "ok": true, "answered": false}));
             continue;
         }
@@ -1337,7 +1356,8 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
         return None;
     }
     let passed = count.passed();
-    let info = (8 * count.sync + 2 * count.parity + 8 * count.checksum + 10 * count.silent) as f64;
+    // (headers of one identifier over and over are one: any line that repeats itself gives the same again)
+    let info = (8 * count.sync + 2 * count.parity + 8 * count.checksum + 10 * silent.len()) as f64;
     let score = passed * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * (1.0 - alt as f64 / n as f64);
     let mut params = Map::new();
     params.insert("baud".into(), json!(baud));

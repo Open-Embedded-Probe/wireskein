@@ -12,11 +12,20 @@ CLOCKS = {25: "A128", 26: "B32", 27: "A64"}     # a reading's clocks: the input 
 OFF_S = 60e-6             # a clock high this long turns the chip off
 GAP_S = 200e-6            # a clock low this long, and GAP_PERIODS of its periods, ends a reading
 GAP_PERIODS = 10
+BYTE_PERIODS = 3          # a clock this many periods after the one before it comes late
 PERIOD_S = 1e-3           # a clock's usual period at most
 KEEPS = 0.9               # the data's changes that come while the clock is high, at least
 READING_BITS = 11.0       # what a reading tells: its clocks' number, the data low before it, high after it
 EVIDENCE_BITS = 8.0
 SURE = 0.6                # (as staged.OWN_TIMING_SURE)
+
+
+def _bytes(rise) -> bool:
+    """Whether a group's clocks come in eights, a pause after each eight and nowhere else: bytes of an SPI, three and
+    a bit of them."""
+    d = np.diff(rise)
+    late = set(np.flatnonzero(d > BYTE_PERIODS * np.median(d)).tolist())
+    return {7, 15} <= late <= {7, 15, 23}
 
 
 def _groups(clk, rate: float):
@@ -64,7 +73,8 @@ def readings(clk, dat, n: int, rate: float) -> tuple[list[dict], int, float] | N
             continue
         whole = rise[0] > gap and n - fall[-1] > gap
         level = [int(dat.level_at(int(x))) for x in fall]
-        if len(rise) not in CLOCKS or dat.level_at(int(rise[0]) - 1) != 0 or not all(level[24:]):
+        if len(rise) not in CLOCKS or dat.level_at(int(rise[0]) - 1) != 0 or not all(level[24:]) \
+                or _bytes(rise):
             seen += whole
             before = None
             continue

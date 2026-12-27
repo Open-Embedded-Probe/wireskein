@@ -10,6 +10,7 @@ from dataclasses import replace
 import numpy as np
 
 from .. import views as V
+from ..onewire_said import said as onewire_said
 from .. import pulsecode as pc
 from ..scoring import degenerate, divided
 from ..stack import Node, Stream
@@ -160,6 +161,8 @@ class RgbLedPlugin:
 # the commands a 1-Wire master opens with after a reset: Read, Match, Skip and Search ROM, Alarm Search, Resume, the
 # two at overdrive speed, and the DS1990's own Read ROM
 ONEWIRE_ROM = frozenset((0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F))
+ONEWIRE_CHECKED = 2      # resets with a CRC that holds, at least, for the lows' lengths to say nothing ...
+ONEWIRE_CHECKED_VALUES = 5   # ... each with bytes of so many values
 ONEWIRE_ALONE = 0.75     # no presence pulse at all, but a command a master opens with after each reset: as many answered
 ONEWIRE_PRESENCE = 2     # presence pulses seen: this many count as every reset answered
 ONEWIRE_PACE = 0.25   # a slot period within this of the median keeps the master's pace
@@ -243,7 +246,9 @@ class OneWirePlugin:
             score = ((0.6 + 0.4 * pres) * whole * q(told * bits / 8, 2) * q(told * len(rs), 1)
                      * float(np.clip((paced - 0.5) / 0.3, 0, 1)) * degenerate(data))
             # (a motor's PWM: lows of every length, not of a code's few: a 1's, a 0's of the master, of the device)
-            few = pc.few([x for _, x in r["low_0"] + r["low_1"]], 3, 1.4, max(1e-6 * float(c.cap.rate), 2))
+            # (unless its checks hold: a bus of several devices has lows of as many lengths, each device's zeros its own)
+            few = 1.0 if _onewire_checked(rs) else pc.few(
+                [x for _, x in r["low_0"] + r["low_1"]], 3, 1.4, max(1e-6 * float(c.cap.rate), 2))
             score *= float(np.clip((few - 0.7) / 0.15, 0, 1))
             if score >= 0.2 and (best is None or score > best[0]):
                 best = (score, speed, r, dg)
@@ -256,6 +261,19 @@ class OneWirePlugin:
              "paced": round(float(np.mean(np.abs(per / np.median(per) - 1) <= ONEWIRE_PACE)), 3) if len(per) else 0.0}
         return [Node("onewire", {"speed": speed, "deglitch": dg}, {"dq": ch.name}, Stream("onewire.resets", rs), m,
                      layer_score=score, total=score)]
+
+
+def _onewire_checked(rs: list[dict]) -> bool:
+    """Resets whose bytes hold the CRC of a ROM or of a scratchpad, ONEWIRE_CHECKED of them at least and none wrong; one
+    of a few values alone says nothing (all zeros have a CRC of zero)."""
+    held = 0
+    for z in rs:
+        data = bytes.fromhex(z["data"])
+        ok = onewire_said(data, z["presence"]).get("checksum_ok")
+        if ok is False:
+            return False
+        held += bool(ok) and len(set(data)) >= ONEWIRE_CHECKED_VALUES
+    return held >= ONEWIRE_CHECKED
 
 
 NEC_SHORTEST = 4e-6     # s: a pulse this short on an IR line is a bounce (a 38 kHz carrier's pulses are 8.8 us)
@@ -291,7 +309,7 @@ class NecPlugin:
                      Stream("ir.frames", fr), m, layer_score=score, total=score)]
 
 
-DHT_START = 0.5e-3        # s: the host's start, a low this long or more (DHT22 1 ms, DHT11 18 ms)
+DHT_START = 0.15e-3       # s: the host's start, a low this long or more (DHT22 1 ms, DHT11 18 ms; 0.2 ms does at times)
 DHT_RESPONSE = (40e-6, 110e-6)   # s: the sensor's answer, a low and a high each about 80 us (58 us seen)
 DHT_BIT_LOW = (30e-6, 80e-6)     # s: each bit's low (50 us)
 DHT_BIT_SPLIT = 48e-6     # s: a bit's high under this is 0 (26-28 us), over it 1 (70 us)
@@ -320,7 +338,8 @@ def dht_frames(ch, n: int, rate: float) -> list[dict]:
                 and dur[k + 1] <= DHT_BIT_HIGH:
             bits.append(1 if dur[k + 1] > DHT_BIT_SPLIT else 0)
             k += 2
-        if len(bits) == 40:
+        # (forty zeros are a steady wave of their pace, its sum of zeros right whatever it is)
+        if len(bits) == 40 and any(bits):
             b = [sum(bits[8 * x + y] << (7 - y) for y in range(8)) for x in range(5)]
             out.append({"s": int(start[i]), "e": int(start[k]), "bytes": bytes(b).hex(), "checksum_ok": (sum(b[:4]) & 0xFF) == b[4]})
         i = k
@@ -358,9 +377,9 @@ class DhtPlugin:
         if not ok:
             return []
         model = dht_values(frames)
-        # evidence in bits: each reading's checksum held, 8, and its start and answer of their lengths, 8; the
-        # readings' share whose checksum holds
-        score = (ok / len(frames)) * (1 - 0.5 ** (16 * ok / 8))
+        # evidence in bits: each reading's checksum held, 8, its start and answer of their lengths, 8, and its forty
+        # bits each a low and a high of theirs, 16 (far more by chance); the readings' share whose checksum holds
+        score = (ok / len(frames)) * (1 - 0.5 ** (32 * ok / 8))
         m = {"readings": len(frames), "checksum_ok": ok}
         return [Node("dht", {"model": model}, {"data": ch.name}, Stream("dht.readings", frames), m,
                      layer_score=score, total=score)]

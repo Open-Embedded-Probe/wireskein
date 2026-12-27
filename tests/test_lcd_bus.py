@@ -83,3 +83,12 @@ def test_another_bus_whose_other_lines_rest_is_none(engine):
         t += 1e-3
     cap = gen.quantize(lines, 2e6, t, np.random.default_rng(1))
     assert "hd44780" not in [c["protocol"] for c in decode.export(decode.analyze(cap), cap)["claims"]]
+
+
+def test_a_text_scrolled_and_a_whole_font_shown(engine):
+    """One command again and again after a short text; and characters no text has, after the setting up."""
+    (c,) = _claims(BEGIN + _text("Hello, World!") + [(0, 0x18)] * 60)
+    assert (c["protocol"], c["verdict"], c["roles"]["d7"]) == ("hd44780", "confirmed", "D7")
+    heart = [(0, 0x40)] + [(1, v) for v in (0, 10, 31, 31, 14, 4, 0, 0)]
+    (c,) = _claims(BEGIN + heart + [(0, 0x80)] + [(1, v) for v in range(256)])
+    assert (c["protocol"], c["verdict"], c["roles"]) == ("hd44780", "confirmed", {n.lower(): n for n in NAMES})

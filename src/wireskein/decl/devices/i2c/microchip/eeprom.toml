@@ -1,0 +1,9 @@
+# Memories of the 24Cxx kind (an AT24C32, a 24LC256; FRAMs speak alike), and a monitor's own (EDID). Written by hand: they
+# have a reader of their own (_engine/eeprom.py); this only says that it is wanted.
+format = "wireskein-device/1"
+
+[device]
+name = "EEPROM (24Cxx)"
+bus = "i2c"
+kind = "eeprom"
+addresses = [0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57]

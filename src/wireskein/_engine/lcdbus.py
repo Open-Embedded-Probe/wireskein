@@ -23,6 +23,7 @@ SOON = 4.0                # a line is put to its level just before E rises, by a
 STEPS = 2                 # a line is put to its next level once from one fall of E to the next, twice at most
 NEW = 0.25                # the share of the bytes that are not the one before again, and that are characters, at least
 SETTING_UP = 16           # (so many bytes may be commands alone)
+COMMANDS = 8              # ... or, of a setting up seen from its start, so many commands say enough
 BYTE_BITS = 3.0           # what a byte tells
 EVIDENCE_BITS = 8.0
 # the commands a display is usually sent (the cursor's and the drawing's apart)
@@ -53,9 +54,24 @@ def _marks(got: list[tuple]) -> float:
     best = 0.0
     for way in (got, got[1:]):
         said, odd = lcd._bytes(way)
+        # (a command given again says nothing more)
+        said = [x for k, x in enumerate(said) if k == 0 or x[2] or x[2:] != said[k - 1][2:]]
         if said:
             best = max(best, _mark(said) / (len(said) + odd))
     return best
+
+
+def _set_up(got: list[tuple]) -> float | None:
+    """What is latched, where it begins with a display's setting up onto four lines, all its commands usual ones: what
+    it is then shown may be any characters (a font's whole table). The share of them one more than the one before, the
+    order the likelier for it."""
+    said, _ = lcd._bytes(got)
+    commands = [x for x in said if not x[2]]
+    if (len(commands) < COMMANDS or [v for _, _, _, v in said[:4]] != [0x30, 0x30, 0x30, 0x20]
+            or not all(v in USUAL or 0x40 <= v < 0xA8 or 0xC0 <= v < 0xE8 for _, _, _, v in commands)):
+        return None
+    shown = [v for _, _, char, v in said if char]
+    return sum(b == a + 1 for a, b in zip(shown, shown[1:])) / max(len(shown), 1)
 
 
 def _latches(rise, fall, level) -> list[tuple]:
@@ -66,18 +82,21 @@ def _latches(rise, fall, level) -> list[tuple]:
     return list(zip(rise.tolist(), fall.tolist(), port.tolist()))
 
 
-def _just_before(lines: list, rise, fall) -> bool:
-    """Whether the lines change shortly before E rises, alike each time, however long E rests in between."""
-    ahead = []
+def _just_before(lines: list, rise, fall, begun: bool) -> bool:
+    """Whether the lines change shortly before E rises, alike each time, however long E rests in between. Seen set up
+    from its start (`begun`), shortly after E falls as well: put back to rest there (an SPI's data changes there too)."""
+    ahead, after = [], []
     for x in lines:
         k = np.searchsorted(rise, x)                    # (the rise after each change)
         x, k = x[(k > 0) & (k < len(rise))], k[(k > 0) & (k < len(rise))]
         ahead.append(rise[k] - x)
-    ahead = np.concatenate(ahead)
+        after.append(np.abs(x - fall[k - 1]))
+    ahead, after = np.concatenate(ahead), np.concatenate(after)
     if not len(ahead):
         return False
     usual = np.median(ahead) + np.median(fall - rise)
-    return np.count_nonzero(ahead <= SOON * usual) >= HELD * len(ahead)
+    near = np.minimum(ahead, after) if begun else ahead
+    return np.count_nonzero(near <= SOON * usual) >= HELD * len(ahead)
 
 
 def _reading(e, others: list, given: list[list[str]]):
@@ -111,22 +130,29 @@ def _reading(e, others: list, given: list[list[str]]):
     marks = [(_marks(_latches(r, f, [level[i][:LOOKED] for i in o])), o) for o in orders]
     best = max(x for x, _ in marks)
     if best < MAKES_SENSE:
-        return None
+        marks = [(x, o) for _, o in marks
+                 if (x := _set_up(_latches(rise, fall, [level[i] for i in o]))) is not None]
+        if not marks:
+            return None
+        best = max(x for x, _ in marks)
     near = [o for x, o in marks if x > best - CLOSE]
     if len(near) > MANY:
         return None
     # (as sure as each other: the data lines in the recording's order, as they are usually wired)
     order = min((o for x, o in marks if x == best), key=lambda o: (o[1:] != tuple(sorted(o[1:])), o))
-    if not _just_before([changes[i] for i in order], rise, fall):
+    latched = _latches(rise, fall, [level[i] for i in order])
+    begun = _set_up(latched) is not None
+    if not _just_before([changes[i] for i in order], rise, fall, begun):
         return None
-    said = lcd.told(_latches(rise, fall, [level[i] for i in order]))
+    said = lcd.told(latched)
     if said is None:
         return None
     n, new, odd, messages = said
     shown = sum(len(m.get("bytes", "")) // 2 for m in messages)
-    if new < NEW * n or n > SETTING_UP and shown < NEW * n:
+    # (seen set up from its start, a display may be sent the same again and again: a text that moves)
+    if not begun and (new < NEW * n or n > SETTING_UP and shown < NEW * n):
         return None
-    score = best * (1 - 0.5 ** (new * BYTE_BITS / EVIDENCE_BITS)) * (UNSURE if len(near) > 1 else 1.0)
+    score = max(best, MAKES_SENSE) * (1 - 0.5 ** (new * BYTE_BITS / EVIDENCE_BITS)) * (UNSURE if len(near) > 1 else 1.0)
     return score, {"bytes": n, "odd": odd, "orders": len(near)}, messages, [lines[i] for i in order]
 
 

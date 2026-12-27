@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 
+from . import copies
 from .analog import LEAST_SWING_V
 
 MOST = 100_000   # the changes of a line looked at, from its first
@@ -202,11 +203,23 @@ def _voltage(name: str, unit: str, low: float, high: float) -> dict:
     return {"line": name, "does": "voltage", "low": r(low), "high": r(high), "unit": unit}
 
 
+def _same(c, lines, used: set, rate: float) -> dict | None:
+    """A line of a bus recorded at a second place (after a level shifter, a clock handed back): which, and how much
+    later it changes there."""
+    if len(c.edges) < copies.FEWEST:
+        return None
+    for x in lines:
+        if x.name in used and (late := copies.lag(x, c)) is not None:
+            return {"line": c.name, "does": "same", "with": x.name, "late_s": round(late / rate, 10)}
+    return None
+
+
 def of(cap, claims: list = ()) -> list[dict]:
     """What the lines of a part that no claim has do, one entry a line, its voltages too (those a logic line was made of
     are told by it)."""
     used = {line for c in claims for line in c["roles"].values()}
-    out = [_logic(c, float(cap.rate)) for c in cap.channels if c.name not in used]
+    rate = float(cap.rate)
+    out = [_same(c, cap.channels, used, rate) or _logic(c, rate) for c in cap.channels if c.name not in used]
     free = {c.name: c for c in cap.channels if c.name not in used}
     told = {d["line"]: d for d in out if d["does"] == "moves" or EVEN[0] <= d.get("duty", 0) <= EVEN[1]}
     for k, x in enumerate(a := list(told)):

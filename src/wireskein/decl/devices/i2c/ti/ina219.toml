@@ -1,0 +1,55 @@
+# Written by hand from the data sheet: a current and power monitor, told by its usual settings and the bits that are never set.
+format = "wireskein-device/1"
+
+[device]
+name = "INA219"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F]
+pointer_bytes = 1
+register_bytes = 2
+stays = true
+
+[[register]]
+address = 0x00
+name = "CONFIG"
+clear = "4000"
+usual = ["399f", "019f"]
+
+[[register]]
+address = 0x01
+name = "SHUNT_VOLTAGE"
+
+[[register]]
+address = 0x02
+name = "BUS_VOLTAGE"
+clear = "0004"
+
+[[register]]
+address = 0x03
+name = "POWER"
+
+[[register]]
+address = 0x04
+name = "CURRENT"
+
+[[register]]
+address = 0x05
+name = "CALIBRATION"
+clear = "0001"
+
+[[value]]
+name = "shunt voltage"
+of = [0x01]
+type = "s16"
+scale = 0.01
+digits = 2
+unit = "mV"
+
+[[value]]
+name = "bus voltage"
+of = [0x02]
+type = "u13hi"
+scale = 0.004
+digits = 3
+unit = "V"

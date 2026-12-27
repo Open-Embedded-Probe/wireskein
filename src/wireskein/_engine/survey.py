@@ -17,6 +17,7 @@ from . import views as V
 from .views import GATE, RING, gated as collapse   # (callers' names; the views are L1's)
 from .features import ChannelFeatures, features
 from .model import Capture
+from .scoring import one_by_one
 
 
 @dataclass
@@ -459,7 +460,8 @@ def survey(cap: Capture, fs: dict[str, ChannelFeatures] | None = None, asyncs: b
             fb, cb = _debounced_clock(cap, n, fs[n])
             if fb is not None:
                 fs[n], ci = fb, cb
-        if ci is not None:
+        # (one of a Gray code's lines, an encoder's, is no clock)
+        if ci is not None and not one_by_one(cap.channel(n).edges, [cap.channel(o).edges for o in active if o != n]):
             clocks[n] = ci
     asyncs = {n: async_info(cap, fs[n]) for n in active} if asyncs else {}
     s = Survey(fs, active, clocks, asyncs)

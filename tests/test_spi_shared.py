@@ -80,3 +80,12 @@ def test_a_line_that_never_moves_is_no_cs():
     out = decode.export(decode.analyze(cap), cap)["claims"]
     spi = [c for c in out if c["protocol"] == "spi" and c["verdict"] == "confirmed"]
     assert spi and all("cs" not in c["roles"] for c in spi)
+
+
+def test_three_selects_and_the_data_are_no_display():
+    """Six lines, the data changing as the clock falls: read as an HD44780's E, RS and D4 to D7 for a while."""
+    for seed in range(4):
+        cap, _, _ = _bus(n_cs=3, seed=seed)
+        claims = decode.export(decode.analyze(cap), cap, mode="final")["claims"]
+        assert [(c["protocol"], c["roles"]["cs"], c["verdict"]) for c in claims] == [
+            ("spi", f"CS{k}", "confirmed") for k in range(3)]

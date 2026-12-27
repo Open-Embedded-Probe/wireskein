@@ -77,3 +77,15 @@ scale = 1
 per = 2.4
 unit = "lx"
 digits = 1
+
+[[command]]
+code = 0x40
+mask = 0xF8
+name = "measuring time, upper bits"
+args = 0
+
+[[command]]
+code = 0x60
+mask = 0xE0
+name = "measuring time, lower bits"
+args = 0

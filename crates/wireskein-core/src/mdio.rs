@@ -9,7 +9,8 @@ use crate::sync::{bursts, edges_to};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
-pub const DATA_KEEPS: f64 = 0.5; // MDIO keeps to MDC this well at least
+pub const DATA_KEEPS: f64 = 0.5; // MDIO keeps to MDC this well at least ...
+const WHOLE_SURE: usize = 4; // ... but where MDC's bursts are a frame each, this many at least
 pub const STEP_CHANGES: u64 = 2; // a frame's bits changing this often at most: a step, no fields
 pub const WHOLE: f64 = 0.9; // bursts that are a frame from first clock to last, this share: no periodic line's
 pub const SCALE: f64 = 2.0; // frames counted as 1 - exp(-n / SCALE): each holds 34 fixed bits
@@ -124,13 +125,12 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     let dc = Channel::new(mdio.name, mdio.initial, &de);
     // MDIO keeps to MDC as its data: a line mostly idling high meets the preamble's ones by itself
     let keeps = crate::sync::keeping(&de, &cc);
-    if keeps < DATA_KEEPS {
-        return None;
-    }
     let rises = edges_to(&cc, 1);
     let mut frames = vec![];
     let mut windows = 0usize;
     let mut whole = 0usize;
+    // (MDIO's zeros, and those of them the frames hold: the line at rest is ones)
+    let (mut zeros, mut told) = (0usize, 0usize);
     for (a, b) in bursts(&ce) {
         let lo = rises.partition_point(|&x| x < a);
         let hi = rises.partition_point(|&x| x <= b);
@@ -142,13 +142,25 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
         let bits: Vec<u8> = t.iter().map(|&x| dc.level_at(x)).collect();
         let got = frames_in(&bits, t);
         whole += (got.len() == 1 && bits.len() == 64) as usize;
+        zeros += bits.iter().filter(|&&b| b == 0).count();
+        for f in &got {
+            let at = |k: &str| t.partition_point(|&x| Some(x) < f[k].as_i64());
+            told += bits[at("s")..=at("e")].iter().filter(|&&b| b == 0).count();
+        }
         frames.extend(got);
     }
-    if frames.is_empty() {
+    // (but where each burst of MDC is a frame, whole, the frames say it: the controller puts its bits out as MDC falls and
+    // the PHY as it rises, a sample or two after, so that no one phase holds most of the changes - a LAN8720 at six
+    // samples a period)
+    let sure = whole >= WHOLE_SURE && whole as f64 >= WHOLE * windows as f64;
+    if frames.is_empty() || keeps < DATA_KEEPS && !sure {
         return None;
     }
     follow_addresses(&mut frames);
-    let fit = (frames.len() as f64 / windows.max(1) as f64).min(1.0);
+    // (a clock that runs on is one window: what else the line says there no frame explains - another clock, stopped now
+    // and then, met a frame's ones, start and turnaround once in a hundred thousand bits)
+    let explained = told as f64 / zeros.max(1) as f64;
+    let fit = (frames.len() as f64 / windows.max(1) as f64).min(explained);
     let quantity = 1.0 - (-(frames.len() as f64) / SCALE).exp();
     // (a read nobody answers is told from another by what it asks)
     let datas: Vec<i64> = frames
@@ -193,6 +205,7 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     evidence.insert("square_frames".into(), json!(steps));
     evidence.insert("frames".into(), json!(frames.len()));
     evidence.insert("bursts".into(), json!(windows));
+    evidence.insert("explained".into(), json!(explained));
     evidence.insert("degenerate".into(), json!(degenerate));
     evidence.insert("keeps_to_mdc".into(), json!(keeps));
     let mut params = Map::new();

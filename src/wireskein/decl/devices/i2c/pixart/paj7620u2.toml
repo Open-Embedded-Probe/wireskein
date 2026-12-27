@@ -1,0 +1,41 @@
+# Written by hand from the data sheet: a gesture sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "PAJ7620U2"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x73]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x20
+
+[[identify]]
+register = 0x01
+value = 0x76
+
+[[register]]
+address = 0x00
+name = "PART_ID_L"
+
+[[register]]
+address = 0x01
+name = "PART_ID_H"
+
+[[register]]
+address = 0x03
+name = "SUSPEND"
+
+[[register]]
+address = 0x43
+name = "GESTURE_1"
+
+[[register]]
+address = 0x44
+name = "GESTURE_2"
+
+[[register]]
+address = 0xEF
+name = "BANK_SELECT"

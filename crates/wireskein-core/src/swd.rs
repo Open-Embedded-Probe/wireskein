@@ -17,9 +17,18 @@ pub const SELECTED: f64 = 0.5; // packets a chip select frames keep this share o
 // the first there may be the switch from JTAG (16 bits, 0xE79E LSB first) between two line resets. A request alone, with
 // three ones after it, is little; behind a line reset it is a debugger's.
 pub const RESET_ONES: usize = 50;
+pub const SWITCH_ONES: usize = 8; // before the switch: a line reset's, or its last ones where the capture begins
 const DPIDR: [u8; 8] = [1, 0, 1, 0, 0, 1, 0, 1]; // start, DP, R, A 00, parity, stop, park
 const SWITCH: [u8; 16] = [0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1];
 pub const TRY_BITS: usize = 11; // the request and the ACK
+
+// SWDIO has two drivers: the host's bits change at SWCLK's fall, the target's at its rise. Where the two are about as
+// many, how the line keeps to one phase of the clock says little (an ST-Link's, an FTDI adapter's: 0.3-0.5): packets
+// that hold nearly every bit of the bus say it instead.
+pub const SURE: f64 = 0.98; // a reading of this score is not tried another way
+pub const MIN_PERIOD: f64 = 4.0; // ticks: a faster clock is aliased, its bits lost (an SD card's at 25 MHz and 50 MS/s)
+pub const FILLED: f64 = 0.9; // of the bits that carry something, the share the packets hold ...
+pub const FILLING: usize = 6; // ... and how many of them were answered OK, their data passing its parity
 
 /// (The reads of DPIDR no target answers, as packets; the switches from JTAG) of a clock's bits, all its bursts in one:
 /// a clock may stop between the line reset and the request.
@@ -29,11 +38,13 @@ fn tries(bits: &[u8], t: &[i64]) -> (Vec<Value>, usize) {
     while a < bits.len() {
         let end = |from: usize| from + bits[from..].iter().take_while(|&&b| b == bits[from]).count();
         let z = end(a);
-        if bits[a] == 1 && z - a >= RESET_ONES && z < bits.len() {
+        if bits[a] == 1 && z - a >= SWITCH_ONES && z < bits.len() {
             let on = z + 13; // (the switch's last three ones begin the next line reset)
             let p = end(z);
             if bits[z..].starts_with(&SWITCH) && bits[on..].iter().take_while(|&&b| b == 1).count() >= RESET_ONES {
                 switches += 1;
+            } else if z - a < RESET_ONES {
+                // (no line reset)
             } else if bits[p..].starts_with(&DPIDR) && bits.get(p + 9..p + 12).is_some_and(|k| k == [1, 1, 1]) {
                 out.push(
                     json!({"s": t[p], "e": t[p + 11], "apndp": "DP", "rnw": "R", "a": 0, "ack": "NONE", "data": null,
@@ -137,26 +148,62 @@ fn after_resets(bits: &[u8], t: &[i64], packets: &[Value]) -> f64 {
     lost as f64 / packets.len().max(1) as f64
 }
 
-fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
+/// SWDIO's level just before each rise: what the host latches, wherever the target drives its next bit from the rise
+/// itself (its changes on the rise's own sample) and the host its own from the fall.
+fn before(dio: &Channel, rises: &[i64]) -> Vec<u8> {
+    let mut j = 0usize;
+    rises
+        .iter()
+        .map(|&x| {
+            while j < dio.edges.len() && dio.edges[j] < x {
+                j += 1;
+            }
+            dio.initial ^ (j as u8 & 1)
+        })
+        .collect()
+}
+
+/// A debugger's connection a target answered, so short that it is one packet: the only packet a read of DPIDR behind a
+/// line reset.
+fn met(bits: &[u8], t: &[i64], packets: &[Value]) -> bool {
+    let [p] = packets else { return false };
+    let i = t.partition_point(|&x| x < p["s"].as_i64().unwrap_or(0));
+    let ones = bits[..i].iter().rev().skip_while(|&&b| b == 0).take_while(|&&b| b == 1);
+    bits[i..].starts_with(&DPIDR) && p["ack"] == "OK" && ones.count() >= RESET_ONES
+}
+
+/// One reading of the two lines: SWCLK as it is (`as_is`: a clock with runs of a sample of its own) or with its short
+/// pulses out, SWDIO read as it settles at each rise or just before it (`early`).
+fn read(view: &View, clk: &Channel, dio: &Channel, as_is: bool, early: bool) -> Option<Candidate> {
     if clk.edges.len() < 24 {
         return None;
     }
     let d: Vec<f64> = clk.edges.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
     let half = median(&d);
     let k = ((0.3 * half) as i64).max(2);
-    let ce = deglitch(clk.edges, k);
+    let ce = if as_is {
+        clk.edges.to_vec()
+    } else {
+        deglitch(clk.edges, k)
+    };
     let de = deglitch(dio.edges, k);
     let cc = Channel::new(clk.name, clk.initial, &ce);
     let dc = Channel::new(dio.name, dio.initial, &de);
     let kept = crate::sync::keeping(&de, &cc) >= 0.5;
     let rises = edges_to(&cc, 1);
-    // SWDIO at each rise as the host latches it: where the target drives its bits on the rise itself (its changes
-    // on the rise's own sample, a share of them), the level before (`clocked::sample`, Python's sync_bits)
-    let sampled = crate::clocked::sample(dc.initial, &de, &rises, &edges_to(&cc, 0));
-    let (nobody, switches) = tries(&sampled, &rises);
-    if !kept && nobody.is_empty() {
+    // (from rise to rise: a clock's lows may be shorter than its highs)
+    let period = median(&rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
+    if period < MIN_PERIOD {
         return None;
     }
+    // SWDIO at each rise as the host latches it: where the target drives its bits on the rise itself (its changes
+    // on the rise's own sample, a share of them), the level before (`clocked::sample`, Python's sync_bits)
+    let settled = crate::clocked::sample(dc.initial, &de, &rises, &edges_to(&cc, 0));
+    let sampled = if early { before(&dc, &rises) } else { settled.clone() };
+    if early && sampled == settled {
+        return None; // (read so already)
+    }
+    let (nobody, switches) = tries(&sampled, &rises);
     let (mut all, mut info, mut clocked, mut covered, mut busy) = (vec![], 0.0, 0usize, 0usize, 0usize);
     let mut keys: Vec<Vec<u8>> = vec![];
     for (a, b) in bursts(&ce) {
@@ -173,7 +220,7 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
         busy += active(&bits);
     }
     let mut params = serde_json::Map::new();
-    params.insert("clock_hz".into(), json!(view.rate / (2.0 * half)));
+    params.insert("clock_hz".into(), json!(view.rate / period));
     let mut evidence = serde_json::Map::new();
     let done = |score: f64, params, evidence, packets: Vec<Value>| Candidate {
         protocol: "swd".into(),
@@ -188,8 +235,14 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
         evidence,
         layers: crate::claim::raw(serde_json::to_string(&json!({ "packets": packets })).unwrap()),
     };
-    let known = TRY_BITS * nobody.len() + SWITCH.len() * switches;
-    let alone = if nobody.is_empty() || nobody.len() + switches < 2 {
+    // a bus of SWD is its packets (and idle clocks, line resets): a long burst of other bits holds a few packets by
+    // chance anywhere it is searched, and leaves most of its bits to no packet
+    let coverage = (covered as f64 / busy.max(1) as f64).min(1.0);
+    let sound = all.iter().filter(|p| p["ack"] == "OK").count();
+    let kept = kept || (coverage >= FILLED && sound >= FILLING);
+    let met = met(&sampled, &rises, &all);
+    let known = TRY_BITS * nobody.len() + SWITCH.len() * switches + if met { covered } else { 0 };
+    let alone = if (nobody.is_empty() && !met) || nobody.len() + switches + (met as usize) < 2 {
         0.0
     } else {
         (1.0 - 0.5f64.powf(known as f64 / EVIDENCE_BITS)) * (known as f64 / busy.max(1) as f64).min(1.0)
@@ -205,7 +258,12 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
             return None;
         }
         only_tries(&mut evidence);
-        return Some(done(alone, params, evidence, nobody));
+        let mut found = nobody;
+        if met {
+            found.extend(all);
+            found.sort_by_key(|p| p["s"].as_i64().unwrap_or(0));
+        }
+        return Some(done(alone, params, evidence, found));
     }
     // a periodic line read as packets repeats one packet; real traffic varies (Python's declarative `degenerate` term:
     // the share of the commonest packet, every field of it - request, ACK, data and the bits between - down to 0.05 as
@@ -223,14 +281,10 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
             (1.0 - (top - 0.5) / 0.5).max(0.05)
         }
     };
-    // a bus of SWD is its packets (and idle clocks, line resets): a long burst of other bits holds a few packets by
-    // chance anywhere it is searched, and leaves most of its bits to no packet
-    let coverage = (covered as f64 / busy.max(1) as f64).min(1.0);
     // and SWDIO no clock divided (its runs of one length for each level, a bit the median between rises: crosstalk
     // breaks a counter's repeated packet into others, which degenerate does not see; Python's declarative term
     // `divided`, rust plan notes §80)
-    let unit = median(&rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
-    let divided = crate::kernels::divided(&de, unit, view.channel(dio.name).map(|c| c.edges));
+    let divided = crate::kernels::divided(&de, period, view.channel(dio.name).map(|c| c.edges));
     // and packets a chip select frames are an SPI's bytes, read so by chance (an SD card's commands)
     let spans: Vec<(i64, i64)> = all
         .iter()
@@ -241,6 +295,11 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     // nor does a target answer anything but the DPIDR's read after a line reset
     let lost = after_resets(&sampled, &rises, &all);
     let framed = framed * (1.0 - (lost - LOST) / 0.4).clamp(0.05, 1.0);
+    // (a scan tries many places, so each packet pays for those tried for it: the bits no packet holds and its own
+    // start; Python's declarative scan the same)
+    let n = all.len() as f64;
+    let tried = busy.saturating_sub(covered) as f64 + n;
+    let info = (info - n * (tried / n).max(1.0).log2()).max(0.0);
     let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage * divided * framed;
     if alone > score {
         // (a few packets read by chance in the switches and the tries)
@@ -274,6 +333,27 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     Some(done(score, params, evidence, all))
 }
 
+/// The better of a pair's readings: SWCLK as it is (where its runs of a sample are its own: a clock of a few samples a
+/// period, an ST-Link's lows of one at 8 MS/s) and with its short pulses out, each read as SWDIO settles at the rises
+/// and just before them.
+fn best(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
+    let own = crate::slowat::own_short_runs(clk.edges);
+    let mut best: Option<Candidate> = None;
+    for as_is in [true, false] {
+        for early in [false, true] {
+            if (as_is && !own) || best.as_ref().is_some_and(|b| b.score >= SURE) {
+                continue;
+            }
+            if let Some(c) = read(view, clk, dio, as_is, early)
+                && best.as_ref().is_none_or(|b| c.score > b.score)
+            {
+                best = Some(c);
+            }
+        }
+    }
+    best
+}
+
 /// The SWD readings of a part: each clock of 24 changes or more with each other line keeping to it.
 pub fn candidates(view: &View) -> Vec<Candidate> {
     let mut out = vec![];
@@ -287,7 +367,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             }
             // (the clock the line changing more, as it is or as it settles)
             let mut best = if d.edges.len() >= 4 && d.edges.len() <= c.edges.len() {
-                read(view, c, d)
+                self::best(view, c, d)
             } else {
                 None
             };
@@ -299,7 +379,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     Channel::new(c.name, c.initial, &quiet[i]),
                     Channel::new(d.name, d.initial, &quiet[j]),
                 );
-                if let Some(q) = read(view, &qc, &qd)
+                if let Some(q) = self::best(view, &qc, &qd)
                     && best.as_ref().is_none_or(|b| q.score > b.score)
                 {
                     best = Some(q);

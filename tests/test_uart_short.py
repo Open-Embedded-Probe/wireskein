@@ -48,3 +48,9 @@ def test_a_word_is_read_at_8n1(env, text):
 def test_seven_bits_and_a_rest_are_no_eight(env):
     (c,) = _claims(env, b"seven bits, no parity, a rest after each\r\n", bits=7, gap=3)
     assert (c["protocol"], c["params"]["L"]) == ("uart", 9)
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: "rust" if e else "python")
+def test_a_meters_lines_of_zeros_are_text(env):
+    (c,) = _claims(env, b"000000;80:0\r\n" * 5)     # two values are most of it, and it is five whole lines
+    assert (c["protocol"], c["params"]["L"], c["verdict"]) == ("uart", 10, "confirmed")

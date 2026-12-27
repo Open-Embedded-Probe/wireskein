@@ -41,3 +41,14 @@ def test_headers_nobody_answers():
     frames([(0x10, DATA), (0x11, None), (0x12, DATA), (0x13, None)])
     # a master alone on its line
     frames([(0x10 + k, None) for k in range(4)])
+
+
+def test_a_line_that_repeats_itself_is_no_lin():
+    """One header over and over, nobody answering, is one header's evidence: a display's data line does so."""
+    w, bit, t = gen.Wave(1), 1 / 9600, 1e-3
+    for _ in range(15):
+        w.set(t, 0)
+        w.set(t + 13 * bit, 1)
+        t = gen.uart(w, t + 14 * bit, bytes([0x55, gen.lin_pid(0x35)]), 9600.0) + 5e-3
+    cap = gen.quantize({"D7": w}, 1e6, t, np.random.default_rng(1))
+    assert all(c["verdict"] != "confirmed" for c in decode.export(decode.analyze(cap), cap)["claims"])

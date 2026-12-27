@@ -9,6 +9,8 @@ Three kinds of description, following how datasheets describe devices:
   oled           a small OLED display, its commands behind a control byte (oled.py)
   display        a display on SPI, its commands told by a line of their own (display.py)
   ads1115        a converter whose range is told before its result (ads1115.py)
+  eeprom         a memory: a place in it, then its bytes; a monitor's (eeprom.py)
+  reading, blocks  parts on SPI with readings alone, with several blocks of registers (spiparts.py)
   (message framing for UART upper protocols lives in analyzers/upper.py and duplex.py)
 
 Evidence levels, from strong to weak:
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import ads1115, defs, display, lcd, lcd8080, oled, spiparts, tm1637
+from . import ads1115, defs, display, eeprom, lcd, lcd8080, oled, spiparts, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -213,7 +215,8 @@ def _span(t: dict) -> dict:
 def _i2c_command_table(pack, txs) -> Match | None:
     d = pack["device"]
     cb = int(d.get("command_bytes", 2))
-    table = {int(c["code"]): c for c in pack.get("command", [])}
+    table = {int(c["code"]): c for c in pack.get("command", []) if "mask" not in c}
+    masked = [c for c in pack.get("command", []) if "mask" in c]      # (the other bits are what it is told)
     crc = d.get("crc")
     known = unknown = passed = failed = again = 0
     msgs = []
@@ -224,7 +227,7 @@ def _i2c_command_table(pack, txs) -> Match | None:
         b = bytes(t["bytes"])
         if t["rw"] == "write" and len(b) >= cb:
             code = int.from_bytes(b[:cb], "big")
-            cmd = table.get(code)
+            cmd = table.get(code) or next((c for c in masked if code & int(c["mask"]) == int(c["code"])), None)
             # (where words go with a check, a command's own do too: other bytes after it are another chip's)
             args = len(b) - cb
             if cmd is None or (args != cmd["args"] if "args" in cmd else crc and args % (int(crc["word"]) + 1)):
@@ -304,7 +307,7 @@ class _Fixed:
             elif int.from_bytes(v, "big") & int(r.get("clear", "0"), 16):
                 self.wrong += 1
             elif v.hex() in r.get("usual", []):
-                self.bits[reg + x // self.step] = 8 * size
+                self.bits[reg + x // self.step] = 8 * size + 8                   # (the register's number as well)
             elif any(v):                                         # (nothing at all is anyone's)
                 self.bits[reg + x // self.step, v] = int(r.get("clear", "0"), 16).bit_count()
             x += size
@@ -379,7 +382,7 @@ def _i2c_register_map(pack, txs) -> Match | None:
     if clock:
         ev |= {"times": times, "not_times": strange}
     if pec:
-        ev |= {"crc_passed": passed, "crc_failed": failed}
+        ev = {"crc_passed": passed, "crc_failed": failed} | ev
     if fixed.wanted:                               # (bits that are otherwise: another part)
         ev |= {"identity_misses": misses + fixed.wrong, "fixed_bits": sum(fixed.bits.values())}
     level = ("identified" if hits >= 1 and misses == 0 or passed >= 2 and not failed
@@ -423,6 +426,13 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
                 else:
                     cands[a][p["device"]["name"]] = 0.0
             continue
+        if kind == "eeprom":
+            for a in sorted(set(p["device"]["addresses"]) & set(seen)):
+                if (got := eeprom.read([t for t in txs if t["addr"] == a])):
+                    claims.append(Match(got[0], got[1], got[2] | {"address": a, "pack": p["_file"]}, got[3]))
+                else:
+                    cands[a][p["device"]["name"]] = 0.0
+            continue
         if kind == "oled":
             for a in sorted(set(p["device"]["addresses"]) & set(seen)):
                 if (got := oled.read([t for t in txs if t["addr"] == a])):
@@ -440,7 +450,9 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
                 continue
             m.evidence |= {"address": a, "pack": p["_file"]}
             claims.append(m)
-    out = _merge_indistinguishable(claims)
+    # (a part told surely: no other whose use fits as well)
+    sure = {m.evidence["address"] for m in claims if m.level == "identified"}
+    out = _merge_indistinguishable([m for m in claims if m.level == "identified" or m.evidence["address"] not in sure])
     known = {m.evidence["address"] for m in out}
     for a in (a for a in seen if a not in known):          # (what it is, is told: no list of what else has its address)
         fits = {n: 0.0 for n in (addr_db or {}).get(a, [])} | cands[a]

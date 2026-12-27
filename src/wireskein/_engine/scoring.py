@@ -108,13 +108,48 @@ def pulse_train(widths, unit: float, chars: int) -> float:
     """1 but for a line of single pulses read as characters, by its pulses from rest (`widths`; a character of any
     value has its start and most often more of them): every one of one width, a bit (`unit`) or so, 0.3 (a radio
     receiver's channels, told by the time between pulses); hardly more pulses than the few characters they are read as
-    (`chars`), 0.5 (an interrupt's line, low for any time)."""
+    (`chars`), 0.5 (an interrupt's line, low for any time). Pulses longer than any character (NO_CHAR: a remote's
+    leader, NEC's of other timings) are looked past for the one width."""
     w = np.asarray(widths, np.float64)
+    w = w[w <= NO_CHAR * unit]
     if len(w) >= 16:
         m = float(np.median(w))
         if m < 1.5 * unit and np.mean(np.abs(w - m) <= max(0.1 * m, 1)) >= 0.95:
             return 0.3
-    return 0.5 if 4 <= chars < 30 and len(w) <= 1.2 * chars else 1.0
+    return 0.5 if 4 <= chars < 30 and len(widths) <= 1.2 * chars else 1.0
+
+
+NO_CHAR = 12.0          # bits: a pulse longer is no character's
+STEADY_LEADS = 8        # a select's windows, this many at least, for their margins to be told alike
+ONE_BY_ONE = 0.7        # half periods of a clock with one line changing, this share or more: a counter's
+ONE_BY_ONE_MIN = 16     # ... of this many half periods at least
+
+
+def steady(leads) -> bool:
+    """Whether the margins before the transfers of a select's windows (`leads`) are all of one length, within a tenth
+    of it (two ticks at least): the time a program takes from its select to its clock, however long beside a transfer
+    of a byte. A line changing at a pace of its own has them of any length. The Rust core's kernels::steady."""
+    v = np.asarray(leads, np.float64)
+    if len(v) < STEADY_LEADS:
+        return False
+    m = float(np.median(v))
+    return bool(np.count_nonzero(np.abs(v - m) <= max(0.1 * m, 2.0)) >= 0.9 * len(v))
+
+
+def one_by_one(clock, others) -> bool:
+    """Whether a line is one of a Gray code's (an encoder's, a counter's), no clock: in nearly every half period of it
+    (`clock`, its changes) one of the others that change no more often does, and never two of them (`others`). A bus's
+    data lines change in the one half of its clock's period, or together. The Rust core's kernels::one_by_one."""
+    clock = np.asarray(clock, np.int64)
+    if len(clock) <= ONE_BY_ONE_MIN:
+        return False
+    changed, lines = np.zeros(len(clock) - 1, np.int64), 0
+    for e in others:
+        if 0 < len(e) <= len(clock):
+            i = np.unique(np.searchsorted(clock, np.asarray(e, np.int64), side="right"))
+            changed[i[(i > 0) & (i < len(clock))] - 1] += 1
+            lines += 1
+    return bool(lines >= 2 and np.mean(changed == 1) >= ONE_BY_ONE and np.mean(changed > 1) <= 0.02)
 
 
 CODED_PULSES = 16       # fewer pulses tell no code
@@ -138,6 +173,18 @@ def pulse_coded(active, rest, unit: float) -> float:
 
 
 TWO_VALUES = 0.6    # characters this share or less in their two commonest values: no penalty
+
+
+TEXT_CHARS, TEXT_LINES, TEXT_VALUES = 16, 2, 4   # characters that are lines of text: so many, line feeds, values
+
+
+def lines_of_text(values: np.ndarray) -> bool:
+    """Characters that are lines of text: two lines and more, each to its line feed, of nothing but letters, digits and
+    signs - whatever a meter's zeros are repeated in them."""
+    v = np.asarray(values)
+    return bool(len(v) >= TEXT_CHARS and np.count_nonzero(v == 0x0A) >= TEXT_LINES
+                and np.all((v >= 0x20) & (v <= 0x7E) | (v == 0x09) | (v == 0x0A) | (v == 0x0D))
+                and len(np.unique(v)) >= TEXT_VALUES)
 
 
 def two_values(values: np.ndarray) -> float:

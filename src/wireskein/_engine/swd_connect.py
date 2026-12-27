@@ -9,8 +9,10 @@ import numpy as np
 RESET_ONES = 50
 DPIDR = [1, 0, 1, 0, 0, 1, 0, 1]                                   # start, DP, R, A 00, parity, stop, park
 SWITCH = [0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1]
+SWITCH_ONES = 8                                                    # before the switch: a line reset's, or its last
 TRY_BITS = 11                                                      # the request and the ACK
 SWITCH_BITS = 16
+MET_BITS = 46                                                      # a read answered: the turnarounds, 32 bits, parity
 EVIDENCE_BITS = 8
 
 
@@ -25,11 +27,14 @@ def tries(bits, t) -> tuple[list[dict], int]:
     ends = np.concatenate((cut, [len(b)])).tolist()
     out, switches = [], 0
     for k in range(len(starts) - 1):
-        if not b[starts[k]] or ends[k] - starts[k] < RESET_ONES:
+        ones = ends[k] - starts[k]
+        if not b[starts[k]] or ones < SWITCH_ONES:
             continue
         z = ends[k]                                                # the zeros after the line reset
         if b[z:z + 16].tolist() == SWITCH and b[z + 13:z + 13 + RESET_ONES].all() and len(b) >= z + 13 + RESET_ONES:
             switches += 1
+            continue
+        if ones < RESET_ONES:
             continue
         p = ends[k + 1]                                            # the request's start, the first one after them
         if b[p:p + 8].tolist() == DPIDR and len(b) >= p + 12 and b[p + 9:p + 12].all():
@@ -38,11 +43,30 @@ def tries(bits, t) -> tuple[list[dict], int]:
     return out, switches
 
 
-def alone(n: int, switches: int, active: int) -> float:
-    """The score of tries no target answers, with no packet answered beside them."""
-    if n + switches < 2 or n < 1:
+def met(bits, t) -> dict | None:
+    """The read of DPIDR a target answered behind a line reset, as a packet: of a connection so short that it is one."""
+    b = np.asarray(bits, np.uint8)
+    head = "".join(map(str, DPIDR))
+    text = "".join(map(str, b.tolist()))
+    p = text.find("1" * RESET_ONES)
+    while p >= 0:
+        z = text.find("0", p)
+        q = text.find("1", z) if z >= 0 else -1
+        data = text[q + 12:q + 45] if q >= 0 else ""
+        if q >= 0 and text.startswith(head, q) and text[q + 9:q + 12] == "100" and len(data) == 33 \
+                and data.count("1") % 2 == 0:
+            end = min(q + MET_BITS, len(b)) - 1
+            return {"apndp": "DP", "rnw": "R", "a": 0, "ack": "OK", "data": int(data[31::-1], 2), "ok": True,
+                    "start": int(t[q]), "end": int(t[end])}
+        p = text.find("1" * RESET_ONES, z) if z >= 0 else -1
+    return None
+
+
+def alone(n: int, switches: int, active: int, answered: bool = False) -> float:
+    """The score of tries no target answers, with no packet answered beside them (or that of DPIDR alone)."""
+    if n + switches + answered < 2 or n + answered < 1:
         return 0.0
-    bits = TRY_BITS * n + SWITCH_BITS * switches
+    bits = TRY_BITS * n + SWITCH_BITS * switches + MET_BITS * answered
     return (1 - 0.5 ** (bits / EVIDENCE_BITS)) * min(1.0, bits / max(1, active))
 
 

@@ -332,13 +332,44 @@ pub fn voltage(name: &str, unit: &str, low: f64, high: f64) -> Value {
     }
 }
 
+/// A line of a bus recorded at a second place (after a level shifter, a clock handed back): which, and how much later
+/// it changes there.
+fn same(line: &Line, lines: &[Line], used: &[&str], rate: f64) -> Option<Value> {
+    use wireskein_core::{copies, view::Channel};
+    if line.edges.len() < copies::FEWEST {
+        return None;
+    }
+    let of = |l: &Line| copies::lag(&channel(l), &channel(line)).map(|late| (l.name.clone(), late));
+    fn channel(l: &Line) -> Channel<'_> {
+        Channel::new(&l.name, l.initial, &l.edges)
+    }
+    let (with, late) = (lines.iter())
+        .filter(|l| used.contains(&l.name.as_str()))
+        .find_map(of)?;
+    let late_s = (late as f64 / rate * 1e10).round() / 1e10;
+    Some(json!({"line": line.name, "does": "same", "with": with, "late_s": late_s}))
+}
+
+/// A time to three digits, down to ns, and whether it is after (`late_s` of a `same`): "41.7 ns".
+pub fn late(d: &Value) -> Option<(String, bool)> {
+    let s = d["late_s"].as_f64().filter(|s| *s != 0.0)?;
+    let a = s.abs();
+    let (v, u) = match a {
+        a if a < 1e-6 => (a * 1e9, "ns"),
+        a if a < 1e-3 => (a * 1e6, "us"),
+        a if a < 1.0 => (a * 1e3, "ms"),
+        a => (a, "s"),
+    };
+    Some((format!("{} {u}", g(v, 3)), s > 0.0))
+}
+
 /// What the lines of a part that no claim has (`used`: those the claims have) do, one entry a line; `analog`: its voltages (those a line of
 /// `lines` was made of are told by it), of the channels `pins` alone where some are asked for.
 pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&str], rate: f64) -> Vec<Value> {
     let mut out: Vec<Value> = lines
         .iter()
         .filter(|l| !used.contains(&l.name.as_str()))
-        .map(|l| logic(l, rate))
+        .map(|l| same(l, lines, used, rate).unwrap_or_else(|| logic(l, rate)))
         .collect();
     for i in 0..out.len() {
         for j in i + 1..out.len() {
@@ -520,6 +551,11 @@ fn what(d: &Value) -> String {
             let (n, at) = (ms.len(), hz(f("freq_hz")));
             format!("a radio receiver's {n} channels (PPM), at {at}: {} ms", ms.join(", "))
         }
+        ("same", _) => {
+            let when = late(d).map(|(t, after)| format!(", {t} {} it", if after { "after" } else { "before" }));
+            let with = d["with"].as_str().unwrap_or("");
+            format!("the same as {with}{}", when.unwrap_or_default())
+        }
         ("clock", _) => format!(
             "a steady square wave of {}, high {} %",
             hz(f("freq_hz")),
@@ -612,6 +648,25 @@ mod tests {
                 "  A, B: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: 60 steps, 40 one way, 20 the other",
                 "  H: a steady square wave of 1 kHz, high 50 %",
                 "  L: a steady square wave of 1 kHz, high 51 %",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_of_a_bus_at_a_second_place() {
+        let tck: Vec<i64> = (0..40).map(|k| 100 + 10 * k + k % 3).collect();
+        let lines = [
+            line("TCK", 0, tck.clone()),
+            line("RTCK", 0, tck.iter().map(|t| t + 2).collect()),
+            line("OUT", 0, tck.iter().map(|t| t - 1).collect()),
+            line("SAME", 0, tck),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &["TCK"], 24e6), true)[1..],
+            [
+                "  RTCK: the same as TCK, 83.3 ns after it",
+                "  OUT: the same as TCK, 41.7 ns before it",
+                "  SAME: the same as TCK",
             ]
         );
     }

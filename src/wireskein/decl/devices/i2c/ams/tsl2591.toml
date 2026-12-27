@@ -1,0 +1,41 @@
+# Written by hand from the data sheet: a light sensor (each register with the command bits, 0xA0).
+format = "wireskein-device/1"
+
+[device]
+name = "TSL2591"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x29]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xB2
+value = 0x50
+
+[[register]]
+address = 0xA0
+name = "ENABLE"
+
+[[register]]
+address = 0xA1
+name = "CONTROL"
+
+[[register]]
+address = 0xB1
+name = "PACKAGE_ID"
+
+[[register]]
+address = 0xB2
+name = "ID"
+
+[[register]]
+address = 0xB3
+name = "STATUS"
+
+[[register]]
+address = 0xB4
+name = "C0DATA"
+
+[[register]]
+address = 0xB6
+name = "C1DATA"

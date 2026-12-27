@@ -1,0 +1,65 @@
+# Written by hand from the data sheet: an accelerometer and gyroscope (its magnetometer has an address of its own).
+format = "wireskein-device/1"
+
+[device]
+name = "LSM9DS1"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x6A, 0x6B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x68
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "CTRL_REG1_G"
+
+[[register]]
+address = 0x11
+name = "CTRL_REG2_G"
+
+[[register]]
+address = 0x12
+name = "CTRL_REG3_G"
+
+[[register]]
+address = 0x15
+name = "OUT_TEMP_L"
+
+[[register]]
+address = 0x17
+name = "STATUS_REG"
+
+[[register]]
+address = 0x18
+name = "OUT_X_L_G"
+
+[[register]]
+address = 0x1E
+name = "CTRL_REG4"
+
+[[register]]
+address = 0x1F
+name = "CTRL_REG5_XL"
+
+[[register]]
+address = 0x20
+name = "CTRL_REG6_XL"
+
+[[register]]
+address = 0x21
+name = "CTRL_REG7_XL"
+
+[[register]]
+address = 0x22
+name = "CTRL_REG8"
+
+[[register]]
+address = 0x28
+name = "OUT_X_L_XL"

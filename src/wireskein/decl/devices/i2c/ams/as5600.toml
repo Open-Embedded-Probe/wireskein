@@ -1,0 +1,77 @@
+# Written by hand from the data sheet: a magnetic angle sensor, told by the bits that are never set.
+format = "wireskein-device/1"
+
+[device]
+name = "AS5600"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x36]
+pointer_bytes = 1
+stays = true
+
+[[register]]
+address = 0x00
+name = "ZMCO"
+
+[[register]]
+address = 0x01
+name = "ZPOS"
+bytes = 2
+clear = "f000"
+
+[[register]]
+address = 0x03
+name = "MPOS"
+bytes = 2
+clear = "f000"
+
+[[register]]
+address = 0x05
+name = "MANG"
+bytes = 2
+clear = "f000"
+
+[[register]]
+address = 0x07
+name = "CONF"
+bytes = 2
+clear = "c000"
+
+[[register]]
+address = 0x0B
+name = "STATUS"
+
+[[register]]
+address = 0x0C
+name = "RAW_ANGLE"
+bytes = 2
+clear = "f000"
+
+[[register]]
+address = 0x0E
+name = "ANGLE"
+bytes = 2
+clear = "f000"
+
+[[register]]
+address = 0x1A
+name = "AGC"
+
+[[register]]
+address = 0x1B
+name = "MAGNITUDE"
+bytes = 2
+clear = "f000"
+
+[[register]]
+address = 0xFF
+name = "BURN"
+
+[[value]]
+name = "angle"
+of = [0x0C, 0x0E]
+type = "u16"
+scale = 360
+per = 4096
+digits = 1
+unit = "°"

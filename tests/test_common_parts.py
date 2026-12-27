@@ -2,6 +2,7 @@
 (_engine/oled.py). Waveforms made here."""
 import numpy as np
 import pytest
+import rust_upper
 
 from wireskein import decode
 from wireskein._engine import devices, gen, oled
@@ -28,7 +29,9 @@ def found(txs, every=False):
     for x in txs:
         t = gen.i2c(scl, sda, t, [x], 400e3)
     cap = gen.quantize({"SCL": scl, "SDA": sda}, 8e6, t + 0.1e-3, np.random.default_rng(2))
-    (c,) = decode.export(decode.analyze(cap), cap, "all")["claims"]
+    claims = decode.export(decode.analyze(cap), cap, "all")["claims"]
+    rust_upper.same(cap, claims)
+    (c,) = claims
     assert (c["protocol"], c["verdict"]) == ("i2c", "confirmed")
     return [d for d in c["layers"].get("devices", []) if every or d["level"] != "address_only"]
 
@@ -41,7 +44,16 @@ ID = [("MPU-6050", 0x68, 0x75, [0x68]), ("BME280", 0x76, 0xD0, [0x60]), ("BMP280
       ("LSM6DS3", 0x6A, 0x0F, [0x69]), ("LSM6DSL / LSM6DS3TR-C", 0x6B, 0x0F, [0x6A]),
       ("LSM6DSO / LSM6DSOX", 0x6B, 0x0F, [0x6C]), ("LPS22HB", 0x5D, 0x0F, [0xB1]), ("BNO055", 0x28, 0x00, [0xA0]),
       ("BME680 / BME688", 0x77, 0xD0, [0x61]), ("BMP180 / BMP085", 0x77, 0xD0, [0x55]), ("BMP388", 0x76, 0x00, [0x50]),
-      ("BMP390", 0x77, 0x00, [0x60]), ("APDS-9960", 0x39, 0x92, [0xAB]), ("HMC5883L", 0x1E, 0x0A, [0x48, 0x34, 0x33])]
+      ("BMP390", 0x77, 0x00, [0x60]), ("APDS-9960", 0x39, 0x92, [0xAB]), ("HMC5883L", 0x1E, 0x0A, [0x48, 0x34, 0x33]),
+      ("LIS3MDL | LSM9DS1 magnetometer", 0x1C, 0x0F, [0x3D]), ("LSM9DS1", 0x6B, 0x0F, [0x68]),
+      ("HTS221", 0x5F, 0x0F, [0xBC]), ("LPS25HB", 0x5C, 0x0F, [0xBD]), ("STHS34PF80", 0x5A, 0x0F, [0xD3]),
+      ("ICM-20948", 0x69, 0x00, [0xEA]), ("MPU-6886", 0x68, 0x75, [0x19]), ("ICM-42688-P", 0x68, 0x75, [0x47]),
+      ("BMI270", 0x68, 0x00, [0x24]), ("BMI160", 0x69, 0x00, [0xD1]), ("BMM150", 0x10, 0x40, [0x32]),
+      ("FXOS8700", 0x1F, 0x0D, [0xC7]), ("MMA8451", 0x1D, 0x0D, [0x1A]), ("MPL3115A2", 0x60, 0x0C, [0xC4]),
+      ("DPS310", 0x77, 0x0D, [0x10]), ("TSL2591", 0x29, 0xB2, [0x50]), ("TCS34725", 0x29, 0x92, [0x44]),
+      ("CCS811", 0x5B, 0x20, [0x81]), ("LTR390", 0x53, 0x06, [0xB2]), ("PAJ7620U2", 0x73, 0x01, [0x76]),
+      ("MAX30100", 0x57, 0xFF, [0x11]), ("MAX17048 / MAX17049", 0x36, 0x08, [0x00, 0x12]),
+      ("INA260", 0x41, 0xFF, [0x22, 0x70]), ("INA3221", 0x40, 0xFF, [0x32, 0x20])]
 
 
 @pytest.mark.parametrize("name,addr,reg,value", ID, ids=[x[0] for x in ID])
@@ -135,6 +147,9 @@ def test_a_light_sensor_told_once_and_read_on_and_on():
     assert (d["device"], d["level"]) == ("BH1750", "consistent")
     assert [m["text"] for m in d["messages"]] == ["power on", "measure continuously, 1 lx steps"] + [
         "measure continuously, 1 lx steps: light 250.0 lx"] * 3
+    # (its measuring time set in two halves, as a program does that adapts to the light)
+    (d,) = found([W(0x23, 0x01), W(0x23, 0x42), W(0x23, 0x65), W(0x23, 0x20), R(0x23, 0x00, 0x29)])
+    assert [m["text"] for m in d["messages"]][1:3] == ["measuring time, upper bits", "measuring time, lower bits"]
     # a port expander there: its registers are none of these; one read is too little
     assert not found([W(0x23, 0x00, 0xFF), W(0x23, 0x12), R(0x23, 0x01, 0x2C), W(0x23, 0x12), R(0x23, 0x01, 0x2C)])
     assert not found([W(0x23, 0x10), R(0x23, 0x01, 0x2C)])
@@ -165,7 +180,8 @@ def test_a_converter_s_volts_by_the_range_set():
     # others at its address: a TMP102 (its lowest bits), an LM75 (a byte of settings), an INA219 (register 0 is written)
     assert not found([W(0x48, 1, 0x60, 0xA0), W(0x48, 0), R(0x48, 0x19, 0x00)])
     assert not found([W(0x48, 1, 0x03), W(0x48, 0), R(0x48, 0x19, 0x00)])
-    assert not found([W(0x48, 0, 0x39, 0x9F), W(0x48, 1), R(0x48, 0x19, 0x03)])
+    (d,) = found([W(0x48, 0, 0x39, 0x9F), W(0x48, 1), R(0x48, 0x19, 0x03)])
+    assert d["device"] == "INA219"
 
 
 def test_two_of_a_part_are_two():
@@ -178,10 +194,10 @@ def test_two_of_a_part_are_two():
     named = [(d["evidence"]["address"], d["evidence"]["chips"])
              for d in found([*txs, W(0x76, 0xF7), R(0x76, 1)], every=True) if d["level"] == "address_only"]
     # (what has the register read first)
-    assert named == [(0x76, ["BME280", "BMP280", "BME680 / BME688", "BMP388", "BMP390"])]
+    assert named == [(0x76, ["BME280", "BMP280", "BME680 / BME688", "BMP388", "BMP390", "DPS310"])]
     # none whose identity was read and is another
     named = [d["evidence"]["chips"] for d in found([W(0x76, 0xD0), R(0x76, 0x99)], every=True)]
-    assert named == [["BMP388", "BMP390"]]
+    assert named == [["BMP388", "BMP390", "DPS310"]]
 
 
 def test_a_clock_by_the_time_it_tells():
@@ -195,7 +211,7 @@ def test_a_clock_by_the_time_it_tells():
                                                   "read Temperature: 19 40 (temperature 25.25 \u00b0C)"]
     assert not found([W(0x68, 0), R(0x68, *now), W(0x68, 0), R(0x68, *now[:5], 0x13, 0x26)])      # (no 13th month)
     (d,) = found([W(0x51, 2), R(0x51, 0x05, 0x31, 0x15, 0x27, 0x00, 0x12, 0x26)])
-    assert (d["device"], d["messages"][0]["time"]) == ("PCF8563", "2026-12-27 15:31:05")
+    assert (d["device"], d["messages"][0]["time"]) == ("PCF8563 / RTC-8564", "2026-12-27 15:31:05")
     assert not found([W(0x51, 0, *range(16))] * 3)                       # (a memory at its address)
 
 
@@ -236,3 +252,87 @@ def test_no_oled_where_another_part_is():
     assert of(*[[0, *range(16)]] * 9) is None                   # a memory written from its first place
     assert of(*[[0x40, *range(16)]] * 9) is None                # and from its 64th: pixels alone say nothing
     assert of([0, 0x8D, 0x55], [0, 0xA8, 0x05], [0, 0xAE], [0, 0xAF], [0, 0xA6], [0, 0xD3, 0xFF]) is None
+
+
+def test_a_part_whose_registers_have_numbers_of_two_bytes():
+    (d,) = found([W(0x29, 1, 0x0F), R(0x29, 0xEA, 0xCC), W(0x29, 0, 0x96), R(0x29, 0x01, 0x2C)])
+    assert (d["device"], d["level"], d["messages"][1]["text"]) == (
+        "VL53L1X", "identified", "read RESULT_FINAL_RANGE: 01 2c (distance 300 mm)")
+    (d,) = found([W(0x29, 0, 0), R(0x29, 0xB4)])
+    assert (d["device"], d["level"]) == ("VL6180X", "identified")
+
+
+def led(k, off):
+    return W(0x40, 6 + 4 * k, 0, 0, off & 255, off >> 8)
+
+
+def ir(register, raw):
+    """A word of an MLX90614 with its check."""
+    d = bytes([raw & 255, raw >> 8])
+    return [W(0x5A, register), R(0x5A, *d, devices.crc8(bytes([0xB4, register, 0xB5]) + d, 7, 0))]
+
+
+NO_IDENTITY = [
+    ("LM75 / TMP102", "consistent", [W(0x48, 0)] + [R(0x48, 0x18 + k, 0x10 * k) for k in range(6)]
+     + [W(0x48, 1, 0x60, 0xA0), W(0x48, 3, 0x50, 0)],
+     {1: "read TEMPERATURE: 19 10 (temperature 25.06 \u00b0C)", 6: "write CONFIG: 60 a0",
+      7: "write T_HIGH: 50 00 (upper limit 80.00 \u00b0C)"}),
+    ("AS5600", "consistent", [x for k in range(5) for x in (W(0x36, 0x0C), R(0x36, k, 0x37 + k))],
+     {4: "read RAW_ANGLE: 04 3b (angle 95.2 \u00b0)"}),
+    ("INA219", "consistent", [W(0x40, 5, 0x10, 0), W(0x40, 0, 0x39, 0x9F), W(0x40, 2), R(0x40, 0x61, 0x9A),
+                              W(0x40, 1), R(0x40, 0xFF, 0x9A)],
+     {2: "read BUS_VOLTAGE: 61 9a (bus voltage 12.492 V)", 3: "read SHUNT_VOLTAGE: ff 9a (shunt voltage -1.02 mV)"}),
+    ("PCA9685", "consistent", [W(0x40, 0, 0x10), W(0x40, 0xFE, 0x79), W(0x40, 0, 0xA0)]
+     + [led(k, 300 + k) for k in range(4)],
+     {1: "write PRE_SCALE: 79", 6: "write LED3: 00 00 2f 01 (on 0, off 303)"}),
+    ("Wii Nunchuk", "consistent", [W(0x52, 0x40, 0), W(0x52, 0), R(0x52, 0x75, 0x7F, 0x77, 0x4F, 0x82, 0x3B)],
+     {1: "read DATA: 75 7f 77 4f 82 3b"}),
+    ("Wii Nunchuk", "identified", [W(0x52, 0xF0, 0x55), W(0x52, 0xFB, 0), W(0x52, 0xFA),
+                                   R(0x52, 0, 0, 0xA4, 0x20, 0, 0)],
+     {2: "read IDENTITY: 00 00 a4 20 00 00"}),
+    ("MLX90614", "identified", ir(6, 14800) + ir(7, 15500),
+     {1: "read TOBJ1: 8c 3c f8 (temperature 36.85 \u00b0C)"}),
+]
+
+
+@pytest.mark.parametrize("name,level,txs,said", NO_IDENTITY, ids=[" ".join(x[:2]) for x in NO_IDENTITY])
+def test_a_part_with_no_identity(name, level, txs, said):
+    """By the bits of its registers that are never set, by a setting that is its usual one, or by its checks."""
+    (d,) = found(txs)
+    assert (d["device"], d["level"]) == (name, level)
+    assert {k: d["messages"][k]["text"] for k in said} == said
+
+
+def test_a_bit_that_is_never_set_there_is_another_part():
+    assert not found([W(0x48, 0)] + [R(0x48, 0x18 + k, 0x10 * k + (k == 3)) for k in range(6)])
+    assert not found([led(0, 300), led(1, 301), led(2, 302), W(0x40, 0x12, 0, 0, 0, 0x81)])
+    assert not found(ir(6, 14800) + [W(0x5A, 7), R(0x5A, 0x8C, 0x3C, 0xF9)])
+
+
+TEXT = b"wireskein!"
+MONITOR = bytearray(128)
+MONITOR[:10] = bytes.fromhex("00ffffffffffff0010ac")
+MONITOR[54:72] = bytes.fromhex("023a801871382d40582c45000f282100001e")
+MONITOR[72:90] = b"\0\0\0\xfc\0DELL U2415\n  "
+MONITOR[127] = -sum(MONITOR) & 255
+
+
+def test_a_memory():
+    """By what is read back as it was written, or by its silence while it writes; a place of one byte or two."""
+    (d,) = found([W(0x57, 0, 0x10, *TEXT), W(0x57, 0, 0x10), R(0x57, *TEXT), R(0x57, 1, 2)])
+    assert (d["device"], d["level"], d["evidence"]["pointer_bytes"]) == ("EEPROM (24Cxx)", "consistent", 2)
+    assert [m["text"] for m in d["messages"]] == [
+        "write at 0x0010: 77 69 72 65 73 6b 65 69 ... (10 bytes)",
+        "read at 0x0010: 77 69 72 65 73 6b 65 69 ... (10 bytes)", "read at 0x001a: 01 02"]
+    asleep = [{**W(0x50), "nack_at": 0}] * 3
+    (d,) = found([W(0x50, 0x10, 0x55), *asleep, W(0x50, 0x10), R(0x50, 0x55)])
+    assert [m["text"] for m in d["messages"]] == [
+        "write at 0x10: 55", "busy writing, asked 3 times", "read at 0x10: 55"]
+    assert not found([W(0x50, 0x10), R(0x50, *TEXT)])                    # (any part is read so)
+    assert not found([W(0x50, 0x10, *TEXT), W(0x50, 0x10), R(0x50, *TEXT[::-1])])
+
+
+def test_what_a_monitor_says():
+    (d,) = found([W(0x50, 0), R(0x50, *MONITOR)])
+    assert (d["device"], d["level"]) == ("EDID", "identified")
+    assert d["messages"][0]["text"] == "read at 0x00: monitor DELL U2415 (DEL), 1920 x 1080"

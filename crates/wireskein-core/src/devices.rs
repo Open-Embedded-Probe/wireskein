@@ -21,10 +21,17 @@ macro_rules! built_in {
 
 /// WireSkein's own packs (src/wireskein/decl/devices), built in: every one there (a test looks).
 const BUILTIN: &[(&str, &str)] = built_in![
+    "i2c/ams/as5600.toml",
+    "i2c/ams/ccs811.toml",
+    "i2c/ams/tcs34725.toml",
+    "i2c/ams/tsl2591.toml",
     "i2c/analog/adxl345.toml",
     "i2c/aosong/aht20.toml",
     "i2c/bosch/bme280.toml",
     "i2c/bosch/bme680.toml",
+    "i2c/bosch/bmi160.toml",
+    "i2c/bosch/bmi270.toml",
+    "i2c/bosch/bmm150.toml",
     "i2c/bosch/bmp180.toml",
     "i2c/bosch/bmp280.toml",
     "i2c/bosch/bmp388.toml",
@@ -33,13 +40,29 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/broadcom/apds9960.toml",
     "i2c/hitachi/hd44780.toml",
     "i2c/honeywell/hmc5883l.toml",
+    "i2c/infineon/dps310.toml",
+    "i2c/invensense/icm20948.toml",
+    "i2c/invensense/icm42688.toml",
     "i2c/invensense/mpu6050.toml",
     "i2c/invensense/mpu6500.toml",
+    "i2c/invensense/mpu6886.toml",
     "i2c/invensense/mpu9250.toml",
+    "i2c/liteon/ltr390.toml",
     "i2c/maxim/ds3231.toml",
+    "i2c/maxim/max17048.toml",
+    "i2c/maxim/max30100.toml",
     "i2c/maxim/max30102.toml",
+    "i2c/melexis/mlx90614.toml",
+    "i2c/microchip/eeprom.toml",
+    "i2c/microchip/mcp23017.toml",
     "i2c/microchip/mcp9808.toml",
+    "i2c/nintendo/nunchuk.toml",
+    "i2c/nxp/fxos8700.toml",
+    "i2c/nxp/mma8451.toml",
+    "i2c/nxp/mpl3115a2.toml",
+    "i2c/nxp/pca9685.toml",
     "i2c/nxp/pcf8563.toml",
+    "i2c/pixart/paj7620u2.toml",
     "i2c/qst/qmp6988.toml",
     "i2c/rohm/bh1750.toml",
     "i2c/sensirion/scd4x.toml",
@@ -49,15 +72,27 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/sensirion/shtc3.toml",
     "i2c/silabs/si7021.toml",
     "i2c/solomon/ssd1306.toml",
+    "i2c/st/hts221.toml",
     "i2c/st/lis3dh.toml",
+    "i2c/st/lis3mdl.toml",
     "i2c/st/lps22hb.toml",
+    "i2c/st/lps25hb.toml",
     "i2c/st/lsm6ds3.toml",
     "i2c/st/lsm6dsl.toml",
     "i2c/st/lsm6dso.toml",
+    "i2c/st/lsm9ds1.toml",
+    "i2c/st/lsm9ds1_mag.toml",
+    "i2c/st/sths34pf80.toml",
     "i2c/st/vl53l0x.toml",
+    "i2c/st/vl53l1x.toml",
+    "i2c/st/vl6180x.toml",
     "i2c/ti/ads1115.toml",
     "i2c/ti/hdc1080.toml",
+    "i2c/ti/ina219.toml",
     "i2c/ti/ina226.toml",
+    "i2c/ti/ina260.toml",
+    "i2c/ti/ina3221.toml",
+    "i2c/ti/tmp102.toml",
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
     "spi/analog/adxl345.toml",
@@ -463,7 +498,9 @@ fn raw(kind: &str, b: &[u8]) -> Option<i64> {
         "u20" => be(b.get(..3)?) >> 4,
         "u20low" => be(b.get(..3)?) & 0xF_FFFF,
         "u24le" => be(&[*b.get(2)?, b[1], b[0]]),
-        // (the lowest thirteen bits, signed)
+        // (the highest thirteen bits)
+        "u13hi" => u16::from_be_bytes(two()?) as i64 >> 3,
+        // (the lowest thirteen, signed)
         "s13" => ((u16::from_be_bytes(two()?) << 3) as i16 >> 3) as i64,
         _ => return None,
     })
@@ -471,9 +508,10 @@ fn raw(kind: &str, b: &[u8]) -> Option<i64> {
 
 /// What an answer's bytes are worth ([[value]]: raw * scale / per + offset, in its unit), and in words; of: the command
 /// answered, or the register read from, `step` bytes each (a read goes on into the next ones).
-pub(crate) fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>) -> (Vec<Value>, String) {
+pub(crate) fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>, written: bool) -> (Vec<Value>, String) {
     let (mut out, mut said) = (vec![], vec![]);
-    for v in list(p, "value") {
+    let told = |v: &&toml::Table| !written || v.get("written").and_then(|x| x.as_bool()).unwrap_or(false);
+    for v in list(p, "value").into_iter().filter(told) {
         let text = |k: &str, d: &'static str| v.get(k).and_then(|x| x.as_str()).unwrap_or(d).to_string();
         let ats = v
             .get("of")
@@ -544,10 +582,13 @@ pub(crate) fn spaced(b: &[u8]) -> String {
 fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let d = device(p);
     let cb = get_i(d, "command_bytes", 2) as usize;
-    let table: BTreeMap<i64, &toml::Table> = list(p, "command")
-        .into_iter()
-        .map(|c| (get_i(c, "code", -1), c))
-        .collect();
+    // (under a `mask`, the other bits are what it is told)
+    let (masked, exact): (Vec<_>, Vec<_>) = list(p, "command").into_iter().partition(|c| c.contains_key("mask"));
+    let table: BTreeMap<i64, &toml::Table> = exact.into_iter().map(|c| (get_i(c, "code", -1), c)).collect();
+    let find = |code: i64| {
+        let under = |c: &&&toml::Table| code & get_i(c, "mask", -1) == get_i(c, "code", -1);
+        table.get(&code).or_else(|| masked.iter().find(under)).copied()
+    };
     let crc = d.get("crc").and_then(|v| v.as_table());
     let (mut known, mut unknown, mut passed, mut failed, mut again) = (0, 0, 0, 0, 0);
     let mut msgs = vec![];
@@ -562,7 +603,7 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
                 Some(n) => args as i64 == n,
                 None => crc.is_none_or(|c| args.is_multiple_of(get_i(c, "word", 2) as usize + 1)),
             };
-            match table.get(&code).filter(|c| whole(c)) {
+            match find(code).filter(|c| whole(c)) {
                 None => {
                     unknown += 1;
                     let name = format!("0x{code:0w$x}", w = 2 * cb);
@@ -577,7 +618,7 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
                         text += &format!(": {}", spaced(&b[cb..]));
                     }
                     msgs.push(json!({"s": t.s, "e": t.e, "command": name(c), "text": text}));
-                    pending = (get_i(c, "response", 0) > 0).then_some(*c);
+                    pending = (get_i(c, "response", 0) > 0).then_some(c);
                 }
             }
         } else if t.read == Some(true)
@@ -604,7 +645,7 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             let (vals, said) = if bad {
                 Default::default()
             } else {
-                values(p, get_i(c, "code", -1), b, None)
+                values(p, get_i(c, "code", -1), b, None, false)
             };
             // (it measures on: each read, one more answer; else it was asked whether it is ready)
             if c.get("again").and_then(|v| v.as_bool()) == Some(true) {
@@ -644,23 +685,112 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     })
 }
 
+const FIXED_BITS: u32 = 16; // a part with no identity: so many bits of its registers as they must be, at least
+
+/// A register of a map, its name (those told once for `count` of them, every `every`, each by itself).
+type Registers<'a> = BTreeMap<i64, (String, &'a toml::Table)>;
+
+fn registers(p: &toml::Table) -> Registers<'_> {
+    let mut out = BTreeMap::new();
+    for r in list(p, "register") {
+        let (n, name) = (get_i(r, "count", 1), name(r));
+        for k in 0..n.clamp(0, 256) {
+            let name = if n > 1 { format!("{name}{k}") } else { name.clone() };
+            out.insert(get_i(r, "address", -1) + k * get_i(r, "every", 1), (name, r));
+        }
+    }
+    out
+}
+
+/// The bits of a part's registers that must be so: those never set (`clear`), a setting that is its usual one (`usual`).
+/// A part with no identity is told by them, where all it is asked is its own.
+struct Fixed<'a> {
+    regs: &'a Registers<'a>,
+    step: usize,
+    wanted: bool,
+    bits: BTreeMap<(i64, Vec<u8>), u32>,
+    strange: usize,
+    wrong: i64,
+}
+
+impl<'a> Fixed<'a> {
+    fn new(regs: &'a Registers<'a>, step: usize) -> Self {
+        let wanted = regs
+            .values()
+            .any(|(_, r)| r.contains_key("clear") || r.contains_key("usual"));
+        Fixed {
+            regs,
+            step,
+            wanted,
+            bits: BTreeMap::new(),
+            strange: 0,
+            wrong: 0,
+        }
+    }
+
+    fn add(&mut self, reg: i64, b: &[u8]) {
+        let mut x = 0;
+        while x < b.len() {
+            let at = reg + (x / self.step) as i64;
+            let r = self.regs.get(&at).map(|r| r.1);
+            // (none: as many as there are)
+            let size = match r.map_or(self.step as i64, |r| get_i(r, "bytes", self.step as i64)) {
+                n if n > 0 => n as usize,
+                _ => b.len() - x,
+            };
+            let v = &b[x..(x + size).min(b.len())];
+            let clear = r
+                .and_then(|r| u64::from_str_radix(r.get("clear")?.as_str()?, 16).ok())
+                .unwrap_or(0);
+            let usual = r.and_then(|r| r.get("usual")?.as_array());
+            let hex = crate::pulse::hex(v);
+            if r.is_none() || v.len() < size {
+                self.strange += 1;
+            } else if clear != 0 && v.iter().fold(0, |a, &x| a << 8 | x as u64) & clear != 0 {
+                self.wrong += 1;
+            } else if usual.is_some_and(|u| u.iter().any(|u| u.as_str() == Some(&hex))) {
+                self.bits.insert((at, vec![]), 8 * size as u32 + 8); // (its number as well)
+            } else if v.iter().any(|&x| x != 0) {
+                // (nothing at all is anyone's)
+                self.bits.insert((at, v.to_vec()), clear.count_ones());
+            }
+            x += size;
+        }
+    }
+
+    fn sum(&self) -> u32 {
+        self.bits.values().sum()
+    }
+
+    fn tells(&self) -> bool {
+        self.strange == 0 && self.wrong == 0 && self.sum() >= FIXED_BITS
+    }
+}
+
 fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let d = device(p);
     let pb = get_i(d, "pointer_bytes", 1) as usize;
-    let ident: BTreeSet<(i64, i64)> = list(p, "identify")
-        .iter()
-        .map(|i| (get_i(i, "register", -1), get_i(i, "value", -1)))
-        .collect();
-    let regs: BTreeMap<i64, String> = list(p, "register")
-        .iter()
-        .map(|r| {
-            (
-                get_i(r, "address", -1),
-                r.get("name").and_then(|v| v.as_str()).unwrap_or("").into(),
-            )
-        })
-        .collect();
-    let step = get_i(d, "register_bytes", 1);
+    let regs = registers(p);
+    let step = get_i(d, "register_bytes", 1).max(1);
+    // {(register, its bytes): the values that are this part's}
+    let mut ident: BTreeMap<(i64, usize), BTreeSet<i64>> = BTreeMap::new();
+    for i in list(p, "identify") {
+        let size = get_i(i, "bytes", step).max(1) as usize;
+        let of = ident.entry((get_i(i, "register", -1), size)).or_default();
+        of.insert(get_i(i, "value", -1));
+    }
+    let on = |k: &str| d.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let (pec, stays) = (on("pec"), on("stays"));
+    let (mut fixed, mut passed, mut failed) = (Fixed::new(&regs, step as usize), 0, 0);
+    let mut check = |head: &[u8], b: &[u8]| {
+        let mut all = head.to_vec();
+        all.extend(&b[..b.len() - 1]);
+        if crc8(&all, 0x07, 0) == b[b.len() - 1] {
+            passed += 1;
+        } else {
+            failed += 1;
+        }
+    };
     let clock = p.get("clock").and_then(|v| v.as_table());
     let order: Vec<&str> = (clock.and_then(|c| c.get("order")?.as_array()).into_iter().flatten())
         .filter_map(|x| x.as_str())
@@ -681,10 +811,15 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             None => strange += 1,
         }
     };
-    let reg_name = |r: i64| regs.get(&r).cloned().unwrap_or_else(|| format!("0x{r:02x}"));
+    let reg_name = |r: i64| {
+        regs.get(&r)
+            .map(|r| r.0.clone())
+            .unwrap_or_else(|| format!("0x{r:02x}"))
+    };
     let (mut hits, mut misses, mut accesses) = (0, 0, 0);
     let mut msgs = vec![];
-    let mut ptr: Option<i64> = None;
+    // (`stays`: read again, the same register, its number need not be sent)
+    let mut ptr: Option<i64> = stays.then_some(0);
     for t in txs.iter().filter(|t| t.addr == addr) {
         let b = &t.bytes;
         if t.read == Some(false) && b.len() == pb {
@@ -692,9 +827,23 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
         } else if t.read == Some(false) && b.len() > pb {
             let reg = be(&b[..pb]);
             accesses += 1;
-            let (name, b) = (reg_name(reg), &b[pb..]);
-            let text = format!("write {name}: {}", spaced(b));
-            let mut m = json!({"s": t.s, "e": t.e, "write": name, "value": crate::pulse::hex(b), "text": text});
+            let (name, all, mut b) = (reg_name(reg), b, &b[pb..]);
+            // (the last byte checks the rest, the address too)
+            if pec && b.len() == step as usize + 1 {
+                check(&[2 * addr as u8], all);
+                b = &b[..step as usize];
+            }
+            fixed.add(reg, b);
+            let (vals, said) = values(p, reg, b, Some(step), true);
+            let mut text = format!("write {name}: {}", spaced(&all[pb..]));
+            if !vals.is_empty() {
+                text += &format!(" ({said})");
+            }
+            let mut m =
+                json!({"s": t.s, "e": t.e, "write": name, "value": crate::pulse::hex(&all[pb..]), "text": text});
+            if !vals.is_empty() {
+                m["values"] = vals.into();
+            }
             told(&mut m, reg, b, "set the time");
             msgs.push(m);
         } else if t.read == Some(true)
@@ -702,19 +851,26 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             && let Some(pt) = ptr
         {
             accesses += 1;
-            for &(reg, val) in &ident {
+            for (&(reg, size), of) in &ident {
                 // (its whole register: a maker's many parts begin alike)
                 if reg == pt
-                    && let Some(b) = b.get(..step as usize)
+                    && let Some(b) = b.get(..size)
                 {
-                    if be(b) == val {
+                    if of.contains(&be(b)) {
                         hits += 1;
                     } else {
                         misses += 1;
                     }
                 }
             }
-            let (name, (vals, said)) = (reg_name(pt), values(p, pt, b, Some(step)));
+            if pec && b.len() == step as usize + 1 {
+                let mut head = vec![2 * addr as u8];
+                head.extend(&pt.to_be_bytes()[8 - pb.min(8)..]);
+                head.push(2 * addr as u8 + 1);
+                check(&head, b);
+            }
+            fixed.add(pt, if pec { &b[..b.len().min(step as usize)] } else { b });
+            let (name, (vals, said)) = (reg_name(pt), values(p, pt, b, Some(step), false));
             let mut text = format!("read {name}: {}", spaced(b));
             if !vals.is_empty() {
                 text += &format!(" ({said})");
@@ -725,15 +881,15 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             }
             told(&mut m, pt, b, "read the time");
             msgs.push(m);
-            ptr = None;
+            ptr = ptr.filter(|_| stays);
         }
     }
     if accesses == 0 {
         return None;
     }
-    let level = if hits >= 1 && misses == 0 {
+    let level = if hits >= 1 && misses == 0 || passed >= 2 && failed == 0 {
         "identified"
-    } else if times > 0 && strange == 0 {
+    } else if times > 0 && strange == 0 || fixed.tells() {
         "consistent"
     } else {
         "address_only"
@@ -742,6 +898,15 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     if clock.is_some() {
         ev["times"] = times.into();
         ev["not_times"] = strange.into();
+    }
+    if pec {
+        ev["crc_passed"] = passed.into();
+        ev["crc_failed"] = failed.into();
+    }
+    // (bits that are otherwise: another part)
+    if fixed.wanted {
+        ev["identity_misses"] = (misses + fixed.wrong).into();
+        ev["fixed_bits"] = fixed.sum().into();
     }
     Some(Match {
         device: name(d),
@@ -822,17 +987,18 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     for p in packs.i2c(&seen) {
         let d = device(&p);
         let (kind, addrs) = (kind(&p), addresses(d));
-        if [HD44780, OLED, ADS1115].contains(&kind) {
+        if [HD44780, OLED, ADS1115, EEPROM].contains(&kind) {
             for &a in seen.iter().filter(|a| addrs.contains(a)) {
                 let m = match kind {
                     OLED => crate::oled::read(a, txs),
                     ADS1115 => crate::ads1115::read(&name(d), a, txs),
+                    EEPROM => crate::eeprom::read(a, txs),
                     _ => crate::lcd::read(&name(d), a, txs),
                 };
                 if let Some(mut m) = m {
                     m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
                     claims.push(m);
-                } else if kind == ADS1115 {
+                } else if kind == ADS1115 || kind == EEPROM {
                     cands.entry(a).or_default().push((0.0, name(d)));
                 }
             }
@@ -860,6 +1026,14 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
             claims.push(m);
         }
     }
+    // (a part told surely: no other whose use fits as well)
+    let sure = |m: &Match| m.level == "identified";
+    let known: BTreeSet<Option<i64>> = claims
+        .iter()
+        .filter(|m| sure(m))
+        .map(|m| m.evidence["address"].as_i64())
+        .collect();
+    claims.retain(|m| sure(m) || !known.contains(&m.evidence["address"].as_i64()));
     let mut out = merge_indistinguishable(claims);
     let known: BTreeSet<Option<i64>> = out.iter().map(|m| m.evidence["address"].as_i64()).collect();
     // (what it is, is told: no list of what else has its address)
@@ -880,11 +1054,12 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     out
 }
 
-/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`, `oled`, `ads1115`, `display`).
+/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`, `oled`, `ads1115`, `eeprom`, `display`).
 const TM1637: &str = "tm1637";
 const HD44780: &str = "hd44780";
 const OLED: &str = "oled";
 const ADS1115: &str = "ads1115";
+const EEPROM: &str = "eeprom";
 const DISPLAY: &str = "display";
 
 pub(crate) fn kind(p: &toml::Table) -> &str {

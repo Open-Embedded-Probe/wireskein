@@ -468,6 +468,11 @@ def _time_text(s: float) -> str:
     return f"{v:.3g} {u}"
 
 
+def _short_time(s: float) -> str:
+    """A time to three digits, down to ns: "41.7 ns", "1.5 us"."""
+    return f"{s * 1e9:.3g} ns" if s < 1e-6 else _time_text(s)
+
+
 def other_lines_text(does: list, buses: bool) -> list[str]:
     """In words for the command line (Rust's `other_lines::text`): what the lines in no bus do (the part's `other_lines`,
     docs/analysis-format.md §4.3), those that do the same together; where no bus was found (`buses` false) that first,
@@ -495,6 +500,10 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
         elif d["does"] == "i2s_clocks":
             what = (f"an I2S's clocks, {_hz(d['freq_hz'])} with {d['slot_bits']} bits a slot, and no data: "
                     "its data line silent, or not captured")
+        elif d["does"] == "same":
+            late = d["late_s"]
+            when = f", {_short_time(abs(late))} {'after' if late > 0 else 'before'} it" if late else ""
+            what = f"the same as {d['with']}{when}"
         elif d["does"] == "encoder":
             a, b = max(d["steps"]), min(d["steps"])
             ways = f"{a} one way, {b} the other" if b else "all one way"

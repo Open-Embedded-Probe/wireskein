@@ -1,0 +1,10 @@
+# Written by hand from the data sheet: the magnetometer of an LSM9DS1.
+format = "wireskein-device/1"
+
+[device]
+name = "LSM9DS1 magnetometer"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1C, 0x1E]
+pointer_bytes = 1
+like = "i2c/st/lis3mdl.toml"

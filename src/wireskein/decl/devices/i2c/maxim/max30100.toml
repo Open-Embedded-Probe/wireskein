@@ -1,0 +1,65 @@
+# Written by hand from the data sheet: a pulse oximeter.
+format = "wireskein-device/1"
+
+[device]
+name = "MAX30100"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x57]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFF
+value = 0x11
+
+[[register]]
+address = 0x00
+name = "INT_STATUS"
+
+[[register]]
+address = 0x01
+name = "INT_ENABLE"
+
+[[register]]
+address = 0x02
+name = "FIFO_WR_PTR"
+
+[[register]]
+address = 0x03
+name = "OVF_COUNTER"
+
+[[register]]
+address = 0x04
+name = "FIFO_RD_PTR"
+
+[[register]]
+address = 0x05
+name = "FIFO_DATA"
+
+[[register]]
+address = 0x06
+name = "MODE_CONFIG"
+
+[[register]]
+address = 0x07
+name = "SPO2_CONFIG"
+
+[[register]]
+address = 0x09
+name = "LED_CONFIG"
+
+[[register]]
+address = 0x16
+name = "TEMP_INTEGER"
+
+[[register]]
+address = 0x17
+name = "TEMP_FRACTION"
+
+[[register]]
+address = 0xFE
+name = "REV_ID"
+
+[[register]]
+address = 0xFF
+name = "PART_ID"

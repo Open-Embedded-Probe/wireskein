@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 pub const CLEAN: f64 = 0.3; // a run under this share of the clock's half period is noise
 pub const DATA_KEEPS: f64 = 0.5; // a data line keeps to the clock this well at least
+pub const DATA_KEEPS_FEW: f64 = 0.2; // ... and this well where the clock is of whole bytes, a few of them: few changes
 pub const SCALE: f64 = 5.0; // the words of whole-byte windows counted as 1 - exp(-n / SCALE)
 pub const FRAMED_PART: f64 = 0.2; // a line left out this surely of the bus: the select's framing counts no words
 pub const CS_FEWER: usize = 8; // a select changes this many times less than the clock at least
@@ -200,6 +201,10 @@ pub(crate) fn clock_of(ch: &Channel, clean: Clean, how: usize) -> Option<Clock> 
 /// The windows (start, end), and the select's active level where there is one.
 pub(crate) type Windows = (Vec<(i64, i64)>, Option<u8>);
 
+pub const BYTE_APART: f64 = 2.5; // a clock's rests between bytes, over this many half periods where none is longer ...
+pub const FEW_BYTES: usize = 16; // windows of whole bytes that are a few
+pub const BYTES_APART: usize = 3; // ... so many bytes at least, each of whole eights
+
 /// `active`: the select's active level the hints give (`cs_active`), taken as it is.
 pub(crate) fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u8>) -> Option<Windows> {
     let ce = &ck.edges;
@@ -241,15 +246,31 @@ pub(crate) fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u
     }
     let gaps: Vec<f64> = ce.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
     let m = median(&gaps);
-    let mut w = vec![];
-    let mut a = ce[0];
-    for i in 0..gaps.len() {
-        if gaps[i] > 4.0 * m {
-            w.push((a, ce[i] + 1));
-            a = ce[i + 1];
+    let apart = |over: f64| {
+        let mut w = vec![];
+        let mut a = ce[0];
+        for i in 0..gaps.len() {
+            if gaps[i] > over * m {
+                w.push((a, ce[i] + 1));
+                a = ce[i + 1];
+            }
+        }
+        w.push((a, ce[ce.len() - 1] + 1));
+        w
+    };
+    let w = apart(4.0);
+    if w.len() == 1 {
+        // (a clock that never stops for so long, but rests a little after every eight: a few bytes sent by a program,
+        // 3.6 half periods apart - an AVR's programmer, of sigrok-dumps)
+        let bytes = apart(BYTE_APART);
+        let whole = |&(a, b): &(i64, i64)| {
+            let k = ce.partition_point(|&x| x < b) - ce.partition_point(|&x| x < a);
+            k > 0 && k.is_multiple_of(16)
+        };
+        if bytes.len() >= BYTES_APART && bytes.iter().all(whole) {
+            return Some((bytes, None));
         }
     }
-    w.push((a, ce[ce.len() - 1] + 1));
     Some((w, None))
 }
 
@@ -775,17 +796,23 @@ fn select_holds(
     }
     let windows: std::collections::BTreeSet<usize> = (0..w.len()).filter(|&i| held[i]).map(|i| w[i]).collect();
     let mut seen_w = std::collections::BTreeSet::new();
-    let (mut started, mut snug) = (0usize, 0usize);
+    let (mut started, mut snug, mut leads) = (0usize, 0usize, vec![]);
     for i in 0..w.len() {
         if !held[i] || w[i] == 0 || !seen_w.insert(w[i]) {
             continue;
         }
         started += 1;
+        leads.push(first[i] - e[w[i] - 1]);
         if ((first[i] - e[w[i] - 1]) as f64) <= (last[i] - first[i]) as f64 + 2.0 * period {
             snug += 1;
         }
     }
-    let snug = if started > 0 { snug as f64 / started as f64 } else { 1.0 };
+    // (or all of them the same time before it: kernels::steady)
+    let snug = if started > 0 && !crate::kernels::steady(&leads) {
+        snug as f64 / started as f64
+    } else {
+        1.0
+    };
     (snug >= ROLE_SNUG).then_some(Holds {
         held,
         windows: windows.len(),
@@ -1182,7 +1209,10 @@ fn read(
     };
     let whole = kept.iter().filter(|&&c| c.is_multiple_of(word)).count() as f64 / kept.len() as f64;
     let covered = counts.iter().sum::<usize>() as f64 / (take.len() - single).max(1) as f64;
-    // the data's changes inside the windows, and at most one a clock period there
+    // the data's changes inside the windows, and at most one a clock period there (none asked of the pauses between the
+    // bytes: a controller puts its line back to rest there, two changes, an ST7735 filled with one colour)
+    let unit = *paced.unit[rise as usize]
+        .get_or_init(|| median(&take.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>()));
     let mut inside: Vec<(&str, f64)> = vec![];
     let mut once = vec![];
     for (de, d) in des.iter().zip(datas) {
@@ -1197,6 +1227,9 @@ fn read(
             if i > 0 && x < ww[i - 1].1 {
                 k += 1;
                 let p = take.partition_point(|&y| y <= x);
+                if p > 0 && p < take.len() && (take[p] - take[p - 1]) as f64 > 2.0 * unit {
+                    continue;
+                }
                 if last == Some(p) {
                     run += 1;
                 } else {
@@ -1237,8 +1270,6 @@ fn read(
     // in step with the clock: 0x33 in every byte), no data: the reading as sure as its least data line
     // (kernels::divided, a bit the median between sampling edges; Python's declarative term `divided`, rust plan
     // notes §79)
-    let unit = *paced.unit[rise as usize]
-        .get_or_init(|| median(&take.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>()));
     let divided = own
         .iter()
         .zip(datas)
@@ -1280,7 +1311,7 @@ fn read(
                 })
             })
             .count();
-        let (mut held, mut started, mut tight) = (0usize, 0usize, 0.0f64);
+        let (mut held, mut started, mut tight, mut leads) = (0usize, 0usize, 0.0f64, vec![]);
         for &(a, b) in &w {
             let lo = ck.edges.partition_point(|&x| x < a);
             let hi = ck.edges.partition_point(|&x| x < b);
@@ -1301,6 +1332,7 @@ fn read(
                     continue;
                 }
                 started += 1;
+                leads.push(f - a);
                 let r = (f - a) as f64 / ((l - f).max(1) as f64 + 4.0 * ck.half);
                 tight += ((1.0 - r) / (1.0 - SNUG_FREE)).clamp(0.0, 1.0);
             }
@@ -1308,7 +1340,12 @@ fn read(
         (
             inside_w as f64 / bs.len().max(1) as f64,
             held as f64 / w.len().max(1) as f64,
-            if started == 0 { 1.0 } else { tight / started as f64 },
+            // (or each the same time before its clock, a program's from its select to its transfer: kernels::steady)
+            if started == 0 || crate::kernels::steady(&leads) {
+                1.0
+            } else {
+                tight / started as f64
+            },
         )
     } else {
         (1.0, 1.0, 1.0)
@@ -1501,7 +1538,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         Vec<(String, String)>,
         (Vec<i64>, Vec<(usize, usize)>, Vec<String>),
     > = Default::default();
-    let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
+    let (act, clocks) = crate::clocked::active(view);
     let once: Vec<Channel> = view
         .channels
         .iter()
@@ -1529,7 +1566,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     }
     let mut seen: Vec<Seen> = vec![];
     for (clean, how) in cleans {
-        for clk in &act {
+        for clk in &clocks {
             if (how == 3 || how == 4 || how == GRIDDED) && !bounced(clk.edges) {
                 continue; // the clock rebuilt from its period only where its short runs are a bounce's
             }
@@ -1604,6 +1641,16 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 .zip(settled)
                 .map(|(c, e)| Channel::new(c.name, c.initial, e))
                 .collect();
+            // (a clock of a few whole bytes and nothing else is a bus's by that: its lines' few changes gather as well as
+            // they can, a command of four bytes, 58 00 00 00)
+            let few = windows(ck, None, view.n_samples, None).is_some_and(|(w, _)| {
+                (BYTES_APART..=FEW_BYTES).contains(&w.len())
+                    && w.iter().all(|&(a, b)| {
+                        let k = ck.edges.partition_point(|&x| x < b) - ck.edges.partition_point(|&x| x < a);
+                        k > 0 && k.is_multiple_of(16)
+                    })
+            });
+            let least = if few { DATA_KEEPS_FEW } else { DATA_KEEPS };
             // (in the order they keep to the clock in this view: the best two read)
             let mut keep: Vec<(f64, &Channel)> = lines
                 .iter()
@@ -1611,7 +1658,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 .filter(|(i, d)| {
                     d.name != clk.name
                         && d.edges.len() as f64 <= 1.5 * ck.edges.len() as f64
-                        && kmax[&(clk.name, *i)] >= DATA_KEEPS
+                        && kmax[&(clk.name, *i)] >= least
                 })
                 .map(|(i, d)| (if v == 0 { s.keeps[i] } else { keeping(d.edges, &cc) }, d))
                 .collect();
@@ -1643,8 +1690,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 // (and, under a select, the lines changing inside its windows only, where the clock is a few samples a
                 // period: its data's changes gather at no phase a bounce does not blur, but its select holds them)
                 let mut keep = keep.clone();
+                // (where no line keeps to it - its data mostly set between its bytes, the pixels of one colour -, only one
+                // whose changes would all fall in the windows by chance less than once in a thousand)
                 if let Some(c) = cs
-                    && !none
                     && ck.half <= SELECTED_FAST
                     && let Some((w, _)) = windows(ck, Some(c), view.n_samples, g.cs_active)
                 {
@@ -1653,7 +1701,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                     // bus at 5 samples a period, read as a third data line, rust plan notes §70)
                     let left = 1.0 - w.iter().map(|&(a, b)| (b - a) as f64).sum::<f64>() / view.n_samples.max(1) as f64;
                     for (i, d) in lines.iter().enumerate() {
-                        if d.name == clk.name
+                        let chance = (1.0 - left).powi(d.edges.len().min(100_000) as i32);
+                        if none && chance > 1e-3
+                            || d.name == clk.name
                             || d.name == c.name
                             || d.edges.len() < SELECTED_MIN
                             || d.edges.len() as f64 > 1.5 * ck.edges.len() as f64

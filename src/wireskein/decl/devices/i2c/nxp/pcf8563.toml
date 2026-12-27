@@ -2,7 +2,7 @@
 format = "wireskein-device/1"
 
 [device]
-name = "PCF8563"
+name = "PCF8563 / RTC-8564"
 bus = "i2c"
 kind = "register_map"
 addresses = [0x51]

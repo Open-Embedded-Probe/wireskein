@@ -1,0 +1,79 @@
+# Written by hand from the data sheet: a battery's fuel gauge.
+format = "wireskein-device/1"
+
+[device]
+name = "MAX17048 / MAX17049"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x36]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x08
+value = 0x0011
+bytes = 2
+
+[[identify]]
+register = 0x08
+value = 0x0012
+bytes = 2
+
+[[register]]
+address = 0x02
+name = "VCELL"
+
+[[register]]
+address = 0x04
+name = "SOC"
+
+[[register]]
+address = 0x06
+name = "MODE"
+
+[[register]]
+address = 0x08
+name = "VERSION"
+
+[[register]]
+address = 0x0A
+name = "HIBRT"
+
+[[register]]
+address = 0x0C
+name = "CONFIG"
+
+[[register]]
+address = 0x14
+name = "VALRT"
+
+[[register]]
+address = 0x16
+name = "CRATE"
+
+[[register]]
+address = 0x18
+name = "VRESET"
+
+[[register]]
+address = 0x1A
+name = "STATUS"
+
+[[register]]
+address = 0xFE
+name = "CMD"
+
+[[value]]
+name = "battery"
+of = [0x02]
+type = "u16"
+scale = 7.8125e-05
+digits = 3
+unit = "V"
+
+[[value]]
+name = "charge"
+of = [0x04]
+type = "u16"
+per = 256
+digits = 1
+unit = "%"

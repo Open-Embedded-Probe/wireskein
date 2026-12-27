@@ -310,10 +310,15 @@ pub fn tones(edges: &[i64]) -> f64 {
 /// 1 but for a line of single pulses read as characters, by its pulses from rest (`widths`; a character of any value has
 /// its start and most often more of them): every one of one width, a bit (`unit`) or so, 0.3 (a radio receiver's
 /// channels, told by the time between pulses); hardly more pulses than the few characters they are read as (`chars`),
-/// 0.5 (an interrupt's line, low for any time). Python's `scoring.pulse_train`.
+/// 0.5 (an interrupt's line, low for any time). Pulses longer than any character (NO_CHAR: a remote's leader, NEC's of
+/// other timings) are looked past for the one width. Python's `scoring.pulse_train`.
 pub fn pulse_train(widths: &[i64], unit: f64, chars: usize) -> f64 {
-    if widths.len() >= 16 {
-        let w: Vec<f64> = widths.iter().map(|&x| x as f64).collect();
+    let w: Vec<f64> = widths
+        .iter()
+        .map(|&x| x as f64)
+        .filter(|&x| x <= NO_CHAR * unit)
+        .collect();
+    if w.len() >= 16 {
         let m = median(&w);
         let alike = w.iter().filter(|&&x| (x - m).abs() <= (0.1 * m).max(1.0)).count();
         if m < 1.5 * unit && alike as f64 >= 0.95 * w.len() as f64 {
@@ -327,7 +332,48 @@ pub fn pulse_train(widths: &[i64], unit: f64, chars: usize) -> f64 {
     }
 }
 
+const NO_CHAR: f64 = 12.0; // bits: a pulse longer is no character's
 const CODED_PULSES: usize = 16; // fewer pulses tell no code
+
+const STEADY_LEADS: usize = 8; // a select's windows, this many at least, for their margins to be told alike
+const ONE_BY_ONE: f64 = 0.7; // half periods of a clock with one line changing, this share or more: a counter's
+const ONE_BY_ONE_MIN: usize = 16; // ... of this many half periods at least
+
+/// Whether the margins before the transfers of a select's windows (`leads`) are all of one length, within a tenth of it
+/// (two ticks at least): the time a program takes from its select to its clock, however long beside a transfer of a
+/// byte. A line changing at a pace of its own has them of any length. Python's `scoring.steady`.
+pub fn steady(leads: &[i64]) -> bool {
+    if leads.len() < STEADY_LEADS {
+        return false;
+    }
+    let v: Vec<f64> = leads.iter().map(|&x| x as f64).collect();
+    let m = median(&v);
+    v.iter().filter(|&&x| (x - m).abs() <= (0.1 * m).max(2.0)).count() as f64 >= 0.9 * v.len() as f64
+}
+
+/// Whether a line is one of a Gray code's (an encoder's, a counter's), no clock: in nearly every half period of it
+/// (`clock`, its changes) one of the others that change no more often does, and never two of them (`others`). A bus's
+/// data lines change in the one half of its clock's period, or together. Python's `scoring.one_by_one`.
+pub fn one_by_one<'a>(clock: &[i64], others: impl Iterator<Item = &'a [i64]>) -> bool {
+    if clock.len() <= ONE_BY_ONE_MIN {
+        return false;
+    }
+    let mut changed = vec![0u32; clock.len() - 1];
+    let mut lines = 0;
+    for l in others.filter(|l| !l.is_empty() && l.len() <= clock.len()) {
+        lines += 1;
+        let mut last = usize::MAX;
+        for &x in l {
+            let i = clock.partition_point(|&c| c <= x);
+            if i > 0 && i < clock.len() && i != last {
+                changed[i - 1] += 1;
+                last = i;
+            }
+        }
+    }
+    let share = |f: &dyn Fn(u32) -> bool| changed.iter().filter(|&&c| f(c)).count() as f64 / changed.len() as f64;
+    lines >= 2 && share(&|c| c == 1) >= ONE_BY_ONE && share(&|c| c > 1) <= 0.02
+}
 
 /// 0.3 for a line whose bits are pulses, not levels, read as characters of bits of `unit`: by its pulses from rest
 /// (`active`) and the times between them (`rest`). A remote's code: the times between all one bit long, the pulses one

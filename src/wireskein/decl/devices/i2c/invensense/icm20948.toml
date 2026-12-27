@@ -1,0 +1,57 @@
+# Written by hand from the data sheet: an accelerometer, gyroscope and magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "ICM-20948"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68, 0x69]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0xEA
+
+[[register]]
+address = 0x00
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x03
+name = "USER_CTRL"
+
+[[register]]
+address = 0x05
+name = "LP_CONFIG"
+
+[[register]]
+address = 0x06
+name = "PWR_MGMT_1"
+
+[[register]]
+address = 0x07
+name = "PWR_MGMT_2"
+
+[[register]]
+address = 0x0F
+name = "INT_PIN_CFG"
+
+[[register]]
+address = 0x2D
+name = "ACCEL_XOUT_H"
+
+[[register]]
+address = 0x33
+name = "GYRO_XOUT_H"
+
+[[register]]
+address = 0x39
+name = "TEMP_OUT_H"
+
+[[register]]
+address = 0x3B
+name = "EXT_SLV_SENS_DATA_00"
+
+[[register]]
+address = 0x7F
+name = "REG_BANK_SEL"

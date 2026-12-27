@@ -310,7 +310,7 @@ fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>],
         let what = if read { "read" } else { "write" };
         let name = known.map_or_else(|| format!("0x{reg:02x}"), String::from);
         let (vals, said) = if read {
-            values(p, reg, b, Some(step))
+            values(p, reg, b, Some(step), false)
         } else {
             Default::default()
         };

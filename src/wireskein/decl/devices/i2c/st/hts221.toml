@@ -1,0 +1,61 @@
+# Written by hand from the data sheet: a humidity and temperature sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "HTS221"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5F]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0xBC
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "AV_CONF"
+
+[[register]]
+address = 0x20
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x21
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x22
+name = "CTRL_REG3"
+
+[[register]]
+address = 0x27
+name = "STATUS_REG"
+
+[[register]]
+address = 0x28
+name = "HUMIDITY_OUT_L"
+
+[[register]]
+address = 0x2A
+name = "TEMP_OUT_L"
+
+[[register]]
+address = 0x30
+name = "CALIB"
+
+[[register]]
+address = 0xA8
+name = "HUMIDITY_OUT_L"
+
+[[register]]
+address = 0xAA
+name = "TEMP_OUT_L"
+
+[[register]]
+address = 0xB0
+name = "CALIB"

@@ -1,0 +1,57 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "MMA8451"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1C, 0x1D]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0D
+value = 0x1A
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "OUT_X_MSB"
+
+[[register]]
+address = 0x0D
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x0E
+name = "XYZ_DATA_CFG"
+
+[[register]]
+address = 0x10
+name = "PL_STATUS"
+
+[[register]]
+address = 0x11
+name = "PL_CFG"
+
+[[register]]
+address = 0x2A
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x2B
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x2C
+name = "CTRL_REG3"
+
+[[register]]
+address = 0x2D
+name = "CTRL_REG4"
+
+[[register]]
+address = 0x2E
+name = "CTRL_REG5"

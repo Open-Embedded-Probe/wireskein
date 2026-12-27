@@ -1,0 +1,97 @@
+# Written by hand from the data sheet: a port expander of sixteen lines (nothing in it tells it from others at its address: a candidate).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP23017"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "IODIRA"
+
+[[register]]
+address = 0x01
+name = "IODIRB"
+
+[[register]]
+address = 0x02
+name = "IPOLA"
+
+[[register]]
+address = 0x03
+name = "IPOLB"
+
+[[register]]
+address = 0x04
+name = "GPINTENA"
+
+[[register]]
+address = 0x05
+name = "GPINTENB"
+
+[[register]]
+address = 0x06
+name = "DEFVALA"
+
+[[register]]
+address = 0x07
+name = "DEFVALB"
+
+[[register]]
+address = 0x08
+name = "INTCONA"
+
+[[register]]
+address = 0x09
+name = "INTCONB"
+
+[[register]]
+address = 0x0A
+name = "IOCON"
+
+[[register]]
+address = 0x0B
+name = "IOCON"
+
+[[register]]
+address = 0x0C
+name = "GPPUA"
+
+[[register]]
+address = 0x0D
+name = "GPPUB"
+
+[[register]]
+address = 0x0E
+name = "INTFA"
+
+[[register]]
+address = 0x0F
+name = "INTFB"
+
+[[register]]
+address = 0x10
+name = "INTCAPA"
+
+[[register]]
+address = 0x11
+name = "INTCAPB"
+
+[[register]]
+address = 0x12
+name = "GPIOA"
+
+[[register]]
+address = 0x13
+name = "GPIOB"
+
+[[register]]
+address = 0x14
+name = "OLATA"
+
+[[register]]
+address = 0x15
+name = "OLATB"

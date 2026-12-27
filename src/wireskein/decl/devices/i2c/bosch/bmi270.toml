@@ -1,0 +1,10 @@
+# The part's tables are those on SPI: an accelerometer and gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI270"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68, 0x69]
+pointer_bytes = 1
+like = "spi/bosch/bmi270.toml"

@@ -1,0 +1,53 @@
+# Written by hand from the data sheet: a pressure and altitude sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "MPL3115A2"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x60]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0C
+value = 0xC4
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "OUT_P_MSB"
+
+[[register]]
+address = 0x04
+name = "OUT_T_MSB"
+
+[[register]]
+address = 0x0C
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x13
+name = "PT_DATA_CFG"
+
+[[register]]
+address = 0x14
+name = "BAR_IN_MSB"
+
+[[register]]
+address = 0x26
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x27
+name = "CTRL_REG2"
+
+[[value]]
+name = "temperature"
+of = [0x04]
+type = "s16"
+per = 256
+digits = 2
+unit = "°C"

@@ -1,0 +1,45 @@
+# Written by hand from what is known of it: a joystick and accelerometer with two buttons, told by its identity or by how it is started.
+format = "wireskein-device/1"
+
+[device]
+name = "Wii Nunchuk"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x52]
+pointer_bytes = 1
+stays = true
+
+[[identify]]
+register = 0xFA
+value = 0xA4200000
+bytes = 6
+
+[[register]]
+address = 0x00
+name = "DATA"
+bytes = 6
+
+[[register]]
+address = 0x20
+name = "CALIBRATION"
+bytes = 0
+
+[[register]]
+address = 0x40
+name = "START"
+usual = ["00"]
+
+[[register]]
+address = 0xF0
+name = "START_PLAIN"
+usual = ["55"]
+
+[[register]]
+address = 0xFA
+name = "IDENTITY"
+bytes = 6
+
+[[register]]
+address = 0xFB
+name = "START_PLAIN_2"
+usual = ["00"]

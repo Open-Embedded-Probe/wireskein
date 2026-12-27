@@ -104,6 +104,17 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: an I2S's clocks, {freq} with {bits} bits a slot, and no data: its data line is silent, or not captured",
         "{line}: I2S のクロック（{freq}、1 スロット {bits} ビット）。データはなし（データ線が無音か、取り込んでいない）",
     ),
+    ("does.same", "{line}: the same as {with}", "{line}: {with} と同じ動き"),
+    (
+        "does.same_after",
+        "{line}: the same as {with}, {late} after it",
+        "{line}: {with} と同じ動き（{late} 遅れ）",
+    ),
+    (
+        "does.same_before",
+        "{line}: the same as {with}, {late} before it",
+        "{line}: {with} と同じ動き（{late} 先）",
+    ),
     (
         "does.encoder",
         "{line}: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {steps} steps, {most} one way, {least} the other",

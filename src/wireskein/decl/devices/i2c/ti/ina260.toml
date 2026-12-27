@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a current and power monitor.
+format = "wireskein-device/1"
+
+[device]
+name = "INA260"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0xFF
+value = 0x2270
+
+[[register]]
+address = 0x00
+name = "CONFIG"
+
+[[register]]
+address = 0x01
+name = "CURRENT"
+
+[[register]]
+address = 0x02
+name = "BUS_VOLTAGE"
+
+[[register]]
+address = 0x03
+name = "POWER"
+
+[[register]]
+address = 0x06
+name = "MASK_ENABLE"
+
+[[register]]
+address = 0x07
+name = "ALERT_LIMIT"
+
+[[register]]
+address = 0xFE
+name = "MANUFACTURER_ID"
+
+[[register]]
+address = 0xFF
+name = "DIE_ID"
+
+[[value]]
+name = "current"
+of = [0x01]
+type = "s16"
+scale = 1.25
+digits = 2
+unit = "mA"
+
+[[value]]
+name = "bus voltage"
+of = [0x02]
+type = "u16"
+scale = 0.00125
+digits = 3
+unit = "V"
+
+[[value]]
+name = "power"
+of = [0x03]
+type = "u16"
+scale = 10
+unit = "mW"

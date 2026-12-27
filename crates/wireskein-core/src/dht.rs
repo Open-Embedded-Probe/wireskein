@@ -8,7 +8,7 @@ use crate::pulse::{best_of_line_views, candidate, hex, obj};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
-const START: f64 = 0.5e-3; // the host's start, a low this long or more
+const START: f64 = 0.15e-3; // the host's start, a low this long or more (0.2 ms does at times)
 const RESPONSE: (f64, f64) = (40e-6, 110e-6); // the sensor's answer, a low and a high each
 const BIT_LOW: (f64, f64) = (30e-6, 80e-6); // each bit's low
 const BIT_SPLIT: f64 = 48e-6; // a bit's high under this is 0, over it 1
@@ -52,12 +52,15 @@ fn readings(ch: &Channel, n: i64, rate: f64) -> Vec<Reading> {
                 *v = bits[8 * x..8 * x + 8].iter().fold(0u8, |a, &y| (a << 1) | y);
             }
             let ok = b[..4].iter().fold(0u8, |a, &y| a.wrapping_add(y)) == b[4];
-            out.push(Reading {
-                s: start[i],
-                e: start[k],
-                b,
-                ok,
-            });
+            // (forty zeros are a steady wave of their pace, its sum of zeros right whatever it is)
+            if b != [0; 5] {
+                out.push(Reading {
+                    s: start[i],
+                    e: start[k],
+                    b,
+                    ok,
+                });
+            }
         }
         i = k;
     }
@@ -99,8 +102,9 @@ fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
             ])
         })
         .collect();
-    // each reading's checksum held (8) and its start and answer of their lengths (8); the share that holds
-    let score = ok as f64 / rd.len() as f64 * (1.0 - 0.5f64.powf(16.0 * ok as f64 / 8.0));
+    // each reading's checksum held (8), its start and answer of their lengths (8) and its forty bits each a low and a
+    // high of theirs (16, far more by chance); the share that holds
+    let score = ok as f64 / rd.len() as f64 * (1.0 - 0.5f64.powf(32.0 * ok as f64 / 8.0));
     let ev = obj(vec![("readings", json!(rd.len())), ("checksum_ok", json!(ok))]);
     Some(candidate(
         "dht",
