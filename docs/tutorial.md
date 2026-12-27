@@ -208,6 +208,7 @@ A channel keeps the name it was captured by, with the role found beside it: `D3 
 WireSkein does not fill in with a guess: the line of results (in a colour that stands out only when there is a problem) and *See every result…* on the *Analysis* tab say what it could not read, and why; the lane's label of that line says it too, in words ("rate too low?", "noise", "stopped").
 
 - **No line moves**: what each line stays at is listed (`SDA: stays low`). A line that rests high (I2C, UART) and stays low has no pull-up, supply or ground, or a wire is off. If all of them are at the level they rest at, nothing was sent meanwhile: use a trigger, or capture longer.
+- **The other line of a bus is missing**: what each line in no bus did is listed under the buses found (`RX: stays high`, `INT: 2 changes`). A UART's RX that stays high means that nothing was answered.
 - **The rate fell short**: it gives the rate needed. *Capture again at this rate* puts that rate in the capture's settings.
 - **Much noise**: it names the channels with many glitches or much ringing. Shorten the wires, run GND close by.
 - **Data lost**: a capture that lost data on the way is a failure; what came is kept. Take fewer channels or a lower rate, or lighten the PC's load, and capture again.

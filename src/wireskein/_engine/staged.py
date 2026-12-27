@@ -2473,6 +2473,9 @@ def spi_edge(params: dict) -> str | None:
 SPI_WORD_BITS = (2, 64)   # the bits of an SPI's word a hint may give
 
 
+NINE_WINDOWS = 3          # a select's windows of nines of clocks, this many at least
+
+
 def spi_given(params: dict) -> dict:
     """An SPI bus's settings as the reading takes them: `edge` (its mode's sampling edge: spi_edge), `cs_active` (the
     select's active level, 0 / 1), `word_bits` (the bits of a word, a whole number of SPI_WORD_BITS)."""
@@ -2488,6 +2491,15 @@ def spi_given(params: dict) -> dict:
             and SPI_WORD_BITS[0] <= w <= SPI_WORD_BITS[1]):
         out["word_bits"] = int(w)
     return out
+
+
+def nine_bits(fr) -> bool:
+    """Whether a select's windows hold the clock in nines: a display on three wires, each byte after a bit that tells a
+    command from data (the Rust core's spi::nine_bits)."""
+    cut = getattr(fr, "cut", None)
+    lens = [int(b - a) for i, (a, b) in enumerate(fr.bounds) if b > a and not (cut is not None and cut[i])]
+    nines = sum(k % 9 == 0 for k in lens)
+    return len(lens) >= NINE_WINDOWS and nines >= 0.9 * len(lens) and any(k % 8 for k in lens)
 
 
 def i2c_ten_bit(settings: list, roles: dict) -> bool:
@@ -2754,7 +2766,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     sb.words_given = {"spi": sg["word_bits"]}
                 streams = []
                 if g.select:
-                    streams.append(("frames.select", methods.get("select_frames", typed.frames_select)(view_cap, c.sv, sb)))
+                    framed = methods.get("select_frames", typed.frames_select)(view_cap, c.sv, sb)
+                    streams.append(("frames.select", framed))
+                    if "word_bits" not in sg and len(g.data) == 1 and nine_bits(framed):
+                        sb.words_given = {"spi": 9}
                 else:
                     # gap threshold is undecidable here (a slow clock with short idle
                     # gaps between frames): both views are siblings, deduplicated
@@ -2801,6 +2816,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             # consumers that want intermediate layers (GUI)
                             n.layers = {"bits": fr.source, "frames": fr}
                             roots.append(n)
+    # (an I2C's transactions are clocked in nines as well: no display's on its clock)
+    i2c_clocks = {n.roles.get("scl") for n in roots if n.analyzer == "i2c" and n.total >= OWN_TIMING_SURE}
+    roots = [n for n in roots if not (n.analyzer == "spi" and n.params.get("dc") and n.roles.get("clk") in i2c_clocks
+                                      and "word_bits" not in spi_given(_given(settings, "spi", [n.roles["clk"]])))]
     roots = _role_best(_role_owned(roots, cap))
     if run_sync and (not allowed or "i2c" in allowed):
         roots += _i2c_clock_stopped(cap, c.sv, hints, group_ok, roots)

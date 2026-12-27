@@ -152,9 +152,9 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
         for x in p.get(key).list() {
             warn_one(x, &prefix, window, split, order);
         }
-        if key == "claims" && p.has("no_bus") {
-            let does: Vec<serde_json::Value> = serde_json::from_str(&p.get("no_bus").dumps()).unwrap_or_default();
-            for x in wireskein_analysis::no_bus::text(&does) {
+        if key == "claims" && p.has("other_lines") {
+            let does: Vec<serde_json::Value> = serde_json::from_str(&p.get("other_lines").dumps()).unwrap_or_default();
+            for x in wireskein_analysis::other_lines::text(&does, !p.get(key).list().is_empty()) {
                 eprintln!("{prefix}{x}");
             }
         }

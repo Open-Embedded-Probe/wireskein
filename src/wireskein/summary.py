@@ -13,7 +13,7 @@ from pathlib import Path
 FORMAT = "wireskein-summary/1"
 MAX_LISTED = 20         # the losses and the failed results listed at most (the rest counted)
 NOISY = 0.01            # a line's share of glitches or ringing over this is noisy (the analysis's own threshold)
-MOST_SAID = 16          # the lines of a recording no bus was found in told in words at most (the rest counted)
+MOST_SAID = 16          # what the lines in no bus do, told in words: so many rows at most (the rest counted)
 ENCODINGS = ("bits", "events", "analog", "analog-f32", "any_high", "any_low", "change_latch")
 
 
@@ -126,10 +126,11 @@ def _rows(v) -> list[dict]:
     return []
 
 
-def no_answer(protocol: str, result) -> dict | None:
+def no_answer(protocol: str, params, result) -> dict | None:
     """What nobody answered on a bus, from its result's own frames (the view's analysis::unanswered): the I2C
     addresses that never did ({"addr": [72]}; not those of a scan), a CAN's frames when none was acknowledged
-    ({"frames": 21}: its sender alone on the bus, or not heard); None: nobody missing."""
+    ({"frames": 21}: its sender alone on the bus, or not heard), a chip with no address, known by its commands
+    ({"device": "TM1637"}); None: nobody missing."""
     if not isinstance(result, dict):
         return None
     if protocol == "can":
@@ -141,12 +142,16 @@ def no_answer(protocol: str, result) -> dict | None:
             a, ack = t.get("addr"), t.get("addr_ack")
             if isinstance(a, int) and isinstance(ack, bool):
                 answers[a] = answers.get(a, False) or ack
+        if isinstance(params, dict) and isinstance(d := params.get("device"), str):
+            return {"device": d} if answers and not any(answers.values()) else None
         silent = sorted(a for a, ok in answers.items() if not ok)
         return {"addr": silent} if 1 <= len(silent) <= MAX_UNANSWERED else None
     return None
 
 
 def _no_answer_text(n: dict) -> str:
+    if n.get("device"):
+        return f"no answer from {n['device']}"
     return f"no answer from {' '.join(f'0x{a:02x}' for a in n['addr'])}" if n.get("addr") else "nobody acknowledges"
 
 
@@ -255,7 +260,7 @@ def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
     off = off_usual(b["protocol"], c.get("params"), rate_hz)
     if off:
         b["off_usual"] = off
-    silent = no_answer(b["protocol"], c.get("result"))
+    silent = no_answer(b["protocol"], c.get("params"), c.get("result"))
     if silent:
         b["no_answer"] = silent
     return b
@@ -306,7 +311,7 @@ def of_document(rec: dict, doc: dict) -> dict:
         if found:
             b["findings"] = found
     return {"format": FORMAT, "recording": rec, "buses": buses,
-            **({"no_bus": p["no_bus"]} if p.get("no_bus") else {}), "quality": q, "verdict": None}
+            **({"other_lines": p["other_lines"]} if p.get("other_lines") else {}), "quality": q, "verdict": None}
 
 
 def verdict_of_report(rep: dict) -> dict:
@@ -428,11 +433,16 @@ def _hz(f: float) -> str:
     return f"{v:.4g} {u}"
 
 
-def no_bus_text(does: list) -> list[str]:
-    """In words for the command line (Rust's `no_bus::text`): that no bus was found, why where it is plain, and what
-    each line does (the part's `no_bus`, docs/analysis-format.md §4.3)."""
-    out = ["no bus found: no line moves" if does and all(d["does"] == "still" for d in does) else "no bus found"]
-    for d in does[:MOST_SAID]:
+def other_lines_text(does: list, buses: bool) -> list[str]:
+    """In words for the command line (Rust's `other_lines::text`): what the lines in no bus do (the part's `other_lines`,
+    docs/analysis-format.md §4.3), those that do the same together; where no bus was found (`buses` false) that first,
+    and why where it is plain."""
+    if buses:
+        out = ["in no bus:"] if does else []
+    else:
+        out = ["no bus found: no line moves" if does and all(d["does"] == "still" for d in does) else "no bus found"]
+    rows: dict[str, list[str]] = {}
+    for d in does:
         if d["does"] == "still":
             what = ("stays high" if d["level"] else "stays low") if "level" in d else f"stays at {d['volts']:.4g} V"
         elif d["does"] == "clock":
@@ -443,9 +453,11 @@ def no_bus_text(does: list) -> list[str]:
             what = f"{d['low']:.4g} to {d['high']:.4g} {d['unit']}, not a digital signal"
         else:
             what = "1 change" if d["changes"] == 1 else f"{d['changes']} changes"
-        out.append(f"  {d['line']}: {what}")
-    if len(does) > MOST_SAID:
-        out.append(f"  ... {len(does) - MOST_SAID} more lines")
+        rows.setdefault(what, []).append(d["line"])
+    told = list(rows.items())
+    out += [f"  {', '.join(names)}: {what}" for what, names in told[:MOST_SAID]]
+    if len(told) > MOST_SAID:
+        out.append(f"  ... {sum(len(names) for _, names in told[MOST_SAID:])} more lines")
     return out
 
 
@@ -474,7 +486,7 @@ def text(s: dict) -> list[str]:
     bs = s.get("buses")
     if bs is not None:
         if not bs:
-            out += no_bus_text(s.get("no_bus") or [])
+            out += other_lines_text(s.get("other_lines") or [], False)
         pw = max((len(b["protocol"]) for b in bs), default=0)
         vw = max((len(b["verdict"]) for b in bs), default=0)
         for b in bs:
@@ -503,6 +515,8 @@ def text(s: dict) -> list[str]:
             if look:
                 tail += f"; worth a look: {', '.join(look)}"
             out.append(f"{b['protocol']:{pw}}  {b['verdict']:{vw}}  {what}  {tail}")
+        if bs:
+            out += other_lines_text(s.get("other_lines") or [], True)
     q = s.get("quality")
     if q is not None:
         def name(i):

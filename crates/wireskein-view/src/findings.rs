@@ -124,7 +124,8 @@ impl Finding {
             t,
             &[
                 ("time", short_time((self.e - self.s) as f64 / tick_hz)),
-                ("addr", hex("addr")),
+                // (a chip with no address by its name)
+                ("addr", m["device"].as_str().map_or_else(|| hex("addr"), String::from)),
                 ("byte", int("byte")),
                 ("n", int("silent")),
                 ("led", int("led")),

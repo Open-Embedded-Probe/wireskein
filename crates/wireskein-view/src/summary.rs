@@ -29,6 +29,7 @@ use crate::text::{Lang, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use wireskein_analysis::order::OTHER_LINES;
 use wireskein_io::pyfmt::g;
 
 /// The document's format.
@@ -46,11 +47,11 @@ pub struct Summary {
     pub recording: Option<Recording>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buses: Option<Vec<Bus>>,
+    /// what each line in no bus does (docs/analysis-format.md §4.3)
+    #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "does_in_order")]
+    pub other_lines: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<Quality>,
-    /// where no bus was found: what each line does (docs/analysis-format.md §4.3)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub no_bus: Vec<Value>,
     pub verdict: Option<Verdict>,
     /// the analysis is still running (the buses and the quality come when it ends)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -58,6 +59,17 @@ pub struct Summary {
     /// the analysis failed: why
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analysis_error: Option<String>,
+}
+
+/// What each line does, an entry's members in the document's order (as Python's).
+fn does_in_order<S: serde::Serializer>(does: &[Value], s: S) -> Result<S::Ok, S::Error> {
+    struct Does<'a>(&'a Value);
+    impl Serialize for Does<'_> {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.collect_map(OTHER_LINES.iter().filter_map(|k| Some((k, self.0.get(k)?))))
+        }
+    }
+    s.collect_seq(does.iter().map(Does))
 }
 
 /// The recording.
@@ -204,6 +216,9 @@ pub struct NoAnswer {
     /// the I2C addresses that never answered
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addr: Vec<i64>,
+    /// a chip with no address (a TM1637) that never answered
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// a CAN's frames, none of them acknowledged
     #[serde(default, skip_serializing_if = "is_zero")]
     pub frames: usize,
@@ -211,23 +226,26 @@ pub struct NoAnswer {
 
 impl From<&Unanswered> for NoAnswer {
     fn from(u: &Unanswered) -> NoAnswer {
+        let mut n = NoAnswer {
+            addr: vec![],
+            device: None,
+            frames: 0,
+        };
         match u {
-            Unanswered::Addresses(a) => NoAnswer {
-                addr: a.clone(),
-                frames: 0,
-            },
-            Unanswered::Frames(n) => NoAnswer {
-                addr: vec![],
-                frames: *n,
-            },
+            Unanswered::Addresses(a) => n.addr = a.clone(),
+            Unanswered::Device(d) => n.device = Some(d.clone()),
+            Unanswered::Frames(k) => n.frames = *k,
         }
+        n
     }
 }
 
 impl NoAnswer {
     /// As the bus's chip says it (`Unanswered::text`).
     pub fn text(&self, lang: Lang) -> String {
-        if self.addr.is_empty() {
+        if let Some(d) = &self.device {
+            Unanswered::Device(d.clone()).text(lang)
+        } else if self.addr.is_empty() {
             Unanswered::Frames(self.frames).text(lang)
         } else {
             Unanswered::Addresses(self.addr.clone()).text(lang)
@@ -512,16 +530,16 @@ fn line_of_role(roles: &[(String, String)], role: &str) -> Option<String> {
     roles.iter().find(|(r, _)| r == role).map(|(_, l)| l.clone())
 }
 
-/// Where no bus was found in a session's recording: what each line does, by the names shown, its voltages with no
-/// digital line of their own too (a recording of voltages alone, none of them a digital signal, is not analysed).
-fn no_bus_of(s: &Session) -> Vec<Value> {
+/// What each line in no bus of a session's recording does, by the names shown, its voltages with no digital line of
+/// their own too (a recording of voltages alone, none of them a digital signal, is not analysed).
+fn other_lines_of(s: &Session) -> Vec<Value> {
     let (Some(d), a) = (&s.doc, s.analysis()) else {
         return vec![];
     };
-    if a.is_some_and(|a| !a.claims.is_empty() || a.error.is_some()) || (a.is_none() && !d.lines.is_empty()) {
+    if a.is_some_and(|a| a.error.is_some()) || (a.is_none() && !d.lines.is_empty()) {
         return vec![];
     }
-    let mut out = a.map(|a| a.no_bus.clone()).unwrap_or_default();
+    let mut out = a.map(|a| a.other_lines.clone()).unwrap_or_default();
     for x in &mut out {
         if let Some(l) = x["line"].as_str() {
             x["line"] = s.layout.shown_name(l).to_string().into();
@@ -531,7 +549,7 @@ fn no_bus_of(s: &Session) -> Vec<Value> {
         if s.layout.derived.iter().any(|x| x.from == v.name) || v.min.partial_cmp(&v.max).is_none_or(|o| o.is_gt()) {
             continue;
         }
-        out.push(wireskein_analysis::no_bus::voltage(
+        out.push(wireskein_analysis::other_lines::voltage(
             &v.name,
             &v.unit,
             v.lo() as f64,
@@ -541,8 +559,8 @@ fn no_bus_of(s: &Session) -> Vec<Value> {
     out
 }
 
-/// What a line does (an entry of `no_bus`), in words.
-fn does_text(d: &Value, lang: Lang) -> String {
+/// What a line does (an entry of `other_lines`), in words, `line` its name (or those that do the same).
+pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
     let f = |k: &str| d[k].as_f64().unwrap_or(0.0);
     let k = match d["does"].as_str().unwrap_or("") {
         "still" if d["volts"].is_number() => "does.volts",
@@ -557,16 +575,22 @@ fn does_text(d: &Value, lang: Lang) -> String {
     fill(
         tr(k, lang),
         &[
-            ("line", d["line"].as_str().unwrap_or("").into()),
+            ("line", line.into()),
             ("volts", trim(f("volts"), 2)),
             ("freq", crate::time::fmt_speed(f("freq_hz"))),
-            ("duty", trim(f("duty") * 100.0, 1)),
+            ("duty", trim(f("duty") * 100.0, if f("duty") < 0.01 { 4 } else { 1 })),
             ("n", d["changes"].as_u64().unwrap_or(0).to_string()),
             ("low", trim(f("low"), 2)),
             ("high", trim(f("high"), 2)),
             ("unit", d["unit"].as_str().unwrap_or("").into()),
         ],
     )
+}
+
+/// What the channel `key` does, where it is in no bus and the analysis tells.
+pub fn channel_does(s: &Session, key: &str) -> Option<String> {
+    let d = s.analysis()?.other_lines.iter().find(|d| d["line"] == key)?;
+    Some(does_text(d, "", s.lang).trim_start_matches(": ").to_string())
 }
 
 /// How well the claims read: each one's `undersampled` and `reading`.
@@ -815,7 +839,7 @@ impl Summary {
             recording: s.doc.as_ref().map(recording_of),
             buses: analysed.map(|a| buses_of(a, s)),
             quality: analysed.map(quality_of),
-            no_bus: if analysing { vec![] } else { no_bus_of(s) },
+            other_lines: if analysing { vec![] } else { other_lines_of(s) },
             verdict: verdict_of(s, lang),
             analysing,
             analysis_error: a.and_then(|a| a.error.clone()),
@@ -829,7 +853,7 @@ impl Summary {
             recording: None,
             buses: None,
             quality: None,
-            no_bus: vec![],
+            other_lines: vec![],
             verdict: run_verdict(r),
             analysing: !r.verified,
             analysis_error: r.error.clone(),
@@ -838,7 +862,8 @@ impl Summary {
 
     /// Whether no bus was found because no line moves.
     pub fn nothing_moves(&self) -> bool {
-        !self.no_bus.is_empty() && self.no_bus.iter().all(|d| d["does"] == "still")
+        let none = self.buses.as_ref().is_none_or(|b| b.is_empty());
+        none && !self.other_lines.is_empty() && self.other_lines.iter().all(|d| d["does"] == "still")
     }
 
     /// As JSON.
@@ -852,6 +877,19 @@ impl Summary {
         };
         let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
         format!("{} ({})", b.protocol, roles.join(" "))
+    }
+
+    /// What the lines in no bus do, those that do the same on one row.
+    fn other_rows(&self, lang: Lang, out: &mut Vec<Row>) {
+        let told = wireskein_analysis::other_lines::alike(&self.other_lines, |d| does_text(d, "", lang));
+        let most = wireskein_analysis::other_lines::MOST_SAID;
+        out.extend(told.into_iter().take(most).map(|(names, d)| Row {
+            section: Section::Buses,
+            level: Level::Dim,
+            text: does_text(d, &names.join(", "), lang),
+            go: None,
+            rate_hz: None,
+        }));
     }
 
     /// The rows the panel shows, section by section, in `lang`.
@@ -931,16 +969,14 @@ impl Summary {
                 };
                 out.push(row(S::Buses, level, text, None));
             }
-            _ if !self.no_bus.is_empty() => {
+            bs if !self.other_lines.is_empty() && bs.as_ref().is_none_or(|b| b.is_empty()) => {
                 let why = if self.nothing_moves() {
                     "summary.still"
                 } else {
                     "summary.no_buses"
                 };
                 out.push(row(S::Buses, Level::Warn, t(why).into(), None));
-                for d in self.no_bus.iter().take(wireskein_analysis::no_bus::MOST_SAID) {
-                    out.push(row(S::Buses, Level::Dim, does_text(d, lang), None));
-                }
+                self.other_rows(lang, &mut out);
             }
             Some(bs) if bs.is_empty() => out.push(row(S::Buses, Level::Warn, t("summary.no_buses").into(), None)),
             Some(bs) => {
@@ -977,6 +1013,10 @@ impl Summary {
                     };
                     let text = format!("{} · {verdict} · {}", self.bus_name(b.claim), parts.join(" · "));
                     out.push(row(S::Buses, level, text, Some(Target::Bus { claim: b.claim })));
+                }
+                if !self.other_lines.is_empty() {
+                    out.push(row(S::Buses, Level::Dim, t("summary.other_lines").into(), None));
+                    self.other_rows(lang, &mut out);
                 }
             }
         }
@@ -1232,7 +1272,7 @@ pub fn bus_of_document(i: usize, c: &Value, rate: f64) -> Bus {
         off_usual: OffUsual::of(c["protocol"].as_str().unwrap_or(""), &c["params"], rate),
         no_answer: c["result"]
             .as_object()
-            .and_then(|o| crate::analysis::unanswered(c["protocol"].as_str().unwrap_or(""), o))
+            .and_then(|o| crate::analysis::unanswered(c["protocol"].as_str().unwrap_or(""), &c["params"], o))
             .map(|u| NoAnswer::from(&u)),
         findings: vec![],
     }
@@ -1294,7 +1334,7 @@ impl Summary {
                     .collect(),
             ),
             quality: Some(q),
-            no_bus: p.and_then(|p| p["no_bus"].as_array()).cloned().unwrap_or_default(),
+            other_lines: p.and_then(|p| p["other_lines"].as_array()).cloned().unwrap_or_default(),
             verdict: None,
             analysing: false,
             analysis_error: None,
@@ -1308,7 +1348,7 @@ impl Summary {
             recording: None,
             buses: None,
             quality: None,
-            no_bus: vec![],
+            other_lines: vec![],
             verdict: Some(verdict_of_report(rep)),
             analysing: false,
             analysis_error: None,
@@ -1358,7 +1398,7 @@ impl Summary {
         }
         if let Some(bs) = &self.buses {
             if bs.is_empty() {
-                out.extend(wireskein_analysis::no_bus::text(&self.no_bus));
+                out.extend(wireskein_analysis::other_lines::text(&self.other_lines, false));
             }
             let pw = bs.iter().map(|b| b.protocol.chars().count()).max().unwrap_or(0);
             let vw = bs.iter().map(|b| b.verdict.chars().count()).max().unwrap_or(0);
@@ -1412,6 +1452,9 @@ impl Summary {
                     tail += &format!("; worth a look: {}", look.join(", "));
                 }
                 out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, b.verdict));
+            }
+            if !bs.is_empty() {
+                out.extend(wireskein_analysis::other_lines::text(&self.other_lines, true));
             }
         }
         if let Some(q) = &self.quality {

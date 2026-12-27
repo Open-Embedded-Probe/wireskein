@@ -225,6 +225,9 @@ impl Session {
                 }
                 if seen.is_empty() && !d.analog.iter().any(|a| a.name == *k) && self.analysis().is_some() {
                     out.rows.push(row(t("detail.used_as"), t("detail.no_bus").into()));
+                    if let Some(does) = crate::summary::channel_does(self, k) {
+                        out.rows.push(row("", does));
+                    }
                 }
                 if let Some(l) = d.lines.iter().find(|l| l.name == *k)
                     && let Some(n) = crate::lane_info::changes_of(l)

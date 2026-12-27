@@ -62,6 +62,23 @@ def _sync_layers(n) -> dict:
 REV8 = [int(f"{v:08b}"[::-1], 2) for v in range(256)]     # a byte's bits the other way round
 
 
+def first_bit_dc(out: dict, pins) -> None:
+    """Words of nine bits as a display on three wires means them: the first of them tells a command (0) from data
+    (`dc`), the others are the byte; a transfer's bytes, and `dc` 00 or ff beside each, as a line of its own gives it
+    (the Rust core's claim::first_bit_dc)."""
+    for w in out["words"]:
+        w["value"], w["dc"] = w["value"] & 0xFF, w["value"] >> 8
+    i = 0
+    for t in out["transfers"]:
+        mine = []
+        while i < len(out["words"]) and out["words"][i]["s"] <= t["e"]:
+            mine.append(out["words"][i])
+            i += 1
+        for pin in pins:
+            t[pin] = "".join(f"{w['value']:02x}" for w in mine)
+        t["dc"] = "".join("ff" if w["dc"] else "00" for w in mine)
+
+
 def rev_word(v: int, size: int) -> int:
     """A word of `size` bits, its bits the other way round."""
     return int(f"{v:0{size}b}"[::-1], 2) if 0 < size <= 64 else v
@@ -156,6 +173,9 @@ def layers_of(n, up=None) -> dict:
                 rec[pin] = _hex(frames[i]) if i < len(frames) else ""
             tr.append(rec)
         out["transfers"] = tr
+        if n.params.get("dc") == "first_bit":
+            first_bit_dc(out, n.output.items["lines"])
+            size = 8
         if n.params.get("bit_order") == "lsb":
             # each word least significant bit first, as the hints say the bus sends them (staged.lsb_first)
             for w in out["words"]:

@@ -137,9 +137,6 @@ pub fn buses(ui: &mut egui::Ui, cx: &mut Ctx, r: &Results, cmds: &mut Vec<Comman
     if let Some(n) = &r.no_buses {
         look::said(ui, pal.level(n.level), &n.text, false);
     }
-    for n in &r.lines {
-        look::said(ui, pal.level(n.level), &n.text, false);
-    }
     let chosen = match cx.s.subject() {
         Subject::Bus(i) => Some(i),
         Subject::Item(it) => Some(it.claim),
@@ -176,6 +173,9 @@ pub fn buses(ui: &mut egui::Ui, cx: &mut Ctx, r: &Results, cmds: &mut Vec<Comman
         if let Some(a) = act {
             crate::steer::act(cx, b.claim, a);
         }
+    }
+    for n in &r.lines {
+        look::said(ui, pal.level(n.level), &n.text, false);
     }
     ui.horizontal_wrapped(|ui| {
         if ui.button(t("results.add_bus")).clicked() {

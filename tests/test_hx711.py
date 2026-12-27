@@ -82,3 +82,14 @@ def test_decoded_by_hand(pins, tmp_path):
     rows = bus["result"]["readings"]
     assert [r["value"] for r in rows if r.get("pin", pins.get("data")) == list(pins.values())[1]] == (
         VALUES[::-1] if pins.get("data") == "DT2" else VALUES)
+
+
+def test_a_clock_high_for_most_of_its_period_is_none():
+    clk, dat = gen.Wave(1), gen.Wave(1)          # (25 long highs between short lows: another chip's, 9 kHz)
+    for k in range(26):
+        clk.set(1e-3 + k * 108e-6, 0)
+        clk.set(1e-3 + k * 108e-6 + 10e-6, 1)
+    dat.set(0.9e-3, 0)
+    dat.set(1e-3 + 24.5 * 108e-6, 1)
+    cap = gen.quantize({"SCK": clk, "DT": dat}, 2e6, 5e-3, np.random.default_rng(1))
+    assert not [c for c in decode.export(decode.analyze(cap), cap)["claims"] if c["protocol"] == "hx711"]

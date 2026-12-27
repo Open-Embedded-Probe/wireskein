@@ -738,9 +738,18 @@ fn no_bus_and_nothing_that_moves_is_said() {
     let r = Results::of(&open(d));
     assert_eq!(r.headline, "No bus found");
     assert!(r.lines[0].text.ends_with("V, not a digital signal"), "{:?}", r.lines);
-    // a recording with a bus says none of it
+    // beside a bus: the lines in none
     let r = Results::of(&open(analog_only()));
-    assert!(r.no_buses.is_none() && r.lines.is_empty());
+    let lines: Vec<&str> = r.lines.iter().map(|l| l.text.as_str()).collect();
+    assert!(r.no_buses.is_none() && !r.buses.is_empty(), "{lines:?}");
+    assert_eq!(lines[0], "In no bus:");
+    assert!(
+        lines[1..]
+            .iter()
+            .all(|l| l.starts_with("SIN: ") || l.starts_with("VCC: ")),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 3, "{lines:?}");
 }
 
 /// Where a UART's bits begin is on the voltage's lane too, by the start bit and the speed, not by the edges.

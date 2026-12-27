@@ -39,7 +39,9 @@ fn groups(clk: &Channel, rate: f64) -> Option<(Vec<Pulses>, f64)> {
         return None;
     }
     let period = median(&pulses.windows(2).map(|w| (w[1].0 - w[0].0) as f64).collect::<Vec<_>>());
-    if period > PERIOD_S * rate {
+    // (a clock usually high for so long would keep the chip off)
+    let high = median(&pulses.iter().map(|p| (p.1 - p.0) as f64).collect::<Vec<_>>());
+    if period > PERIOD_S * rate || high >= OFF_S * rate {
         return None;
     }
     let gap = (GAP_PERIODS * period).max(GAP_S * rate);

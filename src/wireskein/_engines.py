@@ -189,11 +189,12 @@ def name_directions(claims) -> None:
         if dc is None and len(lines) > 2:
             continue
         lines = [ln for ln in lines if ln != dc]
+        told = dc is not None or any(c.params.get("dc") for c in members)
         mosi = next((m.evidence.get("command_pin") for up in ups for m in getattr(up, "devices", None) or []
                      if m.level in ("identified", "consistent") and m.evidence.get("command_pin") in lines), None)
         if mosi is None and len(lines) == 2:
             mosi = sender(transfers, lines)
-        if mosi is None and dc is not None and len(lines) == 1:
+        if mosi is None and told and len(lines) == 1:
             mosi = lines[0]                    # (what a display is sent)
         for c in members:
             if dc is not None:

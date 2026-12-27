@@ -366,7 +366,7 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bit
     let bits = match c.protocol.as_str() {
         "uart" => uart_bits(doc, c, line, vp),
         "can" => can_bits(doc, c, line, vp),
-        "rgb_led" => led_bits(doc, c, line, vp).map(|b| (b, vec![])),
+        "rgb_led" | "dshot" | "ook" => width_bits(doc, c, line, vp).map(|b| (b, vec![])),
         _ => None,
     };
     let (t0, t1) = (vp.t0, vp.t1());
@@ -565,30 +565,40 @@ fn can_frame(s: f64, e: f64, unit: f64, edges: &[Tick], shape: &CanShape) -> Vec
     }
 }
 
-/// An RGB LED strip's bits: in the middle of each, from its rising edge. A sending whose pulses are not as many as
-/// its bits (a thin one among them) has none.
-fn led_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
-    let unit = doc.tick_hz * c.params["bit_s"].as_f64()?;
+/// The bits of a line that tells them by its highs' widths (an RGB LED strip's, a DShot frame's, a radio remote's
+/// code): in the middle of each, from its rising edge. A frame whose pulses are not as many as its bits (a thin one
+/// among them) has none.
+fn width_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+    let dshot = |kbit: f64| 1e-3 / kbit;
+    let unit = doc.tick_hz * (c.params["bit_s"].as_f64()).or_else(|| c.params["rate"].as_f64().map(dshot))?;
     if !room(unit, vp) {
         return None;
     }
+    // (the bits in hex, an `ook`'s one by one)
+    let (told, each) = match c.protocol.as_str() {
+        "dshot" => ("value", 4),
+        "ook" => ("data", 1),
+        _ => ("data", 4),
+    };
     let frames = c.layers.iter().find(|l| l.name == "frames")?;
     let (a, b) = span(vp);
     let mut out = vec![];
     for i in frames.track.range(a, b) {
         let (row, it) = (frames.value(i), frames.track.item(i));
-        let (Some(n), Some(data)) = (row["bits"].as_u64(), row["data"].as_str()) else {
+        let Some(data) = row[told].as_str() else {
             continue;
         };
+        let n = row["bits"].as_u64().unwrap_or((data.len() * each) as u64);
         let mut edges = vec![];
         line.src.edges_in(it.s, it.e, 2 * n as usize + 2, &mut edges);
-        let starts: Vec<Tick> = edges.into_iter().step_by(2).collect();
+        // (a remote's pause may begin with a pulse where the last bit ends)
+        let starts: Vec<Tick> = edges.into_iter().step_by(2).take(n as usize).collect();
         if starts.len() != n as usize {
             continue;
         }
-        let digit = |k: usize| u8::from_str_radix(data.get(k / 4..k / 4 + 1)?, 16).ok();
+        let digit = |k: usize| u8::from_str_radix(data.get(k / each..k / each + 1)?, 16).ok();
         out.extend((starts.iter().enumerate()).filter_map(|(k, &t)| {
-            let bit = digit(k)? >> (3 - k % 4) & 1;
+            let bit = digit(k)? >> (each - 1 - k % each) & 1;
             Some((t as f64 + unit / 2.0, bit, What::Data))
         }));
     }
@@ -846,5 +856,82 @@ mod tests {
         let down = arrow_rects(100.2, 50.0, false);
         assert_eq!(down[0], (100.0, 53.0, 101.0, 54.0));
         assert_eq!(down[3], (100.0, 46.0, 101.0, 51.0));
+    }
+
+    /// The bits told by a pulse's width, at the middle of each one's time: a remote's one by one though its pause begins
+    /// with a pulse where the last ends, an ESC's from the hex of its value.
+    #[test]
+    fn a_pulse_s_width_is_a_bit_in_a_remotes_code_and_a_dshot_frame() {
+        // a bit begins every 400 ticks, high for a quarter or three quarters of it
+        let line = |name: &str, bits: &str, pause: bool| {
+            let sent = bits.chars().chain(pause.then_some('0')).enumerate();
+            let edges = sent.flat_map(|(k, b)| {
+                let t = 1000 + 400 * k as Tick;
+                [t, t + if b == '1' { 300 } else { 100 }]
+            });
+            wireskein_io::Line {
+                name: name.into(),
+                initial: 0,
+                edges: edges.collect(),
+                step: 1,
+                phase: 0,
+                reduction: None,
+                acquisition: Default::default(),
+            }
+        };
+        let (remote, esc) = ("10100101", "1000001011000110");
+        let part = wireskein_io::Part {
+            part: 0,
+            parts: None,
+            ticks: 20_000,
+            tick0: Some(0),
+            meta: Default::default(),
+            lines: vec![line("RX", remote, true), line("M1", esc, false)],
+            events: vec![],
+            analog: vec![],
+            skipped: vec![],
+        };
+        // (400 ticks: 1/150 000 s)
+        let cap = wireskein_io::Capture {
+            kind: wireskein_io::Kind::WireSkein,
+            tick_hz: (60_000_000, 1),
+            id: None,
+            complete: true,
+            lost: vec![],
+            layout: "timeline".into(),
+            n_parts: 1,
+            meta: Default::default(),
+            parts: vec![part],
+        };
+        let source = crate::document::Source::Memory(std::sync::Arc::new(cap.clone()));
+        let doc = Document::from_capture(cap, "widths", source, 0, &[], &[]).unwrap();
+        let read = |protocol: &str, on: &str, params: serde_json::Value, frame: serde_json::Value| {
+            let a = json!({"capture": {"tick_hz": [60_000_000, 1]}, "parts": [{"part": 0, "claims": [{
+                "protocol": protocol, "verdict": "confirmed", "score": 1.0, "params": params, "roles": {"data": on},
+                "layers": {"frames": [frame]}}]}]});
+            let c = crate::analysis::from_document(&a, 0, &["RX", "M1"].map(String::from))
+                .claims
+                .remove(0);
+            let at = |tpp: f64| -> Vec<Bit> {
+                let mut b = bits_of(&doc, &c, &Viewport::new(0.0, tpp, 1000.0));
+                b.pop().map_or(vec![], |(name, (bits, _))| {
+                    assert_eq!(name, on);
+                    bits
+                })
+            };
+            // 4 px each: no room
+            assert!(at(100.0).is_empty());
+            at(10.0)
+        };
+        let want = |bits: &str| -> Vec<Bit> {
+            (bits.bytes().enumerate())
+                .map(|(k, b)| (1200.0 + 400.0 * k as f64, b - b'0', What::Data))
+                .collect()
+        };
+        let ook = json!({"s": 1000, "e": 1000 + 400 * 8, "bits": 8, "data": remote, "value": "a5"});
+        let got = read("ook", "RX", json!({"bits": 8, "bit_s": 400.0 / 60e6}), ook);
+        assert_eq!(got, want(remote));
+        let dshot = json!({"s": 1000, "e": 1000 + 400 * 16, "value": "82c6", "ok": true});
+        assert_eq!(read("dshot", "M1", json!({"rate": 150}), dshot), want(esc));
     }
 }

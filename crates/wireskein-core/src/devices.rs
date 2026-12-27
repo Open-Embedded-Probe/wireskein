@@ -14,7 +14,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// WireSkein's own packs (src/wireskein/decl/devices), built in.
-const BUILTIN: [(&str, &str); 5] = [
+const BUILTIN: [(&str, &str); 6] = [
+    (
+        "i2c/hitachi/hd44780.toml",
+        include_str!("../../../src/wireskein/decl/devices/i2c/hitachi/hd44780.toml"),
+    ),
     (
         "i2c/qst/qmp6988.toml",
         include_str!("../../../src/wireskein/decl/devices/i2c/qst/qmp6988.toml"),
@@ -588,6 +592,15 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     for p in packs.i2c(&seen) {
         let d = device(&p);
         let kind = kind(&p);
+        if kind == HD44780 {
+            for a in addresses(d).into_iter().filter(|a| seen.contains(a)) {
+                if let Some(mut m) = crate::lcd::read(&name(d), a, txs) {
+                    m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
+                    claims.push(m);
+                }
+            }
+            continue;
+        }
         let m = if kind == TM1637 {
             None
         } else if kind == "command_table" {
@@ -636,8 +649,9 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
 
 const SPI_TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance at most this for "consistent"
 
-/// The kind of a pack that has a reader of its own (`tm1637`).
+/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`).
 const TM1637: &str = "tm1637";
+const HD44780: &str = "hd44780";
 
 fn kind(p: &toml::Table) -> &str {
     device(p).get("kind").and_then(|v| v.as_str()).unwrap_or("")
@@ -810,7 +824,7 @@ mod tests {
     #[test]
     fn an_sht30_by_its_crc_and_a_qmp6988_by_its_id() {
         let packs = PackSet::builtin(&["**".into()]);
-        assert_eq!(packs.len(), 5);
+        assert_eq!(packs.len(), 6);
         let (t, h) = ([0x66u8, 0x4C], [0x5Au8, 0x10]);
         let mut r = t.to_vec();
         r.push(crc8(&t, 0x31, 0xFF));
@@ -827,6 +841,6 @@ mod tests {
         assert!(names.contains(&("SHT30", "identified")), "{names:?}");
         assert!(names.contains(&("QMP6988", "identified")), "{names:?}");
         assert!(glob("i2c/**", "i2c/qst/qmp6988.toml") && !glob("spi/*", "spi/flash/spi_nor.toml"));
-        assert_eq!(PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(), 2);
+        assert_eq!(PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(), 3);
     }
 }

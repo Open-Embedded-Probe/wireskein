@@ -643,14 +643,15 @@ impl crate::Session {
         }
         let roles = self.analysis().map(|a| roles_of(a, key)).unwrap_or_default();
         if roles.is_empty() && analog.is_none() {
-            out.push(
-                t(if self.analysis().is_some() {
-                    "lane.no_bus"
-                } else {
-                    "lane.not_analysed"
-                })
-                .into(),
-            );
+            let none = t(if self.analysis().is_some() {
+                "lane.no_bus"
+            } else {
+                "lane.not_analysed"
+            });
+            out.push(match crate::summary::channel_does(self, key) {
+                Some(does) => format!("{none} ({does})"),
+                None => none.into(),
+            });
         }
         let claims = self.analysis().map(|a| &a.claims[..]).unwrap_or(&[]);
         let mut seen: Vec<(usize, &str)> = vec![];

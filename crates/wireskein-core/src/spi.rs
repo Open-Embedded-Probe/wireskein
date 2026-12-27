@@ -1400,6 +1400,9 @@ fn read(
     }
     if let Some(w) = given.word_bits {
         params.insert("word_bits".into(), json!(w));
+        if w == 9 && datas.len() == 1 {
+            params.insert("dc".into(), json!("first_bit")); // (a display on three wires: claim::first_bit_dc)
+        }
     }
     let mut evidence = Map::new();
     evidence.insert("mode".into(), json!(mode));
@@ -1460,6 +1463,21 @@ fn read(
             counted,
         },
     ))
+}
+
+const NINE_WINDOWS: usize = 3; // a select's windows of nines of clocks, this many at least
+
+/// Whether a select's windows hold the clock in nines: a display on three wires, each byte after a bit that tells a
+/// command from data (Python's `staged.nine_bits`).
+fn nine_bits(ck: &Clock, cs: &Channel, n: i64, active: Option<u8>) -> bool {
+    let Some((w, _)) = windows(ck, Some(cs), n, active) else {
+        return false;
+    };
+    let at = |t: i64| ck.rises.partition_point(|&x| x < t);
+    let whole = w.iter().filter(|x| x.0 > 0 && x.1 < n);
+    let clocks: Vec<usize> = whole.map(|&(a, b)| at(b) - at(a)).filter(|&k| k > 0).collect();
+    let nines = clocks.iter().filter(|k| k.is_multiple_of(9)).count();
+    clocks.len() >= NINE_WINDOWS && nines * 10 >= clocks.len() * 9 && clocks.iter().any(|k| !k.is_multiple_of(8))
 }
 
 /// The SPI readings of a part: each clock with no select or each line changing far less, and the one or two lines
@@ -1619,6 +1637,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                         .or(g.cs_active),
                     ..g
                 };
+                if g.word_bits.is_none() && cs.is_some_and(|c| nine_bits(ck, c, view.n_samples, g.cs_active)) {
+                    g.word_bits = Some(9);
+                }
                 // (and, under a select, the lines changing inside its windows only, where the clock is a few samples a
                 // period: its data's changes gather at no phase a bounce does not blur, but its select holds them)
                 let mut keep = keep.clone();
@@ -2010,6 +2031,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         })
         .map(|(mut c, bits, m, ws)| {
             c.layers = crate::sampled::joined(&c.layers, &bits.members(), &m);
+            if c.params.contains_key("dc") {
+                c.layers = crate::claim::first_bit_dc(&c.layers);
+            }
             (c, ws)
         })
         .unzip();
@@ -2996,6 +3020,7 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
             continue;
         }
         lines.retain(|l| Some(l) != dc.as_ref());
+        let display = dc.is_some() || members.iter().any(|&i| claims[i].params.contains_key("dc"));
         let ls: Vec<&str> = lines.iter().map(String::as_str).collect();
         let devices: Vec<Value> = told.iter().flat_map(|(t, _)| t.devices.iter().cloned()).collect();
         let mosi = command_line(&devices, &ls)
@@ -3008,7 +3033,7 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
                     sender(&transfers, &[a, b])
                 }
                 // (what a display is sent)
-                [a] if dc.is_some() => Some(*a),
+                [a] if display => Some(*a),
                 _ => None,
             })
             .map(String::from);

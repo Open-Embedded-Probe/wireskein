@@ -614,7 +614,7 @@ interface Results {
   verdict: SummaryRow[];
   buses: BusRow[];
   no_buses: SummaryRow | null;
-  /** under it, what each line does */
+  /** under the buses, what the lines in none of them do */
   lines: SummaryRow[];
   quality: SummaryRow[];
   recording: SummaryRow[];
@@ -718,7 +718,6 @@ function Buses() {
   return (
     <>
       <Show when={results()?.no_buses}>{(n) => <Said level={n().level} text={n().text} />}</Show>
-      <For each={results()?.lines ?? []} keyed={false}>{(n) => <Said level={n().level} text={n().text} />}</For>
       <For each={results()?.buses ?? []} keyed={false}>
         {(b) => (
           <Item
@@ -735,6 +734,7 @@ function Buses() {
           />
         )}
       </For>
+      <For each={results()?.lines ?? []} keyed={false}>{(n) => <Said level={n().level} text={n().text} />}</For>
       <Acts
         of={[
           { name: t('results.add_bus'), run: () => showPanel('decode') },

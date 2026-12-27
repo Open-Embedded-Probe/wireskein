@@ -1,4 +1,5 @@
-"""Lines whose bits are highs of two widths: DShot (a motor's commands) and a radio remote's code. Waveforms made here."""
+"""Lines whose bits are highs of two widths: DShot (a motor's commands) and a radio remote's code. Waveforms made
+here."""
 import numpy as np
 import pytest
 
@@ -54,4 +55,4 @@ def test_a_receivers_noise_round_the_code():
             t = gen.ook(w, t, [CODE] * 6)
     cs = [c for c in read(w, t, 1e6) if c["verdict"] != "ambiguous"]
     assert [c["protocol"] for c in cs] == ["ook"]
-    assert sum(r["value"] == f"{CODE:06x}" for r in cs[0]["result"]["frames"]) >= 5
+    assert sum(r["value"] == f"{CODE:06x}" for r in cs[0]["result"]["frames"]) == 6

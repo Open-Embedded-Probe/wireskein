@@ -1,5 +1,6 @@
-"""Where no bus is read: what each line does (docs/analysis-format.md §4.3; Rust's `no_bus.rs`), so that "no bus found"
-says why: nothing moves (a wire, a supply, a pull-up), a line changes faster than it was sampled, a clock alone."""
+"""What each line in no bus does (docs/analysis-format.md §4.3; Rust's `other_lines.rs`): a wire that never moves
+beside a bus, a clock, an interrupt; and where no bus is read at all, why (nothing moves, a line changes faster than it
+was sampled)."""
 from __future__ import annotations
 
 import math
@@ -29,7 +30,7 @@ def _logic(c, rate: float) -> dict:
             span = float(rises[-1] - rises[0])
             high = int((falls[:len(per)] - rises[:-1]).sum())
             return {"line": c.name, "does": "clock", "freq_hz": rate * len(per) / span,
-                    "duty": math.floor(high / span * 1e3 + 0.5) / 1e3}
+                    "duty": math.floor(high / span * 1e6 + 0.5) / 1e6}
     gaps = np.sort(np.diff(seen))
     fast = n >= FAST and int(gaps[len(gaps) // 2]) <= 2 * step
     return {"line": c.name, "does": "fast" if fast else "moves", "changes": n}
@@ -44,10 +45,11 @@ def _voltage(name: str, unit: str, low: float, high: float) -> dict:
     return {"line": name, "does": "voltage", "low": r(low), "high": r(high), "unit": unit}
 
 
-def of(cap) -> list[dict]:
-    """What the lines of a part no bus was read in do, one entry a line, its voltages too (those a logic line was made
-    of are told by it)."""
-    out = [_logic(c, float(cap.rate)) for c in cap.channels]
+def of(cap, claims: list = ()) -> list[dict]:
+    """What the lines of a part that no claim has do, one entry a line, its voltages too (those a logic line was made of
+    are told by it)."""
+    used = {line for c in claims for line in c["roles"].values()}
+    out = [_logic(c, float(cap.rate)) for c in cap.channels if c.name not in used]
     names = {c.name for c in cap.channels}
     for a in cap.analog:
         if a.name not in names and (v := a.volts()) is not None and len(v):

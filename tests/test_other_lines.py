@@ -1,9 +1,9 @@
-"""Where no bus is found: what each line does, alike in both engines, and the words the command lines say."""
+"""What the lines in no bus do, alike in both engines, and the words the command lines say."""
 import numpy as np
 import pytest
 
 from wireskein import summary
-from wireskein._engine import no_bus
+from wireskein._engine import other_lines
 from wireskein._engine.model import AnalogTrace, Capture, Channel
 
 
@@ -20,7 +20,7 @@ def test_each_line_by_what_it_does():
     fast = list(np.cumsum([1, 2, 1, 1] * 100))
     cap = _cap([("SDA", 0, []), ("SCL", 1, []), ("PWM", 0, pwm), ("CLK", 0, fast), ("RST", 0, [500])],
                [_volts("VDD", [3.28, 3.3, 3.29]), _volts("IN", [0.2, 1.4, 0.6])])
-    assert summary.no_bus_text(no_bus.of(cap)) == [
+    assert summary.other_lines_text(other_lines.of(cap), False) == [
         "no bus found",
         "  SDA: stays low",
         "  SCL: stays high",
@@ -33,10 +33,22 @@ def test_each_line_by_what_it_does():
 
 
 def test_nothing_moves_and_a_long_list():
-    does = no_bus.of(_cap([(f"D{k}", k % 2, []) for k in range(20)]))
-    said = summary.no_bus_text(does)
-    assert said[0] == "no bus found: no line moves"
+    does = other_lines.of(_cap([(f"D{k}", 0, [100 * (j + 1) ** 2 for j in range(k)]) for k in range(20)]
+                              + [("L", 0, [])]))
+    said = summary.other_lines_text(does, False)
+    # (those that do the same told together)
+    assert said[:4] == ["no bus found", "  D0, L: stays low", "  D1: 1 change", "  D2: 2 changes"]
     assert said[-1] == "  ... 4 more lines" and len(said) == 18
+    assert summary.other_lines_text([does[0], does[-1]], False) == ["no bus found: no line moves", "  D0, L: stays low"]
+
+
+def test_beside_a_bus():
+    """The lines no claim has alone, after the buses."""
+    cap = _cap([("TX", 1, [500]), ("RX", 1, []), ("INT", 1, [700, 900])], [_volts("TX", [0.0, 3.3])])
+    does = other_lines.of(cap, [{"protocol": "uart", "roles": {"data": "TX"}}])
+    assert does == [{"line": "RX", "does": "still", "level": 1}, {"line": "INT", "does": "moves", "changes": 2}]
+    assert summary.other_lines_text(does, True) == ["in no bus:", "  RX: stays high", "  INT: 2 changes"]
+    assert summary.other_lines_text([], True) == []
 
 
 @pytest.mark.parametrize("text, first", [("", "no line moves"), ("#10\n1!\n#30\n0!\n", "")])
@@ -48,8 +60,8 @@ def test_the_document_and_the_summary_tell(tmp_path, text, first):
                  f"#0\n0!\n1\"\n{text}#100000\n")
     doc = decode.analyze_file(f)
     p = doc["parts"][0]
-    assert p["claims"] == [] and [d["line"] for d in p["no_bus"]] == ["SDA", "SCL"]
-    assert p["no_bus"][1] == {"line": "SCL", "does": "still", "level": 1}
+    assert p["claims"] == [] and [d["line"] for d in p["other_lines"]] == ["SDA", "SCL"]
+    assert p["other_lines"][1] == {"line": "SCL", "does": "still", "level": 1}
     lines = summary.text(_summary_of_file(f, None, None, None))
     assert lines[1] == "no bus found" + (f": {first}" if first else "")
     assert not any("quality" in x for x in lines)

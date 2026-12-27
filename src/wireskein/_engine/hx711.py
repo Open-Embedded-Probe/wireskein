@@ -20,7 +20,7 @@ SURE = 0.6                # (as staged.OWN_TIMING_SURE)
 
 
 def _groups(clk, rate: float):
-    """The clock's whole pulses (rise, fall) in groups, a pause between, and the pause; None where it is no such clock."""
+    """The clock's whole pulses (rise, fall) in groups, a pause between, and the pause; None: it is no such clock."""
     e = np.asarray(clk.edges, np.int64)
     if clk.initial:
         e = e[1:]
@@ -29,7 +29,8 @@ def _groups(clk, rate: float):
         return None
     rise, fall = e[0:2 * m:2], e[1:2 * m:2]
     period = float(np.median(np.diff(rise)))
-    if period > PERIOD_S * rate:
+    # (a clock usually high for so long would keep the chip off)
+    if period > PERIOD_S * rate or float(np.median(fall - rise)) >= OFF_S * rate:
         return None
     gap = max(GAP_PERIODS * period, GAP_S * rate)
     cut = np.flatnonzero(rise[1:] - fall[:-1] > gap) + 1

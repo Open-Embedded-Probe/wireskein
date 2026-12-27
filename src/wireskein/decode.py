@@ -958,7 +958,8 @@ def _analyze_split(source, hints, opts, depth: str, head: dict, items=None) -> d
         tried.append(nxt)
     p0 = tried[-1][0]
     spec = _spec({"buses": [{"protocol": c["protocol"], "pins": c["roles"],
-                             "params": {x: c["params"][x] for x in ("baud", "mode") if x in c.get("params", {})}}
+                             "params": {x: c["params"][x] for x in ("baud", "mode", "word_bits")
+                                        if x in c.get("params", {})}}
                             for c in keep], "depth": depth})
     # every piece on the edge the roles' piece read each bus on
     edges = {j: c["params"]["sample_edge"] for j, c in enumerate(keep)
@@ -1203,12 +1204,13 @@ def _file_sources(path: Path, pins):
     return out
 
 
-def _no_bus(claims: list, cap: Capture, mode: str, select) -> dict:
-    """{"no_bus": what each line does} of a part no bus was read in (docs/analysis-format.md §4.3), else {}."""
-    if claims or select or mode == "select":
+def _other_lines(claims: list, cap: Capture, mode: str, select) -> dict:
+    """{"other_lines": what each line in no claim does} (docs/analysis-format.md §4.3), {} where every line is in one."""
+    if select or mode == "select":
         return {}
-    from ._engine import no_bus
-    return {"no_bus": no_bus.of(cap)}
+    from ._engine import other_lines
+    does = other_lines.of(cap, claims)
+    return {"other_lines": does} if does or not claims else {}
 
 
 def only(cap: Capture, pins: list[str] | None) -> Capture:
@@ -1679,7 +1681,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
                     _note_given_clock(ex["claims"], hints, float(cap.rate))
                     if items is not None:
                         _items_of_whole(ex["claims"], items, src.head.get("part", k), res)
-                    got = {"claims": ex["claims"], **_no_bus(ex["claims"], cap, mode, select),
+                    got = {"claims": ex["claims"], **_other_lines(ex["claims"], cap, mode, select),
                            **{x: ex[x] for x in ("relations",) if x in ex}}
                 parts.append({**_part_head(src.head, k, src.n, None), **got})
             doc = {"format": FORMAT, "wireskein": __version__, "hints": hints,
@@ -1731,7 +1733,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
         if items is not None:
             _items_of_whole(ex["claims"], items, heads[k].get("part", firsts[k]), res)
         out = {**_part_head(heads[k], firsts[k], cap.n_samples, spans[k]), "claims": ex["claims"],
-               **({} if window else _no_bus(ex["claims"], cap, mode, select)),
+               **({} if window else _other_lines(ex["claims"], cap, mode, select)),
                **{x: ex[x] for x in ("window", "relations") if x in ex}}
         if hit:
             out["segment"] = {"path": hit[0].path(), "raw": hit[0].raw, "issues": hit[0].issues}

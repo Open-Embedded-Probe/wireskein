@@ -236,7 +236,11 @@ fn devices_upper(c: &Claim, packs: &crate::devices::PackSet, up: &mut Upper) {
         let pins: Vec<String> = tr
             .first()
             .and_then(|x| x.as_object())
-            .map(|o| o.keys().filter(|k| *k != "s" && *k != "e").cloned().collect())
+            .map(|o| {
+                // (`dc`: what a display on three wires is sent before each byte, no line)
+                let line = |k: &String| k != "s" && k != "e" && (k != "dc" || !c.params.contains_key("dc"));
+                o.keys().filter(|k| line(k)).cloned().collect()
+            })
             .unwrap_or_default();
         let lines: std::collections::BTreeMap<String, Vec<Vec<u8>>> = pins
             .iter()
@@ -504,7 +508,7 @@ mod tests {
         assert!(all[0].total > 0.8 && all[0].layers.get().contains("SHT30"));
         // the hints' patterns, as Python's --devices: the SHT30's pack left out, the score stays
         let none = PackSet::from_hints(&json!({"devices": ["!i2c/sensirion/**"]}));
-        assert_eq!(none.len(), 4);
+        assert_eq!(none.len(), 5);
         let out = stage_with_packs(vec![sht30_claim()], 1e6, &none).0;
         assert_eq!(out[0].total, 0.8);
         assert!(!out[0].layers.get().contains("SHT30"));
@@ -515,8 +519,8 @@ mod tests {
             all[0].total
         );
         // no patterns: every pack, as before
-        assert_eq!(PackSet::from_hints(&json!({"devices": []})).len(), 5);
-        assert_eq!(PackSet::from_hints(&Value::Null).len(), 5);
+        assert_eq!(PackSet::from_hints(&json!({"devices": []})).len(), 6);
+        assert_eq!(PackSet::from_hints(&Value::Null).len(), 6);
     }
 
     #[test]
@@ -542,6 +546,7 @@ mod tests {
         assert_eq!(
             every.names(),
             [
+                "i2c/hitachi/hd44780.toml",
                 "i2c/qst/qmp6988.toml",
                 "i2c/sensirion/sht30.toml",
                 "i2c/titan/tm1637.toml",
@@ -591,6 +596,6 @@ mod tests {
             out[0].layers.get()
         );
         let flat = PackSet::from_hints(&json!({"device_packs": [pack("i2c/acme/sht30_clone.toml")]}));
-        assert_eq!(flat.len(), 6);
+        assert_eq!(flat.len(), 7);
     }
 }

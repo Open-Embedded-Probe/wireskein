@@ -682,7 +682,7 @@ pub fn analyze(
     let buses: Vec<Value> = keep
         .iter()
         .map(|c| {
-            let params: Map<String, Value> = ["baud", "mode"]
+            let params: Map<String, Value> = ["baud", "mode", "word_bits"]
                 .iter()
                 .filter_map(|k| c["params"].get(*k).map(|v| (k.to_string(), v.clone())))
                 .collect();

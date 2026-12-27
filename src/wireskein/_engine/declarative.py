@@ -1460,6 +1460,8 @@ def _adapt_spi(c, fr, n):
     size = (getattr(sb, "words_given", None) or {}).get("spi")
     if size:
         n.params["word_bits"] = int(size)
+        if size == 9 and len(sb.data) == 1:
+            n.params["dc"] = "first_bit"         # (a display on three wires: export.first_bit_dc)
     roles = {"clk": sb.clock, **({"cs": sb.select} if sb.select else {})}
     for i, d in enumerate(sb.data):
         roles[f"data{i}"] = d

@@ -5,6 +5,7 @@ Three kinds of description, following how datasheets describe devices:
   register_map   I2C/SPI register devices: pointer write then read, identity registers
   command_table  command codes with argument/response lengths and checks (SHT30, SPI NOR)
   tm1637         a chip framed as I2C is but with no address (tm1637.py)
+  hd44780        a character display behind an I2C port expander (lcd.py)
   (message framing for UART upper protocols lives in analyzers/upper.py and duplex.py)
 
 Evidence levels, from strong to weak:
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import defs, tm1637
+from . import defs, lcd, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -270,6 +271,12 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
     for p in packs.i2c(seen):
         kind = p["device"]["kind"]
         if kind == "tm1637":
+            continue
+        if kind == "hd44780":
+            for a in sorted(set(p["device"]["addresses"]) & set(seen)):
+                if (got := lcd.read([t for t in txs if t["addr"] == a])):
+                    claims.append(Match(p["device"]["name"], "identified", got[0] | {"address": a, "pack": p["_file"]},
+                                        got[1]))
             continue
         m = _i2c_command_table(p, txs) if kind == "command_table" else _i2c_register_map(p, txs)
         if m is None:

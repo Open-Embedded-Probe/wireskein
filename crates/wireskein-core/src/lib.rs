@@ -26,6 +26,7 @@ pub mod irnec;
 pub mod j1850;
 pub mod jtag;
 pub mod kernels;
+pub mod lcd;
 pub mod mdio;
 pub mod onewire;
 pub mod ps2;
@@ -334,7 +335,18 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         &h.i2c_freq(),
         &h.i2c_ten_bit_lines(),
     ));
-    cands.extend(spi::candidates_given(view, &h.spi_given()));
+    // (an I2C's transactions are clocked in nines as well: no display's on its clock, but where the hints say so)
+    let given = h.spi_given();
+    let mut spis = spi::candidates_given(view, &given);
+    spis.retain(|c| {
+        let clk = c.roles.get("clk");
+        !c.params.contains_key("dc")
+            || clk.and_then(|l| given.get(l)).is_some_and(|g| g.word_bits.is_some())
+            || !cands
+                .iter()
+                .any(|i| i.protocol == "i2c" && i.score >= SPECIFIC && i.roles.get("scl") == clk)
+    });
+    cands.extend(spis);
     let groups = clocked::groups(view);
     let mut specific = mdio::candidates(view);
     specific.extend(jtag::candidates_of(&groups));
@@ -945,7 +957,9 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
             .filter(|(r, _)| spi::is_data_role(r))
             .map(|(_, l)| l.clone())
             .collect();
-        let word = c.params.get("word_bits").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+        // (a display's words of nine bits are bytes by now: claim::first_bit_dc)
+        let bits = c.params.get("word_bits").filter(|_| !c.params.contains_key("dc"));
+        let word = bits.and_then(|v| v.as_u64()).unwrap_or(8) as usize;
         c.layers = claim::lsb_first(&c.layers, &data, word);
         c.params.insert("bit_order".into(), serde_json::json!("lsb"));
     }

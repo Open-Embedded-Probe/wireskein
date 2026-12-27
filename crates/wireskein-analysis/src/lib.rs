@@ -11,8 +11,8 @@ pub mod analog;
 pub mod annotate;
 pub mod decode;
 pub mod findings;
-pub mod no_bus;
 pub mod order;
+pub mod other_lines;
 pub mod report;
 pub mod segments;
 pub mod split;
@@ -1125,8 +1125,16 @@ pub fn analyze_file_asked(
             if !found.is_empty() {
                 d.insert("findings".into(), Value::Array(found));
             }
-            if claims.is_empty() && window.is_none() {
-                d.insert("no_bus".into(), Value::Array(no_bus::of(lines, &p.analog, rate)));
+            if window.is_none() {
+                let used: Vec<&str> = claims
+                    .iter()
+                    .flat_map(|c| c.roles.values())
+                    .map(|l| l.as_str())
+                    .collect();
+                let does = other_lines::of(lines, &p.analog, asked.pins, &used, rate);
+                if !does.is_empty() || claims.is_empty() {
+                    d.insert("other_lines".into(), Value::Array(does));
+                }
             }
         }
         if let Some((a, b)) = window {

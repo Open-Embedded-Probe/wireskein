@@ -141,6 +141,8 @@ struct Code {
     e: i64,
     bits: String,
     bit: f64,
+    /// a low as long as a code's end has follows it
+    rests: bool,
 }
 
 fn read_ook(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
@@ -156,9 +158,8 @@ fn read_ook(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
         if !(OOK_BITS.0..=OOK_BITS.1).contains(&x.len()) || x.iter().any(|x| (SHORT_MAX..=LONG_MIN).contains(x)) {
             continue;
         }
-        if st.get(z + 1).is_some_and(|&t| ((t - st[z]) as f64) < OOK_REST * p) {
-            continue; // (cut out of something longer)
-        }
+        // (no low after it: cut out of something longer, or noise at once behind a code sent before)
+        let rests = st.get(z + 1).is_none_or(|&t| (t - st[z]) as f64 >= OOK_REST * p);
         let bits: String = x.iter().map(|&x| if x > 0.5 { '1' } else { '0' }).collect();
         if !bits.contains('0') || !bits.contains('1') {
             continue;
@@ -168,8 +169,11 @@ fn read_ook(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
             e: st[last - 1] + (p + 0.5) as i64,
             bits,
             bit: p,
+            rests,
         });
     }
+    let sent: Vec<String> = rows.iter().filter(|r| r.rests).map(|r| r.bits.clone()).collect();
+    rows.retain(|r| r.rests || sent.contains(&r.bits));
     // (a code the recording cuts is no other code)
     let full = rows.iter().map(|r| r.bits.len()).max()?;
     let n = rows.len();

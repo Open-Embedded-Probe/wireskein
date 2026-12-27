@@ -129,6 +129,52 @@ pub fn lsb_first(layers: &RawValue, data: &[String], word: usize) -> Box<RawValu
     raw(format!("{{{}}}", parts.join(",")))
 }
 
+/// Words of nine bits as a display on three wires means them (Python's `export.first_bit_dc`): the first of them tells
+/// a command (0) from data (`dc`), the others are the byte; a transfer's bytes on its line, and `dc` 00 or ff beside
+/// each, as a line of its own gives it. The other layers as they are.
+pub fn first_bit_dc(layers: &RawValue) -> Box<RawValue> {
+    let Ok(Members(mut ms)) = serde_json::from_str::<Members>(layers.get()) else {
+        return layers.to_owned();
+    };
+    type Rows = Vec<serde_json::Map<String, serde_json::Value>>;
+    let rows = |k: &str| -> Rows {
+        let of = ms.iter().find(|m| m.0 == k);
+        of.and_then(|m| serde_json::from_str(m.1.get()).ok())
+            .unwrap_or_default()
+    };
+    let (mut words, mut transfers) = (rows("words"), rows("transfers"));
+    for w in words.iter_mut() {
+        let v = w["value"].as_u64().unwrap_or(0);
+        w.insert("value".into(), (v & 0xff).into());
+        w.insert("dc".into(), (v >> 8).into());
+    }
+    let mut i = 0;
+    for t in transfers.iter_mut() {
+        let (mut sent, mut dc) = (String::new(), String::new());
+        while let Some(w) = words.get(i).filter(|w| w["s"].as_i64() <= t["e"].as_i64()) {
+            sent.push_str(&format!("{:02x}", w["value"].as_u64().unwrap_or(0)));
+            dc.push_str(if w["dc"] == 0 { "00" } else { "ff" });
+            i += 1;
+        }
+        for (_, v) in t.iter_mut().filter(|(_, v)| v.is_string()) {
+            *v = sent.clone().into();
+        }
+        t.insert("dc".into(), dc.into());
+    }
+    for (k, v) in ms.iter_mut() {
+        let rows = match k.as_str() {
+            "words" => &words,
+            "transfers" => &transfers,
+            _ => continue,
+        };
+        *v = raw(serde_json::to_string(rows).unwrap_or_default());
+    }
+    let parts: Vec<String> = (ms.iter())
+        .map(|(k, v)| format!("{}:{}", serde_json::to_string(k).unwrap_or_default(), v.get()))
+        .collect();
+    raw(format!("{{{}}}", parts.join(",")))
+}
+
 pub const I2C_TEN_BIT: u64 = 0b11110; // an address byte's high five bits naming a 10-bit address
 
 /// An I2C reading's layers with 10-bit addresses (a hint's `addr_bits`: 10; Python's `export.ten_bit`): a write whose

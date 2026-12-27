@@ -174,13 +174,15 @@ pub enum Unanswered {
     Frames(usize),
     /// the I2C addresses that never answered, in order
     Addresses(Vec<i64>),
+    /// a chip whose bus has no addresses (a TM1637) took none of what it was sent
+    Device(String),
 }
 
 /// More I2C addresses than this without an answer are a scan of the bus, each address tried.
 const MAX_UNANSWERED: usize = 3;
 
 /// Who does not answer: from a protocol's own frames (`frames` of CAN, `transactions` of I2C).
-pub fn unanswered(protocol: &str, layers: &serde_json::Map<String, Value>) -> Option<Unanswered> {
+pub fn unanswered(protocol: &str, params: &Value, layers: &serde_json::Map<String, Value>) -> Option<Unanswered> {
     match protocol {
         "can" => {
             let frames = rows_of(layers.get("frames")?)?;
@@ -196,6 +198,11 @@ pub fn unanswered(protocol: &str, layers: &serde_json::Map<String, Value>) -> Op
                 ) {
                     *answers.entry(a).or_insert(false) |= ack;
                 }
+            }
+            // (a chip with no address, known by its commands)
+            if let Some(d) = params["device"].as_str() {
+                let none = !answers.is_empty() && answers.values().all(|ok| !ok);
+                return none.then(|| Unanswered::Device(d.into()));
             }
             let silent: Vec<i64> = answers.into_iter().filter(|(_, ok)| !ok).map(|(a, _)| a).collect();
             (1..=MAX_UNANSWERED)
@@ -215,6 +222,7 @@ impl Unanswered {
                 let a: Vec<String> = a.iter().map(|a| format!("0x{a:02x}")).collect();
                 crate::text::tr("results.unanswered", lang).replace("{addr}", &a.join(" "))
             }
+            Unanswered::Device(d) => crate::text::tr("results.unanswered", lang).replace("{addr}", d),
         }
     }
 }
@@ -272,8 +280,8 @@ pub struct Analysis {
     pub relations: Vec<Value>,
     /// what was found worth a look, in time order (docs/analysis-format.md §4.2; `findings`)
     pub findings: Vec<crate::findings::Finding>,
-    /// where no bus was read: what each line does (docs/analysis-format.md §4.3)
-    pub no_bus: Vec<Value>,
+    /// what each line in no bus does (docs/analysis-format.md §4.3)
+    pub other_lines: Vec<Value>,
     /// the outcomes of the protocol tables written in the app, run on this part (`crate::drafts::run_on`)
     pub tables: Vec<crate::drafts::TableRun>,
     /// what the marker dialects in use did on this part (`crate::drafts::markers_on`; None: none given)
@@ -306,7 +314,7 @@ impl Analysis {
             error: Some(e),
             relations: vec![],
             findings: vec![],
-            no_bus: vec![],
+            other_lines: vec![],
             tables: vec![],
             segments: None,
             segment: None,
@@ -878,7 +886,7 @@ fn claim_of(
     let mut silent = None;
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
-            silent = silent.or_else(|| unanswered(protocol, o));
+            silent = silent.or_else(|| unanswered(protocol, &c["params"], o));
             // (a chip framed as I2C is, with no address and each byte its lowest bit first)
             let turned = protocol == "i2c"
                 && o.get("devices")
@@ -901,6 +909,15 @@ fn claim_of(
                     let ends = ends_of(protocol, k, o, &c["params"], rate);
                     if let Some((_, dc)) = roles.iter().find(|(r, _)| protocol == "spi" && r == "dc") {
                         rows = display_rows(rows, dc);
+                    } else if protocol == "spi" && c["params"]["dc"] == "first_bit" {
+                        // (a display on three wires: a word that is a command says so itself)
+                        for w in rows.iter_mut().filter(|r| r["pin"].is_string()) {
+                            if let Some(dc) = w.as_object_mut().and_then(|w| w.remove("dc"))
+                                && dc == 0
+                            {
+                                w["command"] = true.into();
+                            }
+                        }
                     }
                     if turned {
                         rows = rows.into_iter().map(turned_row).collect();
@@ -1141,7 +1158,7 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         error: None,
         relations: p.and_then(|p| p["relations"].as_array()).cloned().unwrap_or_default(),
         findings: p.map(crate::findings::of_part).unwrap_or_default(),
-        no_bus: p.and_then(|p| p["no_bus"].as_array()).cloned().unwrap_or_default(),
+        other_lines: p.and_then(|p| p["other_lines"].as_array()).cloned().unwrap_or_default(),
         tables: p
             .and_then(|p| p.get("tables"))
             .and_then(|t| serde_json::from_value(t.clone()).ok())
@@ -1190,7 +1207,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         error: None,
         relations: vec![],
         findings: vec![],
-        no_bus: vec![],
+        other_lines: vec![],
         tables: vec![],
         segments: None,
         segment: None,
@@ -1203,7 +1220,9 @@ mod tests {
 
     #[test]
     fn who_does_not_answer_on_a_bus() {
-        let of = |protocol: &str, layers: Value| unanswered(protocol, layers.as_object().unwrap());
+        let on =
+            |protocol: &str, params: Value, layers: Value| unanswered(protocol, &params, layers.as_object().unwrap());
+        let of = |protocol: &str, layers: Value| on(protocol, json!({}), layers);
         let can = |acks: &[bool]| json!({"frames": acks.iter().map(|a| json!({"s": 1, "id": 5, "ack": a})).collect::<Vec<_>>()});
         assert_eq!(of("can", can(&[false, false])), Some(Unanswered::Frames(2)));
         assert_eq!(of("can", can(&[false, true])), None);
@@ -1222,6 +1241,12 @@ mod tests {
         let scan: Vec<(i64, bool)> = (8..120).map(|a| (a, a == 0x50)).collect();
         assert_eq!(of("i2c", i2c(&scan)), None);
         assert_eq!(of("uart", can(&[false])), None);
+        // (a chip with no address: by its name)
+        let tm = |t: &[(i64, bool)]| on("i2c", json!({"device": "TM1637"}), i2c(t));
+        let silent = tm(&[(1, false), (0x78, false)]);
+        assert_eq!(silent, Some(Unanswered::Device("TM1637".into())));
+        assert_eq!(silent.unwrap().text(crate::text::Lang::En), "no answer from TM1637");
+        assert_eq!(tm(&[(1, true), (0x78, false)]), None);
     }
 
     #[test]

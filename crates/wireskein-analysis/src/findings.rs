@@ -559,7 +559,11 @@ fn i2c(b: &Bus, lines: &[Line], n: i64, to: &mut Pieces) {
                 lines: both(),
                 s: tick(t, "s"),
                 e: tick(t, "e"),
-                more: json!({"addr": t["addr"], "rw": t["rw"]}),
+                // (a chip with no address, known by its commands)
+                more: match b.params.get("device") {
+                    Some(d) => json!({"device": d}),
+                    None => json!({"addr": t["addr"], "rw": t["rw"]}),
+                },
             });
         }
     }

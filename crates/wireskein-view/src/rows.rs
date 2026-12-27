@@ -1077,6 +1077,26 @@ mod tests {
     }
 
     #[test]
+    fn a_display_on_three_wires_tells_its_commands_itself() {
+        let word = |s: i64, v: u32, dc: u8| json!({"s": s, "e": s + 80, "pin": "SDA", "value": v, "dc": dc});
+        let doc = json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{
+            "protocol": "spi", "verdict": "confirmed", "score": 1.0, "params": {"word_bits": 9, "dc": "first_bit"},
+            "roles": {"clk": "SCL", "cs": "CS", "mosi": "SDA"},
+            "layers": {"transfers": [{"s": 0, "e": 280, "SDA": "2a0007", "dc": "00ffff"}],
+                       "words": [word(0, 0x2a, 0), word(100, 0, 1), word(200, 7, 1)]}
+        }]}]});
+        let lines = ["SCL", "CS", "SDA"].map(String::from);
+        let c = crate::analysis::from_document(&doc, 0, &lines).claims.remove(0);
+        let m = merges_of(&c)[0];
+        let row: Vec<Option<String>> = match merged_content(&c, m, &view(0.0, 300.0), 7.0, |_, _| (false, false)) {
+            LaneContent::Ann(b) => b.into_iter().map(|b| b.text).collect(),
+            _ => panic!(),
+        };
+        assert_eq!(row, ["CMD 2A", "0x00", "0x07"].map(|t| Some(t.to_string())));
+        assert_eq!(over_text(&c, m, 0, 200.0, 7.0), Some(Some("2A: 00 07".into())));
+    }
+
+    #[test]
     fn a_tm1637_s_bytes_are_as_it_means_them() {
         let word = |s: i64, v: u32| json!({"s": s, "e": s + 90, "pin": "DIO", "value": v});
         let doc = json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{

@@ -100,3 +100,61 @@ def test_another_bus_s_select_is_no_line_of_commands():
     cap = Capture(RATE, n, lines)
     claims = decode.export(decode.analyze(cap), cap)["claims"]
     assert not [c for c in claims if "dc" in c["roles"]], claims
+
+
+def _on_three_wires(transfers: list, rate: float = 24e6, **kw):
+    """A display without the line: before each byte a bit that says what it is. transfers: (command, what goes with
+    it)."""
+    w, t, half = {"SCL": gen.Wave(0), "SDA": gen.Wave(0), "CS": gen.Wave(1)}, 0.1e-3, 0.1e-6
+    for command, data in transfers:
+        w["CS"].set(t, 0)
+        t += 5 * half
+        for v in [command, *(0x100 | b for b in data)]:
+            for k in range(8, -1, -1):
+                w["SDA"].set(t, v >> k & 1)
+                w["SCL"].set(t + half, 1)
+                w["SCL"].set(t + 2 * half, 0)
+                t += 2 * half
+        t += 5 * half
+        w["CS"].set(t, 1)
+        t += 5e-6
+    return gen.quantize(w, rate, t + 0.1e-3, np.random.default_rng(4), **kw)
+
+
+DRAWN = [(0x2a, bytes([0, 16, 0, 19])), (0x2b, bytes([0, 32, 0, 35])), (0x2c, b"\xf8\x00\x07\xe0" * 8), (0x29, b"")]
+
+
+@pytest.mark.parametrize("engine", ["none", None] if HAS_CORE else ["none"])
+@pytest.mark.parametrize("transfers", [DRAWN, [(0x2c, b"\xf8\x00" * 8)] * 3], ids=["drawn", "one colour"])
+def test_a_display_on_three_wires(transfers, engine, monkeypatch):
+    monkeypatch.delenv(_engines.ENGINE_ENV, raising=False)
+    monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+    if engine:
+        monkeypatch.setenv("WIRESKEIN_RUST", engine)
+    cap = _on_three_wires(transfers)
+    (c,) = decode.export(decode.analyze(cap), cap, "all")["claims"]
+    assert (c["protocol"], c["verdict"]) == ("spi", "confirmed")
+    assert c["roles"] == {"clk": "SCL", "cs": "CS", "mosi": "SDA"}
+    assert (c["params"]["word_bits"], c["params"]["dc"]) == (9, "first_bit") and "direction" not in c["params"]
+    t = c["layers"]["transfers"]
+    assert [(x["SDA"], x["dc"]) for x in t] == [
+        (f"{k:02x}" + bytes(d).hex(), "00" + "ff" * len(d)) for k, d in transfers]
+    assert [(w["value"], w["dc"]) for w in c["layers"]["words"]][:2] == [
+        (transfers[0][0], 0), (transfers[0][1][0], 1)]
+
+
+@pytest.mark.parametrize("engine", ["none", None] if HAS_CORE else ["none"])
+def test_a_line_round_i2c_s_transactions_makes_no_display_of_it(engine, monkeypatch):
+    monkeypatch.delenv(_engines.ENGINE_ENV, raising=False)
+    monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+    if engine:
+        monkeypatch.setenv("WIRESKEIN_RUST", engine)
+    w, t = {"SCL": gen.Wave(1), "SDA": gen.Wave(1), "TRIG": gen.Wave(0)}, 0.1e-3
+    for k in range(6):
+        w["TRIG"].set(t, 1)
+        t = gen.i2c(w["SCL"], w["SDA"], t + 2e-6, [{"addr": 0x3c, "rw": "write", "bytes": bytes([0, 0xae + k, 7 * k])}], 400e3)
+        w["TRIG"].set(t + 2e-6, 0)
+        t += 50e-6
+    cap = gen.quantize(w, 10e6, t, np.random.default_rng(4))
+    claims = decode.export(decode.analyze(cap), cap)["claims"]
+    assert [(c["protocol"], c["verdict"]) for c in claims] == [("i2c", "confirmed")], claims

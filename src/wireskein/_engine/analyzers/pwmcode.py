@@ -104,13 +104,15 @@ class OokPlugin:
             x = w[a:last] / p
             if not OOK_BITS[0] <= last - a <= OOK_BITS[1] or np.any((x >= SHORT_MAX) & (x <= LONG_MIN)):
                 continue
-            if z + 1 < len(st) and st[z + 1] - st[z] < OOK_REST * p:
-                continue                                     # (cut out of something longer)
+            # (no low after it: cut out of something longer, or noise at once behind a code sent before)
+            rests = z + 1 >= len(st) or st[z + 1] - st[z] >= OOK_REST * p
             bits = "".join("1" if v > 0.5 else "0" for v in x)
             if "0" not in bits or "1" not in bits:
                 continue
             rows.append({"s": int(st[a]), "e": int(st[last - 1]) + int(p + 0.5), "bits": last - a, "data": bits,
-                         "value": format(int(bits, 2), f"0{(last - a + 3) // 4}x"), "bit_ticks": p})
+                         "value": format(int(bits, 2), f"0{(last - a + 3) // 4}x"), "bit_ticks": p, "rests": rests})
+        sent = {r["data"] for r in rows if r["rests"]}
+        rows = [r for r in rows if r.pop("rests") or r["data"] in sent]
         # (a code the recording cuts is no other code)
         full = max((r["bits"] for r in rows), default=0)
         rows = [r for k, r in enumerate(rows) if r["bits"] == full or 0 < k < len(rows) - 1]

@@ -67,7 +67,8 @@ def _transactions(r: dict) -> list[dict]:
 def _spi_lines(r: dict) -> dict:
     """SPI's frames per data line: {pin: [bytes of each transfer]}."""
     tr = (r.get("layers") or {}).get("transfers", [])
-    pins = [k for k in (tr[0] if tr else {}) if k not in ("s", "e")]
+    pins = [k for k in (tr[0] if tr else {}) if k not in ("s", "e")
+            and not (k == "dc" and (r.get("params") or {}).get("dc"))]
     return {p: [np.frombuffer(bytes.fromhex(x.get(p, "")), np.uint8).astype(np.int64) for x in tr] for p in pins}
 
 
