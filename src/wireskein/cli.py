@@ -1281,6 +1281,29 @@ def _stdout_closed() -> bool:
         return False
 
 
+START = """Start here:
+  wireskein FILE                    what a recording holds: its buses, how well they are read
+  wireskein analyze FILE            the buses and everything on them, as JSON
+  wireskein image FILE -o OUT.svg   the waveform as a picture
+  wireskein gui FILE                the app, in the browser
+  wireskein --help                  every command"""
+
+
+def _with_command(argv: list[str], commands) -> list[str]:
+    """The arguments with `summary` before a file named without a command (`wireskein capture.sr`); none at all: where
+    to start is said, exit 2."""
+    k = 0
+    while k < len(argv) and argv[k].startswith("--definitions"):
+        k += 1 if "=" in argv[k] else 2
+    if k >= len(argv):
+        print(START, file=sys.stderr)
+        sys.exit(2)
+    a = argv[k]
+    if a not in commands and not a.startswith("-") and (set(a) & set("./\\") or Path(a).is_file()):
+        return [*argv[:k], "summary", *argv[k:]]
+    return argv
+
+
 def main() -> None:
     """The command line. The reader of stdout gone (`wireskein analyze FILE | head`): ended quietly, with the code a
     shell gives a program SIGPIPE ends (141)."""
@@ -1563,7 +1586,7 @@ def _main() -> None:
                     help="how far off the start may be (e.g. 300us; a plain number is seconds; default from the probe)")
     al.add_argument("--apply-to", default=None, help="analog channels that get the result (default: all)")
     al.add_argument("--save", action="store_true", help="store it in the file as attach/alignment.json")
-    args, extra = ap.parse_known_args()
+    args, extra = ap.parse_known_args(_with_command(sys.argv[1:], sub.choices))
     if extra:
         # said by the subcommand's parser, as every other usage error: "wireskein CMD: error: ..." (interface §3)
         sub.choices[args.cmd].error(f"unrecognized arguments: {' '.join(extra)}")

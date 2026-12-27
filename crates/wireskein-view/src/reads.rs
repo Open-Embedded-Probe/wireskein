@@ -90,11 +90,15 @@ impl Reads {
 
     /// What was read at instant `i`: "SDA 1", "MOSI 1 · MISO 0" (empty: the document gives no values).
     pub fn read_at(&self, i: usize) -> String {
+        self.said_at(i, |name| name)
+    }
+    /// The same, each line by the name `shown` gives it.
+    fn said_at<'a>(&'a self, i: usize, shown: impl Fn(&'a str) -> &'a str) -> String {
         let parts: Vec<String> = self
             .data
             .iter()
             .zip(&self.values)
-            .filter_map(|(name, v)| v.get(i).map(|b| format!("{name} {b}")))
+            .filter_map(|(name, v)| v.get(i).map(|b| format!("{} {b}", shown(name))))
             .collect();
         parts.join(" · ")
     }
@@ -143,15 +147,16 @@ pub struct ReadMarks {
 }
 
 /// The marks of every claim's sampling edges in view, each on its clock's lane (none on a thin lane, or for a clock
-/// whose lane is not among `lanes`; none of a bus not shown on the waveform, `hidden`).
+/// whose lane is not among `lanes`; none of a bus not shown on the waveform).
 pub fn marks_in(
     doc: &Document,
     claims: &[Claim],
-    hidden: &[usize],
+    layout: &crate::layout::Layout,
     lanes: &[LaneScene],
     vp: &Viewport,
     lang: Lang,
 ) -> Vec<ReadMarks> {
+    let hidden = &layout.hidden_claims;
     let mut out = vec![];
     for (ci, c) in claims.iter().enumerate().filter(|(ci, _)| !hidden.contains(ci)) {
         let Some(r) = &c.reads else { continue };
@@ -167,7 +172,7 @@ pub fn marks_in(
         let marks = (first..end)
             .filter(|&i| of_word(r.t[i]))
             .map(|i| {
-                let read = r.read_at(i);
+                let read = r.said_at(i, |name| layout.shown_name(name));
                 ReadMark {
                     x: vp.x_of(r.t[i] as f64),
                     said: if read.is_empty() {
@@ -306,7 +311,10 @@ pub fn bits_in(
                             _ => char::from(b'0' + bit.min(1)),
                         },
                         aside: matches!(what, What::Stuffed | What::Start | What::Stop | What::Asks),
-                        said: fill(tr("reads.here", lang), &[("read", format!("{name} {bit}{read}"))]),
+                        said: fill(
+                            tr("reads.here", lang),
+                            &[("read", format!("{} {bit}{read}", layout.shown_name(name)))],
+                        ),
                     }
                 })
                 .collect();

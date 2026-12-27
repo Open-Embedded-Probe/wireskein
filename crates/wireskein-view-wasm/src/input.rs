@@ -599,7 +599,8 @@ impl WaveInput {
             {
                 let it = *l.track.item(item.row);
                 cmds.push(Command::SelectItem { item, from: None });
-                if double {
+                // (an event at an instant has no width to show)
+                if double && !l.track.instant() {
                     let w = (it.e - it.s).max(1) as f64;
                     cmds.push(Command::ShowRange {
                         t0: it.s as f64 - w * 0.25,

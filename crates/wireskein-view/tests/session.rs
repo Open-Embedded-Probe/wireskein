@@ -202,6 +202,36 @@ fn cursors_measure_edges_and_duty_between_them() {
 }
 
 #[test]
+fn what_the_pointer_is_on_is_measured_on_the_waveform() {
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    let mut at = |t0: f64, t1: f64| {
+        s.apply(Command::ShowRange { t0, t1 }).unwrap();
+        let sc = s.scene(V, 7.0).unwrap();
+        let (y, x) = (sc.lanes[0].y + 3.0, sc.viewport.x_of(1005.0));
+        let hover = s.hover_at(1005.0, y);
+        s.apply(hover).unwrap();
+        (wireskein_view::pointed::at(&s, &sc, x, y).unwrap(), x)
+    };
+    // the pulse from 1000 to 1010: its width in its middle, the period of 20 under the line
+    let (o, x) = at(995.0, 1035.0);
+    let said: Vec<&str> = o.words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].starts_with("10") && said[1].contains("50.0%"), "{said:?}");
+    assert!((o.words[0].x - x).abs() < 1.0 && o.words[0].middle && !o.words[1].middle);
+    // too narrow for it: the width is the first line of what is under the line
+    let (o, _) = at(0.0, 4000.0);
+    assert_eq!(o.words.len(), 1);
+    assert_eq!(o.words[0].text.lines().count(), 2, "{:?}", o.words);
+    // before the first change: a stretch whose beginning is not in the recording has no width, and nothing is drawn
+    let sc = s.scene(V, 7.0).unwrap();
+    let hover = s.hover_at(1.0, sc.lanes[0].y + 3.0);
+    s.apply(hover).unwrap();
+    let (x, y) = (sc.viewport.x_of(1.0), sc.lanes[0].y + 3.0);
+    assert_eq!(wireskein_view::pointed::at(&s, &sc, x, y), None);
+}
+
+#[test]
 fn edges_and_glitches_found_from_the_view() {
     let mut s = open(clock_and_glitch());
     run_jobs(&mut s);

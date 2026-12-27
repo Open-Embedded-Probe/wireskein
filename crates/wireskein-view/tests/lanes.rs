@@ -1363,3 +1363,33 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     let off = s.place_at(view, 100.0, 1.0).unwrap();
     assert!(off.row.is_none() && s.wave_menu(Some(off)).items.iter().all(|i| i.id != "lanes.row_hide"));
 }
+
+/// What is chosen keeps the zoom: pressed on the waveform it was seen there, and a START has no width to zoom to. A row
+/// of a list too narrow to see is zoomed to.
+#[test]
+fn an_item_chosen_keeps_the_zoom() {
+    use wireskein_view::search::ItemRef;
+    let mut s = demo();
+    let l = s.lists[0].id;
+    let i2c = claim(&s, "i2c", "SDA");
+    let layer = |s: &Session, name: &str| {
+        let ls = &s.analysis().unwrap().claims[i2c].layers;
+        ls.iter().position(|l| l.name == name).unwrap()
+    };
+    let (ends, words) = (layer(&s, "conditions"), layer(&s, "words"));
+    let mut tpp = |layer, from| {
+        s.apply(Command::Fit).unwrap();
+        let was = s.view().vp.tpp;
+        let item = ItemRef {
+            claim: i2c,
+            layer,
+            row: 2,
+        };
+        s.apply(Command::SelectItem { item, from }).unwrap();
+        s.view().vp.tpp / was
+    };
+    assert_eq!(tpp(ends, None), 1.0);
+    assert_eq!(tpp(ends, Some(l)), 1.0);
+    assert_eq!(tpp(words, None), 1.0);
+    assert!(tpp(words, Some(l)) < 0.5);
+}

@@ -23,6 +23,7 @@ pub mod pyfmt;
 pub mod sound;
 pub mod sr;
 pub mod stream;
+mod table;
 pub mod vcd;
 pub mod write;
 pub mod wsk;

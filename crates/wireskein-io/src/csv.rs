@@ -20,6 +20,8 @@
 //!   first's times the rate, rounded; without the rate as Logic 2's.
 //!
 //! A column of values not only 0 and 1 is an analog line, in volts for Logic 2's (`name (unit)` gives its unit).
+//!
+//! Any other table of numbers with a column of times first, an oscilloscope's say, is `table`'s.
 
 use crate::pyfmt::repr_f64;
 use crate::sound::TICKS_MAX;
@@ -690,26 +692,25 @@ pub fn write_csv_every(path: &Path, cap: &Capture, every: Option<f64>) -> Result
 }
 
 /// Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark), or another tool's
-/// (`Foreign`: Logic 2's `Time [s],` or `Trigger [s],Time [s],`, DSView's `Time(s),` after its `;` lines).
+/// (`Foreign`: Logic 2's `Time [s],` or `Trigger [s],Time [s],`, DSView's `Time(s),` after its `;` lines), or a table of
+/// numbers with a column of times (`table`).
 pub fn looks_like(head: &[u8]) -> bool {
     let mut h = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
     if h.starts_with(b"time_s,tick") && matches!(h.get(11), None | Some(b',' | b'\r' | b'\n')) {
         return true;
     }
+    if h.starts_with(b"Time [s],") || h.starts_with(b"Trigger [s],Time [s],") {
+        return true;
+    }
     // the comment lines before the head (DSView's)
     let mut dsview = false;
-    while h.first() == Some(&b';') {
+    while h.first() == Some(&b';')
+        && let Some(i) = h.iter().position(|&c| c == b'\n')
+    {
         dsview = true;
-        match h.iter().position(|&c| c == b'\n') {
-            Some(i) => h = &h[i + 1..],
-            None => return false,
-        }
+        h = &h[i + 1..];
     }
-    if dsview {
-        h.starts_with(b"Time(s),")
-    } else {
-        h.starts_with(b"Time [s],") || h.starts_with(b"Trigger [s],Time [s],")
-    }
+    dsview && h.starts_with(b"Time(s),") || crate::table::looks_like(head)
 }
 
 /// Another tool's CSV of lines (`read`).
@@ -802,12 +803,12 @@ fn records(text: &str) -> Result<Vec<Vec<String>>, String> {
     Ok(out)
 }
 
-fn gcd(a: i128, b: i128) -> i128 {
+pub(crate) fn gcd(a: i128, b: i128) -> i128 {
     if b == 0 { a.abs() } else { gcd(b, a % b) }
 }
 
 /// (n, d) reduced, d > 0; a term past an i64 is 0 (no rate, no start: `sound` refuses it).
-fn reduced(n: i128, d: i128) -> (i64, i64) {
+pub(crate) fn reduced(n: i128, d: i128) -> (i64, i64) {
     let g = gcd(n, d).max(1) * if d < 0 { -1 } else { 1 };
     let term = |x: i128| i64::try_from(x).unwrap_or(0);
     match (term(n / g), term(d / g)) {
@@ -984,6 +985,14 @@ pub fn read(text: &str) -> Result<Capture, String> {
         comments.push(line.trim_end_matches('\r'));
         rest = after;
     }
+    let mut first = rest.split('\n').next().unwrap_or("").split(',');
+    let first = (first.next().unwrap_or(""), first.next().unwrap_or("").trim());
+    let known = matches!(first.0, "Time [s]" | "Trigger [s]")
+        || !comments.is_empty() && first.0 == "Time(s)"
+        || (first.0.trim(), first.1) == ("time_s", "tick");
+    if !known && let Some(t) = crate::table::read(text)? {
+        return build(&t.heads, &t.cols, t.ticks, t.tick_hz);
+    }
     let recs = records(rest)?;
     let Some((head, rows)) = recs.split_first() else {
         return Err("an empty CSV".into());
@@ -995,7 +1004,11 @@ pub fn read(text: &str) -> Result<Capture, String> {
     } else if comments.is_empty() && head.first().is_some_and(|h| h == "Time [s]" || h == "Trigger [s]") {
         Some(Foreign::Logic2)
     } else {
-        return Err("not a CSV of lines: its head is not time_s,tick,... (nor Logic 2's or DSView's)".into());
+        return Err(
+            "not a CSV of lines: its head is not time_s,tick,... (nor Logic 2's or DSView's), and it is no table of \
+             numbers with their times first"
+                .into(),
+        );
     };
     if rows.is_empty() {
         return Err("a CSV of no rows".into());
@@ -1091,7 +1104,7 @@ pub fn read(text: &str) -> Result<Capture, String> {
         cols.push(col);
     }
     let unit = if foreign == Foreign::Logic2 { "V" } else { "" };
-    build(&names, &cols, ticks, tick_hz, unit)
+    build(&heads_of(&names, &cols, unit), &cols, ticks, tick_hz)
 }
 
 /// `read` of a CSV as `lines_csv` writes it (`time_s,tick,...`).
@@ -1124,21 +1137,37 @@ fn read_ours(head: &[String], rows: &[Vec<String>]) -> Result<Capture, String> {
     let cols: Vec<Vec<String>> = (2..head.len())
         .map(|j| rows.iter().map(|r| r[j].clone()).collect())
         .collect();
-    build(&names, &cols, ticks, tick_hz, "")
+    build(&heads_of(&names, &cols, ""), &cols, ticks, tick_hz)
 }
 
-/// A capture of one part from the value columns (`cols[j]`: column j's cell at each row) at the rows' ticks (from 0);
-/// an analog column's unit from its name (`name (unit)`), else `unit`.
+/// Whether a column is a logic line's.
+fn is_logic(col: &[String]) -> bool {
+    col.iter().all(|x| x == "0" || x == "1")
+}
+
+/// Each column's name and unit: an analog one's from its name (`name (unit)`), else `unit`.
+fn heads_of(names: &[String], cols: &[Vec<String>], unit: &str) -> Vec<(String, String)> {
+    (names.iter().zip(cols))
+        .map(
+            |(name, col)| match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
+                Some((n, u)) if !u.contains(['(', ')']) && !is_logic(col) => (n.to_string(), u.to_string()),
+                _ => (name.clone(), unit.to_string()),
+            },
+        )
+        .collect()
+}
+
+/// A capture of one part from the value columns (their names and units `heads`; `cols[j]`: column j's cell at each
+/// row) at the rows' ticks (from 0).
 fn build(
-    names: &[String],
+    heads: &[(String, String)],
     cols: &[Vec<String>],
     ticks: Vec<i64>,
     tick_hz: (i64, i64),
-    unit: &str,
 ) -> Result<Capture, String> {
     let n_rows = ticks.len();
     let n_ticks = ticks[n_rows - 1] + 1;
-    let is_dig: Vec<bool> = cols.iter().map(|c| c.iter().all(|x| x == "0" || x == "1")).collect();
+    let is_dig: Vec<bool> = cols.iter().map(|c| is_logic(c)).collect();
     let mut dig = vec![false; n_rows];
     for (i, d) in dig.iter_mut().enumerate().skip(1) {
         *d = cols.iter().zip(&is_dig).any(|(c, &g)| g && c[i] != c[i - 1]);
@@ -1147,15 +1176,7 @@ fn build(
     let mut lines = vec![];
     let mut traces = vec![];
     let mut skipped = vec![];
-    // each column's name and unit
-    let mut heads: Vec<(String, String)> = (names.iter().zip(&is_dig))
-        .map(
-            |(name, &g)| match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
-                Some((n, u)) if !g && !u.contains(['(', ')']) => (n.to_string(), u.to_string()),
-                _ => (name.clone(), unit.to_string()),
-            },
-        )
-        .collect();
+    let mut heads = heads.to_vec();
     crate::distinct(heads.iter_mut().map(|h| &mut h.0));
     for ((name, unit), (col, &g)) in heads.into_iter().zip(cols.iter().zip(&is_dig)) {
         if g {

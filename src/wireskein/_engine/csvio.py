@@ -10,7 +10,8 @@ row's, its tick rate from the time and tick columns, a column of only 0 and 1 a 
 (`name (unit)`, its samples evenly spaced on the rows, or on those where it changes). Other tools' CSV of lines too, as wireskein-io reads them
 (its `csv` module doc): Logic 2's raw export (`Time [s],...` digital with `X` for no data, `Trigger [s],Time [s],...`
 analog in volts; the tick the largest whole number of nanoseconds the rows' times are multiples of) and DSView's (`;`
-lines with `; Sample rate: ...`, then `Time(s), ...`; the tick a sample at that rate)."""
+lines with `; Sample rate: ...`, then `Time(s), ...`; the tick a sample at that rate). Any other table of numbers with
+a column of times first, an oscilloscope's say, is `csvtable`'s."""
 
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import _fileformat as fileformat
-from . import mathexpr
+from . import csvtable, mathexpr
 from .fileio import sound
 from .model import AnalogTrace, Capture, Channel
 
@@ -309,20 +310,18 @@ def write_csv(path: str | Path, cap: Capture, every: float | None = None) -> Pat
 
 def looks_like(head: bytes) -> bool:
     """Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark), or Logic 2's
-    (`Time [s],`, `Trigger [s],Time [s],`) or DSView's (`Time(s),` after its `;` lines)."""
+    (`Time [s],`, `Trigger [s],Time [s],`) or DSView's (`Time(s),` after its `;` lines), or a table of numbers with a
+    column of times (`csvtable`)."""
     h = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
     if h.startswith(b"time_s,tick") and h[11:12] in (b"", b",", b"\r", b"\n"):
         return True
+    if h.startswith((b"Time [s],", b"Trigger [s],Time [s],")):
+        return True
     dsview = False
-    while h[:1] == b";":
+    while h[:1] == b";" and b"\n" in h:
         dsview = True
-        i = h.find(b"\n")
-        if i < 0:
-            return False
-        h = h[i + 1:]
-    if dsview:
-        return h.startswith(b"Time(s),")
-    return h.startswith(b"Time [s],") or h.startswith(b"Trigger [s],Time [s],")
+        h = h[h.find(b"\n") + 1:]
+    return dsview and h.startswith(b"Time(s),") or csvtable.looks_like(head)
 
 
 def _rate_of(text: str):
@@ -455,12 +454,19 @@ def read_csv(path: str | Path) -> Capture:
 def _read(text: str) -> Capture:
     if text.startswith("\ufeff"):
         text = text[1:]
-    comments = []
+    whole, comments = text, []
     while text.startswith(";"):                          # the comment lines before the head (DSView's)
         line, nl, text = text.partition("\n")
         comments.append(line.rstrip("\r"))
         if not nl:
             text = ""
+    head = text.partition("\n")[0].split(",")
+    if not (head[0] in ("Time [s]", "Trigger [s]") or comments and head[0] == "Time(s)"
+            or [h.strip() for h in head[:2]] == ["time_s", "tick"]):
+        t = csvtable.read(whole)
+        if t is not None:
+            names, units, cols, ticks, tick_hz, _ = t
+            return _build(names, cols, ticks, tick_hz, units)
     try:
         recs = [r for r in csv.reader(io.StringIO(text, newline=""), strict=True) if r and r != [""]]
     except csv.Error:
@@ -475,7 +481,8 @@ def _read(text: str) -> Capture:
     elif not comments and head[0] in ("Time [s]", "Trigger [s]"):
         foreign = "logic2"
     else:
-        raise ValueError("not a CSV of lines: its head is not time_s,tick,... (nor Logic 2's or DSView's)")
+        raise ValueError("not a CSV of lines: its head is not time_s,tick,... (nor Logic 2's or DSView's), and it is "
+                         "no table of numbers with their times first")
     if not rows:
         raise ValueError("a CSV of no rows")
     for i, r in enumerate(rows):
@@ -576,16 +583,19 @@ def _read_ours(head: list[str], rows: list[list[str]]) -> Capture:
     return _build(head[2:], cols, ticks, tick_hz, "")
 
 
-def _build(names: list[str], cols: list[list[str]], ticks: list[int], tick_hz: Fraction, unit0: str) -> Capture:
-    """A capture of one part from the value columns at the rows' ticks (from 0) (wireskein-io's `build`)."""
+def _build(names: list[str], cols: list[list[str]], ticks: list[int], tick_hz: Fraction,
+           unit0: str | list[str]) -> Capture:
+    """A capture of one part from the value columns at the rows' ticks (from 0) (wireskein-io's `build`); `unit0`: the
+    unit of a column whose name has none, or each column's (its name is the whole of it then)."""
     n = len(ticks)
     is_dig = [all(x in ("0", "1") for x in c) for c in cols]
     dig = [False] + [any(g and c[i] != c[i - 1] for c, g in zip(cols, is_dig)) for i in range(1, n)]
     end = n > 1 and all(c[-1] == c[-2] for c in cols)
     channels, analog = [], []
-    names, units = list(names), [unit0] * len(names)     # each column's name and unit
+    known = isinstance(unit0, list)
+    names, units = list(names), unit0 if known else [unit0] * len(names)     # each column's name and unit
     for k, name in enumerate(names):
-        if not is_dig[k] and name.endswith(")") and " (" in name:
+        if not known and not is_dig[k] and name.endswith(")") and " (" in name:
             nm, u = name[:-1].rsplit(" (", 1)
             if "(" not in u and ")" not in u:
                 names[k], units[k] = nm, u

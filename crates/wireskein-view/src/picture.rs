@@ -22,20 +22,20 @@ pub type Palette = [&'static str; pal::N];
 pub const DARK: Palette = [
     "#15171c", "#1a1d23", "#2a2e36", "#dde1e8", "#8a93a3", "#6cb4ff", "#ffd14a", "#ff6bd6", "#5fe3ff", "#f2a63b",
     "#2f5d8c", "#8a6d1f", "#a0561a", "#b0303a", "#5a5a66", "#ffffff", "#3fb950", "#f04a4a", "#e3b341", "#f07a3a",
-    "#e39a2a", "#a48cf5",
+    "#e39a2a", "#a48cf5", "#1b1e24", "#8a93a3", "#ffd14a",
 ];
 /// The apps' light theme (web/src/gpu.ts `LIGHT`).
 pub const LIGHT: Palette = [
     "#fbfbfc", "#f1f3f6", "#dce0e6", "#1d222b", "#6a7280", "#1d6fd6", "#c27a00", "#d02fa8", "#008eb0", "#c86a00",
     "#c9dcf2", "#f3e1a6", "#f6c699", "#f2aeb3", "#c8c8d0", "#101010", "#1e8e3e", "#d02424", "#e3b341", "#f07a3a",
-    "#e39a2a", "#6a4fd0",
+    "#e39a2a", "#6a4fd0", "#e9ebef", "#4b525e", "#7d4e00",
 ];
 /// For print, with no colour: white paper, the waves and the texts black, the boxes in greys a black text is read on
 /// (the worse the box, the darker), no stripes under the lanes.
 pub const MONO: Palette = [
     "#ffffff", "none", "#c8c8c8", "#000000", "#505050", "#000000", "#404040", "#404040", "#707070", "#404040",
     "#e2e2e2", "#d2d2d2", "#bebebe", "#a0a0a0", "#d0d0d0", "#000000", "#404040", "#000000", "#909090", "#606060",
-    "#707070", "#707070",
+    "#707070", "#707070", "#ffffff", "#505050", "#404040",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -330,7 +330,8 @@ pub fn svg(p: &Paint, a: &Areas, title: &str, theme: Theme) -> String {
     num(&mut o, h);
     let _ = write!(o, "\" role=\"img\">\n<title>{}</title>\n<style>", esc(title));
     let rules = |o: &mut String, pal: &Palette| {
-        for (k, c) in pal.iter().enumerate() {
+        // (the names' column of an app's window is not in a picture)
+        for (k, c) in pal.iter().take(pal::SIDE).enumerate() {
             let _ = write!(o, ".f{k}{{fill:{c}}}.s{k}{{stroke:{c}}}");
         }
     };

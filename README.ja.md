@@ -348,7 +348,7 @@ wireskein convert long.sr part.wireskein --from 0.1 --to 0.5   # 抜粋。先頭
 ## 取り込みデータのデコード
 
 ```sh
-wireskein analyze capture.wireskein          # WireSkein ファイル、sigrok の .sr、VCD
+wireskein analyze capture.wireskein          # WireSkein ファイル、sigrok の .sr、VCD、CSV（オシロスコープのものも）
 wireskein analyze capture.sr --hint '{"protocols": ["i2c"]}'
 wireskein analyze m.wireskein --threshold TX=1.0,2.3        # アナログチャンネルをこの電圧でロジックとして読む（指定しなければ、サンプルからしきい値を見つける）
 wireskein analyze capture.sr --mode all --out result.json

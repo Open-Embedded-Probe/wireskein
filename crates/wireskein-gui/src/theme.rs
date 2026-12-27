@@ -32,6 +32,8 @@ pub struct Pal {
     /// the frame around the waveform (the bars, the sides), what lies raised on it (buttons, a block), the lines
     /// between, and what is chosen in a list
     pub panel: Color32,
+    /// the names' column beside the waveform: between it and the frame
+    pub side: Color32,
     pub raise: Color32,
     pub line: Color32,
     pub on: Color32,
@@ -64,6 +66,7 @@ pub fn pal(dark: bool) -> Pal {
             pass: Color32::from_rgb(0x3f, 0xb9, 0x50),
             fail: Color32::from_rgb(0xf0, 0x5a, 0x52),
             panel: Color32::from_rgb(0x1b, 0x1e, 0x24),
+            side: Color32::from_rgb(0x1b, 0x1e, 0x24),
             raise: Color32::from_rgb(0x28, 0x2d, 0x36),
             line: Color32::from_rgb(0x30, 0x35, 0x3f),
             on: Color32::from_rgb(0x1f, 0x44, 0x68),
@@ -76,10 +79,10 @@ pub fn pal(dark: bool) -> Pal {
             bg: Color32::from_rgb(0xfb, 0xfb, 0xfc),
             lane_alt: Color32::from_rgb(0xf1, 0xf3, 0xf6),
             grid: Color32::from_rgb(0xdc, 0xe0, 0xe6),
-            text: Color32::from_rgb(0x1d, 0x22, 0x2b),
-            dim: Color32::from_rgb(0x6a, 0x72, 0x80),
-            analog: Color32::from_rgb(0x1d, 0x6f, 0xd6),
-            accent: Color32::from_rgb(0xc2, 0x7a, 0x00),
+            text: Color32::from_rgb(0x1a, 0x1f, 0x27),
+            dim: Color32::from_rgb(0x4b, 0x52, 0x5e),
+            analog: Color32::from_rgb(0x12, 0x4e, 0x9e),
+            accent: Color32::from_rgb(0x7d, 0x4e, 0x00),
             cursor: [Color32::from_rgb(0xd0, 0x2f, 0xa8), Color32::from_rgb(0x00, 0x8e, 0xb0)],
             marker: Color32::from_rgb(0xc8, 0x6a, 0x00),
             ref_marker: Color32::from_rgb(0x6a, 0x4f, 0xd0),
@@ -89,19 +92,38 @@ pub fn pal(dark: bool) -> Pal {
             error: Color32::from_rgb(0xf2, 0xae, 0xb3),
             unread: Color32::from_rgb(0xc8, 0xc8, 0xd0),
             sel: Color32::from_rgb(0x10, 0x10, 0x10),
-            pass: Color32::from_rgb(0x1e, 0x8e, 0x3e),
-            fail: Color32::from_rgb(0xd0, 0x24, 0x24),
-            panel: Color32::from_rgb(0xf4, 0xf5, 0xf7),
-            raise: Color32::from_rgb(0xe4, 0xe7, 0xec),
-            line: Color32::from_rgb(0xd2, 0xd6, 0xdd),
-            on: Color32::from_rgb(0xc7, 0xde, 0xf6),
+            pass: Color32::from_rgb(0x12, 0x5f, 0x27),
+            fail: Color32::from_rgb(0xa8, 0x16, 0x16),
+            panel: Color32::from_rgb(0xd8, 0xdb, 0xe0),
+            side: Color32::from_rgb(0xe9, 0xeb, 0xef),
+            raise: Color32::from_rgb(0xec, 0xee, 0xf1),
+            line: Color32::from_rgb(0xb3, 0xb9, 0xc2),
+            on: Color32::from_rgb(0xa6, 0xc6, 0xe8),
             go: Color32::from_rgb(0x1f, 0x7a, 0x3d),
-            alert: Color32::from_rgb(0xa8, 0x68, 0x00),
+            alert: Color32::from_rgb(0x7a, 0x4a, 0x00),
         }
     }
 }
 
 impl Pal {
+    /// The colours on the waveform's own ground. In the light theme it is the brightest there is and what is around it
+    /// darker, so what is written around it is darker too; on the waveform the inks stay as light as a picture's
+    /// (`wireskein_view::picture::LIGHT`). In the dark theme the two are the same.
+    pub fn on_waveform(self) -> Pal {
+        if self.dark {
+            return self;
+        }
+        Pal {
+            text: Color32::from_rgb(0x1d, 0x22, 0x2b),
+            dim: Color32::from_rgb(0x6a, 0x72, 0x80),
+            analog: Color32::from_rgb(0x1d, 0x6f, 0xd6),
+            accent: Color32::from_rgb(0xc2, 0x7a, 0x00),
+            pass: Color32::from_rgb(0x1e, 0x8e, 0x3e),
+            fail: Color32::from_rgb(0xd0, 0x24, 0x24),
+            alert: Color32::from_rgb(0xa8, 0x68, 0x00),
+            ..self
+        }
+    }
     /// How a row of the results reads at a glance, as a dot or as text.
     pub fn level(&self, l: wireskein_view::summary::Level) -> Color32 {
         use wireskein_view::summary::Level as L;

@@ -674,7 +674,17 @@ fn run() -> ExitCode {
         }
     }
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
-        return usage_error("", "the following arguments are required: cmd");
+        // (Python's `cli.START`)
+        eprintln!("Start here:");
+        for (cmd, what) in [
+            ("FILE", "what a recording holds: its buses, how well they are read"),
+            ("analyze FILE", "the buses and everything on them, as JSON"),
+            ("image FILE -o OUT.svg", "the waveform as a picture"),
+            ("--help", "every command"),
+        ] {
+            eprintln!("  {PROG} {cmd:<23} {what}");
+        }
+        return ExitCode::from(2);
     };
     let rest = &args[1..];
     match cmd {
@@ -706,6 +716,8 @@ fn run() -> ExitCode {
             cmd,
             &format!("{cmd} is not in the Rust command line yet: use `wireskein {cmd}`"),
         ),
+        // a file named without a command
+        f if !f.starts_with('-') && (f.contains(['.', '/', '\\']) || std::path::Path::new(f).is_file()) => summary::summary(&args),
         _ => usage_error(
             "",
             &format!(

@@ -147,6 +147,12 @@ pub enum AnalogView {
     Bands(Vec<Option<Band>>),
 }
 
+/// Where a value lies on a lane whose top is `top`, `h` high, that shows `range` (one beyond it at the lane's edge).
+pub fn lane_y(v: f32, range: (f32, f32), top: f32, h: f32) -> f32 {
+    let (lo, hi) = (range.0, range.1.max(range.0 + 1e-6));
+    (top + h - 4.0 - place(v, lo, hi) * (h - 8.0)).clamp(top + 1.0, top + h - 1.0)
+}
+
 /// The points in runs to join: broken where a sample has no value.
 pub fn runs(points: &[(f32, f32)]) -> impl Iterator<Item = &[(f32, f32)]> {
     points.split(|p| !p.1.is_finite()).filter(|r| !r.is_empty())
@@ -502,6 +508,16 @@ pub fn grid(lo: f64, hi: f64, height: f32) -> (f64, Vec<f64>) {
     let last = (hi / step).floor() as i64;
     let lines = (first..=last).take(64).map(|k| k as f64 * step).collect();
     (step, lines)
+}
+
+/// An analog lane's scale, for its label: its grid's step and the range it shows ("1 V/div  0.10…3.29 V"; written on
+/// the plot, a line at its top runs through it).
+pub fn scale_said((lo, hi): (f32, f32), step: f64, unit: &str) -> String {
+    let range = format!("{lo:.2}\u{2026}{hi:.2} {unit}");
+    match step > 0.0 {
+        true => format!("{}  {range}", per_div(step, unit)),
+        false => range,
+    }
 }
 
 /// A grid's step as "500 mV/div" (an SI prefix on the unit).

@@ -441,7 +441,7 @@ A logic `.sr` is converted a block of samples at a time, straight into the WireS
 ## Decoding a capture
 
 ```sh
-wireskein analyze capture.wireskein          # a WireSkein file, a sigrok .sr or a VCD
+wireskein analyze capture.wireskein          # a WireSkein file, a sigrok .sr, a VCD or a CSV (an oscilloscope's too)
 wireskein analyze capture.sr --hint '{"protocols": ["i2c"]}'
 wireskein analyze m.wireskein --threshold TX=1.0,2.3        # an analog channel read as logic there (else at a threshold found from its samples)
 wireskein analyze capture.sr --mode all --out result.json

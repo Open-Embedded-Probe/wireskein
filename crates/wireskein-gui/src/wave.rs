@@ -541,13 +541,20 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         return;
     }
     bar(ui, cx, view);
-    let pal = cx.u.pal;
+    // (what is written on the names' column is in the window's own colours, `side`)
+    let (pal, side) = (cx.u.pal.on_waveform(), cx.u.pal);
     let avail = ui.available_rect_before_wrap();
     let (resp, painter) = ui.allocate_painter(avail.size(), Sense::click_and_drag());
     let rect = resp.rect;
     cx.t.wave_rects.insert(view.0, rect);
     painter.rect_filled(rect, 0.0, pal.bg);
     let plot_l = rect.left() + LABEL_W;
+    // the names' column: a part of what is around the waveform, which is the brightest of the light theme
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, pos2(plot_l, rect.bottom())),
+        0.0,
+        side.side,
+    );
     let plot_w = (rect.right() - plot_l).max(10.0);
     if cx.s.view_by(view).is_some_and(|v| (v.vp.width - plot_w).abs() > 0.5) {
         cx.run(Command::ResizeView { view, width: plot_w });
@@ -769,7 +776,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             Align2::LEFT_CENTER,
             cx.s.tr("bands.title"),
             FontId::proportional(crate::theme::px(10.0)),
-            pal.dim,
+            side.dim,
         );
         // the label's menu: each kind on or off
         let id = ui.scope_id().with(("bands-menu", view.0));
@@ -1175,6 +1182,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             &scene,
             rect,
             plot_l,
+            lanes_top,
             lanes_top - st.scroll_y,
             resp.hover_pos(),
         );
@@ -1187,7 +1195,14 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         && let Some((lane, _)) = cx.s.lane_at(p.y - lanes_top + st.scroll_y)
         && let Some(tip) = cx.s.lane_tip(&lane.kind)
     {
-        tip_box(&painter, &pal, rect, pos2(p.x + 12.0, p.y + 14.0), tip);
+        tip_box(
+            &painter,
+            &pal,
+            rect,
+            pos2(p.x + 12.0, p.y + 14.0),
+            Align2::LEFT_TOP,
+            tip,
+        );
     }
     if scene.summary_progress < 1.0 {
         painter.text(
@@ -1249,7 +1264,7 @@ fn draw_lanes(
     lanes_rect: Rect,
     char_px: f32,
 ) -> usize {
-    let pal = cx.u.pal;
+    let (pal, side) = (cx.u.pal.on_waveform(), cx.u.pal);
     let plot_l = plot.left();
     let lane_painter = painter.with_clip_rect(lanes_rect);
     let plot_painter = painter.with_clip_rect(plot);
@@ -1283,7 +1298,7 @@ fn draw_lanes(
                 LaneContent::Digital(_) | LaneContent::Analog { .. } | LaneContent::Bus(_)
             )
         {
-            rect_x(&mut alt, lr.left(), lr.right(), lr.top(), lr.bottom(), pal.lane_alt);
+            rect_x(&mut alt, pr.left(), pr.right(), pr.top(), pr.bottom(), pal.lane_alt);
         }
         // what is chosen (its details shown): the channel, or a bus's lanes
         let chosen = match (&subject, &l.lane.kind) {
@@ -1321,13 +1336,13 @@ fn draw_lanes(
                     pos2(rect.left() + 14.0, lr.center().y),
                     &name,
                     11.0,
-                    pal.dim,
+                    side.dim,
                     end,
                 );
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
                     let at = pos2(named + 4.0, lr.center().y);
-                    label_text(&label_painter, at, &l.lane.tag, 11.0, pal.text, end);
+                    label_text(&label_painter, at, &l.lane.tag, 11.0, side.text, end);
                 }
                 if l.lane.head
                     && let Some(cl) = analysis.and_then(|a| a.claims.get(*claim))
@@ -1352,13 +1367,13 @@ fn draw_lanes(
                     pos2(rect.left() + 14.0, lr.center().y),
                     &name,
                     11.0,
-                    pal.dim,
+                    side.dim,
                     end,
                 );
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
                     let at = pos2(named + 4.0, lr.center().y);
-                    label_text(&label_painter, at, &l.lane.tag, 11.0, pal.text, end);
+                    label_text(&label_painter, at, &l.lane.tag, 11.0, side.text, end);
                 }
                 if l.lane.head
                     && let Some(cl) = s.reference_analysis().and_then(|a| a.claims.get(*claim))
@@ -1379,14 +1394,14 @@ fn draw_lanes(
                     rect.right(),
                     lr.top(),
                     lr.top() + 1.5,
-                    pal.accent,
+                    side.accent,
                 );
                 plot_painter.text(
                     pos2(plot_l + 4.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     &l.lane.label,
                     FontId::proportional(crate::theme::px(12.0)),
-                    pal.accent,
+                    side.accent,
                 );
             }
             (LaneKind::Group(_), LaneContent::Group { collapsed }) => {
@@ -1396,7 +1411,7 @@ fn draw_lanes(
                     Align2::LEFT_CENTER,
                     format!("{arrow} {}", l.lane.label),
                     FontId::proportional(crate::theme::px(12.0)),
-                    pal.text,
+                    side.text,
                 );
                 rect_x(
                     &mut mesh,
@@ -1428,9 +1443,9 @@ fn draw_lanes(
                 let (end, x) = match &channel {
                     Some(_) => {
                         let grip = if dragging {
-                            pal.accent
+                            side.accent
                         } else {
-                            pal.dim.gamma_multiply(0.7)
+                            side.dim.gamma_multiply(0.7)
                         };
                         for (dx, dy) in [(0.0, -4.0), (0.0, 0.0), (0.0, 4.0), (4.0, -4.0), (4.0, 0.0), (4.0, 4.0)] {
                             label_painter.circle_filled(pos2(rect.left() + 11.0 + dx, lr.center().y + dy), 1.0, grip);
@@ -1448,17 +1463,17 @@ fn draw_lanes(
                 let two = warn.is_some() && h >= 34.0;
                 let y = if two { lr.center().y - 7.0 } else { lr.center().y };
                 let ink = if dragging || picked(s, &l.lane.kind) {
-                    pal.accent
+                    side.accent
                 } else if l.lane.thin {
                     // a hidden channel's thin lane: its name, dimmer
-                    pal.dim
+                    side.dim
                 } else {
-                    pal.text
+                    side.text
                 };
                 let named = label_text(&label_painter, pos2(x, y), &l.lane.label, 12.5, ink, end);
                 // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
                 if !l.lane.tag.is_empty() && (two || warn.is_none()) {
-                    label_text(&label_painter, pos2(named + 4.0, y), &l.lane.tag, 11.0, pal.dim, end);
+                    label_text(&label_painter, pos2(named + 4.0, y), &l.lane.tag, 11.0, side.dim, end);
                 }
                 if let Some(w) = warn {
                     let at = if two {
@@ -1466,7 +1481,7 @@ fn draw_lanes(
                     } else {
                         pos2(named + 5.0, y)
                     };
-                    label_text(&label_painter, at, &w, 11.0, pal.alert, end);
+                    label_text(&label_painter, at, &w, 11.0, side.alert, end);
                 }
             }
         }
@@ -1569,15 +1584,6 @@ fn draw_lanes(
                         x += 2.0 * wireskein_view::paint::DASH;
                     }
                 }
-                if step > 0.0 {
-                    plot_painter.text(
-                        pos2(plot_l + 4.0, pr.top() + 1.0),
-                        Align2::LEFT_TOP,
-                        wireskein_view::analog::per_div(step, unit),
-                        FontId::proportional(crate::theme::px(9.5)),
-                        pal.dim,
-                    );
-                }
                 match view {
                     AnalogView::Points(pts) => {
                         for run in wireskein_view::analog::runs(pts) {
@@ -1616,9 +1622,9 @@ fn draw_lanes(
                 label_painter.text(
                     pos2(plot_l - 4.0, lr.bottom() - 2.0),
                     Align2::RIGHT_BOTTOM,
-                    format!("{lo:.2}…{hi:.2} {unit}"),
+                    wireskein_view::analog::scale_said((lo, hi), step, unit),
                     FontId::proportional(crate::theme::px(9.5)),
-                    pal.dim,
+                    side.dim,
                 );
             }
             LaneContent::Bus(segs) => {
@@ -1707,7 +1713,7 @@ fn draw_lanes(
                     Align2::LEFT_CENTER,
                     s.tr("flag.unread"),
                     FontId::proportional(crate::theme::px(8.5)),
-                    pal.dim,
+                    side.dim,
                 );
             }
             LaneContent::Group { .. } => {}
@@ -2038,7 +2044,7 @@ fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
     }
 }
 
-/// The pulse under the pointer, or the item under it, beside the pointer.
+/// What the pointer is on, on the waveform itself (`pointed`).
 #[allow(clippy::too_many_arguments)]
 fn pointer_tip(
     painter: &egui::Painter,
@@ -2046,79 +2052,46 @@ fn pointer_tip(
     scene: &Scene,
     rect: Rect,
     plot_l: f32,
+    lanes_top: f32,
     lanes_y0: f32,
     hover: Option<Pos2>,
 ) {
-    let pal = cx.u.pal;
-    let Some(p) = hover else { return };
-    let s = &*cx.s;
-    let axis = s.axis();
-    let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
-    let lane = scene
-        .lanes
-        .iter()
-        .find(|l| p.y >= lanes_y0 + l.y && p.y < lanes_y0 + l.y + l.lane.height);
-    let mut text = None;
-    let mut below = p.y + 14.0;
-    if let Some(pu) = s.hover_pulse() {
-        let mut t = format!("{} {}", if pu.level == 1 { "H" } else { "L" }, s.tr("m.width"));
-        if let Some(w) = pu.width() {
-            t += &format!(" {}", axis.duration(w as f64));
-        }
-        if let Some(per) = pu.period() {
-            t += &format!(
-                "\n{} {} · {} · {} {:.1}%",
-                s.tr("m.period"),
-                axis.duration(per as f64),
-                wireskein_view::time::fmt_freq(hz / per as f64),
-                s.tr("m.duty"),
-                pu.duty().unwrap_or(0.0) * 100.0
-            );
-        }
-        if let Some(l) = lane {
-            below = lanes_y0 + l.y + l.lane.height + 2.0;
-            if let (Some(a), Some(b)) = (pu.prev, pu.next) {
-                let (xa, xb) = (
-                    plot_l + scene.viewport.x_of(a as f64),
-                    plot_l + scene.viewport.x_of(b as f64),
-                );
-                let yb = lanes_y0 + l.y + 2.0;
-                painter.line_segment([pos2(xa, yb), pos2(xb, yb)], Stroke::new(2.0, pal.accent));
-            }
-        }
-        text = Some(t);
-    } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
-        let x = p.x - plot_l;
-        // the main recording's item, or the reference's on the main one's time
-        if let (Some(b), Some(kind)) = (wireskein_view::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
-            && let Some(row) = b.row
-        {
-            text = s.item_tip(&b.lane_of(kind), row);
-        }
+    let pal = cx.u.pal.on_waveform();
+    let Some(o) = hover.and_then(|p| wireskein_view::pointed::at(cx.s, scene, p.x - plot_l, p.y - lanes_y0)) else {
+        return;
+    };
+    let at = |x: f32, y: f32| pos2(plot_l + x, lanes_y0 + y);
+    let fp = painter.with_clip_rect(Rect::from_min_max(pos2(plot_l, lanes_top), rect.max));
+    for &(x0, y0, x1, y1, share) in &o.shades {
+        let r = Rect::from_min_max(at(x0, y0), at(x1, y1));
+        fp.rect_filled(r, 0.0, pal.accent.gamma_multiply(share));
     }
-    // a mark where a bit was read, under the pointer: what was read there, before the pulse's
-    if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
-        && let Some(said) = wireskein_view::reads::said_at(scene, li, p.x - plot_l)
-    {
-        text = Some(match text {
-            Some(t) => format!("{said}\n{t}"),
-            None => said.to_string(),
-        });
+    if let Some((x0, y0, x1, y1)) = o.frame {
+        let r = Rect::from_min_max(at(x0, y0), at(x1, y1));
+        fp.rect_stroke(r, 0.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
     }
-    // in the frame of what was found worth a look: its words first
-    if let Some(f) = wireskein_view::findings::at(&scene.findings, p.x - plot_l, p.y - lanes_y0) {
-        text = Some(match text {
-            Some(t) => format!("{}\n{t}", f.said),
-            None => f.said.clone(),
-        });
+    for &(x0, y0, x1, y1) in &o.lines {
+        fp.line_segment([at(x0, y0), at(x1, y1)], Stroke::new(1.3, pal.accent));
     }
-    let Some(t) = text else { return };
-    tip_box(painter, &pal, rect, pos2(p.x + 12.0, below), t);
+    if let Some((x, y)) = o.dot {
+        fp.circle(at(x, y), 3.5, pal.accent, Stroke::new(1.5, pal.bg));
+    }
+    for w in o.words {
+        let align = match (w.left, w.middle) {
+            (true, false) => Align2::LEFT_TOP,
+            (true, true) => Align2::LEFT_CENTER,
+            (false, false) => Align2::CENTER_TOP,
+            (false, true) => Align2::CENTER_CENTER,
+        };
+        let to = pos2(plot_l + w.x, w.y_in(lanes_y0, rect.bottom()));
+        tip_box(painter, &pal, rect, to, align, w.text);
+    }
 }
 
-/// A tip's text on a box of its own at `at` (its top left), kept inside the panel's `rect`.
-fn tip_box(painter: &egui::Painter, pal: &crate::theme::Pal, rect: Rect, at: Pos2, text: String) {
+/// A tip's text on a box of its own at `at` (its place in it: `align`), kept inside the panel's `rect`.
+fn tip_box(painter: &egui::Painter, pal: &crate::theme::Pal, rect: Rect, at: Pos2, align: Align2, text: String) {
     let g = painter.layout_no_wrap(text, FontId::proportional(crate::theme::px(11.5)), pal.text);
+    let at = align.anchor_size(at, g.size()).min;
     let at = pos2(
         at.x.min(rect.right() - g.size().x - 6.0).max(rect.left() + 4.0),
         at.y.min(rect.bottom() - g.size().y - 4.0),
@@ -2510,9 +2483,10 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 && let Some(item) = cx.s.ann_hit(&lane.kind, t as Tick, &vp)
                 && let Some(l) = cx.s.analysis().and_then(|an| an.layer(item.claim, item.layer))
             {
-                let it = *l.track.item(item.row);
+                let (it, instant) = (*l.track.item(item.row), l.track.instant());
                 cx.run(Command::SelectItem { item, from: None });
-                if resp.double_clicked() {
+                // (an event at an instant has no width to show)
+                if resp.double_clicked() && !instant {
                     let w = (it.e - it.s).max(1) as f64;
                     cx.run(Command::ShowRange {
                         t0: it.s as f64 - w * 0.25,

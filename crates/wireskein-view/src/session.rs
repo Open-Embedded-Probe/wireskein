@@ -850,7 +850,7 @@ impl Session {
                     layer: 0,
                     row: 0,
                 };
-                self.select_item(item, None)?;
+                self.select_item(item, None, false)?;
             }
             Target::Findings { claim } => {
                 let a = self.analysis().ok_or("no analysis")?;
@@ -863,7 +863,7 @@ impl Session {
                 if let Some(list) = self.lists.first().map(|l| l.id) {
                     self.apply(Command::ListShow { list, claim, layer })?;
                 }
-                self.select_item(crate::search::ItemRef { claim, layer, row: 0 }, None)?;
+                self.select_item(crate::search::ItemRef { claim, layer, row: 0 }, None, false)?;
             }
             Target::Section { path, capture } => {
                 let r = self.run.as_ref().ok_or("no test run open")?;
@@ -3547,13 +3547,15 @@ impl Session {
         self.sync_list_terminals();
     }
 
-    fn select_item(&mut self, item: ItemRef, from: Option<ListId>) -> Result<(), String> {
+    /// An item chosen: the lists and terminals that follow go to it, the view is moved so that it is seen. `pressed`: on
+    /// the waveform.
+    fn select_item(&mut self, item: ItemRef, from: Option<ListId>, pressed: bool) -> Result<(), String> {
         let a = self.analysis().ok_or("no analysis")?;
         let l = a.layer(item.claim, item.layer).ok_or("no such layer")?;
         if item.row >= l.len() {
             return Err(format!("row {} of {}", item.row, l.len()));
         }
-        let it = *l.track.item(item.row);
+        let (it, instant) = (*l.track.item(item.row), l.track.instant());
         self.item = Some(item);
         self.item_from = from;
         // the lists that follow: to its row, or the row at its time
@@ -3578,7 +3580,9 @@ impl Session {
         }
         if self.view().follow || from.is_none() {
             let vp = self.view().vp;
-            if ((it.e - it.s) as f64) < 3.0 * vp.tpp {
+            // (one pressed on the waveform was seen there, and an event at an instant - a START, a STOP - has no width
+            // to zoom to: the view keeps its zoom)
+            if ((it.e - it.s) as f64) < 3.0 * vp.tpp && !instant && !pressed {
                 // too narrow to see: zoomed in until it takes a twentieth of the view
                 let span = ((it.e - it.s) as f64 * 20.0).max(vp.width as f64 / crate::MAX_PX_PER_TICK);
                 let c = (it.s + it.e) as f64 / 2.0;
@@ -3619,7 +3623,7 @@ impl Session {
         }
         let (s, item) = best.ok_or("no more errors")?;
         self.list_to(item, false);
-        self.select_item(item, None)?;
+        self.select_item(item, None, false)?;
         let v = self.view().vp;
         self.set_view(
             Viewport {
@@ -4397,7 +4401,7 @@ impl Session {
                 if from.is_none() {
                     self.list_to(item, true);
                 }
-                self.select_item(item, from)?
+                self.select_item(item, from, from.is_none())?
             }
             C::ClearItem => self.item = None,
             // (what it chooses: `detail::chosen_by`)
@@ -4694,7 +4698,7 @@ impl Session {
             C::SearchNext | C::SearchPrev => {
                 let h = self.search.step(matches!(cmd, C::SearchNext)).ok_or("no hits")?;
                 self.list_to(h, false);
-                self.select_item(h, None)?;
+                self.select_item(h, None, false)?;
             }
             C::NextEdge { line, kind } | C::PrevEdge { line, kind } => {
                 let fwd = matches!(cmd, C::NextEdge { .. });

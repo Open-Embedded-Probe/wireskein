@@ -25,6 +25,8 @@ import pytest
 from wireskein import _engines, _fileformat as fileformat, _rust, cli
 from wireskein.decode import _load
 
+from test_csv_tables import SHAPES
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "tests" / "data"
 EXAMPLES = sorted((DATA / "examples").glob("*.wireskein")) + sorted((ROOT / "examples" / "protocols").glob("*.wireskein"))
@@ -543,11 +545,15 @@ OTHER_CSVS = {
 }
 
 
+# (tables of numbers with their times first: an oscilloscope's)
+OTHER_CSVS |= SHAPES
+
+
 @pytest.mark.parametrize("name", list(OTHER_CSVS))
 def test_convert_from_other_tools_csv(tmp_path, name):
     # read by content in both command lines: the same capture, written again as the same CSV
-    src = tmp_path / f"{name}.csv"
-    src.write_text(OTHER_CSVS[name])
+    src = tmp_path / f"{name.replace(' ', '-')}.csv"
+    src.write_text(OTHER_CSVS[name], encoding="utf-8", newline="")
     assert fileformat.sniff(src) == "csv"
     a, b = tmp_path / "py.wireskein", tmp_path / "rs.wireskein"
     p, r = py("convert", src, a), rs("convert", src, b)
@@ -582,12 +588,25 @@ def test_other_tools_csv_read_as_their_lines(tmp_path):
     "; Sample rate: fast\nTime(s),A\n0,0\n1,1\n",                     # a rate not read
     "Trigger [s],A\n0,0\n1,1\n",                                      # no time after the trigger's
     "Time [s],A\n0.0000000001,0\n0.0000000002,1\n",                   # the same to the nanosecond
+    "Time,V\n0,1.5\n0.1,2.5\n0.2,1.5\n0.3,x\n",                       # a table's: no number,
+    "Time,V\n0,1.5\n0.1,2.5\n0.2,1.5\n0.3\n",                         # fields missing,
+    "Time,V\n0,1.5\n0.1,2.5\n0.2,1.5\n0.1,1.5\n",                     # going back
+    "Time,A\n0,0\n0.1,1\n0.1000000001,0\n0.4,1\n",                    # the same to the nanosecond
 ])
 def test_convert_from_a_bad_other_csv(tmp_path, text):
     f = tmp_path / "bad.csv"
     f.write_text(text)
     p, r = py("convert", f, tmp_path / "py.wireskein"), rs("convert", f, tmp_path / "rs.wireskein")
     assert (p[1], p[2]) == (r[1], r[2]) and p[2] != 0, (p, r)
+
+
+def test_a_file_without_a_command_is_its_summary(tmp_path):
+    for args in ([EXAMPLES[0]], [EXAMPLES[0], "--json"], [tmp_path / "gone.sr"]):
+        p, r, full = py(*args), rs(*args), py("summary", *args)
+        assert p == full and (p[1], p[2]) == (r[1], r[2])
+        assert p[0] == r[0]
+    p, r = py(), rs()
+    assert p[2] == r[2] == 2 and p[1].startswith("Start here:") and r[1].startswith("Start here:")
 
 
 def test_convert_from_sr_and_a_part(tmp_path):

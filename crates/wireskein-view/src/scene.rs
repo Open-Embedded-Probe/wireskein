@@ -789,13 +789,10 @@ impl Session {
             .filter(|(_, px)| inside(*px, *px))
             .collect();
         let (reads, bits) = match doc.analysis.as_ref() {
-            Some(a) if !self.layout.read_marks_off => {
-                let hidden = &self.layout.hidden_claims;
-                (
-                    crate::reads::marks_in(doc, &a.claims, hidden, &out, &vp, self.lang),
-                    crate::reads::bits_in(doc, &a.claims, &self.layout, &out, &vp, self.lang),
-                )
-            }
+            Some(a) if !self.layout.read_marks_off => (
+                crate::reads::marks_in(doc, &a.claims, &self.layout, &out, &vp, self.lang),
+                crate::reads::bits_in(doc, &a.claims, &self.layout, &out, &vp, self.lang),
+            ),
             _ => (vec![], vec![]),
         };
         let findings = if self.layout.findings_off {

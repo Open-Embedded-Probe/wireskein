@@ -1622,7 +1622,7 @@ fn the_frame_says_where_the_bits_were_read() {
     let a = &j["areas"];
     assert!(r["x"].as_f64().unwrap() >= a["plot_l"].as_f64().unwrap());
     assert!(r["y"].as_f64().unwrap() > a["lanes_top"].as_f64().unwrap());
-    // the pointer on the first mark: what was read there, said beside it
+    // the pointer on the first mark: what was read there, a line of what is said
     let ev = json!({"k": "move", "x": r["x"], "y": r["y"], "t": 0.0}).to_string();
     c.pointer(1, &ev);
     let (_, jp) = frame(&mut c);
@@ -1632,7 +1632,7 @@ fn the_frame_says_where_the_bits_were_read() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|t| t[2].as_str().is_some_and(|s| s.starts_with(said))),
+            .any(|t| t[2].as_str().is_some_and(|s| s.lines().any(|l| l == said))),
         "{said} not said"
     );
     // turned off: none in the frame, fewer shapes drawn

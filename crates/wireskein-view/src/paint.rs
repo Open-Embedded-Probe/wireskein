@@ -49,8 +49,13 @@ pub mod pal {
     pub const UNCHECKED: usize = 20;
     /// the compared recording's markers
     pub const REF_MARKER: usize = 21;
+    /// the names' column, a part of what is around the waveform, and what is written dim on it
+    pub const SIDE: usize = 22;
+    pub const SIDE_DIM: usize = 23;
+    /// the accent as text there (a channel picked)
+    pub const SIDE_ACCENT: usize = 24;
     /// how many there are
-    pub const N: usize = 22;
+    pub const N: usize = 25;
 }
 
 /// The code of a theme entry.
@@ -456,6 +461,8 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
     let vp = scene.viewport;
 
     if !a.bare {
+        // (the waveform is the brightest of the light theme, the darkest of the dark one: the names' column is around it)
+        p.rect(0.0, 0.0, plot_l, a.h, theme(pal::SIDE), 1.0);
         overview(&mut p, s, scene, a, ptr);
     }
 
@@ -563,7 +570,7 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
             6.0,
             (a.band_t + a.band_b) / 2.0,
             tr(s, "bands.title"),
-            theme(pal::DIM),
+            theme(if a.bare { pal::DIM } else { pal::SIDE_DIM }),
             LEFT + MIDDLE,
             10.0,
             2,
@@ -1095,6 +1102,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
     let lanes_clip = [0.0, a.lanes_top, w, a.h];
     // each channel's label marks (the trigger's, a warning in words: the core's, as the desktop app draws them)
     let marks = s.lane_marks(&s.chan_table());
+    let dim = if a.bare { pal::DIM } else { pal::SIDE_DIM };
     for (li, l) in scene.lanes.iter().enumerate() {
         let y0 = base_y + l.y;
         let h = l.lane.height;
@@ -1111,7 +1119,14 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     LaneContent::Digital(_) | LaneContent::Analog { .. } | LaneContent::Bus(_)
                 )
             {
-                p.rect(0.0, top, w, bot, theme(pal::LANE_ALT), 1.0);
+                p.rect(
+                    if a.bare { 0.0 } else { plot_l },
+                    top,
+                    w,
+                    bot,
+                    theme(pal::LANE_ALT),
+                    1.0,
+                );
             }
         });
         // the label
@@ -1132,7 +1147,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     (true, None) => 6,
                     _ => 2,
                 };
-                p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, clip);
+                p.text(14.0, cy, name, theme(dim), LEFT + MIDDLE, 11.0, clip);
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
                     p.text(
@@ -1154,7 +1169,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 if eye {
                     let right = plot_l - 4.0;
                     p.with_clip(label_clip, |p| {
-                        let (ex, d) = (right - MARK_W / 2.0, theme(pal::DIM));
+                        let (ex, d) = (right - MARK_W / 2.0, theme(dim));
                         p.seg(ex - 6.0, cy, ex, cy - 3.6, d, 1.0, 1.2);
                         p.seg(ex, cy - 3.6, ex + 6.0, cy, d, 1.0, 1.2);
                         p.seg(ex - 6.0, cy, ex, cy + 3.6, d, 1.0, 1.2);
@@ -1162,7 +1177,15 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         p.rect(ex - 1.5, cy - 1.5, ex + 1.5, cy + 1.5, d, 1.0);
                     });
                     if let Some(m) = more {
-                        p.text(right - MARK_W * 2.0, cy, m, theme(pal::ACCENT), LEFT + MIDDLE, 11.0, 2);
+                        p.text(
+                            right - MARK_W * 2.0,
+                            cy,
+                            m,
+                            theme(pal::SIDE_ACCENT),
+                            LEFT + MIDDLE,
+                            11.0,
+                            2,
+                        );
                     }
                 }
             }
@@ -1173,7 +1196,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 } else {
                     format!("  {}", l.lane.label)
                 };
-                p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
+                p.text(14.0, cy, name, theme(dim), LEFT + MIDDLE, 11.0, 2);
                 // (the speed its ends are set to, in the ink of a value: "UART 108300")
                 if !l.lane.tag.is_empty() {
                     p.text(
@@ -1224,10 +1247,10 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 p.with_clip(label_clip, |p| p.rect(3.0, top + 4.0, 6.0, bot - 4.0, c, ca));
                 // a picked channel's name in the accent (Ctrl+click: picked; dragged with the others)
                 let col = if is_picked(s, &l.lane.kind) {
-                    pal::ACCENT
+                    if a.bare { pal::ACCENT } else { pal::SIDE_ACCENT }
                 } else if l.lane.thin {
                     // a hidden channel's thin lane: its name, dimmer
-                    pal::DIM
+                    dim
                 } else {
                     pal::TEXT
                 };
@@ -1238,15 +1261,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 if mark.is_none() {
                     p.text(10.0, cy, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 2);
                     if !l.lane.tag.is_empty() {
-                        p.text(
-                            4.0,
-                            cy,
-                            l.lane.tag.clone(),
-                            theme(pal::DIM),
-                            AFTER + LEFT + MIDDLE,
-                            11.0,
-                            2,
-                        );
+                        p.text(4.0, cy, l.lane.tag.clone(), theme(dim), AFTER + LEFT + MIDDLE, 11.0, 2);
                     }
                 }
                 if let Some(mark) = mark {
@@ -1265,12 +1280,12 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         }
                     });
                     if h >= MARKS_MIN_H {
-                        let c = if over || open { pal::TEXT } else { pal::DIM };
+                        let c = if over || open { pal::TEXT } else { dim };
                         p.text(plot_l - MORE_X, cy, "⋯", theme(c), CENTER + MIDDLE, 13.0, 2);
                     }
                     p.with_clip(label_clip, |p| {
                         for (dx, dy) in [(0.0, -4.0), (0.0, 0.0), (0.0, 4.0), (4.0, -4.0), (4.0, 0.0), (4.0, 4.0)] {
-                            p.rect(10.0 + dx, cy + dy - 1.0, 12.0 + dx, cy + dy + 1.0, theme(pal::DIM), 0.7);
+                            p.rect(10.0 + dx, cy + dy - 1.0, 12.0 + dx, cy + dy + 1.0, theme(dim), 0.7);
                         }
                     });
                     let x = 10.0 + GRIP_W;
@@ -1281,15 +1296,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     p.text(x, y, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 5);
                     // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
                     if !l.lane.tag.is_empty() && (two || mark.warn.is_none()) {
-                        p.text(
-                            4.0,
-                            y,
-                            l.lane.tag.clone(),
-                            theme(pal::DIM),
-                            AFTER + LEFT + MIDDLE,
-                            11.0,
-                            5,
-                        );
+                        p.text(4.0, y, l.lane.tag.clone(), theme(dim), AFTER + LEFT + MIDDLE, 11.0, 5);
                     }
                     if let Some(w) = &mark.warn {
                         if two {
@@ -1303,7 +1310,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         p.with_clip(label_clip, |p| {
                             // the eye: the lane made a thin one of its name (hidden); a thin lane's eye, drawn
                             // closed (the lid's line and its lashes), brings it back
-                            let (ex, d) = (right - MARK_W / 2.0, theme(pal::DIM));
+                            let (ex, d) = (right - MARK_W / 2.0, theme(dim));
                             if mark.hidden {
                                 p.seg(ex - 6.0, cy - 1.5, ex - 3.0, cy + 1.0, d, 1.0, 1.2);
                                 p.seg(ex - 3.0, cy + 1.0, ex, cy + 2.0, d, 1.0, 1.2);
@@ -1333,7 +1340,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                                         tx,
                                         cy,
                                         if on { mark.glyph } else { crate::chantable::TRIGGER_HINT },
-                                        theme(if on { pal::OK + 2 } else { pal::DIM }),
+                                        theme(if on { pal::OK + 2 } else { dim }),
                                         CENTER + MIDDLE,
                                         11.5,
                                         2,
@@ -1377,9 +1384,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
             } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
                 // (values beyond a scale set are drawn at the lane's edge)
-                let ymap =
-                    |v: f32| (bot - 4.0 - crate::analog::place(v, lo, hi) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
-                // its grid: a line a division, the division's size at the lane's top left
+                let ymap = |v: f32| crate::analog::lane_y(v, (lo, hi), top, h);
+                // its grid: a line a division (the division's size: in the label, before the range)
                 let (step, lines) = crate::analog::grid(lo as f64, hi as f64, h - 8.0);
                 for v in lines {
                     let y = ymap(v as f32);
@@ -1394,20 +1400,6 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         p.rect(x, y, (x + DASH).min(w), y + 1.0, theme(pal::DIM), 0.8);
                         x += 2.0 * DASH;
                     }
-                }
-                // (in a picture the trace would run through it, and the lane's range is said beside its name)
-                if step > 0.0 && !a.bare {
-                    p.texts.push(Text(
-                        plot_l + 4.0,
-                        top + 1.0,
-                        crate::analog::per_div(step, unit),
-                        theme(pal::DIM),
-                        LEFT + TOP,
-                        9.5,
-                        4,
-                        0.0,
-                        None,
-                    ));
                 }
                 match view {
                     AnalogView::Points(pts) => {
@@ -1447,8 +1439,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 p.texts.push(Text(
                     plot_l - 4.0,
                     bot - 2.0,
-                    format!("{lo:.2}…{hi:.2} {unit}"),
-                    theme(pal::DIM),
+                    crate::analog::scale_said((lo, hi), if a.bare { 0.0 } else { step }, unit),
+                    theme(dim),
                     RIGHT + BOTTOM,
                     9.5,
                     2,
@@ -1556,7 +1548,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                         0.8,
                     );
                 }
-                p.text(14.0, cy, tr(s, "flag.unread"), theme(pal::DIM), LEFT + MIDDLE, 8.5, 2);
+                p.text(14.0, cy, tr(s, "flag.unread"), theme(dim), LEFT + MIDDLE, 8.5, 2);
             }
             LaneContent::Group { .. } => {}
             // a hidden channel's thin lane: a hairline where its waveform would be
@@ -1565,82 +1557,47 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
     }
 }
 
-/// The pulse under the pointer, or the item under it, beside the pointer.
+/// What the pointer is on, on the waveform itself (`pointed`).
 fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f32, at: Option<(f32, f32)>) {
-    let Some((px, py)) = at else { return };
-    let axis = s.axis();
-    let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
-    let lane = scene
-        .lanes
-        .iter()
-        .find(|l| py >= lanes_y0 + l.y && py < lanes_y0 + l.y + l.lane.height);
-    let mut text = None;
-    let mut below = py + 14.0;
-    if let Some(pu) = s.hover_pulse() {
-        let mut t = format!("{} {}", if pu.level == 1 { "H" } else { "L" }, tr(s, "m.width"));
-        if let Some(w) = pu.width() {
-            t += &format!(" {}", axis.duration(w as f64));
+    let Some(o) = at.and_then(|(x, y)| crate::pointed::at(s, scene, x - a.plot_l, y - lanes_y0)) else {
+        return;
+    };
+    let (dx, dy, c) = (a.plot_l, lanes_y0, theme(pal::ACCENT));
+    p.with_clip([a.plot_l, a.lanes_top, a.w, a.h], |p| {
+        for &(x0, y0, x1, y1, share) in &o.shades {
+            p.rect(dx + x0, dy + y0, dx + x1, dy + y1, c, share);
         }
-        if let Some(per) = pu.period() {
-            t += &format!(
-                "\n{} {} · {} · {} {:.1}%",
-                tr(s, "m.period"),
-                axis.duration(per as f64),
-                fmt_freq(hz / per as f64),
-                tr(s, "m.duty"),
-                pu.duty().unwrap_or(0.0) * 100.0
-            );
-        }
-        if let Some(l) = lane {
-            below = lanes_y0 + l.y + l.lane.height + 2.0;
-            if let (Some(t0), Some(t1)) = (pu.prev, pu.next) {
-                let (xa, xb) = (
-                    a.plot_l + scene.viewport.x_of(t0 as f64),
-                    a.plot_l + scene.viewport.x_of(t1 as f64),
-                );
-                let yb = lanes_y0 + l.y + 2.0;
-                p.with_clip([a.plot_l, a.lanes_top, a.w, a.h], |p| {
-                    p.rect(xa, yb - 1.0, xb, yb + 1.0, theme(pal::ACCENT), 1.0)
-                });
+        if let Some((x0, y0, x1, y1)) = o.frame {
+            for (a, b, c1, d) in [
+                (x0, y0, x1, y0 + 1.5),
+                (x0, y1 - 1.5, x1, y1),
+                (x0, y0, x0 + 1.5, y1),
+                (x1 - 1.5, y0, x1, y1),
+            ] {
+                p.rect(dx + a, dy + b, dx + c1, dy + d, c, 1.0);
             }
         }
-        text = Some(t);
-    } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
-        let x = px - a.plot_l;
-        // the main recording's item, or the reference's on the main one's time
-        if let (Some(b), Some(kind)) = (crate::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
-            && let Some(row) = b.row
-        {
-            text = s.item_tip(&b.lane_of(kind), row);
+        for &(x0, y0, x1, y1) in &o.lines {
+            p.seg(dx + x0, dy + y0, dx + x1, dy + y1, c, 1.0, 1.3);
         }
+        if let Some((x, y)) = o.dot {
+            let (x, y) = (dx + x, dy + y);
+            p.rect(x - 4.0, y - 4.0, x + 4.0, y + 4.0, theme(pal::BG), 1.0);
+            p.rect(x - 3.0, y - 3.0, x + 3.0, y + 3.0, c, 1.0);
+        }
+    });
+    // (kept inside the panel by the frontend: it measures the text)
+    for w in o.words {
+        p.texts.push(Text(
+            dx + w.x,
+            w.y_in(dy, a.h).min(a.h - 4.0),
+            w.text,
+            theme(pal::TEXT),
+            if w.left { LEFT } else { CENTER } + if w.middle { MIDDLE } else { TOP },
+            11.5,
+            3,
+            0.0,
+            Some(theme(pal::BG)),
+        ));
     }
-    // a mark where a bit was read, or the bit, under the pointer: what was read there, before the pulse's
-    if let Some(li) = lane.and_then(|l| scene.lanes.iter().position(|o| std::ptr::eq(o, l)))
-        && let Some(said) = crate::reads::said_at(scene, li, px - a.plot_l)
-    {
-        text = Some(match text {
-            Some(t) => format!("{said}\n{t}"),
-            None => said.to_string(),
-        });
-    }
-    // in the frame of what was found worth a look: its words first
-    if let Some(f) = crate::findings::at(&scene.findings, px - a.plot_l, py - lanes_y0) {
-        text = Some(match text {
-            Some(t) => format!("{}\n{t}", f.said),
-            None => f.said.clone(),
-        });
-    }
-    let Some(t) = text else { return };
-    // placed by the frontend: right of the pointer, kept inside the panel (it measures the text)
-    p.texts.push(Text(
-        px + 12.0,
-        below.min(a.h - 4.0),
-        t,
-        theme(pal::TEXT),
-        LEFT + TOP,
-        11.5,
-        3,
-        0.0,
-        Some(theme(pal::BG)),
-    ));
 }

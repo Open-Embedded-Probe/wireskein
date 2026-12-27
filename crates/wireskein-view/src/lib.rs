@@ -90,6 +90,7 @@ pub mod pattern;
 pub mod persist;
 pub mod picture;
 pub mod plan;
+pub mod pointed;
 pub mod protocols;
 pub mod quick;
 pub mod range;
