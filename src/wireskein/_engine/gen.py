@@ -701,6 +701,30 @@ def wiegand(d0: Wave, d1: Wave, t: float, frames: list[list[int]], width: float 
     return t
 
 
+def hx711(clk: Wave, dat: Wave, t: float, values: list[int], clocks: int | list[int] = 25, half: float = 1e-6,
+          every: float = 12.5e-3, ready: float = 0.3e-3, off: dict[int, tuple[int, float]] | None = None) -> float:
+    """HX711 readings, one each `every`: the data line falls when one is ready, `ready` later its clocks come (24 and
+    1 to 3 more: `clocks`, of all or of each), a bit set 0.1 us after a clock's rise, highest first. `off`: {reading:
+    (clock, how long it is held high)}, from 60 us on the chip off, its data line high. The clock rests low."""
+    for i, v in enumerate(values):
+        n = clocks if isinstance(clocks, int) else clocks[i]
+        held, long = (off or {}).get(i, (-1, 0.0))
+        bits = _msb(v & 0xFFFFFF, 24) + [1] * (n - 24)
+        dat.set(t, 0)
+        x = t + ready
+        for k, b in enumerate(bits):
+            clk.set(x, 1)
+            dat.set(x + 0.1e-6, 1 if long >= 60e-6 and k > held else b)
+            high = long if k == held else half
+            if k == held and long >= 60e-6:
+                dat.set(x + 60e-6, 1)
+            x += high
+            clk.set(x, 0)
+            x += half
+        t += every
+    return t
+
+
 def ps2(clk: Wave, dat: Wave, t: float, data: bytes, freq: float = 12.5e3, gaps: list[float] | None = None) -> float:
     """PS/2 device to host: per byte a start 0, 8 bits LSB first, odd parity, a stop 1; data set while the clock is
     high, read on its fall. Both lines idle high; gaps[i] after byte i (1 ms if none given)."""

@@ -109,6 +109,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "1's pulse {high} (at least {limit})",
         "1 のパルスが短い {high}（下限 {limit}）",
     ),
+    ("finding.chip_off", "Clock high too long", "クロックの High が長すぎる"),
+    (
+        "finding.chip_off.n",
+        "Clock high {high}: the chip turned off",
+        "クロックの High が {high}、チップが停止",
+    ),
+    ("finding.out_of_range", "At the end of its range", "範囲いっぱいの値"),
+    (
+        "finding.out_of_range.n",
+        "{value}: at the end of its range",
+        "{value} は範囲いっぱいの値",
+    ),
     ("finding.led_changed", "LED colour changed", "LED の色が変化"),
     (
         "finding.led_changed.n",

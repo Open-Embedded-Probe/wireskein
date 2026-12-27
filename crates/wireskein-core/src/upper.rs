@@ -214,6 +214,7 @@ fn devices_upper(c: &Claim, packs: &crate::devices::PackSet, up: &mut Upper) {
                     .filter_map(|t| {
                         Some(crate::devices::Tx {
                             s: t.get("s").cloned().unwrap_or(Value::Null),
+                            e: t.get("e").cloned().unwrap_or(Value::Null),
                             addr: t.get("addr")?.as_i64()?,
                             read: t.get("rw").and_then(|v| v.as_str()).map(|r| r == "read"),
                             ack: t.get("addr_ack").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -415,6 +416,10 @@ pub fn stage_with_packs(
             c.margin = (margin * 1e4).round() / 1e4;
             c.verdict = crate::verdict(up.score, margin, c.rival).into();
         }
+        // (a chip framed as I2C is, with no address: said beside the bus, whose transactions mean nothing by themselves)
+        if c.protocol == "i2c" && up.layers.get("devices").is_some_and(|d| d[0]["device"] == "TM1637") {
+            c.params.insert("device".into(), json!("TM1637"));
+        }
         if !up.layers.is_empty() {
             c.layers = with_layers(&c.layers, up.layers);
         }
@@ -499,7 +504,7 @@ mod tests {
         assert!(all[0].total > 0.8 && all[0].layers.get().contains("SHT30"));
         // the hints' patterns, as Python's --devices: the SHT30's pack left out, the score stays
         let none = PackSet::from_hints(&json!({"devices": ["!i2c/sensirion/**"]}));
-        assert_eq!(none.len(), 3);
+        assert_eq!(none.len(), 4);
         let out = stage_with_packs(vec![sht30_claim()], 1e6, &none).0;
         assert_eq!(out[0].total, 0.8);
         assert!(!out[0].layers.get().contains("SHT30"));
@@ -510,8 +515,8 @@ mod tests {
             all[0].total
         );
         // no patterns: every pack, as before
-        assert_eq!(PackSet::from_hints(&json!({"devices": []})).len(), 4);
-        assert_eq!(PackSet::from_hints(&Value::Null).len(), 4);
+        assert_eq!(PackSet::from_hints(&json!({"devices": []})).len(), 5);
+        assert_eq!(PackSet::from_hints(&Value::Null).len(), 5);
     }
 
     #[test]
@@ -539,6 +544,7 @@ mod tests {
             [
                 "i2c/qst/qmp6988.toml",
                 "i2c/sensirion/sht30.toml",
+                "i2c/titan/tm1637.toml",
                 "spi/flash/spi_nor.toml",
                 "spi/radio/cc1101.toml",
                 "i2c/acme/sht30_clone.toml"
@@ -585,6 +591,6 @@ mod tests {
             out[0].layers.get()
         );
         let flat = PackSet::from_hints(&json!({"device_packs": [pack("i2c/acme/sht30_clone.toml")]}));
-        assert_eq!(flat.len(), 5);
+        assert_eq!(flat.len(), 6);
     }
 }

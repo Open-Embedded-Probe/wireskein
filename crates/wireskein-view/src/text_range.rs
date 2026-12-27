@@ -48,8 +48,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // what the bit is of its frame
     ("reads.nth", "bit {n}", "ビット {n}"),
     ("reads.parity", "parity", "パリティ"),
+    ("reads.start", "start bit", "スタートビット"),
+    ("reads.stop", "stop bit", "ストップビット"),
     ("reads.stuffed", "stuffed, no data", "スタッフビット（データではない）"),
     ("reads.ack", "acknowledge", "ACK"),
+    (
+        "reads.asks",
+        "no data: chooses the next reading's input and gain",
+        "データではない（次の値の入力とゲインの指定）",
+    ),
     ("reads.here_bare", "Read here", "ここで読んだ"),
     // the ribbon's group
     ("rb.range", "Range", "範囲"),

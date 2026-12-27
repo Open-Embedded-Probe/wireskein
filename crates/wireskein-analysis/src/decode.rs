@@ -553,7 +553,7 @@ fn node(r: &Reads, b: &SpecBus, edge: Option<&str>, rate: f64, packs: &PackSet) 
 fn sync_roles(protocol: &str) -> Option<&'static [&'static str]> {
     match protocol {
         "i2c" => Some(&["scl", "sda"]),
-        "spi" => Some(&["clk", "cs", "miso", "mosi"]),
+        "spi" => Some(&["clk", "cs", "dc", "miso", "mosi"]),
         "rvswd" => Some(&["clk", "dio"]),
         _ => None,
     }
@@ -2334,8 +2334,8 @@ mod tests {
         let s = Spec::of(&json!({"buses": [], "devices": ["i2c/**"], "device_dirs": ["/nowhere/devices"]})).unwrap();
         assert_eq!(s.device_dirs, ["/nowhere/devices"]);
         assert!(s.doc().get("device_dirs").is_none());
-        assert_eq!(s.packs().len(), 2);
-        assert_eq!(Spec::of(&json!({"buses": []})).unwrap().packs().len(), 4);
+        assert_eq!(s.packs().len(), 3);
+        assert_eq!(Spec::of(&json!({"buses": []})).unwrap().packs().len(), 5);
     }
 
     #[test]

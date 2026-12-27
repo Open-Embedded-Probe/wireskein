@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// WireSkein's own packs (src/wireskein/decl/devices), built in.
-const BUILTIN: [(&str, &str); 4] = [
+const BUILTIN: [(&str, &str); 5] = [
     (
         "i2c/qst/qmp6988.toml",
         include_str!("../../../src/wireskein/decl/devices/i2c/qst/qmp6988.toml"),
@@ -22,6 +22,10 @@ const BUILTIN: [(&str, &str); 4] = [
     (
         "i2c/sensirion/sht30.toml",
         include_str!("../../../src/wireskein/decl/devices/i2c/sensirion/sht30.toml"),
+    ),
+    (
+        "i2c/titan/tm1637.toml",
+        include_str!("../../../src/wireskein/decl/devices/i2c/titan/tm1637.toml"),
     ),
     (
         "spi/flash/spi_nor.toml",
@@ -343,6 +347,7 @@ fn crc8(data: &[u8], poly: u8, init: u8) -> u8 {
 /// An I2C transaction as the packs read it.
 pub struct Tx {
     pub s: Value,
+    pub e: Value,
     pub addr: i64,
     pub read: Option<bool>,
     pub ack: bool,
@@ -568,13 +573,24 @@ fn merge_indistinguishable(ms: Vec<Match>) -> Vec<Match> {
 /// The packs on an I2C bus's transactions: identified / consistent ones are claims; packs that only share an address
 /// one candidate list per address.
 pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
+    // (a chip framed as I2C is, with no address: what it says is its own, whether the chip answers or not)
+    for p in packs.i2c(&txs.iter().map(|t| t.addr).collect()) {
+        if kind(&p) == TM1637
+            && let Some(mut m) = crate::tm1637::read(&name(device(&p)), txs)
+        {
+            m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
+            return vec![m];
+        }
+    }
     let seen: BTreeSet<i64> = txs.iter().filter(|t| t.ack).map(|t| t.addr).collect();
     let mut claims = vec![];
     let mut cands: BTreeMap<i64, BTreeSet<String>> = seen.iter().map(|&a| (a, BTreeSet::new())).collect();
     for p in packs.i2c(&seen) {
         let d = device(&p);
-        let kind = d.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let m = if kind == "command_table" {
+        let kind = kind(&p);
+        let m = if kind == TM1637 {
+            None
+        } else if kind == "command_table" {
             i2c_command_table(&p, txs)
         } else {
             i2c_register_map(&p, txs)
@@ -619,6 +635,13 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
 }
 
 const SPI_TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance at most this for "consistent"
+
+/// The kind of a pack that has a reader of its own (`tm1637`).
+const TM1637: &str = "tm1637";
+
+fn kind(p: &toml::Table) -> &str {
+    device(p).get("kind").and_then(|v| v.as_str()).unwrap_or("")
+}
 
 /// The packs on an SPI bus's transfers ({pin: bytes of each transfer}), each pin tried as the command line.
 /// `flash`: a bus read as a serial flash's (`flash`), whose commands that a pack does not name are known all the same.
@@ -775,6 +798,7 @@ mod tests {
 
     fn tx(addr: i64, read: bool, bytes: &[u8]) -> Tx {
         Tx {
+            e: Value::Null,
             s: json!(0),
             addr,
             read: Some(read),
@@ -786,7 +810,7 @@ mod tests {
     #[test]
     fn an_sht30_by_its_crc_and_a_qmp6988_by_its_id() {
         let packs = PackSet::builtin(&["**".into()]);
-        assert_eq!(packs.len(), 4);
+        assert_eq!(packs.len(), 5);
         let (t, h) = ([0x66u8, 0x4C], [0x5Au8, 0x10]);
         let mut r = t.to_vec();
         r.push(crc8(&t, 0x31, 0xFF));
@@ -803,6 +827,6 @@ mod tests {
         assert!(names.contains(&("SHT30", "identified")), "{names:?}");
         assert!(names.contains(&("QMP6988", "identified")), "{names:?}");
         assert!(glob("i2c/**", "i2c/qst/qmp6988.toml") && !glob("spi/*", "spi/flash/spi_nor.toml"));
-        assert_eq!(PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(), 1);
+        assert_eq!(PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(), 2);
     }
 }

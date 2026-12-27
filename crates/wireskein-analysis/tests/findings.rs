@@ -572,3 +572,44 @@ fn an_spi_clock_with_a_pulse_too_many_or_too_few() {
         (&json!("warn"), &json!(["CLK"]), &json!(95), &json!(8))
     );
 }
+
+#[test]
+fn an_hx711_turned_off_by_its_clock_and_one_out_of_range() {
+    // 1 us a half clock, a reading each 2 ms; one clock of the third held for `hold`
+    let sent = |values: &[i64], hold: i64| {
+        let (mut clk, mut dat, mut level, mut t) = (vec![], vec![], 1u8, 10_000i64);
+        for (i, v) in values.iter().enumerate() {
+            let mut to = |x: i64, l: u8| {
+                if l != level {
+                    dat.push(x);
+                    level = l;
+                }
+            };
+            to(t, 0);
+            let mut x = t + 3000;
+            for k in 0..25 {
+                to(x + 1, if k < 24 { (v >> (23 - k) & 1) as u8 } else { 1 });
+                let high = if (i, k) == (2, 9) { hold } else { 10 };
+                clk.extend([x, x + high]);
+                x += high + 10;
+            }
+            t += 20_000;
+        }
+        found(vec![line("SCK", 0, clk), line("DT", 1, dat)], t)
+    };
+    let values = [84213, 84377, 84290, 84301];
+    assert_eq!(sent(&values, 10), Vec::<Value>::new());
+    assert_eq!(sent(&values, 400), Vec::<Value>::new());
+    let f = sent(&values, 750);
+    assert_eq!(kinds(&f), ["chip_off"], "{f:?}");
+    assert_eq!(
+        (&f[0]["lines"], &f[0]["bit"], &f[0]["high_ns"]),
+        (&json!(["SCK"]), &json!(9), &json!(75000.0))
+    );
+    let f = sent(&[84213, 0x7f_ffff, 84290], 10);
+    assert_eq!(
+        (kinds(&f), &f[0]["lines"]),
+        (vec!["out_of_range"], &json!(["DT"])),
+        "{f:?}"
+    );
+}

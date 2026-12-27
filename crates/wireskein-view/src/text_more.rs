@@ -126,6 +126,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("layer_about.packets", "Each packet", "パケットごと"),
     ("layer_about.messages", "Each message", "メッセージごと"),
+    (
+        "layer_about.readings",
+        "Each reading of the sensor",
+        "センサーから読んだ値ごと",
+    ),
     // a lane's tip (`Session::lane_tip`)
     ("lane.items", "{n} items", "{n} 件"),
     (

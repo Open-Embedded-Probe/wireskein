@@ -18,6 +18,7 @@ pub mod dht;
 pub mod duplex;
 pub mod features;
 pub mod flash;
+pub mod hx711;
 pub mod i2c;
 pub mod i2cin;
 pub mod i2s;
@@ -47,6 +48,7 @@ pub mod swio;
 pub mod sync;
 pub mod syncunk;
 pub mod textup;
+pub mod tm1637;
 pub mod uart;
 pub mod upper;
 pub mod usb;
@@ -268,9 +270,9 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 23] = [
+pub const ALONE: [&str; 24] = [
     "mdio", "jtag", "sdmmc", "i2s", "usb", "cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand",
-    "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can",
+    "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -289,7 +291,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 24] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 25] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -313,6 +315,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("rgb_led", &|| rgbled::candidates(view)),
             ("ps2", &|| ps2::candidates(view)),
             ("swd", &|| swd::candidates(view)),
+            ("hx711", &|| hx711::candidates(view)),
             ("can", &|| can::candidates_given(view, &h.can_bitrates())),
         ];
         return readers
@@ -374,6 +377,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(dht::candidates(view));
     own.extend(rvswd::candidates(view));
     own.extend(swio::candidates(view));
+    own.extend(hx711::candidates(view));
     own.extend(can::candidates_given(view, &h.can_bitrates()));
     own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own
@@ -436,7 +440,7 @@ fn fixed(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
         let mut data: Vec<(&String, &str)> = s
             .roles
             .iter()
-            .filter(|(r, _)| r.starts_with("data") || *r == "mosi" || *r == "miso")
+            .filter(|(r, _)| spi::is_data_role(r))
             .map(|(r, l)| (r, l.as_str()))
             .collect();
         // (MOSI before MISO, then data0, data1...)
@@ -895,7 +899,9 @@ pub fn analyze_with_packs(
 /// The engine's claims under the hints, before the upper stage (for a caller with an upper stage of its own:
 /// Python's, with its device packs and definitions directories).
 pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
-    choose(readings(view, hints))
+    let mut claims = choose(readings(view, hints));
+    spi::command_lines_of_targets(view, &mut claims);
+    claims
 }
 
 /// Every reading of a part's lines the hints allow, before the claims are chosen (a decode spec's bus is read
@@ -929,7 +935,7 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
         let data: Vec<String> = c
             .roles
             .iter()
-            .filter(|(r, _)| r.starts_with("data") || *r == "mosi" || *r == "miso")
+            .filter(|(r, _)| spi::is_data_role(r))
             .map(|(_, l)| l.clone())
             .collect();
         let word = c.params.get("word_bits").and_then(|v| v.as_u64()).unwrap_or(8) as usize;

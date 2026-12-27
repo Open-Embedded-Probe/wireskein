@@ -182,7 +182,10 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
 fn decode_roles(protocol: &str) -> Option<Vec<Vec<Role>>> {
     let r = |s: &[&str]| s.iter().map(|x| role(x)).collect::<Vec<_>>();
     match protocol {
-        "spi" | "sync_unknown" => Some(vec![r(&["clk", "mosi", "miso?", "cs?"]), r(&["clk", "miso", "cs?"])]),
+        "spi" | "sync_unknown" => Some(vec![
+            r(&["clk", "mosi", "miso?", "cs?", "dc?"]),
+            r(&["clk", "miso", "cs?"]),
+        ]),
         _ => None,
     }
 }
@@ -368,9 +371,9 @@ mod tests {
         let r = &spi.role_sets[0];
         assert_eq!(
             r.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(),
-            ["clk", "mosi", "miso", "cs"]
+            ["clk", "mosi", "miso", "cs", "dc"]
         );
-        assert!(r[2].optional && r[3].optional && !r[1].optional);
+        assert!(r[2].optional && r[3].optional && r[4].optional && !r[1].optional);
         let wiegand = &protocol("wiegand").unwrap().role_sets[0];
         assert_eq!(
             wiegand.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(),

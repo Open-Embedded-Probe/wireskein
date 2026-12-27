@@ -879,6 +879,11 @@ fn claim_of(
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
             silent = silent.or_else(|| unanswered(protocol, o));
+            // (a chip framed as I2C is, with no address and each byte its lowest bit first)
+            let turned = protocol == "i2c"
+                && o.get("devices")
+                    .and_then(|d| d.as_array())
+                    .is_some_and(|d| d.iter().any(|d| d["device"] == "TM1637" && d["level"] == "identified"));
             // where a clocked reading took its bits (in columns by `t`: not a layer of rows)
             reads = reads.or_else(|| o.get("bits").and_then(crate::reads::Reads::of));
             // (a CAN's frames broken by an error flag are among its frames, as they came)
@@ -894,6 +899,12 @@ fn claim_of(
                         rows.sort_by_key(|r| r["s"].as_i64());
                     }
                     let ends = ends_of(protocol, k, o, &c["params"], rate);
+                    if let Some((_, dc)) = roles.iter().find(|(r, _)| protocol == "spi" && r == "dc") {
+                        rows = display_rows(rows, dc);
+                    }
+                    if turned {
+                        rows = rows.into_iter().map(turned_row).collect();
+                    }
                     for (pin, rows) in by_pin(rows, &roles) {
                         let mut l = layer_with(k, rows, &ends, rate, protocol);
                         l.pin = pin;
@@ -989,6 +1000,53 @@ fn by_pin(rows: Vec<Value>, roles: &[(String, String)]) -> Vec<(Option<String>, 
     };
     groups.sort_by_key(|g| rank(&g.0));
     groups
+}
+
+/// A row of an I2C reading of a TM1637 (`wireskein_core::tm1637`) with its bytes as the chip means them: a word's
+/// turned round, a transaction's all together (`data`; its first is no address).
+fn turned_row(mut r: Value) -> Value {
+    let turn = |b: u8| b.reverse_bits();
+    if let Some(v) = r["value"].as_u64().filter(|v| *v < 0x200) {
+        r["value"] = (u64::from(turn((v >> 1) as u8)) << 1 | v & 1).into();
+    } else if let (Some(a), Some(rw), Some(bytes)) = (
+        r["addr"].as_u64().filter(|a| *a < 0x80),
+        r["rw"].as_str(),
+        r["bytes"].as_str(),
+    ) {
+        let first = (a as u8) << 1 | u8::from(rw == "read");
+        let rest = (0..bytes.len() / 2).filter_map(|k| u8::from_str_radix(bytes.get(2 * k..2 * k + 2)?, 16).ok());
+        let data: String = std::iter::once(first)
+            .chain(rest)
+            .map(|b| format!("{:02x}", turn(b)))
+            .collect();
+        return serde_json::json!({"s": r["s"], "e": r["e"], "ack": r["addr_ack"], "data": data});
+    }
+    r
+}
+
+/// A display's words and transfers (an SPI bus with a line `dc` that tells its commands from what goes with them): the
+/// words of that line left out and those sent with it low marked (`command`), a transfer's bytes of it under "dc".
+fn display_rows(rows: Vec<Value>, dc: &str) -> Vec<Value> {
+    let low: std::collections::HashSet<i64> = rows
+        .iter()
+        .filter(|r| r["pin"] == dc && r["value"] == 0)
+        .filter_map(|r| r["s"].as_i64())
+        .collect();
+    rows.into_iter()
+        .filter(|r| r["pin"] != dc)
+        .map(|mut r| {
+            let command = r["pin"].is_string() && r["s"].as_i64().is_some_and(|s| low.contains(&s));
+            if let Some(o) = r.as_object_mut() {
+                if let Some(v) = o.remove(dc) {
+                    o.insert("dc".into(), v);
+                }
+                if command {
+                    o.insert("command".into(), Value::Bool(true));
+                }
+            }
+            r
+        })
+        .collect()
 }
 
 /// The rate a claim's clock ran at (Hz), as its document tells it: its fastest clock speed (§3.1 `clock_speeds`, a

@@ -1183,9 +1183,9 @@ fn read(
     let whole = kept.iter().filter(|&&c| c.is_multiple_of(word)).count() as f64 / kept.len() as f64;
     let covered = counts.iter().sum::<usize>() as f64 / (take.len() - single).max(1) as f64;
     // the data's changes inside the windows, and at most one a clock period there
-    let mut inside = vec![];
+    let mut inside: Vec<(&str, f64)> = vec![];
     let mut once = vec![];
-    for de in &des {
+    for (de, d) in des.iter().zip(datas) {
         if de.len() < 2 {
             continue;
         }
@@ -1207,7 +1207,7 @@ fn read(
             }
         }
         of_one += (run == 1) as usize;
-        inside.push(k as f64 / de.len() as f64);
+        inside.push((d.name, k as f64 / de.len() as f64));
         if periods > 0 {
             once.push(of_one as f64 / periods as f64);
         }
@@ -1215,7 +1215,7 @@ fn read(
     if inside.is_empty() && given.rise.is_none() {
         return None;
     }
-    let inside = inside.iter().sum::<f64>() / inside.len().max(1) as f64;
+    let mean = |v: &[(&str, f64)]| v.iter().map(|x| x.1).sum::<f64>() / v.len().max(1) as f64;
     let once = if once.is_empty() {
         1.0
     } else {
@@ -1246,6 +1246,22 @@ fn read(
             *l.divided[rise as usize].get_or_init(|| crate::kernels::divided(&l.changes, unit, Some(d.edges)))
         })
         .fold(1.0, f64::min);
+    // (a display's commands told apart by a line of their own say what the bus is, whatever goes with them: a screen
+    // filled with one colour is one byte over and over, or two that make a clock divided; and that line moves between
+    // the transfers as well as in them)
+    let doubt = degenerate.min(divided).min(mean(&inside)) < 1.0;
+    let commands = (cs.is_some() && datas.len() > 1 && doubt)
+        .then(|| {
+            let names: Vec<&str> = datas.iter().map(|d| d.name).collect();
+            command_select(
+                &transfers.iter().filter_map(|t| t.as_object()).collect::<Vec<_>>(),
+                &names,
+            )
+        })
+        .flatten();
+    let (degenerate, divided) = commands.map_or((degenerate, divided), |_| (1.0, 1.0));
+    inside.retain(|x| Some(x.0) != commands);
+    let inside = mean(&inside);
     // a select frames every burst of the clock (one outside its windows is another target's, or it is no select),
     // its windows hold the clock (a window with none is another target's selection) snugly (the margins before and
     // after the clock's span no longer than the span)
@@ -1911,7 +1927,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     let data_of = |c: &Candidate| -> Vec<String> {
         c.roles
             .iter()
-            .filter(|(k, _)| k.starts_with("data") || k.as_str() == "mosi" || k.as_str() == "miso")
+            .filter(|(k, _)| is_data_role(k))
             .map(|(_, v)| v.clone())
             .collect()
     };
@@ -1999,6 +2015,35 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         .unzip();
     let (mut out, windows) = whole_readings(out, windows);
     out.extend(shared(view, &out, &windows));
+    // (a display's command line with its bus: as sure as the reading without it, or as the reading with it is itself
+    // where that is surer - one colour all over a screen, `read`)
+    let told: Vec<Candidate> = out
+        .iter()
+        .filter_map(|c| {
+            // (no line another clock's bus is read with: its select moves between the transfers here as well)
+            let clk = c.roles.get("clk");
+            let others = |l: &str| {
+                out.iter()
+                    .filter(|o| o.roles.get("clk") != clk && o.score >= crate::SPECIFIC)
+                    .any(|o| o.roles.values().any(|v| v == l))
+            };
+            let mut t = with_command_line(view, &c.roles, &c.params, &c.layers, |l| !others(l))?;
+            t.score = t.score.max(c.score);
+            Some(t)
+        })
+        .collect();
+    out.retain(|c| {
+        // (a reading with that line in the place of the one without it)
+        let part = |t: &Candidate| {
+            c.roles
+                .iter()
+                .all(|(r, l)| r.starts_with("data") || t.roles.get(r) == Some(l))
+        };
+        !told
+            .iter()
+            .any(|t| t.roles.len() == c.roles.len() + 1 && part(t) && data_of(c).iter().all(|d| data_of(t).contains(d)))
+    });
+    out.extend(told);
     // (a bus read as a serial flash's, its commands over two and four lines: told surely, no plain reading of its clock
     // beside it - each line's bits by themselves, or some of its lines: its select holds all the clock does)
     let flash = crate::flash::candidates(view, given);
@@ -2686,10 +2731,148 @@ pub fn is_numbered_data(role: &str) -> bool {
     role.len() > 4 && role.starts_with("data") && role[4..].bytes().all(|c| c.is_ascii_digit())
 }
 
-/// Any of an SPI bus's data roles: its direction's (`mosi`, `miso`) or its number's (`data0`, ...): hints, specs and
-/// readers take either.
+/// Any of an SPI bus's data roles: its direction's (`mosi`, `miso`), a display's command line (`dc`) or its number's
+/// (`data0`, ...): hints, specs and readers take either.
 pub fn is_data_role(role: &str) -> bool {
-    role == "mosi" || role == "miso" || is_numbered_data(role)
+    matches!(role, "mosi" | "miso" | "dc") || is_numbered_data(role)
+}
+
+/// Commands with what goes with them, seen on the line that tells them apart, for it to be named so (`command_select`).
+const DC_COMMANDS: usize = 2;
+
+/// Of an SPI bus's data lines, the one a display's controller tells commands from data by (D/C, RS, A0; an ILI9341's,
+/// an SSD1306's): low through a command's byte, high through what goes with it. It holds its level through every byte;
+/// where it changes inside a transfer, that begins with a command, each command of one byte before its data; where
+/// the select is let go in between, whole transfers of commands and whole ones of data. A chip that answers only FF
+/// after its command looks like it, but what goes with the commands is then the clocks for the answer, one level all
+/// along on the other lines: a display is sent something.
+/// None: no line does so. transfers: with each line's bytes in hex.
+pub fn command_select<'a>(transfers: &[&Map<String, Value>], lines: &[&'a str]) -> Option<&'a str> {
+    let hex = |t: &Map<String, Value>, l: &str| t.get(l).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    lines
+        .iter()
+        .find(|&&l| {
+            let (mut inside, mut low, mut high, mut sent) = (0, 0, 0, false);
+            for t in transfers {
+                let h = hex(t, l);
+                let levels: Option<Vec<bool>> = (0..h.len() / 2)
+                    .map(|k| match &h[2 * k..2 * k + 2] {
+                        "00" => Some(false),
+                        "ff" => Some(true),
+                        _ => None,
+                    })
+                    .collect();
+                let Some(v) = levels.filter(|v| !v.is_empty() && h.len() % 2 == 0) else {
+                    return false;
+                };
+                let (some_low, some_high) = (v.contains(&false), v.contains(&true));
+                match (some_low, some_high) {
+                    (true, true) => {
+                        // (each run of commands before data one byte long, the transfer begun with one)
+                        let runs: Vec<usize> = v.chunk_by(|a, b| a == b).filter(|r| !r[0]).map(<[bool]>::len).collect();
+                        let last_low = !v[v.len() - 1];
+                        if v[0] || runs[..runs.len() - last_low as usize].iter().any(|&n| n != 1) {
+                            return false;
+                        }
+                        inside += runs.len() - last_low as usize;
+                    }
+                    (true, false) => low += 1,
+                    _ => high += 1,
+                }
+                sent |= lines.iter().filter(|&&o| o != l).any(|&o| {
+                    let b = hex(t, o);
+                    v.iter()
+                        .enumerate()
+                        .any(|(k, &data)| data && b.get(2 * k..2 * k + 2).is_some_and(|x| x != "00" && x != "ff"))
+                });
+            }
+            sent && (inside >= DC_COMMANDS || inside + low.min(high) >= DC_COMMANDS)
+        })
+        .copied()
+}
+
+/// An SPI reading with a select (its roles, params and layers) read over with the line that tells a display's commands
+/// from data (`command_select`), where one of `spare` does so: it moves between the transfers as often as in them (low
+/// before the select, or between a command and its data), as no data line does, so the reading left it out.
+fn with_command_line(
+    view: &View,
+    roles: &std::collections::BTreeMap<String, String>,
+    params: &Map<String, Value>,
+    layers: &serde_json::value::RawValue,
+    spare: impl Fn(&str) -> bool,
+) -> Option<Candidate> {
+    let (clk, cs) = (roles.get("clk")?, roles.get("cs")?);
+    let data: Vec<&str> = roles
+        .iter()
+        .filter(|(r, _)| is_data_role(r))
+        .map(|(_, l)| l.as_str())
+        .collect();
+    if !(1..=2).contains(&data.len()) || params.contains_key("commands") {
+        return None;
+    }
+    let spare: Vec<&Channel> = view
+        .channels
+        .iter()
+        .filter(|l| l.edges.len() >= DC_COMMANDS && !roles.values().any(|n| n == l.name) && spare(l.name))
+        .collect();
+    if spare.is_empty() {
+        return None;
+    }
+    let transfers = |layers: &serde_json::value::RawValue| {
+        let told: Told = serde_json::from_str(layers.get()).unwrap_or_default();
+        told.transfers
+    };
+    let had = transfers(layers);
+    let spans: Vec<(i64, i64)> = had
+        .iter()
+        .filter_map(|t| Some((t.get("s")?.as_i64()?, t.get("e")?.as_i64()?)))
+        .collect();
+    let given = Given {
+        rise: Some(params.get("sample_edge")?.as_str()? == "rise"),
+        cs_active: params.get("cs_active").and_then(|v| v.as_u64()).map(|a| a as u8),
+        word_bits: None,
+    };
+    spare.iter().find_map(|l| {
+        // (what the levels at the transfers' ends tell before any byte is read: low as two begin, or the only one, and
+        // high as one ends)
+        let at = |t: i64| level_at(l.edges, l.initial, t) == 1;
+        let low = spans.iter().filter(|x| !at(x.0)).take(DC_COMMANDS).count();
+        if low < DC_COMMANDS.min(spans.len()) || !spans.iter().any(|x| at(x.1)) {
+            return None;
+        }
+        let all: Vec<&str> = data.iter().copied().chain([l.name]).collect();
+        let mut read = fixed(view, clk, Some(cs), &all, given)?;
+        let now = transfers(&read.layers);
+        let alike = now.len() == had.len()
+            && now
+                .iter()
+                .zip(&had)
+                .all(|(a, b)| data.iter().all(|d| a.get(*d) == b.get(*d)));
+        read.evidence.remove("reading_only");
+        // (it falls for a command and rises after it, and has no other business)
+        let commands: usize = now
+            .iter()
+            .filter_map(|t| t.get(l.name)?.as_str())
+            .map(|h| h.as_bytes().chunk_by(|a, b| a == b).filter(|r| r[0] == b'0').count())
+            .sum();
+        let alike = alike && l.edges.len() <= 2 * (commands + 1);
+        (alike && command_select(&now.iter().collect::<Vec<_>>(), &all) == Some(l.name)).then_some(read)
+    })
+}
+
+/// The targets of a bus of several (`shared`) among the claims, each with its display's command line where a line that
+/// no claim has is one: the targets of a bus share its lines, and that line is one target's alone.
+pub fn command_lines_of_targets(view: &View, claims: &mut [crate::Claim]) {
+    if claims.iter().all(|c| c.bus.is_none()) {
+        return;
+    }
+    let used: std::collections::BTreeSet<String> = claims.iter().flat_map(|c| c.roles.values().cloned()).collect();
+    for c in claims.iter_mut().filter(|c| c.protocol == "spi" && c.bus.is_some()) {
+        if let Some(read) = with_command_line(view, &c.roles, &c.params, &c.layers, |l| !used.contains(l)) {
+            c.roles = read.roles;
+            c.layers = read.layers;
+        }
+    }
 }
 
 /// Where a transfer's bits sent on one line first change (bits in the order sent: `lsb`, each byte's lowest first),
@@ -2772,8 +2955,8 @@ struct Told {
 /// are named alike, from all of their transfers and device packs (rust plan notes §82). The line a device pack the
 /// bus fits read its commands on is MOSI; else of two lines the one sending while the other holds still through the
 /// first word in most of the transfers, past chance (`sender`, §89). Where it cannot be told, the lines keep their numbers (`data0`, `data1`) and `params.direction`
-/// is "unknown". A bus of more data lines (quad SPI: IO0..IO3) keeps its numbers; a claim named already (by hints)
-/// is left as it is.
+/// is "unknown". A display's line that tells commands from data is `dc` (`command_select`), and is none of them. A
+/// bus of more data lines (quad SPI: IO0..IO3) keeps its numbers; a claim named already (by hints) is left as it is.
 pub fn name_directions(claims: &mut [crate::Claim]) {
     let mut buses: std::collections::BTreeMap<(String, Vec<String>), Vec<usize>> = Default::default();
     for (i, c) in claims.iter().enumerate() {
@@ -2786,14 +2969,14 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
             .filter(|(r, _)| is_numbered_data(r))
             .map(|(_, l)| l.clone())
             .collect();
-        if lines.is_empty() || lines.len() > 2 {
+        if lines.is_empty() || lines.len() > 3 {
             continue;
         }
         lines.sort();
         let clk = c.roles.get("clk").cloned().unwrap_or_default();
         buses.entry((clk, lines)).or_default().push(i);
     }
-    for ((_, lines), members) in buses {
+    for ((_, mut lines), members) in buses {
         let told: Vec<(Told, bool)> = members
             .iter()
             .map(|&i| {
@@ -2802,6 +2985,17 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
                 (serde_json::from_str(c.layers.get()).unwrap_or_default(), lsb)
             })
             .collect();
+        let dc = {
+            let ls: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let transfers: Vec<&Map<String, Value>> = told.iter().flat_map(|(t, _)| &t.transfers).collect();
+            command_select(&transfers, &ls)
+                .filter(|_| ls.len() > 1)
+                .map(String::from)
+        };
+        if dc.is_none() && lines.len() > 2 {
+            continue;
+        }
+        lines.retain(|l| Some(l) != dc.as_ref());
         let ls: Vec<&str> = lines.iter().map(String::as_str).collect();
         let devices: Vec<Value> = told.iter().flat_map(|(t, _)| t.devices.iter().cloned()).collect();
         let mosi = command_line(&devices, &ls)
@@ -2813,11 +3007,17 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
                         .collect();
                     sender(&transfers, &[a, b])
                 }
+                // (what a display is sent)
+                [a] if dc.is_some() => Some(*a),
                 _ => None,
             })
             .map(String::from);
         for &i in &members {
             let c = &mut claims[i];
+            if let Some(dc) = &dc {
+                c.roles.retain(|_, l| l != dc);
+                c.roles.insert("dc".into(), dc.clone());
+            }
             let Some(mosi) = mosi.clone() else {
                 c.params.insert("direction".into(), json!("unknown"));
                 continue;
@@ -2908,6 +3108,45 @@ mod tests {
             cs.iter()
                 .all(|c| c.roles.get("mosi").map(|s| s.as_str()) == Some("MISO"))
         );
+    }
+
+    /// A display's line that tells commands from data is named by it, whether the select is held or let go in between;
+    /// a chip whose answers are all FF is none.
+    #[test]
+    fn a_display_s_command_line_is_no_data_line() {
+        let told = |rows: &[(&str, &str)]| -> Option<&'static str> {
+            let t: Vec<Map<String, Value>> = rows
+                .iter()
+                .map(|(sda, dc)| json!({"SDA": sda, "DC": dc}).as_object().unwrap().clone())
+                .collect();
+            command_select(&t.iter().collect::<Vec<_>>(), &["DC", "SDA"])
+        };
+        let held = [
+            ("2a00000007", "00ffffffff"),
+            ("2b00000007", "00ffffffff"),
+            ("2c0000", "00ffff"),
+        ];
+        assert_eq!(told(&held), Some("DC"));
+        // all in one selection; the select let go between a command and its data; commands alone beside them
+        assert_eq!(
+            told(&[("2a000000072b0000000729", "00ffffffff00ffffffff00")]),
+            Some("DC")
+        );
+        assert_eq!(
+            told(&[("ae", "00"), ("a6d5", "0000"), ("3c7e", "ffff"), ("18ff", "ffff")]),
+            Some("DC")
+        );
+        // a chip that answers FF, its register's number before each; an erased flash; one that tells its state
+        assert_eq!(told(&[("0fff", "00ff"), ("2000", "00ff"), ("2100", "00ff")]), None);
+        assert_eq!(
+            told(&[("030010000000", "00000000ffff"), ("030020000000", "00000000ffff")]),
+            None
+        );
+        assert_eq!(
+            told(&[("0500", "ff00"), ("0300100055", "ffffffffff"), ("0500", "ff00")]),
+            None
+        );
+        assert_eq!(told(&held[..1]), None);
     }
 
     #[test]

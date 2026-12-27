@@ -265,9 +265,12 @@ const DEVICE_EVIDENCE: &[&str] = &[
 /// its messages (the same, a transaction's or an SPI frame's)
 const DEVICE_MESSAGE: &[&str] = &[
     "s",
+    "e",
     "frame",
     "command",
     "known",
+    "digit",
+    "brightness",
     "response_to",
     "bytes",
     "crc_ok",
@@ -278,6 +281,7 @@ const DEVICE_MESSAGE: &[&str] = &[
     "address",
     "jedec_id",
     "identity",
+    "text",
 ];
 /// `decode.reading` (with `noise`, `_shares`, `line_faults`)
 const READING: &[&str] = &[

@@ -728,11 +728,19 @@ fn each_bit_read_is_written_on_its_data_line_whatever_the_bus() {
     let sc = show(&mut s, c.s, c.e - 1);
     let m = sc.bits.iter().find(|m| m.claim == uart).expect("the UART's bits");
     assert_eq!(sc.lanes[m.lane].lane.label, "TX");
-    let read = (m.bits.iter().enumerate()).fold(0, |v, (k, b)| v | (b.bit as u64) << k);
-    assert_eq!((m.bits.len(), read), (8, value));
+    // (its start and stop beside them, dimmer)
+    let letters: String = m.bits.iter().map(|b| b.letter).collect();
+    assert!(
+        letters.starts_with('S') && letters.ends_with('P') && letters.len() == 10,
+        "{letters}"
+    );
+    let data = &m.bits[1..9];
+    assert!(m.bits[0].aside && m.bits[9].aside && data.iter().all(|b| !b.aside));
+    let read = (data.iter().enumerate()).fold(0, |v, (k, b)| v | (b.bit as u64) << k);
+    assert_eq!(read, value);
     let tenth = (sc.viewport.x_of(c.e as f64) - sc.viewport.x_of(c.s as f64)) / 10.0;
     for (k, b) in m.bits.iter().enumerate() {
-        let want = sc.viewport.x_of(c.s as f64) + tenth * (k as f32 + 1.5);
+        let want = sc.viewport.x_of(c.s as f64) + tenth * (k as f32 + 0.5);
         assert!((b.x - want).abs() < tenth * 0.1, "bit {k}: {} {want}", b.x);
     }
     // where each begins, from its start bit's beginning to its stop bit's: half a bit before each middle
@@ -742,7 +750,7 @@ fn each_bit_read_is_written_on_its_data_line_whatever_the_bus() {
         assert!((x - want).abs() < tenth * 0.1, "bit {k} begins: {x} {want}");
     }
     assert_eq!(wireskein_view::reads::cells_on(&sc.bits, m.lane).count(), 10);
-    let b3 = &m.bits[3];
+    let b3 = &data[3];
     assert_eq!(b3.said, format!("Read here: TX {} · bit 3", b3.bit));
     assert_eq!(
         wireskein_view::reads::said_at(&sc, m.lane, b3.x + 2.0),

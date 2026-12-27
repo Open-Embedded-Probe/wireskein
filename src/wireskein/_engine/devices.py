@@ -4,6 +4,7 @@ Three kinds of description, following how datasheets describe devices:
 
   register_map   I2C/SPI register devices: pointer write then read, identity registers
   command_table  command codes with argument/response lengths and checks (SHT30, SPI NOR)
+  tm1637         a chip framed as I2C is but with no address (tm1637.py)
   (message framing for UART upper protocols lives in analyzers/upper.py and duplex.py)
 
 Evidence levels, from strong to weak:
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import defs
+from . import defs, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -260,10 +261,16 @@ def _i2c_register_map(pack, txs) -> Match | None:
 def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> list[Match]:
     """Identified / consistent packs are claims; everything that only shares the bus
     address (packs without evidence, chip-DB names) is one candidate list per address."""
+    # (a chip framed as I2C is, with no address: what it says is its own, whether the chip answers or not)
+    for p in packs.i2c(sorted({t["addr"] for t in txs})):
+        if p["device"]["kind"] == "tm1637" and (got := tm1637.read(txs)):
+            return [Match(p["device"]["name"], "identified", got[0] | {"pack": p["_file"]}, got[1])]
     seen = sorted({t["addr"] for t in txs if t.get("addr_ack")})
     claims, cands = [], {a: set() for a in seen}
     for p in packs.i2c(seen):
         kind = p["device"]["kind"]
+        if kind == "tm1637":
+            continue
         m = _i2c_command_table(p, txs) if kind == "command_table" else _i2c_register_map(p, txs)
         if m is None:
             continue

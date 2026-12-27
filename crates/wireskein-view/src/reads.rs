@@ -7,8 +7,9 @@
 //!
 //! What was read there is written on the data line itself, a 0 or a 1 at the instant it was read, the same for
 //! every bus ([`bits_in`]): a clocked bus's at its sampling edges, a UART's at its bits' middles after each start
-//! bit, a CAN's at its bits' middles from the last edge (a stuffed bit dimmer: it is no data), an RGB LED's in the
-//! middle of each bit. No row of a bus is made of bits: a row says what the bus carried.
+//! bit, a CAN's at its bits' middles from the last edge (a stuffed bit dimmer: it is no data; so are a UART's start and
+//! stop, S and P), an RGB LED's in the middle of each bit. No row of a bus is made of bits: a row says what the bus
+//! carried.
 //!
 //! The marks are drawn only where each has room ([`MIN_GAP_PX`] between every two in view, a digit's
 //! [`BIT_PX`]): all of a bus's in view, or none. Never some of them, or one for several: a mark stands at an
@@ -193,7 +194,10 @@ pub struct BitMark {
     pub x: f32,
     /// what was read: 0 or 1, as the protocol has it (an inverted UART's 1 is where its line is low)
     pub bit: u8,
-    /// a bit that is no data (a CAN's stuffed one): written dimmer
+    /// what is written there: its 0 or 1, or the letter of a bit that is always the same (a UART's start and stop:
+    /// S and P, as an I2C's are named)
+    pub letter: char,
+    /// a bit that is no data (a CAN's stuffed one, a UART's start and stop): written dimmer
     pub aside: bool,
     /// in words: "Read here: TX 1 · bit 3"
     pub said: String,
@@ -222,6 +226,10 @@ pub fn cells_on(marks: &[BitMarks], lane: usize) -> impl Iterator<Item = f32> + 
     marks.iter().filter(on).flat_map(|m| m.cells.iter().copied())
 }
 
+/// How much of the dim colour the dashes where the bits begin are drawn with: there to be seen when looked for, behind
+/// the waveform and the bits' own 0 and 1.
+pub const CELL_STRENGTH: f32 = 0.35;
+
 /// The strokes of a line at x between y0 and y1 that tells where a bit begins, as (y0, y1): thin dashes, so the
 /// waveform's own edges stay apart from it.
 pub fn cell_strokes(y0: f32, y1: f32) -> impl Iterator<Item = (f32, f32)> {
@@ -235,11 +243,15 @@ pub fn cell_strokes(y0: f32, y1: f32) -> impl Iterator<Item = (f32, f32)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
     Data,
-    /// a UART's data bit, counted from 0, the first sent
+    /// a UART's data bit, counted from 0, the first sent; an HX711's, by its place in the number
     Nth(usize),
     Parity,
+    Start,
+    Stop,
     Stuffed,
     Ack,
+    /// an HX711's clocks past its 24 bits
+    Asks,
 }
 
 /// A bit read: when, what, and what it is.
@@ -279,13 +291,21 @@ pub fn bits_in(
                         What::Data => String::new(),
                         What::Nth(n) => format!(" · {}", fill(tr("reads.nth", lang), &[("n", n.to_string())])),
                         What::Parity => format!(" · {}", tr("reads.parity", lang)),
+                        What::Start => format!(" · {}", tr("reads.start", lang)),
+                        What::Stop => format!(" · {}", tr("reads.stop", lang)),
                         What::Stuffed => format!(" · {}", tr("reads.stuffed", lang)),
                         What::Ack => format!(" · {}", tr("reads.ack", lang)),
+                        What::Asks => format!(" · {}", tr("reads.asks", lang)),
                     };
                     BitMark {
                         x: vp.x_of(t),
                         bit,
-                        aside: what == What::Stuffed,
+                        letter: match what {
+                            What::Start => 'S',
+                            What::Stop => 'P',
+                            _ => char::from(b'0' + bit.min(1)),
+                        },
+                        aside: matches!(what, What::Stuffed | What::Start | What::Stop | What::Asks),
                         said: fill(tr("reads.here", lang), &[("read", format!("{name} {bit}{read}"))]),
                     }
                 })
@@ -341,6 +361,7 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bit
         "uart" => uart_bits(doc, c, line, vp),
         "can" => can_bits(doc, c, line, vp),
         "rgb_led" => led_bits(doc, c, line, vp).map(|b| (b, vec![])),
+        "hx711" => scale_bits(doc, c, line, vp).map(|b| (b, vec![])),
         _ => None,
     };
     let (t0, t1) = (vp.t0, vp.t1());
@@ -364,7 +385,7 @@ fn span(vp: &Viewport) -> (Tick, Tick) {
     (vp.t0.floor() as Tick, vp.t1().ceil() as Tick + 1)
 }
 
-/// A UART's data bits and its parity: at each one's middle, counted from its start bit's edge at the speed of the
+/// A UART's data bits and its parity, its start and stop beside them: at each one's middle, counted from its start bit's edge at the speed of the
 /// stretch the character is in.
 fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Bits> {
     let layer = |n: &str| c.layers.iter().find(|l| l.name == n);
@@ -398,11 +419,15 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
         // (from its start bit's beginning to its stop bit's)
         cells.extend((0..n + 2 + parity as usize).map(|k| s as f64 + unit * k as f64));
         let at = |k: usize| s as f64 + unit * (k as f64 + 1.5);
+        let read = |t: f64| ((crate::measure::level_before(line, t.round() as Tick) != 0) != low_rest) as u8;
+        // (its start and stop too, dimmer: left empty, they look like bits not read)
+        out.push((at(0) - unit, 0, What::Start));
         out.extend((0..n).map(|k| (at(k), (value >> k & 1) as u8, What::Nth(k))));
         if parity {
-            let level = crate::measure::level_before(line, at(n).round() as Tick) != 0;
-            out.push((at(n), (level != low_rest) as u8, What::Parity));
+            out.push((at(n), read(at(n)), What::Parity));
         }
+        let stop = at(n + parity as usize);
+        out.push((stop, read(stop), What::Stop));
     }
     Some((out, cells))
 }
@@ -560,6 +585,42 @@ fn led_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewp
         out.extend((starts.iter().enumerate()).filter_map(|(k, &t)| {
             let bit = digit(k)? >> (3 - k % 4) & 1;
             Some((t as f64 + unit / 2.0, bit, What::Data))
+        }));
+    }
+    Some(out)
+}
+
+/// An HX711's bits: at each fall of its clock, those that ask for the next reading too (dimmer, as they are no bits of
+/// this one's value).
+fn scale_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+    const VALUE: usize = 24;
+    let clk = c.roles.iter().find(|(r, _)| r == "clk").map(|(_, l)| l.as_str())?;
+    let clk = &doc.lines[doc.line_index(clk)?];
+    let readings = c.layers.iter().find(|l| l.name == "readings")?;
+    let (a, b) = span(vp);
+    let mut out = vec![];
+    for i in readings.track.range(a, b) {
+        let (it, n) = (readings.track.item(i), readings.value(i)["clocks"].as_u64()? as usize);
+        if !room((it.e - it.s) as f64 / n as f64, vp) {
+            return None;
+        }
+        let mut edges = vec![];
+        clk.src.edges_in(it.s, it.e + 1, 2 * n + 2, &mut edges);
+        // (a thin pulse among them: which clock is which is not told)
+        if edges.len() != 2 * n {
+            continue;
+        }
+        out.extend(edges.iter().skip(1).step_by(2).enumerate().map(|(k, &t)| {
+            let bit = (crate::measure::level_before(line, t + 1) != 0) as u8;
+            (
+                t as f64,
+                bit,
+                if k < VALUE {
+                    What::Nth(VALUE - 1 - k)
+                } else {
+                    What::Asks
+                },
+            )
         }));
     }
     Some(out)

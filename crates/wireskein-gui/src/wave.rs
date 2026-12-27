@@ -1475,7 +1475,13 @@ fn draw_lanes(
             LaneContent::Digital(segs) => {
                 n_shapes += segs.len();
                 let (y_hi, y_lo) = (pr.top() + 4.0, pr.bottom() - 4.0);
-                bit_cells(&mut mesh, scene, li, pr, pal.dim.gamma_multiply(0.7));
+                bit_cells(
+                    &mut mesh,
+                    scene,
+                    li,
+                    pr,
+                    pal.dim.gamma_multiply(wireskein_view::reads::CELL_STRENGTH),
+                );
                 draw_segs(
                     &mut mesh,
                     segs,
@@ -1514,7 +1520,7 @@ fn draw_lanes(
                     plot_painter.text(
                         pos2(plot_l + b.x, pr.center().y),
                         Align2::CENTER_CENTER,
-                        if b.bit != 0 { "1" } else { "0" },
+                        b.letter,
                         FontId::proportional(crate::theme::px(11.0)),
                         if b.aside { pal.dim } else { pal.text },
                     );
@@ -1546,7 +1552,13 @@ fn draw_lanes(
                         pal.grid.gamma_multiply(0.5),
                     );
                 }
-                bit_cells(&mut mesh, scene, li, pr, pal.dim.gamma_multiply(0.7));
+                bit_cells(
+                    &mut mesh,
+                    scene,
+                    li,
+                    pr,
+                    pal.dim.gamma_multiply(wireskein_view::reads::CELL_STRENGTH),
+                );
                 // where the digital line made of it changes: dashes at its thresholds
                 for &v in cuts.iter().filter(|v| lo <= **v && **v <= hi) {
                     let y = ymap(v);

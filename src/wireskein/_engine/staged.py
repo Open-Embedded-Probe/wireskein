@@ -1883,7 +1883,7 @@ def _role_owned(roots: list, cap) -> list:
 
 
 def _data_of(n) -> tuple:
-    return tuple(v for k, v in n.roles.items() if k.startswith("data") or k in ("mosi", "miso"))
+    return tuple(v for k, v in n.roles.items() if k.startswith("data") or k in ("mosi", "miso", "dc"))
 
 
 def _role_best(roots: list) -> list:
@@ -2068,18 +2068,18 @@ SCAN_BELOW = 0.1          # ... where it scores no more than this over the decla
 UNKNOWN_FIT = 0.9         # a known word reading's length fit and check rate this high: its frames are no unknown's
 UNKNOWN_KNOWN_MIN = 0.5   # ... scoring this at least
 UNKNOWN_EVIDENCE = 16     # ... and against the unknown reading (frames of one length, nothing checked) these
-SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc"}
+SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc", "hx711"}
 ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
 # the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
-              "rvswd", "swio", "can"}
+              "rvswd", "swio", "can", "hx711"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850"}
 # (an SPI's data lines by direction, or by number as a claim whose direction was not told names them)
 SYNC_ROLES = {"i2c": {"scl": "clock", "sda": "data"},
-              "spi": {"clk": "clock", "mosi": "data", "miso": "data", "cs": "select",
+              "spi": {"clk": "clock", "mosi": "data", "miso": "data", "dc": "data", "cs": "select",
                       **{f"data{k}": "data" for k in range(8)}},
               "rvswd": {"clk": "clock", "dio": "data"}}
 
@@ -2924,6 +2924,24 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         if k:
                             n.params["deglitch"] = k
                         roots.append(n)
+    # a load cell's converter: a clock resting low in groups of 25 to 27, and its data line
+    if run_sync and (not allowed or "hx711" in allowed):
+        from .hx711 import Hx711Plugin, clocks_so
+        plugin = Hx711Plugin()
+        for a in [ch.name for ch in cap.channels if len(ch.edges) >= 50]:
+            for b in [ch.name for ch in cap.channels if ch.name != a and len(ch.edges) >= 2]:
+                best = None
+                for vcap, k in _pair_views(cap, a, b):
+                    if not clocks_so(vcap.channel(a), float(vcap.rate)):
+                        continue
+                    runs += 1
+                    for n in plugin.run(c if vcap is cap else Ctx(vcap, c.tx, c.sv), a, b):
+                        if k:
+                            n.params["deglitch"] = k
+                        if best is None or n.total > best.total:
+                            best = n
+                if best is not None:
+                    roots.append(best)
     # readings refused by the hints ("reject": that protocol on exactly those lines, a viewer's "not this") and lines
     # named one bus ("groups": a reading takes all its lines from inside a group or none)
     rejects, groups = _refused(hints)

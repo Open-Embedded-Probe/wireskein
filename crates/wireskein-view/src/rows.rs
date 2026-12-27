@@ -525,6 +525,10 @@ fn over_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> Option<O
             }
             // (no more of a long transfer than has room)
             let bytes = (room / char_px.max(1.0) / 3.0).max(0.0) as usize + 2;
+            // (a display's: its commands told from what goes with them)
+            if let Some(dc) = rows.get(i)?.get("dc").and_then(|v| v.as_str()) {
+                return Some(clip(&crate::frame_text::commands_apart(hex, dc, bytes), room, char_px));
+            }
             let t: Vec<&str> = (0..hex.len().div_ceil(2).min(bytes))
                 .map(|k| &hex[2 * k..(2 * k + 2).min(hex.len())])
                 .collect();
@@ -561,7 +565,12 @@ fn word_text(c: &Claim, m: Merge, i: usize, address: bool) -> Option<(String, St
     let v = rows.get(i)?.get("value")?.as_u64().filter(|v| *v < 0x200)?;
     let (b, ack) = (v >> 1, v & 1 == 0);
     let (nak, bang) = if ack { ("", "") } else { (" NAK", "!") };
-    Some(if address {
+    // (a chip's with no address: every one a byte)
+    let addressed = match &c.layers[m.over].rows {
+        Rows::Json(over) => over.first().is_none_or(|t| t.get("addr").is_some()),
+        _ => true,
+    };
+    Some(if address && addressed {
         let d = if b & 1 == 1 { 'R' } else { 'W' };
         (format!("{d} 0x{:02x}{nak}", b >> 1), format!("{d}{:02x}{bang}", b >> 1))
     } else {
@@ -1037,6 +1046,64 @@ mod tests {
         };
         assert_eq!(names(doc("mosi", "miso")), ["SPI MOSI", "SPI MISO"]);
         assert_eq!(names(doc("data0", "data1")), ["SPI D3", "SPI D6"]);
+    }
+
+    #[test]
+    fn a_display_s_commands_are_told_apart_on_its_one_row() {
+        let word = |s: i64, pin: &str, v: u32| json!({"s": s, "e": s + 70, "pin": pin, "value": v});
+        let doc = json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{
+            "protocol": "spi", "verdict": "confirmed", "score": 1.0,
+            "roles": {"clk": "SCL", "cs": "CS", "dc": "RS", "mosi": "SDA"},
+            "layers": {"transfers": [{"s": 0, "e": 270, "SDA": "2a0007", "RS": "00ffff"}],
+                       "words": [word(0, "RS", 0), word(0, "SDA", 0x2a), word(100, "RS", 255), word(100, "SDA", 0),
+                                 word(200, "RS", 255), word(200, "SDA", 7)]}
+        }]}]});
+        let lines = ["SCL", "CS", "RS", "SDA"].map(String::from);
+        let c = crate::analysis::from_document(&doc, 0, &lines).claims.remove(0);
+        let ms = merges_of(&c);
+        assert_eq!(
+            ms.iter().map(|&m| merged_label(&c, m)).collect::<Vec<_>>(),
+            ["SPI MOSI"]
+        );
+        let row = |t1: f64| -> Vec<Option<String>> {
+            match merged_content(&c, ms[0], &view(0.0, t1), 7.0, |_, _| (false, false)) {
+                LaneContent::Ann(b) => b.into_iter().map(|b| b.text).collect(),
+                _ => panic!(),
+            }
+        };
+        let some = |t: &[&str]| t.iter().map(|t| Some(t.to_string())).collect::<Vec<_>>();
+        assert_eq!(row(300.0), some(&["CMD 2A", "0x00", "0x07"]));
+        assert_eq!(over_text(&c, ms[0], 0, 200.0, 7.0), Some(Some("2A: 00 07".into())));
+    }
+
+    #[test]
+    fn a_tm1637_s_bytes_are_as_it_means_them() {
+        let word = |s: i64, v: u32| json!({"s": s, "e": s + 90, "pin": "DIO", "value": v});
+        let doc = json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{
+            "protocol": "i2c", "verdict": "confirmed", "score": 1.0, "roles": {"scl": "CLK", "sda": "DIO"},
+            "layers": {
+                "devices": [{"device": "TM1637", "level": "identified", "evidence": {},
+                             "messages": [{"s": 0, "command": "DIGITS", "digit": 1, "bytes": "065b", "text": "\"12\""}]}],
+                "transactions": [{"s": 0, "e": 290, "addr": 1, "rw": "read", "addr_ack": true, "bytes": "60da"}],
+                "words": [word(0, 0x06), word(100, 0xc0), word(200, 0x1b4)]}
+        }]}]});
+        let c = crate::analysis::from_document(&doc, 0, &["CLK", "DIO"].map(String::from))
+            .claims
+            .remove(0);
+        assert_eq!(
+            (c.layers[0].name.as_str(), c.layers[0].track.text(0)),
+            ("TM1637", "\"12\"")
+        );
+        let m = merges_of(&c)[0];
+        let row = |t1: f64| -> Vec<Option<String>> {
+            match merged_content(&c, m, &view(0.0, t1), 7.0, |_, _| (false, false)) {
+                LaneContent::Ann(b) => b.into_iter().map(|b| b.text).collect(),
+                _ => panic!(),
+            }
+        };
+        let some = |t: &[&str]| t.iter().map(|t| Some(t.to_string())).collect::<Vec<_>>();
+        assert_eq!(row(400.0), some(&["0xc0", "0x06", "0x5b"]));
+        assert_eq!(c.layers[m.over].track.text(0), "c0 06 5b");
     }
 
     #[test]

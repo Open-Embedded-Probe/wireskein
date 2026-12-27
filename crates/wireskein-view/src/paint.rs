@@ -363,7 +363,7 @@ fn bit_cells(p: &mut Paint, scene: &Scene, li: usize, left: f32, top: f32, bot: 
     for x in crate::reads::cells_on(&scene.bits, li) {
         let x = (left + x).round();
         for (y0, y1) in crate::reads::cell_strokes(top + 1.0, bot - 1.0) {
-            p.rect(x, y0, x + 1.0, y1, theme(pal::DIM), 0.7);
+            p.rect(x, y0, x + 1.0, y1, theme(pal::DIM), crate::reads::CELL_STRENGTH);
         }
     }
 }
@@ -1365,8 +1365,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 // each bit read of this line, where it was read
                 for b in scene.bits.iter().filter(|m| m.lane == li).flat_map(|m| &m.bits) {
                     let col = theme(if b.aside { pal::DIM } else { pal::TEXT });
-                    let digit = if b.bit != 0 { "1" } else { "0" };
-                    p.text(plot_l + b.x, cy, digit, col, CENTER + MIDDLE, 11.0, 0);
+                    p.text(plot_l + b.x, cy, b.letter.to_string(), col, CENTER + MIDDLE, 11.0, 0);
                 }
             }
             LaneContent::Analog {

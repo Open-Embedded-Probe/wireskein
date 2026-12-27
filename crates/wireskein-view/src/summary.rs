@@ -528,7 +528,7 @@ fn no_bus_of(s: &Session) -> Vec<Value> {
         }
     }
     for v in &d.analog {
-        if s.layout.derived.iter().any(|x| x.from == v.name) || !(v.min <= v.max) {
+        if s.layout.derived.iter().any(|x| x.from == v.name) || v.min.partial_cmp(&v.max).is_none_or(|o| o.is_gt()) {
             continue;
         }
         out.push(wireskein_analysis::no_bus::voltage(
@@ -1373,6 +1373,9 @@ impl Summary {
                 }
                 if let Some(m) = b.params.get("mode").and_then(|v| v.as_i64()) {
                     what += &format!(" mode {m}");
+                }
+                if let Some(d) = b.params.get("device").and_then(|v| v.as_str()) {
+                    what += &format!(" {d}");
                 }
                 let mut items: Vec<String> = b.items.iter().map(|(l, n)| format!("{n} {l}")).collect();
                 if items.is_empty() {

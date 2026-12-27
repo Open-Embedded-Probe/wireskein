@@ -1,0 +1,11 @@
+# TM1637 (Titan Micro): a driver of a four or six digit display and its keys, on two wires (CLK, DIO) framed as I2C is
+# (a start, bytes each acknowledged, a stop) but for two things: no address, and each byte its lowest bit first.
+# Its commands (the datasheet's 0x40.. data, 0xC0.. address, 0x80.. display control) are read by the kind's own reader.
+format = "wireskein-device/1"
+
+[device]
+name = "TM1637"
+bus = "i2c"
+kind = "tm1637"
+# what an I2C reader takes for the address of its first command, 0x40 or 0x44, the bits turned round
+addresses = [0x01, 0x11]

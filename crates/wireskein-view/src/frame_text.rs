@@ -44,6 +44,29 @@ fn hex(it: &Value, k: &str, digits: usize) -> Option<String> {
     num(it, k).map(|v| format!("0x{v:0digits$x}"))
 }
 
+/// What a display was sent in a transfer, its commands told from what goes with them by its line D/C (`dc`, 00 with a
+/// command's byte): "2A: 00 00 00 07 / 2B: 00 00", no more of it than `most` bytes.
+pub(crate) fn commands_apart(sent: &str, dc: &str, most: usize) -> String {
+    let mut t = String::new();
+    let mut before = None;
+    if !sent.is_ascii() || !dc.is_ascii() {
+        return sent.into();
+    }
+    for (b, d) in sent.as_bytes().chunks(2).zip(dc.as_bytes().chunks(2)).take(most) {
+        let b = String::from_utf8_lossy(b);
+        let command = d == b"00";
+        t += match (before, command) {
+            (None, _) => "",
+            (Some(true), false) => ": ",
+            (Some(false), true) => " / ",
+            _ => " ",
+        };
+        t += &if command { b.to_uppercase() } else { b.to_string() };
+        before = Some(command);
+    }
+    t
+}
+
 /// The text and its short form; None for a protocol, or an item of it, not known here (`analysis::item_text` writes it).
 pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
     let mut p: Vec<String> = vec![];
@@ -212,6 +235,11 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
                 p.extend(hex(it, k, if k == "reg3" { 6 } else { 8 }));
             }
         }
+        // (a reading of the second input says so; the first's gains do not change what it is of)
+        "hx711" => {
+            p.extend(word(it, "input").filter(|i| i.starts_with('B')).map(|_| "B:".into()));
+            p.push(num(it, "value")?.to_string());
+        }
         "dht" => {
             let of = |k: &str| it.get(k).and_then(|v| v.as_f64());
             p.push(format!("{} \u{b0}C", of("t")?));
@@ -229,12 +257,37 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             }
             p.push(pairs(data));
         }
+        // (a chip's with no address: `analysis::turned_row`)
+        "i2c" if it.get("addr").is_none() => {
+            let data = word(it, "data")?;
+            p.push(pairs(data));
+            short = data.get(..2).map(String::from);
+        }
         // a serial flash's selection, and each part of it where it lies (a plain SPI's transfer has neither)
         "spi" if it.get("lines").is_some() => {
             p.push(word(it, "name")?.into());
             short = Some(word(it, "command").unwrap_or("...").to_uppercase());
             p.extend(word(it, "address").map(|a| format!("0x{a}")));
             p.extend(bytes(it, "data"));
+        }
+        // a display's byte that is a command, and a transfer to it (`analysis::display_rows`)
+        "spi" if is(it, "command", true) => {
+            let v = num(it, "value")?;
+            p.push(format!("CMD {v:02X}"));
+            short = Some(format!("C {v:02X}"));
+        }
+        "spi" if it.get("dc").is_some() => {
+            let mut lines = it
+                .as_object()?
+                .iter()
+                .filter(|(k, _)| *k != "dc")
+                .filter_map(|(_, v)| v.as_str());
+            let (sent, None) = (lines.next()?, lines.next()) else {
+                return None;
+            };
+            let dc = word(it, "dc")?;
+            p.push(commands_apart(sent, dc, usize::MAX));
+            short = Some(commands_apart(sent, dc, 1));
         }
         "spi" => match (word(it, "kind")?, word(it, "value")) {
             ("command", Some(v)) => p.push(v.to_uppercase()),
@@ -358,11 +411,24 @@ mod tests {
             ),
             ("spi", json!({"kind": "address", "value": "123450"}), "0x123450"),
             ("spi", json!({"kind": "dummy", "clocks": 4}), "dummy 4"),
+            // (a display's: its commands told from what goes with them)
+            (
+                "spi",
+                json!({"s": 1, "e": 9, "pin": "SDA", "value": 42, "command": true}),
+                "CMD 2A",
+            ),
+            (
+                "spi",
+                json!({"s": 1, "e": 9, "SDA": "112a00072c3c7e", "dc": "0000ffff00ffff", "period_ns": 100.0}),
+                "11 2A: 00 07 / 2C: 3c 7e",
+            ),
             (
                 "dht",
                 json!({"t": 21.5, "rh": 48.2, "checksum_ok": true}),
                 "21.5 \u{b0}C 48.2 %",
             ),
+            ("hx711", json!({"value": -1520, "input": "A128", "ok": true}), "-1520"),
+            ("hx711", json!({"value": 377, "input": "B32", "ok": true}), "B: 377"),
             (
                 "sdmmc",
                 json!({"dir": "CMD", "index": 17, "arg": 2048, "ok": true}),

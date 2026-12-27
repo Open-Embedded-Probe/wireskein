@@ -157,6 +157,7 @@ impl Pieces {
                 led_pauses(b, rate, &mut self.out);
                 led_times(b, lines, rate, &mut self.out);
             }
+            "hx711" => scale(b, lines, rate, &mut self.out),
             _ => {}
         }
         if let Some(unit) = shortest(b, rate) {
@@ -933,7 +934,13 @@ fn led_times(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
             continue;
         }
         let from = l.edges.partition_point(|&x| x < tick(f, "s"));
-        for (k, w) in l.edges[from..].chunks_exact(2).take(4 * data.len()).enumerate() {
+        for (k, w) in l.edges[from..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .take(4 * data.len())
+            .enumerate()
+        {
             let Some(d) = data.get(k / 4..k / 4 + 1).and_then(|x| u8::from_str_radix(x, 16).ok()) else {
                 break;
             };
@@ -959,6 +966,49 @@ fn led_times(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
         add(0, t, LED_0_MOST_S);
     } else if let Some(t) = t1.filter(|t| t + one < LED_1_LEAST_S * rate) {
         add(1, t, LED_1_LEAST_S);
+    }
+}
+
+/// The ends of an HX711's 24 bits: what it gives for a voltage past them.
+const FULL: [i64; 2] = [-0x80_0000, 0x7f_ffff];
+
+/// An HX711's readings that are none: its clock held high so long inside one that the chip turned off (`chip_off`, on
+/// the clock's own high), and those at an end of its range (`out_of_range`: the sensor's wires off or crossed, too much
+/// weight).
+fn scale(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
+    let (Some(clk), Some(data)) = (b.roles.get("clk"), b.roles.get("data")) else {
+        return;
+    };
+    let edges = lines.iter().find(|l| &l.name == clk).map_or(&[][..], |l| &l.edges);
+    for r in items(b.lay, "readings") {
+        let (s, e) = (tick(r, "s"), tick(r, "e"));
+        if r["ok"] == false {
+            // (the reading starts at a rise)
+            let from = edges.partition_point(|&x| x < s);
+            let highs = edges[from..].as_chunks::<2>().0.iter().take_while(|w| w[1] <= e);
+            let Some(w) = highs.max_by_key(|w| w[1] - w[0]) else {
+                continue;
+            };
+            out.push(Found {
+                kind: "chip_off",
+                level: ERROR,
+                claim: b.i,
+                lines: vec![clk.clone()],
+                s: w[0],
+                e: w[1],
+                more: json!({"bit": r["off_at"], "high_ns": ((w[1] - w[0]) as f64 / rate * 1e9).round(), "limit_ns": 60000.0}),
+            });
+        } else if r["value"].as_i64().is_some_and(|v| FULL.contains(&v)) {
+            out.push(Found {
+                kind: "out_of_range",
+                level: WARN,
+                claim: b.i,
+                lines: vec![data.clone()],
+                s,
+                e,
+                more: json!({"value": r["value"]}),
+            });
+        }
     }
 }
 
@@ -1012,7 +1062,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 30] = [
+pub const NAMES: [(&str, &str); 32] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1034,6 +1084,8 @@ pub const NAMES: [(&str, &str); 30] = [
     ("led_changed", "LED colour changed"),
     ("led_paused", "paused in the middle"),
     ("led_timing", "LED pulse out of range"),
+    ("chip_off", "clock high too long, chip off"),
+    ("out_of_range", "at the end of its range"),
     ("id_no_answer", "no answer to 9F"),
     ("cs_each_byte", "CS let go after every byte"),
     ("odd_clocks", "clocks not in whole bytes"),

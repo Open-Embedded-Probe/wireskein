@@ -18,7 +18,7 @@ const OSCILLATING: usize = 1000;
 pub const NOISY: f64 = 0.01;
 
 /// The protocols a clock samples (their bits and frames are where they were cut, not what was read).
-pub const SYNC: [&str; 10] = [
+pub const SYNC: [&str; 11] = [
     "i2c",
     "spi",
     "rvswd",
@@ -29,6 +29,7 @@ pub const SYNC: [&str; 10] = [
     "sync_unknown",
     "ps2",
     "sdmmc",
+    "hx711",
 ];
 
 pub fn median(v: &mut [f64]) -> f64 {
@@ -68,7 +69,7 @@ pub fn lower(protocol: &str) -> &'static str {
         "cec" | "sent" => "messages",
         "spdif" => "subframes",
         "jtag" => "scans",
-        "dht" => "readings",
+        "dht" | "hx711" => "readings",
         "sync_unknown" => "summary",
         "onewire" => "resets",
         _ => "frames",

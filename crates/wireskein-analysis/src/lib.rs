@@ -43,7 +43,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
         "cec" | "sent" => &["messages"],
         "spdif" => &["subframes"],
         "jtag" => &["scans"],
-        "dht" => &["readings"],
+        "dht" | "hx711" => &["readings"],
         "onewire" => &["resets"],
         "usb" => &["transactions", "packets"],
         _ => &["frames"],

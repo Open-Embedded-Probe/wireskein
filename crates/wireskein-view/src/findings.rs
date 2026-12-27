@@ -142,6 +142,7 @@ impl Finding {
                 ("limit", ns("limit_ns")),
                 ("sent", hue("sent")),
                 ("got", hue("got")),
+                ("value", int("value")),
                 ("line", self.lines_shown(layout)),
                 (
                     "off",
@@ -195,6 +196,7 @@ impl Finding {
                 | "short_setup"
                 | "ringing"
                 | "led_paused"
+                | "chip_off"
         )
     }
     /// It is of the whole recording (a speed, a line resting low): listed, not framed.

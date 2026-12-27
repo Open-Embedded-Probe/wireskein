@@ -63,6 +63,7 @@ def main(view, hints: dict | None = None):
             c.total, c.margin = up.score, c.margin + d
             c.verdict = staged.regrade(c, c.total, c.margin)
     name_directions(res.claims)
+    name_device(res.claims)
     return res
 
 
@@ -122,33 +123,81 @@ def sender(transfers: list, lines: list) -> str | None:
                  if 2 * votes[i] > total and binomial_tail(total, votes[i], chance) <= DIRECTION_CHANCE), None)
 
 
+DC_COMMANDS = 2     # commands with what goes with them, seen on the line that tells them apart, for it to be named so
+
+
+def command_select(transfers: list, lines: list) -> str | None:
+    """Of an SPI bus's data lines, the one a display's controller tells commands from data by (D/C, RS, A0; an
+    ILI9341's, an SSD1306's): low through a command's byte, high through what goes with it. It holds its level through
+    every byte; where it changes inside a transfer, that begins with a command, each command of one byte before its
+    data; where the select is let go in between, whole transfers of commands and whole ones of data. A chip that
+    answers only FF after its command looks like it, but what goes with the commands is then the clocks for the
+    answer, one level all along on the other lines: a display is sent something. None: no line does so. As the Rust
+    core's spi::command_select."""
+    def one(ln):
+        inside = low = high = 0
+        sent = False
+        for t in transfers:
+            h = t.get(ln)
+            if not isinstance(h, str) or not h or len(h) % 2:
+                return False
+            v = [h[k:k + 2] for k in range(0, len(h), 2)]
+            if any(x not in ("00", "ff") for x in v):
+                return False
+            if "00" in v and "ff" in v:
+                runs = [len(r) for r in "".join("c" if x == "00" else " " for x in v).split()]
+                whole = runs[:-1] if v[-1] == "00" else runs       # (the last may have its data in the next transfer)
+                if v[0] == "ff" or any(n != 1 for n in whole):
+                    return False
+                inside += len(whole)
+            elif "00" in v:
+                low += 1
+            else:
+                high += 1
+            for o in lines:
+                b = t.get(o) if o != ln else None
+                if isinstance(b, str):
+                    sent |= any(x == "ff" and b[2 * k:2 * k + 2] not in ("", "00", "ff") for k, x in enumerate(v))
+        return sent and inside + min(low, high) >= DC_COMMANDS
+    return next((ln for ln in lines if one(ln)), None)
+
+
 def name_directions(claims) -> None:
     """The SPI claims' data lines named by direction where it can be told (docs/analysis-format.md §3.1: mosi,
     miso), once for each bus: the claims of one clock and the same data lines (a bus's targets, each on its select)
     are named alike, from all of their transfers and device packs (rust plan notes §82). The line a device pack the
     bus fits (identified or consistent) read its commands on is MOSI; else of two lines the one sending while the
     other holds still through the first word in most of the transfers, past chance (sender, §89). Where it cannot be told, the lines keep their numbers (data0, data1) and
-    params' direction is "unknown". A bus of more data lines (quad SPI) keeps its numbers; a claim named already (by
+    params' direction is "unknown". A display's line that tells commands from data is dc (command_select), and is none
+    of them. A bus of more data lines (quad SPI) keeps its numbers; a claim named already (by
     hints) is left as it is. As the Rust core's stage names them (spi::name_directions)."""
     buses: dict = {}
     for c in claims:
         if c.protocol != "spi" or "mosi" in c.roles or "miso" in c.roles:
             continue
         lines = sorted(ln for r, ln in c.roles.items() if _NUMBERED.fullmatch(r))
-        if not lines or len(lines) > 2:
+        if not lines or len(lines) > 3:
             continue
         buses.setdefault((c.roles.get("clk", ""), tuple(lines)), []).append(c)
     for (_, lines), members in sorted(buses.items()):
         lines = list(lines)
         ups = [getattr(c, "upper", None) for c in members]
+        from ._engine import export
+        transfers = [(t, c.params.get("bit_order") == "lsb") for c, up in zip(members, ups)
+                     for t in export.layers_of(c.node, up).get("transfers") or [] if isinstance(t, dict)]
+        dc = command_select([t for t, _ in transfers], lines) if len(lines) > 1 else None
+        if dc is None and len(lines) > 2:
+            continue
+        lines = [ln for ln in lines if ln != dc]
         mosi = next((m.evidence.get("command_pin") for up in ups for m in getattr(up, "devices", None) or []
                      if m.level in ("identified", "consistent") and m.evidence.get("command_pin") in lines), None)
         if mosi is None and len(lines) == 2:
-            from ._engine import export
-            transfers = [(t, c.params.get("bit_order") == "lsb") for c, up in zip(members, ups)
-                         for t in export.layers_of(c.node, up).get("transfers") or [] if isinstance(t, dict)]
             mosi = sender(transfers, lines)
+        if mosi is None and dc is not None and len(lines) == 1:
+            mosi = lines[0]                    # (what a display is sent)
         for c in members:
+            if dc is not None:
+                c.roles = dict(sorted({**{r: ln for r, ln in c.roles.items() if ln != dc}, "dc": dc}.items()))
             if mosi is None:
                 # (in key order, as the core's map)
                 c.params = dict(sorted({**c.params, "direction": "unknown"}.items()))
@@ -157,6 +206,16 @@ def name_directions(claims) -> None:
             roles["mosi"] = mosi
             roles.update({"miso": ln for ln in lines if ln != mosi})
             c.roles = dict(sorted(roles.items()))
+
+
+def name_device(claims) -> None:
+    """A chip framed as I2C is, with no address (a TM1637), said beside its bus (params' device), whose transactions
+    mean nothing by themselves. As the Rust core's stage."""
+    for c in claims:
+        up = getattr(c, "upper", None)
+        ds = up.layers.get("devices") if up is not None and c.protocol == "i2c" else None
+        if ds and ds[0]["device"] == "TM1637":
+            c.params = dict(sorted({**c.params, "device": "TM1637"}.items()))
 
 
 _told: set = set()
@@ -249,6 +308,7 @@ def rust(view, hints: dict | None = None, readings: bool = False) -> ForeignResu
             if _RANK.get(v, -1) > _RANK.get(c.verdict, -1):
                 c.verdict = v
     name_directions(claims)
+    name_device(claims)
     return res
 
 

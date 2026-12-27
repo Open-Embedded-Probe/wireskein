@@ -640,7 +640,7 @@ impl Core {
                 json!({
                     "claim": m.claim,
                     "line": l.lane.label,
-                    "bits": m.bits.iter().map(|b| if b.bit != 0 { '1' } else { '0' }).collect::<String>(),
+                    "bits": m.bits.iter().map(|b| b.letter).collect::<String>(),
                     "x": m.bits.first().map(|b| a.plot_l + b.x),
                     "y": a.lanes_top - ptr.scroll_y + l.y + l.lane.height / 2.0,
                     "said": m.bits.first().map(|b| b.said.clone()),
