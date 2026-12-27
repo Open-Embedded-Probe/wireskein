@@ -83,6 +83,38 @@ pub fn walk(tms: &[u8]) -> Vec<i8> {
     out
 }
 
+/// The walks of TMS from each state the recording may have begun in, where TMS alone leaves the state open for more
+/// than half of the bits (a recording begun in a session, no five 1s in it): one for each state still possible at the
+/// end, the states before it as far as the starts that lead there agree. One walk, `walk`'s, where TMS tells it.
+pub fn walks(tms: &[u8]) -> Vec<Vec<i8>> {
+    let told = walk(tms);
+    if 2 * told.iter().filter(|&&s| s >= 0).count() > told.len() {
+        return vec![told];
+    }
+    let mut out: std::collections::BTreeMap<i8, Vec<i8>> = Default::default();
+    for start in 0..16i8 {
+        let mut cur = start;
+        let way: Vec<i8> = (tms.iter())
+            .map(|&b| {
+                let was = cur;
+                cur = NEXT[was as usize][b as usize];
+                was
+            })
+            .collect();
+        match out.entry(cur) {
+            std::collections::btree_map::Entry::Vacant(v) => drop(v.insert(way)),
+            std::collections::btree_map::Entry::Occupied(mut o) => {
+                for (a, b) in o.get_mut().iter_mut().zip(&way) {
+                    if *a != *b {
+                        *a = -1;
+                    }
+                }
+            }
+        }
+    }
+    out.into_values().collect()
+}
+
 /// One scan: where it starts, IR or DR, the bits shifted in and out (LSB first, as shifted).
 #[derive(Debug, Clone)]
 pub struct Scan {
@@ -231,8 +263,14 @@ fn read(g: &Group) -> Option<Candidate> {
     let bits: Vec<Vec<u8>> = lines.iter().map(|l| g.bits(l, true)).collect();
     let t = &g.rises;
     let mut best: Option<Candidate> = None;
-    for mi in 0..lines.len() {
-        let st = walk(&bits[mi]);
+    let ways: Vec<(usize, Vec<i8>, f64)> = (0..lines.len())
+        .flat_map(|mi| {
+            let w = walks(&bits[mi]);
+            let open = (w.len() as f64).log2();
+            w.into_iter().map(move |st| (mi, st, open))
+        })
+        .collect();
+    for (mi, st, open) in ways {
         if st.iter().all(|&s| s < 0) {
             continue;
         }
@@ -282,6 +320,8 @@ fn read(g: &Group) -> Option<Candidate> {
             .fold(1.0f64, f64::min);
         kept *= past_chance(ok01, n_ir, CAPTURE_CHANCE);
         let info = 2.0 * ok01 as f64 + 3.0 * same.saturating_sub(1) as f64 + sc.len() as f64 * kept;
+        // (the state it began in chosen of so many)
+        let info = (info - open).max(0.0);
         let known = st.iter().filter(|&&s| s >= 0).count() as f64 / st.len() as f64;
         // TMS, TDI and TDO each no clock divided (runs of one length for each level: a counter's bit walks the TAP
         // through the same states again and again, its shifts holding another divided line's changes): the reading

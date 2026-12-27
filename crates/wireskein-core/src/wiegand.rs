@@ -5,7 +5,7 @@
 
 use crate::Candidate;
 use crate::kernels::{median, runs};
-use crate::pulse::{bits_hex, candidate, evidence, obj, pair_views};
+use crate::pulse::{bits_hex, candidate, evidence, obj, pair_views, rests_at};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
@@ -48,7 +48,7 @@ fn msb(bits: &[u8]) -> u64 {
 
 /// The frames on D0 / D1 as given, or None where they are no Wiegand pair.
 fn read_pair(d0: &Channel, d1: &Channel, n: i64, rate: f64) -> Option<Vec<Frame>> {
-    if d0.initial != 1 || d1.initial != 1 {
+    if !rests_at(d0, n, 1) || !rests_at(d1, n, 1) {
         return None;
     }
     let (p0, p1) = (pulses(d0, n), pulses(d1, n));
@@ -119,6 +119,16 @@ fn read_pair(d0: &Channel, d1: &Channel, n: i64, rate: f64) -> Option<Vec<Frame>
             row,
         });
     }
+    // (the card the recording began or ended in is cut short)
+    let longest = frames.iter().map(|f| f.bits).max().unwrap_or(0);
+    let span = (longest as f64 * pace) as i64;
+    let of = |f: &Frame, k: &str| f.row[k].as_i64().unwrap_or(0);
+    if frames.len() > 1 && frames[0].bits < longest && of(&frames[0], "s") < span {
+        frames.remove(0);
+    }
+    if frames.len() > 1 && frames.last().is_some_and(|f| f.bits < longest && n - of(f, "s") < span) {
+        frames.pop();
+    }
     // a reader sends frames of its one format (26 bits and more)
     if frames.is_empty() || frames.iter().any(|f| f.bits != frames[0].bits) || frames[0].bits < MIN_FRAME {
         return None;
@@ -149,6 +159,8 @@ fn read(a: &Channel, b: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate
     // pulses taking turns at a steady pace on two lines, frames of one length again, parities that hold
     let same = fr.len(); // (read_pair keeps frames of one length only)
     let info = nbits.min(64) as f64 / 8.0 + 4.0 * same.saturating_sub(1) as f64 + 2.0 * good as f64;
+    // (a usual format's length, each of its parities as it should be: one card swiped once says it)
+    let info = info + if good > 0 && good == fr.len() { 6.0 } else { 0.0 };
     let share = if checked > 0 { good as f64 / checked as f64 } else { 0.9 };
     let score = evidence(info) * share;
     let ev = obj(vec![
@@ -176,11 +188,15 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     let chans: Vec<&Channel> = view
         .channels
         .iter()
-        .filter(|c| c.edges.len() >= 16 && c.initial == 1)
+        .filter(|c| c.edges.len() >= 4 && rests_at(c, view.n_samples, 1))
         .collect();
     let mut out = vec![];
     for (i, a) in chans.iter().enumerate() {
         for b in &chans[i + 1..] {
+            // (a card of few 1s has few pulses on its line; the two together a card's at least)
+            if a.edges.len() + b.edges.len() < 2 * MIN_FRAME {
+                continue;
+            }
             let mut best: Option<Candidate> = None;
             for (ea, eb, k) in pair_views(a, b, view.n_samples) {
                 let (ca, cb) = (

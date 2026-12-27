@@ -118,9 +118,21 @@ pub fn covered(ch: &Channel, n: i64, rate: f64) -> f64 {
 fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
     let mut msgs = messages(ch, n, rate);
     let done = msgs.iter().filter(|m| m["complete"] == json!(true)).count();
-    if done < 2 {
+    // (one whole message says it where it has a block after its header: a start bit and twenty bits of CEC's lengths)
+    let says = |m: &Map<String, Value>| m["complete"] == json!(true) && m["blocks"].as_u64() > Some(1);
+    if done < 2 && !msgs.iter().any(says) {
         return None;
     }
+    let spans: Vec<(i64, i64, bool)> = (msgs.iter())
+        .map(|m| {
+            (
+                m["s"].as_i64().unwrap_or(0),
+                m["e"].as_i64().unwrap_or(0),
+                m["complete"] == json!(true),
+            )
+        })
+        .collect();
+    let whole = msgs.len() - crate::pulse::cut_ends(&spans, n);
     let info: f64 = msgs
         .iter()
         .filter(|m| m["complete"] == json!(true))
@@ -129,7 +141,7 @@ fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
             4.0 + if m["acked"] == json!(true) { 3.0 } else { 2.0 } * b
         })
         .sum();
-    let score = done as f64 / msgs.len() as f64 * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
+    let score = done as f64 / whole as f64 * (1.0 - 0.5f64.powf(info / EVIDENCE_BITS));
     for m in &mut msgs {
         m.remove("blocks");
     }

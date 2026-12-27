@@ -110,14 +110,15 @@ pub fn packets(ch: &Channel, rate: f64) -> Vec<Map<String, Value>> {
     out
 }
 
-fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
+fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
     let pk = packets(ch, rate);
     let good = pk.iter().filter(|p| p["ok"] == json!(true)).count();
-    if good < 3 {
+    if good < 2 {
         return None;
     }
     // evidence in bits: each packet's preamble (a run of 1s of DCC's halves) and its error detection byte
-    let score = good as f64 / pk.len() as f64 * evidence(10.0 * good as f64);
+    let whole = pk.len() - crate::pulse::cut_rows(&pk, n);
+    let score = good as f64 / whole as f64 * evidence(10.0 * good as f64);
     let ev = obj(vec![("packets", json!(pk.len())), ("ok", json!(good))]);
     Some(candidate(
         "dcc",
@@ -139,7 +140,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 40)
-        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.rate, k)))
+        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k)))
         .collect()
 }
 

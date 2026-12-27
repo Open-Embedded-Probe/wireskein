@@ -320,7 +320,7 @@ mod tests {
         let plain: Vec<Vec<u8>> = at.iter().map(|p| bits(*p << 1 | 1, 14)).collect();
         assert_eq!(told(&plain).unwrap().0["code"], "binary");
         // (numbers that jump about are no shaft's)
-        let wild: Vec<Vec<u8>> = (0..20u64).map(|k| bits(k * 2654435761 >> 7 & 0x1FFF, 13)).collect();
+        let wild: Vec<Vec<u8>> = (0..20u64).map(|k| bits(((k * 2654435761) >> 7) & 0x1FFF, 13)).collect();
         assert!(told(&wild).is_none());
     }
 

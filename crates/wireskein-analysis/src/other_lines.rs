@@ -1275,8 +1275,9 @@ fn what(d: &Value) -> String {
                 1 => ", both on 1 time".into(),
                 n => format!(", both on {n} times"),
             };
+            let phase = (d["phase"].as_u64()).map_or(String::new(), |k| format!(" (phase {k} of three)"));
             format!(
-                "the two halves of a bridge, {}, both off for {} between{}{both}",
+                "the two halves of a bridge{phase}, {}, both off for {} between{}{both}",
                 hz(f("freq_hz")),
                 dead(d, " to "),
                 if d["on"] == 1 {

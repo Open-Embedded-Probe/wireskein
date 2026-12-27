@@ -10,6 +10,8 @@ const MOST: usize = 100_000;
 /// The two halves of a bridge: so many periods and more; both are off between them for this share of a period at most;
 /// this share of the times one goes off the other comes on next.
 const BRIDGE: (usize, f64, f64) = (20, 0.1, 0.9);
+/// The three bridges of a motor's three phases: their frequencies this near.
+const PHASES: f64 = 1.01;
 /// Three Hall sensors: so many steps and more, this share of them to the next or the one before; changes this near (of a
 /// step) are of one step.
 const HALLS: (usize, f64, f64) = (18, 0.95, 0.2);
@@ -280,5 +282,17 @@ pub(crate) fn find(lines: &[&Line], rate: f64) -> Vec<Value> {
             }
         }
     }
+    phases(&mut out);
     out
+}
+
+/// Three bridges at one frequency, no more and no fewer: a three-phase motor's, each told which of them it is.
+fn phases(out: &mut [Value]) {
+    let hz = |d: &Value| d["freq_hz"].as_f64().filter(|_| d["does"] == "bridge");
+    let all: Vec<f64> = out.iter().filter_map(hz).collect();
+    let (least, most) = (all.iter()).fold((f64::MAX, 0f64), |(a, b), x| (a.min(*x), b.max(*x)));
+    if all.len() == 6 && most <= PHASES * least {
+        let bridges = out.iter_mut().filter(|d| d["does"] == "bridge");
+        bridges.enumerate().for_each(|(k, d)| d["phase"] = json!(k / 2 + 1));
+    }
 }

@@ -16,6 +16,36 @@ pub fn evidence(info: f64) -> f64 {
     1.0 - 0.5f64.powf(info / EVIDENCE_BITS)
 }
 
+/// Whether a line's rest is at `level`: it begins there, or (a recording begun in what is sent) its longest run is.
+pub fn rests_at(c: &Channel, n: i64, level: u8) -> bool {
+    let (_, length, lv) = runs(c, n);
+    c.initial == level
+        || (length.iter().zip(&lv))
+            .max_by_key(|x| *x.0)
+            .is_some_and(|x| *x.1 == level)
+}
+
+/// How many of the items (start, end, whether its checks hold) the recording cut: the first, begun before it, and the
+/// last, ended after it - one that does not hold, no farther from that end than the longest that does. A recording
+/// starts and stops in the middle of what is sent: what it cut is no error of the line's.
+pub fn cut_ends(items: &[(i64, i64, bool)], n: i64) -> usize {
+    let Some(span) = items.iter().filter(|x| x.2).map(|x| x.1 - x.0).max() else {
+        return 0;
+    };
+    let first = items.first().is_some_and(|x| !x.2 && x.0 < span);
+    let last = items.len() > 1 && items.last().is_some_and(|x| !x.2 && n - x.0 < span);
+    usize::from(first) + usize::from(last)
+}
+
+/// `cut_ends` of a layer's rows, by their `s`, `e` and `ok`.
+pub fn cut_rows(rows: &[Map<String, Value>], n: i64) -> usize {
+    let of = |r: &Map<String, Value>, k: &str| r.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let items: Vec<_> = (rows.iter())
+        .map(|r| (of(r, "s"), of(r, "e"), r.get("ok") == Some(&json!(true))))
+        .collect();
+    cut_ends(&items, n)
+}
+
 /// A lone line as it is and, where it has pulses far shorter than its usual runs (spikes, bounces at its edges), with
 /// those taken out and with its bounces merged: (changes, k; k < 0 for bounces merged).
 pub fn line_views(e: &[i64]) -> Vec<(Vec<i64>, i64)> {

@@ -146,7 +146,9 @@ fn read(ch: &Channel, n: i64, k: i64) -> Option<Candidate> {
     }
     let good = fr.iter().filter(|f| f.parity_ok && f.ack == 1).count();
     // a frame's parity and acknowledge hold by chance one time in four: a line of other pulses has some
-    if good < 3 || (good as f64) < GOOD * fr.len() as f64 {
+    let spans: Vec<(i64, i64, bool)> = fr.iter().map(|f| (f.s, f.e, f.parity_ok && f.ack == 1)).collect();
+    let whole = (fr.len() - crate::pulse::cut_ends(&spans, n)) as f64;
+    if good < 3 || (good as f64) < GOOD * whole {
         return None;
     }
     let tr = transactions(&fr);
@@ -155,7 +157,7 @@ fn read(ch: &Channel, n: i64, k: i64) -> Option<Candidate> {
         return None;
     }
     // each frame's parity and acknowledge (2), the frames' lengths (1)
-    let score = good as f64 / fr.len() as f64 * evidence(3.0 * good as f64);
+    let score = good as f64 / whole * evidence(3.0 * good as f64);
     let ev = obj(vec![
         ("frames", json!(fr.len())),
         ("good", json!(good)),

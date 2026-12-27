@@ -806,6 +806,12 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
                 wireskein_analysis::other_lines::dead(d, if lang == Lang::Ja { "〜" } else { " to " }),
             ),
             ("both", d["both_on"].to_string()),
+            (
+                "phase",
+                (d["phase"].as_u64()).map_or(String::new(), |k| {
+                    fill(tr("does.phase", lang), &[("phase", k.to_string())])
+                }),
+            ),
             ("order", wireskein_analysis::other_lines::order(d)),
             (
                 "turns",
@@ -824,7 +830,10 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
                 wireskein_analysis::other_lines::bounce(d, if lang == Lang::Ja { "〜" } else { " to " }).1,
             ),
             ("bit", d["bit"].to_string()),
-            ("step", wireskein_analysis::other_lines::time(1.0 / f("freq_hz").max(1e-9))),
+            (
+                "step",
+                wireskein_analysis::other_lines::time(1.0 / f("freq_hz").max(1e-9)),
+            ),
             (
                 "from",
                 if d["down"] == true {

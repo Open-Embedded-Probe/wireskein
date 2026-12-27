@@ -107,9 +107,9 @@ pub fn crc32(data: &[u8]) -> u32 {
     !c
 }
 
-/// Bursts of BMC bits: (the burst's first edge, bits). Intervals of a half bit pair into a 1, of a whole bit are a 0;
+/// Bursts of BMC bits: (the burst's first edge, its last, bits). Intervals of a half bit pair into a 1, of a whole bit are a 0;
 /// a gap of several bits ends a burst.
-fn bursts(edges: &[f64], rate: f64) -> Vec<(i64, Vec<u8>)> {
+fn bursts(edges: &[f64], rate: f64) -> Vec<(i64, i64, Vec<u8>)> {
     let mut out = vec![];
     if edges.len() < 64 {
         return out;
@@ -138,7 +138,7 @@ fn bursts(edges: &[f64], rate: f64) -> Vec<(i64, Vec<u8>)> {
             }
         }
         if bits.len() >= 64 {
-            out.push((start, bits));
+            out.push((start, edges[i.min(n)].round_ties_even() as i64, bits));
         }
     }
     out
@@ -183,6 +183,8 @@ fn unbias(ch: &Channel) -> Vec<f64> {
 }
 
 struct Packet {
+    s: i64,
+    e: i64,
     ok: bool,
     header: bool,
     row: Map<String, Value>,
@@ -191,7 +193,7 @@ struct Packet {
 fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
     let mut out = vec![];
     let edges = unbias(ch);
-    for (start, bits) in bursts(&edges, rate) {
+    for (start, end, bits) in bursts(&edges, rate) {
         // the preamble alternates 0 1 ...: the ordered set starts where that stops
         let mut k = 0usize;
         while k + 1 < bits.len() && bits[k] != bits[k + 1] {
@@ -223,6 +225,8 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
         if sop == "Hard Reset" || sop == "Cable Reset" {
             row.insert("ok".into(), json!(true));
             out.push(Packet {
+                s: start,
+                e: end,
                 ok: true,
                 header: false,
                 row,
@@ -259,6 +263,8 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
             row.insert("ok".into(), json!(false));
             row.insert("error".into(), json!(error.unwrap_or("short")));
             out.push(Packet {
+                s: start,
+                e: end,
                 ok: false,
                 header: false,
                 row,
@@ -290,20 +296,29 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
         row.insert("spec_rev".into(), json!(((hdr >> 6) & 3) + 1));
         let ok = crc.len() == 4 && crc32(body) as u64 == le(crc) && eop;
         row.insert("ok".into(), json!(ok));
-        out.push(Packet { ok, header: true, row });
+        out.push(Packet {
+            s: start,
+            e: end,
+            ok,
+            header: true,
+            row,
+        });
     }
     out
 }
 
-fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
+fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
     let pk = packets(ch, rate);
     let good: Vec<&Packet> = pk.iter().filter(|p| p.ok).collect();
-    if good.len() < 2 {
+    // (one packet whose CRC32 holds is one)
+    if good.len() < 2 && !good.iter().any(|p| p.header) {
         return None;
     }
+    let spans: Vec<(i64, i64, bool)> = pk.iter().map(|p| (p.s, p.e, p.ok)).collect();
+    let whole = pk.len() - crate::pulse::cut_ends(&spans, n);
     // each packet's ordered set (4 K-codes: 8) and CRC32 (32)
     let info: f64 = good.iter().map(|p| 8.0 + if p.header { 32.0 } else { 0.0 }).sum();
-    let score = good.len() as f64 / pk.len() as f64 * evidence(info);
+    let score = good.len() as f64 / whole as f64 * evidence(info);
     let ev = obj(vec![("packets", json!(pk.len())), ("ok", json!(good.len()))]);
     let rows: Vec<Map<String, Value>> = pk.into_iter().map(|p| p.row).collect();
     Some(candidate(
@@ -326,7 +341,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 64)
-        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.rate, k)))
+        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k)))
         .collect()
 }
 

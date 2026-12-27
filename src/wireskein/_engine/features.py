@@ -12,6 +12,7 @@ import numpy as np
 
 from .model import Capture, Channel
 
+CUT_RESTS = 1.5            # an end run is one the recording cut where the other level's longest is this much longer
 IDLE_ENDS_OF_MEDIAN = 10   # an end run this many times the line's median run: the line at rest there
 
 
@@ -109,6 +110,17 @@ def estimate_units(runs: np.ndarray, max_mult: int = 12, top: int = 6) -> list[U
     return merged[:top]
 
 
+def _cut_ends(length: np.ndarray, level: np.ndarray) -> bool:
+    """Whether a line at one level at both ends of the recording is not at rest there but cut, the recording begun and
+    ended in what is sent: neither end longer than that level's runs between, and the line's rests, far longer than its
+    usual runs, the other's. (A few characters of a UART caught close, a bit before them and one after, have none.)"""
+    if len(length) < 5:
+        return False
+    inner, same = length[1:-1], level[1:-1] == level[0]
+    own, other = (int(inner[k].max(initial=0)) for k in (same, ~same))
+    return bool(max(length[0], length[-1]) <= own and other >= max(CUT_RESTS * own, IDLE_ENDS_OF_MEDIAN * np.median(inner)))
+
+
 def channel_features(cap: Capture, ch: Channel) -> ChannelFeatures:
     n = cap.n_samples
     e = ch.edges
@@ -137,7 +149,7 @@ def channel_features(cap: Capture, ch: Channel) -> ChannelFeatures:
     # A line at rest at both ends of the capture shows its idle level there;
     # the longest runs can be breaks (LIN, DMX512) at the active level.
     final = ch.initial ^ (len(e) & 1)
-    if ch.initial == final:
+    if ch.initial == final and not _cut_ends(length, level):
         idle = int(ch.initial)
     med = float(np.median(ilen)) if len(ilen) else float(n)
     bursts = _bursts(ch, gap=max(64 * med, 64))

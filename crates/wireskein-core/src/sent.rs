@@ -69,7 +69,12 @@ fn explained(msgs: &[&Msg], n_falls: usize) -> f64 {
             last = j + 1;
         }
     }
-    (covered as f64 / n_falls as f64).min(1.0)
+    // (the message the recording began in, and the one it ended in, are cut: their edges no message's)
+    let most = (msgs.iter()).map(|m| (m.j - m.i) as i64 + 2).max().unwrap_or(0);
+    let head = msgs.first().map_or(0, |m| m.i as i64);
+    let tail = n_falls as i64 - 1 - last;
+    let cut: i64 = [head, tail].iter().filter(|&&x| x > 0 && x < most).sum();
+    (covered as f64 / (n_falls as i64 - cut).max(1) as f64).min(1.0)
 }
 
 fn messages(ch: &Channel, rate: f64) -> Vec<Msg> {

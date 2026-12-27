@@ -141,6 +141,12 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
         let t = &rises[lo..hi];
         let bits: Vec<u8> = t.iter().map(|&x| dc.level_at(x)).collect();
         let got = frames_in(&bits, t);
+        // (a burst of less than two frames the recording begins or ends in is a frame cut)
+        let cut = (a as f64) < 4.0 * half || ((view.n_samples - b) as f64) < 4.0 * half;
+        if got.is_empty() && cut && bits.len() < 128 {
+            windows -= 1;
+            continue;
+        }
         whole += (got.len() == 1 && bits.len() == 64) as usize;
         zeros += bits.iter().filter(|&&b| b == 0).count();
         for f in &got {
@@ -161,7 +167,9 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     // and then, met a frame's ones, start and turnaround once in a hundred thousand bits)
     let explained = told as f64 / zeros.max(1) as f64;
     let fit = (frames.len() as f64 / windows.max(1) as f64).min(explained);
-    let quantity = 1.0 - (-(frames.len() as f64) / SCALE).exp();
+    // (where MDC runs for a frame and stops, each burst's 64 clocks tell of it too: a frame's evidence counts twice)
+    let each = if whole == windows { 2.0 } else { 1.0 };
+    let quantity = 1.0 - (-each * frames.len() as f64 / SCALE).exp();
     // (a read nobody answers is told from another by what it asks)
     let datas: Vec<i64> = frames
         .iter()

@@ -11,6 +11,7 @@ import numpy as np
 MOST = 100_000                   # the changes of a line looked at, from its first
 BRIDGE = (20, 0.1, 0.9)         # the two halves of a bridge: so many periods and more; both are off between them for this
                                  # share of a period at most; this share of the times one goes off the other comes on next
+PHASES = 1.01                    # the three bridges of a motor's three phases: their frequencies this near
 HALLS = (18, 0.95, 0.2)          # three Hall sensors: so many steps and more, this share of them to the next or the one
                                  # before; changes this near (of a step) are of one step
 RING = (1, 3, 2, 6, 4, 5)        # ... where in an electrical turn they are, a bit each
@@ -170,4 +171,10 @@ def find(lines: list, rate: float) -> list[dict]:
     for a, b in itertools.combinations(free, 2):
         if used.isdisjoint((a.name, b.name)) and (d := bridge(a, b, rate)):
             told(d, ((a, {"with": b.name}), (b, {"with": a.name})))
+    # three bridges at one frequency, no more and no fewer: a three-phase motor's, each told which of them it is
+    bridges = [d for d in out if d["does"] == "bridge"]
+    hz = [d["freq_hz"] for d in bridges]
+    if len(bridges) == 6 and max(hz) <= PHASES * min(hz):
+        for k, d in enumerate(bridges):
+            d["phase"] = k // 2 + 1
     return out

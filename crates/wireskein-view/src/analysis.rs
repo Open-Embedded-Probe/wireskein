@@ -480,6 +480,19 @@ fn short_of(it: &Value, text: &str) -> String {
     if let Some((_, time)) = word("time").and_then(|t| t.split_once(' ')) {
         return time.into();
     }
+    // (one of I3C's: whom it is with and which way, as I2C's are written)
+    if text.starts_with("0x")
+        && let (Some(rw), Some(a)) = (word("rw"), it.get("addr").and_then(|a| a.as_i64()))
+    {
+        return match (word("kind"), rw) {
+            (Some("give"), _) => text
+                .split(" is ")
+                .next()
+                .map_or("give".into(), |to| format!("give {to}")),
+            (_, "read") => format!("R 0x{a:02x}"),
+            _ => format!("W 0x{a:02x}"),
+        };
+    }
     if let Some(v) = it.get("values").and_then(|v| v.get(0)) {
         return format!("{} {}", v["value"], v["unit"].as_str().unwrap_or(""))
             .trim_end()
@@ -1364,6 +1377,10 @@ mod tests {
         let time =
             json!({"read": "Seconds", "time": "2026-12-27 15:31:05", "text": "read the time: 2026-12-27 15:31:05"});
         assert_eq!(short(time), "15:31:05");
+        let i3c = |kind: &str, rw: &str, text: &str| json!({"kind": kind, "addr": 8, "rw": rw, "text": text});
+        assert_eq!(short(i3c("transfer", "read", "0x08 read 12 34")), "R 0x08");
+        assert_eq!(short(i3c("transfer", "write", "0x08 write 12")), "W 0x08");
+        assert_eq!(short(i3c("give", "read", "0x09 is given to 0123, BCR 00, DCR 00")), "give 0x09");
         let values = json!([{"name": "CO2", "value": 612.5, "unit": "ppm"}]);
         assert_eq!(
             short(json!({"response_to": "read", "values": values, "text": "read: CO2 612.5 ppm"})),

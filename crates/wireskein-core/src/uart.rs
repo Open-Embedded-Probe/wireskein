@@ -138,9 +138,12 @@ impl LinCount {
         held as f64 / (3 * self.frames + 2 * self.silent).max(1) as f64
     }
 
-    /// Whether there are enough to tell LIN: two frames, or three headers with no answer at all.
+    /// Whether there are enough to tell LIN: two frames, three headers with no answer at all, or one frame
+    /// whose sync, identifier and checksum all hold.
     fn enough(&self) -> bool {
-        self.frames >= 2 || self.frames + self.silent >= 3
+        self.frames == 1 && self.sync + self.parity + self.checksum == 3
+            || self.frames >= 2
+            || self.frames + self.silent >= 3
     }
 }
 
@@ -166,7 +169,7 @@ fn framed_by_breaks(ch: &Chars, baud: f64) -> f64 {
     for f in segs.iter().filter_map(|(v, _)| lin_frame(v)) {
         lin.add(&f);
     }
-    if lin.enough() && ch.breaks.len() >= 2 {
+    if lin.enough() && (ch.breaks.len() >= 2 || lin_usual(baud)) {
         framed = framed.max(lin.passed());
     }
     // DMX512: start code 0, at 250 kbaud
@@ -1326,6 +1329,14 @@ fn upside_down(ch: &Channel, n: i64, idle: u8, u: f64, values: &[i64]) -> bool {
 
 pub const LIN_MIN_BAUD: f64 = 900.0;
 pub const LIN_MAX_BAUD: f64 = 21000.0;
+const LIN_USUAL: [f64; 6] = [2400.0, 4800.0, 9600.0, 10417.0, 19200.0, 20000.0];
+const LIN_USUAL_NEAR: f64 = 0.03;
+
+/// Whether a rate is one of LIN's usual ones.
+fn lin_usual(baud: f64) -> bool {
+    LIN_USUAL.iter().any(|r| (baud / r - 1.0).abs() <= LIN_USUAL_NEAR)
+}
+
 pub const EVIDENCE_BITS: f64 = 8.0;
 pub const DMX_BREAK_S: f64 = 88e-6;
 pub const DMX_MIN_BITS: f64 = 3.0;
@@ -1344,7 +1355,7 @@ fn q4(n: f64) -> f64 {
 
 /// LIN on a UART reading's characters (`staged.LinPlugin`): break, sync 0x55, the PID's parity, the checksum; scored by the bits of evidence they hold, frames of 0x55 alone (a clock's bursts) none.
 fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Option<crate::Candidate> {
-    if chs.breaks.len() < 2 {
+    if chs.breaks.is_empty() {
         return None;
     }
     let baud = view.rate / u;
@@ -1379,7 +1390,9 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
         frames.push(one);
     }
     let n = frames.len();
-    if !count.enough() {
+    // (one frame alone at a rate LIN has: a remote control's code of zeros is a 0x55 of 1700 baud, its bytes each with
+    // its complement a checksum now and then)
+    if !count.enough() || (n == 1 && !lin_usual(baud)) {
         return None;
     }
     let passed = count.passed();

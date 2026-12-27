@@ -112,7 +112,8 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
 fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
     let fr = frames(ch, n, rate);
     let good: Vec<&Map<String, Value>> = fr.iter().filter(|f| f["ok"] == json!(true)).collect();
-    if good.len() < 2 || (good.len() as f64) < GOOD * fr.len() as f64 {
+    let whole = (fr.len() - crate::pulse::cut_rows(&fr, n)) as f64;
+    if good.len() < 2 || (good.len() as f64) < GOOD * whole {
         return None;
     }
     // evidence in bits: each frame's halves all valid Manchester pairs at DALI's own rate, its length 8 or 16
@@ -120,7 +121,7 @@ fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
         .iter()
         .map(|f| 4.0 + if f["kind"] == json!("forward") { 2.0 } else { 1.0 })
         .sum();
-    let score = good.len() as f64 / fr.len() as f64 * evidence(info);
+    let score = good.len() as f64 / whole * evidence(info);
     let ev = obj(vec![("frames", json!(fr.len())), ("ok", json!(good.len()))]);
     Some(candidate(
         "dali",

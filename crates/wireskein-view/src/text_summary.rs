@@ -152,20 +152,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: the segments of a display",
         "{line}: 数字表示のセグメント",
     ),
+    ("does.phase", " (phase {phase} of three)", "（3 相の {phase} 番目）"),
     (
         "does.bridge",
-        "{line}: the two halves of a bridge, {freq}; both off for {dead} between (dead time)",
-        "{line}: ハーフブリッジの上と下 {freq}。両方 OFF の時間（デッドタイム）{dead}",
+        "{line}: the two halves of a bridge{phase}, {freq}; both off for {dead} between (dead time)",
+        "{line}: ハーフブリッジの上と下{phase} {freq}。両方 OFF の時間（デッドタイム）{dead}",
     ),
     (
         "does.bridge_both",
-        "{line}: the two halves of a bridge, {freq}; both on {both} times (dead time {dead})",
-        "{line}: ハーフブリッジの上と下 {freq}。両方が同時に ON になった回数 {both}（デッドタイム {dead}）",
+        "{line}: the two halves of a bridge{phase}, {freq}; both on {both} times (dead time {dead})",
+        "{line}: ハーフブリッジの上と下{phase} {freq}。両方が同時に ON になった回数 {both}（デッドタイム {dead}）",
     ),
     (
         "does.bridge_low",
-        "{line}: the two halves of a bridge, {freq}; both high for {dead} between: the dead time if on is low, both on if it is high",
-        "{line}: ハーフブリッジの上と下 {freq}。両方 High の時間 {dead}。Low で ON ならデッドタイム、High で ON なら同時に ON",
+        "{line}: the two halves of a bridge{phase}, {freq}; both high for {dead} between: the dead time if on is low, both on if it is high",
+        "{line}: ハーフブリッジの上と下{phase} {freq}。両方 High の時間 {dead}。Low で ON ならデッドタイム、High で ON なら同時に ON",
     ),
     (
         "does.halls",

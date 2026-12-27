@@ -5,6 +5,24 @@ use crate::view::Channel;
 use std::collections::BTreeMap;
 
 pub const IDLE_ENDS_OF_MEDIAN: f64 = 10.0;
+const CUT_RESTS: f64 = 1.5; // an end run is one the recording cut where the other level's longest is this much longer
+
+/// Whether a line at one level at both ends of the recording is not at rest there but cut, the recording begun and
+/// ended in what is sent: neither end longer than that level's runs between, and the line's rests, far longer than its
+/// usual runs, the other's. (A few characters of a UART caught close, a bit before them and one after, have none.)
+fn cut_ends(length: &[i64], level: &[u8]) -> bool {
+    let k = length.len();
+    if k < 5 {
+        return false;
+    }
+    let longest = |mine: bool| {
+        let of = (1..k - 1).filter(|&i| (level[i] == level[0]) == mine);
+        of.map(|i| length[i]).max().unwrap_or(0)
+    };
+    let (own, other) = (longest(true), longest(false) as f64);
+    let usual = median(&length[1..k - 1].iter().map(|&x| x as f64).collect::<Vec<_>>());
+    length[0].max(length[k - 1]) <= own && other >= (CUT_RESTS * own as f64).max(IDLE_ENDS_OF_MEDIAN * usual)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Unit {
@@ -169,7 +187,7 @@ pub fn features(ch: &Channel, n: i64) -> Features {
     }
     let mut idle = if hi >= lo { 1 } else { 0 };
     let fin = ch.initial ^ (e.len() as u8 & 1);
-    if ch.initial == fin {
+    if ch.initial == fin && !cut_ends(&length, &level) {
         idle = ch.initial;
     }
     let act: Vec<i64> = ilen

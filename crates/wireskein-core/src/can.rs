@@ -555,6 +555,12 @@ pub fn read(ch: &Channel, n: i64, u: f64, idle: u8, fd: bool, give_up: usize) ->
                 pos = t.max(f as f64 + 1.0);
                 frames.push(*fr);
             }
+            // (a recording begun in a frame: its first fall is no start)
+            Err(Stop::Error(t)) if since == f64::NEG_INFINITY && (f as f64) < 10.5 * u => {
+                need = 11.0;
+                after = 0.0;
+                pos = t.max(f as f64 + 1.0);
+            }
             Err(Stop::Error(t)) => {
                 errors += 1;
                 if let Some(end) = line.error_flag(t, u) {
@@ -859,7 +865,7 @@ pub fn candidates_given(view: &View, bitrates: &std::collections::BTreeMap<Strin
         let mut views: Vec<(Vec<i64>, i64, f64)> = views.into_iter().map(|(e, k)| (e, k, 0.0)).collect();
         for i in 0..views.len() {
             let ch = Channel::new(ch0.name, ch0.initial, &views[i].0);
-            let idle = features(&ch, view.n_samples).idle;
+            let idle = recessive(&ch, view.n_samples).unwrap_or_else(|| features(&ch, view.n_samples).idle);
             if let Some((unit, off)) = crate::uart::uneven(&ch, idle, given)
                 && let Some(e) = crate::uart::straight(&ch, idle, off)
             {
@@ -888,11 +894,31 @@ pub fn candidates_given(view: &View, bitrates: &std::collections::BTreeMap<Strin
 
 /// The CAN readings of one line (a view of it): classic CAN at its bit time and CAN FD; at the bit time `given` alone
 /// where the hints give one.
+/// The level of a line's recessive bits, by its longest run: between two frames 11 bits and more, where the dominant
+/// ones are 5 at most, an error flag's 12. None where neither level's longest is twice the other's. (Not by the ends:
+/// a recording begun and ended in a frame may show the dominant level at both.)
+fn recessive(ch: &Channel, n: i64) -> Option<u8> {
+    let (_, length, level) = crate::kernels::runs(ch, n);
+    let longest = |l: u8| {
+        let of = length.iter().zip(&level).filter(|x| *x.1 == l);
+        of.map(|x| *x.0).max().unwrap_or(0)
+    };
+    let (lo, hi) = (longest(0), longest(1));
+    if hi >= 2 * lo {
+        Some(1)
+    } else if lo >= 2 * hi {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
     let mut out = vec![];
     {
         let f = features(ch, view.n_samples);
         let (_, length, levels) = crate::kernels::runs(ch, view.n_samples);
+        let idle = recessive(ch, view.n_samples).unwrap_or(f.idle);
         let inner: Vec<f64> = if length.len() > 2 {
             length[1..length.len() - 1].iter().map(|&x| x as f64).collect()
         } else {
@@ -920,7 +946,6 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
             bases = vec![u];
         }
         for base in bases {
-            let idle = f.idle;
             if base < 2.0 {
                 continue;
             }
@@ -987,7 +1012,7 @@ fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
                 view,
                 ch,
                 u0,
-                f.idle,
+                idle,
                 (&length, &levels),
                 &inner,
                 given.is_some(),

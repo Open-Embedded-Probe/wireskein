@@ -653,7 +653,8 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
         elif d["does"] == "bridge":
             (a, b), n = (_time_text(x) for x in d["dead_s"]), d["both_on"]
             dead = a if a == b else f"{a} to {b}"
-            what = f"the two halves of a bridge, {_hz(d['freq_hz'])}, both off for {dead} between"
+            phase = f" (phase {d['phase']} of three)" if "phase" in d else ""
+            what = f"the two halves of a bridge{phase}, {_hz(d['freq_hz'])}, both off for {dead} between"
             what += "" if d["on"] else " if on is low (if it is high, both on for that long)"
             what += f", both on {n} time{'s' if n != 1 else ''}" if n else ""
         elif d["does"] == "halls":

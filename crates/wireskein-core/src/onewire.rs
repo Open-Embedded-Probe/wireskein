@@ -164,8 +164,16 @@ pub const CHECKED: usize = 2; // resets with a CRC that holds, at least, for the
 pub const CHECKED_VALUES: usize = 5; // ... each with bytes of so many values
 
 /// A view's reading at one speed: (score, its reading), or None.
-fn score_of(r: &Read, rate: f64) -> Option<f64> {
-    let rs = &r.resets;
+fn score_of(r: &Read, n: i64, rate: f64) -> Option<f64> {
+    let mut rs = r.resets.as_slice();
+    // (what goes with the last reset cut by the recording's end)
+    if let [before @ .., last] = rs
+        && !before.is_empty()
+        && (n - last.e) as f64 <= 4.0 * STANDARD.slot_min * rate
+        && !(last.presence && !last.bits.is_empty() && last.bits.len().is_multiple_of(8))
+    {
+        rs = before;
+    }
     // slots of both kinds (a clock's lows are all alike), whole bytes after most resets
     if rs.is_empty() || r.low_0.is_empty() || r.low_1.is_empty() {
         return None;
@@ -289,7 +297,7 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
         }
         for over in [false, true] {
             let r = decode(&c, rate, over);
-            if let Some(s) = score_of(&r, rate)
+            if let Some(s) = score_of(&r, n, rate)
                 && s >= 0.2
                 && best.as_ref().is_none_or(|b| s > b.0)
             {

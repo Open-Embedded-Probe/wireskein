@@ -418,7 +418,8 @@ fn read(view: &View, a: &Channel, b: &Channel, k: i64) -> Option<Candidate> {
             info += 16.0;
         }
     }
-    let share = good as f64 / pk.len().max(1) as f64;
+    let whole = pk.len() - crate::pulse::cut_rows(&pk, n);
+    let share = good as f64 / whole.max(1) as f64;
     let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * share * (1.0 - 0.5f64.powf(good as f64 / PACKETS));
     let mut params = Map::new();
     params.insert("speed".into(), json!(if speed == FS { "full" } else { "low" }));

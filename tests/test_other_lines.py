@@ -184,6 +184,16 @@ def test_motors_by_their_lines():
     assert a["dead_s"] == [1e-06, 2e-06]
     low[1] = high[1] - 3                                  # (once the one comes on before the other is off)
     assert other_lines.of(_cap([("HO", 0, high), ("LO", 1, low)]))[0]["both_on"] == 1
+    # (a three-phase motor's: three bridges at one frequency)
+    def half(k, low):                                     # (phase k's, its duty its own)
+        at = [(50 * j, (j + 20 * k) % 25) for j in range(60)]
+        return [x + 7 * k for a, wide in at for x in (a + 101 - 2 * low, a + 110 + 2 * low + wide)]
+    six = [(f"{'HL'[low]}{k}", low, half(k, low)) for k in range(3) for low in range(2)]
+    does = other_lines.of(_cap(six))
+    assert [(d["line"], d["with"], d["phase"]) for d in does] == [
+        ("H0", "L0", 1), ("L0", "H0", 1), ("H1", "L1", 2), ("L1", "H1", 2), ("H2", "L2", 3), ("L2", "H2", 3)]
+    assert summary.other_lines_text(does, False)[1].startswith(
+        "  H0, L0: the two halves of a bridge (phase 1 of three), ")
     turn = [0b101, 0b100, 0b110, 0b010, 0b011, 0b001]
     e = [[1000 * k for k in range(1, 61) if (turn[k % 6] ^ turn[k % 6 - 1]) >> i & 1] for i in range(3)]
     does = other_lines.of(_cap([(f"H{i}", turn[0] >> i & 1, e[i]) for i in range(3)]))

@@ -305,6 +305,15 @@ fn read(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
             _ => bursts.push(vec![(p[0], p[1])]),
         }
     }
+    // (a byte the recording began or ended in is cut short)
+    let byte = 22.0 * half;
+    if bursts.len() > 1 && bursts[0].len() < 11 && (bursts[0][0].0 as f64) < byte {
+        bursts.remove(0);
+    }
+    let ends = |b: &Vec<(i64, i64)>| b.len() < 11 && ((view.n_samples - b[0].0) as f64) < byte;
+    if bursts.len() > 1 && bursts.last().is_some_and(ends) {
+        bursts.pop();
+    }
     let n = bursts.len();
     let (mut bytes, mut held, mut broken) = (vec![], 0usize, 0usize);
     for b in &bursts {
@@ -375,20 +384,20 @@ fn read(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
     })
 }
 
-/// The PS/2 readings of a part: two lines idling high, the clock changing more.
+/// The PS/2 readings of a part: a clock at rest high and a line changing less.
 pub fn candidates(view: &View) -> Vec<Candidate> {
     let mut out = vec![];
-    let act: Vec<&Channel> = view
-        .channels
-        .iter()
-        .filter(|c| c.edges.len() >= 4 && c.initial == 1)
-        .collect();
+    let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     // each line as it is and with its pulses of a tick out (crosstalk, spikes: a clock's median half period and its
     // rate taken from them otherwise), each pair read on both, the better kept
+    let high: Vec<bool> = act
+        .iter()
+        .map(|c| crate::pulse::rests_at(c, view.n_samples, 1))
+        .collect();
     let quiet: Vec<Vec<i64>> = act.iter().map(|c| deglitch(c.edges, 2)).collect();
     for (i, c) in act.iter().enumerate() {
         for (j, d) in act.iter().enumerate() {
-            if c.name == d.name {
+            if c.name == d.name || !high[i] {
                 continue;
             }
             // (the clock the line changing more, as it is or as it settles)
