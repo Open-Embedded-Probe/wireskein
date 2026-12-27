@@ -1,0 +1,124 @@
+# Written by hand from the data sheet: a CO2 sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SCD4x"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x62]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x21B1
+name = "start periodic measurement"
+
+[[command]]
+code = 0xEC05
+name = "read measurement"
+response = 9
+
+[[command]]
+code = 0x3F86
+name = "stop periodic measurement"
+
+[[command]]
+code = 0x241D
+name = "set temperature offset"
+
+[[command]]
+code = 0x2318
+name = "get temperature offset"
+response = 3
+
+[[command]]
+code = 0x2427
+name = "set sensor altitude"
+
+[[command]]
+code = 0x2322
+name = "get sensor altitude"
+response = 3
+
+[[command]]
+code = 0xE000
+name = "set ambient pressure"
+
+[[command]]
+code = 0x362F
+name = "perform forced recalibration"
+response = 3
+
+[[command]]
+code = 0x2416
+name = "set automatic self calibration"
+
+[[command]]
+code = 0x2313
+name = "get automatic self calibration"
+response = 3
+
+[[command]]
+code = 0x21AC
+name = "start low power periodic measurement"
+
+[[command]]
+code = 0xE4B8
+name = "get data ready status"
+response = 3
+
+[[command]]
+code = 0x3615
+name = "persist settings"
+
+[[command]]
+code = 0x3682
+name = "get serial number"
+response = 9
+
+[[command]]
+code = 0x3639
+name = "perform self test"
+response = 3
+
+[[command]]
+code = 0x3632
+name = "perform factory reset"
+
+[[command]]
+code = 0x3646
+name = "reinit"
+
+[[command]]
+code = 0x219D
+name = "measure single shot"
+
+[[command]]
+code = 0x2196
+name = "measure single shot rht only"
+
+[[value]]
+name = "CO2"
+of = [0xEC05]
+at = 0
+unit = "ppm"
+
+[[value]]
+name = "temperature"
+of = [0xEC05]
+at = 3
+scale = 175
+per = 65535
+offset = -45
+unit = "°C"
+digits = 2
+
+[[value]]
+name = "humidity"
+of = [0xEC05]
+at = 6
+scale = 100
+per = 65535
+offset = 0
+unit = "%RH"
+digits = 2

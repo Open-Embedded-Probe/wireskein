@@ -6,6 +6,8 @@ Three kinds of description, following how datasheets describe devices:
   command_table  command codes with argument/response lengths and checks (SHT30, SPI NOR)
   tm1637         a chip framed as I2C is but with no address (tm1637.py)
   hd44780        a character display behind an I2C port expander (lcd.py)
+  oled           a small OLED display, its commands behind a control byte (oled.py)
+  ads1115        a converter whose range is told before its result (ads1115.py)
   (message framing for UART upper protocols lives in analyzers/upper.py and duplex.py)
 
 Evidence levels, from strong to weak:
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import defs, lcd, tm1637
+from . import ads1115, defs, lcd, oled, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -177,6 +179,61 @@ def address_table() -> dict[int, list[str]]:
 
 # ---------------- I2C ----------------
 
+# how a value of an answer is written ([[value]]'s `type`): its bytes, their order, whether it has a sign
+TYPES = {"u8": (1, "big", False), "s8": (1, "big", True), "u16": (2, "big", False), "s16": (2, "big", True),
+         "u16le": (2, "little", False), "s16le": (2, "little", True), "u20": (3, "big", False),
+         "u20low": (3, "big", False)}               # (twenty bits, at the top or at the bottom of three bytes)
+
+
+def _values(pack, of: int, b: bytes, step: int | None) -> list[dict]:
+    """What an answer's bytes are worth ([[value]]: raw * scale / per + offset, in its unit); of: the command answered,
+    or the register read from, `step` bytes each (a read goes on into the next ones)."""
+    out = []
+    for v in pack.get("value", []):
+        size, order, signed = TYPES[v.get("type", "u16")]
+        for x in v["of"]:
+            at = int(v.get("at", 0)) + (0 if step is None else (int(x) - of) * step)
+            if (step is None and int(x) != of) or not 0 <= at <= len(b) - size:
+                continue
+            raw = int.from_bytes(b[at:at + size], order, signed=signed)
+            raw = raw >> 4 if v.get("type") == "u20" else raw & 0xFFFFF if v.get("type") == "u20low" else raw
+            got = raw * float(v.get("scale", 1)) / float(v.get("per", 1)) + float(v.get("offset", 0))
+            out.append({"name": v["name"], "value": float(f"{got:.{int(v.get('digits', 0))}f}"),
+                        "unit": v.get("unit", "")})
+            break
+    return out
+
+
+def _said(pack, values: list[dict]) -> str:
+    """An answer's values in words."""
+    digits = {v["name"]: int(v.get("digits", 0)) for v in pack.get("value", [])}
+    return ", ".join(f"{v['name']} {v['value']:.{digits[v['name']]}f} {v['unit']}".rstrip() for v in values)
+
+
+# a clock's registers, binary coded decimal ([clock]'s `order`): the bits that count, the least and the most
+CLOCK = {"second": (0x7F, 0, 59), "minute": (0x7F, 0, 59), "hour": (0x3F, 0, 23), "weekday": (0x07, 0, 7),
+         "day": (0x3F, 1, 31), "month": (0x1F, 1, 12), "year": (0xFF, 0, 99)}
+
+
+def _time(b: bytes, order: list[str]) -> str | None:
+    """The time a clock's registers tell; None where one of them tells none."""
+    got = {}
+    for x, k in zip(b, order):
+        bits, least, most = CLOCK[k]
+        half = k == "hour" and x & 0x40                      # (of twelve hours: bit 5 is the afternoon's)
+        v = x & (0x1F if half else bits)
+        n = (v >> 4) * 10 + (v & 15)
+        if v & 15 > 9 or not least <= n <= most or half and not 1 <= n <= 12:
+            return None
+        got[k] = n % 12 + (12 if x & 0x20 else 0) if half else n
+    return (f"20{got['year']:02d}-{got['month']:02d}-{got['day']:02d} "
+            f"{got['hour']:02d}:{got['minute']:02d}:{got['second']:02d}")
+
+
+def _span(t: dict) -> dict:
+    return {"s": t.get("start", t.get("s")), "e": t.get("end", t.get("e"))}
+
+
 def _i2c_command_table(pack, txs) -> Match | None:
     d = pack["device"]
     cb = int(d.get("command_bytes", 2))
@@ -192,32 +249,40 @@ def _i2c_command_table(pack, txs) -> Match | None:
         if t["rw"] == "write" and len(b) >= cb:
             code = int.from_bytes(b[:cb], "big")
             cmd = table.get(code)
-            if cmd is None:
+            # (where words go with a check, a command's own do too: other bytes after it are another chip's)
+            args = len(b) - cb
+            if cmd is None or (args != cmd["args"] if "args" in cmd else crc and args % (int(crc["word"]) + 1)):
                 unknown += 1
-                msgs.append({"s": t.get("start"), "command": f"0x{code:0{2 * cb}x}", "known": False})
+                name = f"0x{code:0{2 * cb}x}"
+                msgs.append({**_span(t), "command": name, "known": False, "text": f"unknown command {name}"})
                 pending = None
                 continue
             known += 1
-            msgs.append({"s": t.get("start"), "command": cmd["name"]})
+            msgs.append({**_span(t), "command": cmd["name"],
+                         "text": f"{cmd['name']}: {b[cb:].hex(' ')}" if b[cb:] else cmd["name"]})
             pending = cmd if cmd.get("response") else None
         elif t["rw"] == "read" and b and pending is not None:
-            want = int(pending["response"])
-            ok_len = len(b) == want
             crc_ok = None
-            if crc and ok_len:
-                w = int(crc["word"])
-                oks = [crc8(b[i:i + w], int(crc["poly"]), int(crc["init"])) == b[i + w] for i in range(0, len(b), w + 1)]
+            # (one may stop before the end: what came is checked and read)
+            whole = len(b) // (int(crc["word"]) + 1) if crc and len(b) <= int(pending["response"]) else 0
+            if whole:
+                w, poly, init = int(crc["word"]), int(crc["poly"]), int(crc["init"])
+                oks = [crc8(b[i:i + w], poly, init) == b[i + w] for i in range(0, whole * (w + 1), w + 1)]
                 passed += sum(oks)
                 failed += len(oks) - sum(oks)
                 crc_ok = all(oks)
-            msgs.append({"s": t.get("start"), "response_to": pending["name"], "bytes": b.hex(), "crc_ok": crc_ok})
-            pending = None
+            vals = _values(pack, int(pending["code"]), b, None) if crc_ok is not False else []
+            text = f"{pending['name']}: {_said(pack, vals) or b.hex(' ')}{', wrong CRC' if crc_ok is False else ''}"
+            msgs.append({**_span(t), "response_to": pending["name"], "bytes": b.hex(), "crc_ok": crc_ok,
+                         **({"values": vals} if vals else {}), "text": text})
+            if vals or whole or len(b) >= int(pending["response"]):         # (else it was asked whether it is ready)
+                pending = None
     if known + unknown == 0:
         return None
     ev = {"known_commands": known, "unknown_commands": unknown, "crc_passed": passed, "crc_failed": failed}
     if passed >= 2 and failed == 0:
         level = "identified"
-    elif known >= 3 and known / (known + unknown) >= 0.8:
+    elif (known >= 3 or passed and not failed) and known / (known + unknown) >= 0.8:
         level = "consistent"
     else:
         level = "address_only"
@@ -229,9 +294,21 @@ def _i2c_register_map(pack, txs) -> Match | None:
     pb = int(d.get("pointer_bytes", 1))
     ident = {(int(i["register"]), int(i["value"])) for i in pack.get("identify", [])}
     regs = {int(r["address"]): r["name"] for r in pack.get("register", [])}
-    hits = misses = accesses = 0
+    step = int(d.get("register_bytes", 1))
+    clock = pack.get("clock")
+    hits = misses = accesses = times = strange = 0
     msgs = []
     ptr = None
+
+    def told(reg: int, b: bytes, what: str) -> dict:
+        """The time, where this access ends with it (a longer one is no clock's: a memory's page)."""
+        nonlocal times, strange
+        at = clock["first"] - reg if clock else -1
+        if at < 0 or len(b) != at + len(clock["order"]):
+            return {}
+        got = _time(b[at:], clock["order"])
+        times, strange = times + (got is not None), strange + (got is None)
+        return {"time": got, "text": f"{what}: {got}"} if got else {}
     for t in txs:
         if t["addr"] not in d["addresses"]:
             continue
@@ -241,7 +318,9 @@ def _i2c_register_map(pack, txs) -> Match | None:
         elif t["rw"] == "write" and len(b) > pb:
             reg = int.from_bytes(b[:pb], "big")
             accesses += 1
-            msgs.append({"s": t.get("start"), "write": regs.get(reg, f"0x{reg:02x}"), "value": b[pb:].hex()})
+            name = regs.get(reg, f"0x{reg:02x}")
+            msgs.append({**_span(t), "write": name, "value": b[pb:].hex(), "text": f"write {name}: {b[pb:].hex(' ')}",
+                         **told(reg, b[pb:], "set the time")})
         elif t["rw"] == "read" and b and ptr is not None:
             accesses += 1
             for reg, val in ident:
@@ -250,12 +329,17 @@ def _i2c_register_map(pack, txs) -> Match | None:
                         hits += 1
                     else:
                         misses += 1
-            msgs.append({"s": t.get("start"), "read": regs.get(ptr, f"0x{ptr:02x}"), "value": b.hex()})
+            name, vals = regs.get(ptr, f"0x{ptr:02x}"), _values(pack, ptr, b, step)
+            msgs.append({**_span(t), "read": name, "value": b.hex(), **({"values": vals} if vals else {}),
+                         "text": f"read {name}: {b.hex(' ')}" + (f" ({_said(pack, vals)})" if vals else ""),
+                         **told(ptr, b, "read the time")})
             ptr = None
     if accesses == 0:
         return None
     ev = {"identity_hits": hits, "identity_misses": misses, "accesses": accesses}
-    level = "identified" if hits >= 1 and misses == 0 else "address_only"
+    if clock:
+        ev |= {"times": times, "not_times": strange}
+    level = ("identified" if hits >= 1 and misses == 0 else "consistent" if times and not strange else "address_only")
     return Match(d["name"], level, ev, msgs)
 
 
@@ -278,19 +362,34 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
                     claims.append(Match(p["device"]["name"], "identified", got[0] | {"address": a, "pack": p["_file"]},
                                         got[1]))
             continue
-        m = _i2c_command_table(p, txs) if kind == "command_table" else _i2c_register_map(p, txs)
-        if m is None:
+        if kind == "ads1115":
+            for a in sorted(set(p["device"]["addresses"]) & set(seen)):
+                if (got := ads1115.read([t for t in txs if t["addr"] == a])):
+                    claims.append(Match(p["device"]["name"], "consistent", got[0] | {"address": a, "pack": p["_file"]},
+                                        got[1]))
+                else:
+                    cands[a].add(p["device"]["name"])
             continue
-        if m.level == "address_only":
-            for a in set(p["device"]["addresses"]) & set(seen):
+        if kind == "oled":
+            for a in sorted(set(p["device"]["addresses"]) & set(seen)):
+                if (got := oled.read([t for t in txs if t["addr"] == a])):
+                    claims.append(Match(got[0], got[1], got[2] | {"address": a, "pack": p["_file"]}, got[3]))
+            continue
+        # (each address by itself: two of a part on one bus are two)
+        for a in sorted(set(p["device"]["addresses"]) & set(seen)):
+            read = _i2c_command_table if kind == "command_table" else _i2c_register_map
+            m = read(p, [t for t in txs if t["addr"] == a])
+            if m is None:
+                continue
+            if m.level == "address_only":
                 cands[a].add(m.device)
-            continue
-        m.evidence["pack"] = p["_file"]
-        claims.append(m)
+                continue
+            m.evidence |= {"address": a, "pack": p["_file"]}
+            claims.append(m)
     out = _merge_indistinguishable(claims)
-    claimed = {n for m in out for n in m.evidence.get("indistinguishable", [m.device])}
-    for a in seen:
-        names = sorted((cands[a] | set((addr_db or {}).get(a, []))) - claimed)
+    known = {m.evidence["address"] for m in out}
+    for a in (a for a in seen if a not in known):          # (what it is, is told: no list of what else has its address)
+        names = sorted(cands[a] | set((addr_db or {}).get(a, [])))
         if names:
             out.append(Match("candidates", "address_only", {"address": a, "chips": names}))
     return out

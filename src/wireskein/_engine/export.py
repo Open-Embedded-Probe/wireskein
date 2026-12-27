@@ -281,6 +281,8 @@ def layers_of(n, up=None) -> dict:
         out["scans"] = list(n.output.items)
     elif a in ("dht", "hx711"):
         out["readings"] = list(n.output.items)
+    elif a == "hd44780":
+        out["messages"] = list(n.output.items)
     elif a == "rgb_led":
         out["frames"] = [{"s": f["t"], "e": f["e"], "bits": f["bits"], "data": f["data"]}
                          for f in n.output.items["frames"]]
@@ -312,7 +314,7 @@ def _mdio_addresses(rows: list) -> None:
 
 FINAL = {"i2c": "transactions", "spi": ("sd", "commands", "transfers"), "uart": ("nmea", "modbus_rtu", "lines", "bytes"),
          "lin": "frames", "dmx512": "packets", "rvswd": ("dm", "dmi"), "swio": ("dm", "dmi"), "sync_unknown": "summary",
-         "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "can": "frames", "rgb_led": "frames", "onewire": "resets",
+         "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "can": "frames", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": ("transactions", "packets")}
 
 
@@ -406,7 +408,7 @@ def _window_items(lay: dict, s0: int, s1: int) -> dict:
 
 DEPTHS = ("transport", "frames", "protocol", "device")
 LOWER = {"i2c": "transactions", "spi": "transfers", "uart": "bytes", "lin": "frames", "dmx512": "packets",
-         "rvswd": "dmi", "swio": "dmi", "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "can": "frames", "sync_unknown": "summary", "rgb_led": "frames", "onewire": "resets",
+         "rvswd": "dmi", "swio": "dmi", "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "can": "frames", "sync_unknown": "summary", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": "packets"}
 
 

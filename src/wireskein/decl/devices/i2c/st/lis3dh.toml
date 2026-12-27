@@ -1,0 +1,77 @@
+# Written by hand from the data sheet: an accelerometer (the LIS3DE gives the same identity).
+format = "wireskein-device/1"
+
+[device]
+name = "LIS3DH / LIS3DE"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x33
+
+[[register]]
+address = 0x07
+name = "STATUS_REG_AUX"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x20
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x21
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x22
+name = "CTRL_REG3"
+
+[[register]]
+address = 0x23
+name = "CTRL_REG4"
+
+[[register]]
+address = 0x24
+name = "CTRL_REG5"
+
+[[register]]
+address = 0x25
+name = "CTRL_REG6"
+
+[[register]]
+address = 0x27
+name = "STATUS_REG"
+
+[[register]]
+address = 0x28
+name = "OUT_X_L"
+
+[[register]]
+address = 0x2A
+name = "OUT_Y_L"
+
+[[register]]
+address = 0x2C
+name = "OUT_Z_L"
+
+[[register]]
+address = 0x2E
+name = "FIFO_CTRL_REG"
+
+[[register]]
+address = 0x2F
+name = "FIFO_SRC_REG"
+
+[[register]]
+address = 0xA7
+name = "STATUS_REG on"
+
+[[register]]
+address = 0xA8
+name = "OUT_X_L on"

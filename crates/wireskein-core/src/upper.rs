@@ -508,19 +508,20 @@ mod tests {
         assert!(all[0].total > 0.8 && all[0].layers.get().contains("SHT30"));
         // the hints' patterns, as Python's --devices: the SHT30's pack left out, the score stays
         let none = PackSet::from_hints(&json!({"devices": ["!i2c/sensirion/**"]}));
-        assert_eq!(none.len(), 5);
+        assert!(!none.is_empty() && !none.names().iter().any(|x| x.contains("sensirion")));
         let out = stage_with_packs(vec![sht30_claim()], 1e6, &none).0;
         assert_eq!(out[0].total, 0.8);
         assert!(!out[0].layers.get().contains("SHT30"));
-        let some = PackSet::chosen(&["i2c/sensirion/*".to_string()], &[] as &[&str]);
+        let some = PackSet::chosen(&["i2c/sensirion/sht3*".to_string()], &[] as &[&str]);
         assert_eq!(some.names(), ["i2c/sensirion/sht30.toml"]);
         assert_eq!(
             stage_with_packs(vec![sht30_claim()], 1e6, &some).0[0].total,
             all[0].total
         );
         // no patterns: every pack, as before
-        assert_eq!(PackSet::from_hints(&json!({"devices": []})).len(), 6);
-        assert_eq!(PackSet::from_hints(&Value::Null).len(), 6);
+        let every = PackSet::builtin(&["**".into()]).len();
+        assert_eq!(PackSet::from_hints(&json!({"devices": []})).len(), every);
+        assert_eq!(PackSet::from_hints(&Value::Null).len(), every);
     }
 
     #[test]
@@ -543,18 +544,8 @@ mod tests {
         let every = PackSet::from_hints(&json!({"device_dirs": [d]}));
         let both = stage_with_packs(vec![sht30_claim()], 1e6, &every).0;
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(
-            every.names(),
-            [
-                "i2c/hitachi/hd44780.toml",
-                "i2c/qst/qmp6988.toml",
-                "i2c/sensirion/sht30.toml",
-                "i2c/titan/tm1637.toml",
-                "spi/flash/spi_nor.toml",
-                "spi/radio/cc1101.toml",
-                "i2c/acme/sht30_clone.toml"
-            ]
-        );
+        let own = PackSet::builtin(&["**".into()]);
+        assert_eq!(every.names(), [own.names(), vec!["i2c/acme/sht30_clone.toml"]].concat());
         // the indistinguishable match's packs in the order tried
         assert!(
             both[0]
@@ -596,6 +587,6 @@ mod tests {
             out[0].layers.get()
         );
         let flat = PackSet::from_hints(&json!({"device_packs": [pack("i2c/acme/sht30_clone.toml")]}));
-        assert_eq!(flat.len(), 7);
+        assert_eq!(flat.len(), PackSet::builtin(&["**".into()]).len() + 1);
     }
 }

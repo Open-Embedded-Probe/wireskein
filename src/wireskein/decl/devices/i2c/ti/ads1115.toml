@@ -1,0 +1,9 @@
+# A converter of four voltages (the ADS1115, and the ADS1015 of twelve bits). Written by hand: its volts are by the range
+# set before them, so it has a reader of its own (_engine/ads1115.py); this only says that it is wanted.
+format = "wireskein-device/1"
+
+[device]
+name = "ADS1115 / ADS1015"
+bus = "i2c"
+kind = "ads1115"
+addresses = [0x48, 0x49, 0x4A, 0x4B]

@@ -1083,3 +1083,24 @@ def can_fd(w: Wave, t: float, frames: list[dict], nominal: float, data_rate: flo
         w.set(t, level)
         t += d
     return t
+
+
+def hd44780(lines: dict[str, Wave], t: float, said: list[tuple[int, int]], setup: bool = True, step: float = 4e-6) -> float:
+    """A character display's bytes on four data lines, as Arduino's LiquidCrystal drives them: `lines` its RS, E, D4 to
+    D7; `said` (RS, byte); first what puts it on four lines (`setup`). Returns the end time."""
+    def half(rs, n, wait=100e-6):
+        nonlocal t
+        lines["RS"].set(t, rs)
+        for k in range(4):
+            t += step
+            lines[f"D{4 + k}"].set(t, n >> k & 1)
+        lines["E"].set(t + step, 1)
+        lines["E"].set(t + 2 * step, 0)
+        t += 2 * step + wait
+    for n, wait in [(3, 4.5e-3), (3, 4.5e-3), (3, 150e-6), (2, 100e-6)] if setup else []:
+        half(0, n, wait)
+    for rs, b in said:
+        half(rs, b >> 4)
+        half(rs, b & 15)
+        t += 2e-3 if (rs, b) == (0, 1) else 0
+    return t

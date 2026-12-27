@@ -40,7 +40,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
         "sync_unknown" => &["summary"],
         "swd" | "usb_pd" | "dcc" => &["packets"],
         "swim" => &["transactions"],
-        "cec" | "sent" => &["messages"],
+        "cec" | "sent" | "hd44780" => &["messages"],
         "spdif" => &["subframes"],
         "jtag" => &["scans"],
         "dht" | "hx711" => &["readings"],

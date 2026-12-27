@@ -1,0 +1,9 @@
+# A small OLED display (the SSD1306, the SH1106 and their kind). Written by hand: its commands have a reader of their own
+# (_engine/oled.py), this only says that it is wanted.
+format = "wireskein-device/1"
+
+[device]
+name = "SSD1306"
+bus = "i2c"
+kind = "oled"
+addresses = [0x3C, 0x3D]

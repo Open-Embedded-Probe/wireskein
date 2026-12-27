@@ -1,0 +1,95 @@
+# Written by hand from the data sheet: a clock (the DS1307's time is in the same registers).
+format = "wireskein-device/1"
+
+[device]
+name = "DS3231 / DS1307"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68]
+pointer_bytes = 1
+
+[clock]
+first = 0x00
+order = ["second", "minute", "hour", "weekday", "day", "month", "year"]
+
+[[register]]
+address = 0x00
+name = "Seconds"
+
+[[register]]
+address = 0x01
+name = "Minutes"
+
+[[register]]
+address = 0x02
+name = "Hours"
+
+[[register]]
+address = 0x03
+name = "Weekday"
+
+[[register]]
+address = 0x04
+name = "Day"
+
+[[register]]
+address = 0x05
+name = "Month"
+
+[[register]]
+address = 0x06
+name = "Year"
+
+[[register]]
+address = 0x07
+name = "Alarm 1 Seconds"
+
+[[register]]
+address = 0x08
+name = "Alarm 1 Minutes"
+
+[[register]]
+address = 0x09
+name = "Alarm 1 Hours"
+
+[[register]]
+address = 0x0A
+name = "Alarm 1 Day"
+
+[[register]]
+address = 0x0B
+name = "Alarm 2 Minutes"
+
+[[register]]
+address = 0x0C
+name = "Alarm 2 Hours"
+
+[[register]]
+address = 0x0D
+name = "Alarm 2 Day"
+
+[[register]]
+address = 0x0E
+name = "Control"
+
+[[register]]
+address = 0x0F
+name = "Status"
+
+[[register]]
+address = 0x10
+name = "Aging Offset"
+
+[[register]]
+address = 0x11
+name = "Temperature"
+
+# (the DS3231's alone; the DS1307 has its memory there)
+[[value]]
+name = "temperature"
+of = [0x11]
+type = "s16"
+scale = 1
+per = 256
+unit = "°C"
+digits = 2

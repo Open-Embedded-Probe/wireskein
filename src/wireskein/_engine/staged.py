@@ -2072,12 +2072,13 @@ SCAN_BELOW = 0.1          # ... where it scores no more than this over the decla
 UNKNOWN_FIT = 0.9         # a known word reading's length fit and check rate this high: its frames are no unknown's
 UNKNOWN_KNOWN_MIN = 0.5   # ... scoring this at least
 UNKNOWN_EVIDENCE = 16     # ... and against the unknown reading (frames of one length, nothing checked) these
-SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc", "hx711"}
+SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc", "hx711",
+                  "hd44780"}
 ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
 # the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
-              "rvswd", "swio", "can", "hx711", "dshot", "ook"}
+              "rvswd", "swio", "can", "hx711", "dshot", "ook", "hd44780"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850",
@@ -2974,6 +2975,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             bus = {n.roles["data"]: next((i for i, s in enumerate(named) if n.roles["data"] in s), -1) for n in of}
             for i in sorted(set(bus.values())):
                 roots += together([n for n in of if bus[n.roles["data"]] == i])
+    # a character display on four data lines, RS and E
+    if run_sync and (not allowed or "hd44780" in allowed):
+        from . import lcdbus
+        roots += lcdbus.nodes(cap, hints)
     # readings refused by the hints ("reject": that protocol on exactly those lines, a viewer's "not this") and lines
     # named one bus ("groups": a reading takes all its lines from inside a group or none)
     rejects, groups = _refused(hints)

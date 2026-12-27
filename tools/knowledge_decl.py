@@ -1,7 +1,8 @@
 """Write wireskein's device declarations (src/wireskein/decl/devices) from EmbedBenchDeviceData's knowledge: what a
 part's identification reads, one TOML file per part, at <bus>/<manufacturer>/<chip>.toml. Addresses come from its
 chips/<chip>.yaml; command or register names, answer lengths, the CRC and the identifying register from its
-knowledge/<chip>.yaml. Nothing else (timing, behaviours, evidence) goes into the declaration. Not part of the package.
+knowledge/<chip>.yaml, and what an answer is worth from VALUES here. Nothing else (timing, behaviours, evidence) goes into
+the declaration. Not part of the package.
 
     uv run python tools/knowledge_decl.py [--devicedata DIR] [--out DIR] [CHIP ...]    write (default: decl/devices)
     uv run python tools/knowledge_decl.py [--devicedata DIR] --check                  compare, exit 1 on drift
@@ -27,6 +28,10 @@ import yaml
 
 DECL = Path(__file__).resolve().parent.parent / "src" / "wireskein" / "decl" / "devices"
 MARK = "# Generated from EmbedBenchDeviceData"
+# what an answer of so many bytes is worth (the data sheet's conversion, which the knowledge does not have)
+VALUES = {"sht30": (6, [{"name": "temperature", "at": 0, "scale": 175, "per": 65535, "offset": -45, "unit": "\u00b0C",
+                         "digits": 2},
+                        {"name": "humidity", "at": 3, "scale": 100, "per": 65535, "unit": "%RH", "digits": 2}])}
 
 
 def source_commit(root: Path) -> str:
@@ -77,6 +82,11 @@ def render(root: Path, chip: str, commit: str) -> tuple[Path, str]:
                       f"name = {string(command['name'])}"]
             if command["answer_bytes"]:
                 lines.append(f"response = {command['answer_bytes']}")
+        size, values = VALUES.get(chip, (0, []))
+        of = ", ".join("0x%0*X" % (pointer_bytes * 2, int(c["code"], 16)) for c in commands if c["answer_bytes"] == size)
+        for value in values:
+            lines += ["", "[[value]]", f"of = [{of}]"]
+            lines += [f"{k} = {string(v) if isinstance(v, str) else v}" for k, v in value.items()]
     else:
         lines += ['kind = "register_map"', f"addresses = [{addresses}]",
                   f"pointer_bytes = {pointer_bytes}"]

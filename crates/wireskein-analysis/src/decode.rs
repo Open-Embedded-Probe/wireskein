@@ -2334,8 +2334,8 @@ mod tests {
         let s = Spec::of(&json!({"buses": [], "devices": ["i2c/**"], "device_dirs": ["/nowhere/devices"]})).unwrap();
         assert_eq!(s.device_dirs, ["/nowhere/devices"]);
         assert!(s.doc().get("device_dirs").is_none());
-        assert_eq!(s.packs().len(), 4);
-        assert_eq!(Spec::of(&json!({"buses": []})).unwrap().packs().len(), 6);
+        assert!(!s.packs().is_empty() && s.packs().names().iter().all(|x| x.starts_with("i2c/")));
+        assert!(Spec::of(&json!({"buses": []})).unwrap().packs().len() > s.packs().len());
     }
 
     #[test]

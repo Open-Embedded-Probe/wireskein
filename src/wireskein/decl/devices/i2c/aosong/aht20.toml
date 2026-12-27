@@ -1,0 +1,58 @@
+# Written by hand from the data sheet: a temperature and humidity sensor (the DHT20 is one; an AHT10 has no check).
+format = "wireskein-device/1"
+
+[device]
+name = "AHT20"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x38]
+command_bytes = 1
+crc = { poly = 0x31, init = 0xFF, word = 6 }
+
+[[command]]
+code = 0xAC
+name = "measure"
+args = 2
+response = 7
+
+[[command]]
+code = 0xBE
+name = "set up"
+args = 2
+
+[[command]]
+code = 0xE1
+name = "set up (AHT10)"
+args = 2
+
+[[command]]
+code = 0xBA
+name = "soft reset"
+args = 0
+
+[[command]]
+code = 0x71
+name = "read status"
+args = 0
+response = 1
+
+[[value]]
+name = "humidity"
+of = [0xAC]
+at = 1
+type = "u20"
+scale = 100
+per = 1048576
+unit = "%RH"
+digits = 2
+
+[[value]]
+name = "temperature"
+of = [0xAC]
+at = 3
+type = "u20low"
+scale = 200
+per = 1048576
+offset = -50
+unit = "°C"
+digits = 2

@@ -139,6 +139,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("detail.no_bus", "none found", "見つかっていません"),
     ("detail.taken_at", "Taken at", "取り込んだ時刻"),
     ("detail.score", "Score", "スコア"),
+    ("detail.parts", "Parts", "部品"),
+    (
+        "detail.part_perhaps",
+        "perhaps {names} (by its address alone)",
+        "{names} かもしれません（アドレスだけの候補）",
+    ),
     ("detail.from", "From", "始まり"),
     ("detail.to", "To", "終わり"),
     // why a reading is not confirmed (`lane_info::why_unsure`)

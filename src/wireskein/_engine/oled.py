@@ -1,0 +1,112 @@
+"""A small OLED display (an SSD1306, an SH1106 and their kind; 128 x 64, 128 x 32) on I2C, read from its transactions
+(as the Rust core's oled.rs): after a control byte its commands, each with what they take, or the pixels it shows."""
+from __future__ import annotations
+
+COMMANDS = 4              # known commands, this many at least
+KNOWN = 0.9               # the share of the commands' bytes that are commands, at least
+SURE = 4                  # so many settings given a value that they can have: it is one of these displays
+# a setting's bytes after it, and the values the first of them can have
+SETTINGS = {0x20: (1, range(3)), 0x21: (2, range(128)), 0x22: (2, range(8)), 0x26: (6, (0,)), 0x27: (6, (0,)),
+            0x29: (5, (0,)), 0x2A: (5, (0,)), 0x81: (1, range(256)), 0x8D: (1, (0x10, 0x14)), 0xA3: (2, range(64)),
+            0xA8: (1, range(15, 64)), 0xAD: (1, (0x8A, 0x8B)), 0xD3: (1, range(64)), 0xD5: (1, range(256)),
+            0xD9: (1, range(256)), 0xDA: (1, (0x02, 0x12, 0x22, 0x32)), 0xDB: (1, range(0x41))}
+PLAIN = {0x2E: ("SCROLL", "scrolling off"), 0x2F: ("SCROLL", "scrolling on"), 0xA0: ("MIRROR", "left to right"),
+         0xA1: ("MIRROR", "right to left"), 0xA4: ("SHOW", "shows what is drawn"), 0xA5: ("SHOW", "every pixel lit"),
+         0xA6: ("INVERT", "not inverted"), 0xA7: ("INVERT", "inverted"), 0xAE: ("DISPLAY", "display off"),
+         0xAF: ("DISPLAY", "display on"), 0xC0: ("MIRROR", "top to bottom"), 0xC8: ("MIRROR", "bottom to top"),
+         0xE3: ("NOP", "nothing")}
+
+
+def takes(c: int) -> int:
+    """How many bytes a command takes after it."""
+    return SETTINGS[c][0] if c in SETTINGS else 0
+
+
+def fits(c: int, args: list[int]) -> bool:
+    return args[0] in SETTINGS[c][1]
+
+
+def told(c: int, a: list[int]) -> dict | None:
+    """What a command and its values say; None: it is none."""
+    if c in PLAIN:
+        k, text = PLAIN[c]
+        return {"command": k, "text": text}
+    if c == 0x20:
+        return {"command": "ORDER", "text": "drawn " + ("row by row", "column by column", "a page at a time")[a[0] % 3]}
+    if c == 0x21:
+        return {"command": "COLUMN", "text": f"columns {a[0]} to {a[1]}"}
+    if c == 0x22:
+        return {"command": "PAGE", "text": f"pages {a[0]} to {a[1]}"}
+    if c in (0x26, 0x27, 0x29, 0x2A):
+        to = "right" if c in (0x26, 0x29) else "left"
+        return {"command": "SCROLL", "text": f"scrolls {to}, pages {a[1]} to {a[3]}"}
+    if c == 0x81:
+        return {"command": "CONTRAST", "text": f"contrast {a[0]}"}
+    if c in (0x8D, 0xAD):
+        return {"command": "PUMP", "text": f"charge pump {'on' if a[0] in (0x14, 0x8B) else 'off'}"}
+    if c == 0xA8:
+        return {"command": "ROWS", "text": f"{a[0] + 1} rows"}
+    if c == 0xD3:
+        return {"command": "OFFSET", "text": f"moved up {a[0]} rows"}
+    if c in (0xA3, 0xD5, 0xD9, 0xDA, 0xDB):
+        k = {0xA3: "scroll area", 0xD5: "clock", 0xD9: "precharge", 0xDA: "row wiring", 0xDB: "row level"}[c]
+        return {"command": "SETUP", "text": f"{k} {' '.join(f'0x{x:02x}' for x in a)}"}
+    if c < 0x20:
+        return {"command": "COLUMN", "text": f"column {'low' if c < 0x10 else 'high'} {c & 15}"}
+    if 0x40 <= c < 0x80:
+        return {"command": "LINE", "text": f"starts at row {c - 0x40}"}
+    if 0xB0 <= c < 0xB8:
+        return {"command": "PAGE", "text": f"page {c - 0xB0}"}
+    if 0x30 <= c < 0x34:
+        return {"command": "SETUP", "text": f"pump voltage {c - 0x30}"}
+    return None
+
+
+def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
+    """(name, level, evidence, messages) of one address's transactions, where they work such a display."""
+    out: list[dict] = []
+    known = unknown = sure = pixels = 0
+    codes, part = set(), None                   # (a command whose values are still to come: its start, code, values)
+    for t in txs:
+        if t.get("rw") != "write" or not t.get("addr_ack"):
+            continue
+        b, k = [int(x) for x in t["bytes"]], 0
+        s, e = t.get("start", t.get("s")), t.get("end", t.get("e"))
+        while k < len(b):
+            if b[k] & 0x3F:                      # (no control byte: no such display)
+                return None
+            data, one = b[k] & 0x40, b[k] & 0x80
+            run = b[k + 1:k + 2] if one else b[k + 1:]
+            k += 1 + len(run)
+            if data and run:
+                part, pixels = None, pixels + len(run)
+                if not out or out[-1]["command"] != "PIXELS":
+                    out.append({"s": s, "command": "PIXELS", "count": 0})
+                last = out[-1]
+                last.update(e=e, count=last["count"] + len(run))
+                last["text"] = f"pixels, {last['count']} bytes"
+                continue
+            for x in run:
+                if part is None:
+                    part = (s, x, [])
+                else:
+                    part[2].append(x)
+                at, c, a = part
+                if len(a) < takes(c):
+                    continue
+                part = None
+                m = told(c, a)
+                if m is None or a and not fits(c, a):
+                    unknown += 1
+                    out.append({"s": at, "e": e, "command": f"0x{c:02x}", "known": False,
+                                "text": " ".join(f"0x{v:02x}" for v in [c, *a])})
+                    continue
+                known += 1
+                sure += bool(a) and c not in codes and len(SETTINGS[c][1]) < 128
+                codes.add(c)
+                out.append({"s": at, "e": e, **m})
+    if known < COMMANDS or known < KNOWN * (known + unknown) or not (pixels or sure >= SURE):
+        return None
+    name = "SSD1306" if codes & {0x8D, 0x21, 0x22} else "SH1106" if 0xAD in codes else "SSD1306 / SH1106"
+    ev = {"known_commands": known, "unknown_commands": unknown, "pixel_bytes": pixels}
+    return name, "identified" if sure >= SURE else "consistent", ev, out

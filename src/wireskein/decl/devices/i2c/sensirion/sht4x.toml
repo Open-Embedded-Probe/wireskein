@@ -1,0 +1,84 @@
+# Written by hand from the data sheet: a temperature and humidity sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SHT4x"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x44, 0x45, 0x46]
+command_bytes = 1
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0xFD
+name = "measure, high precision"
+response = 6
+
+[[command]]
+code = 0xF6
+name = "measure, medium precision"
+response = 6
+
+[[command]]
+code = 0xE0
+name = "measure, low precision"
+response = 6
+
+[[command]]
+code = 0x89
+name = "read serial number"
+response = 6
+
+[[command]]
+code = 0x94
+name = "soft reset"
+
+[[command]]
+code = 0x39
+name = "heater 200 mW 1 s, measure"
+response = 6
+
+[[command]]
+code = 0x32
+name = "heater 200 mW 0.1 s, measure"
+response = 6
+
+[[command]]
+code = 0x2F
+name = "heater 110 mW 1 s, measure"
+response = 6
+
+[[command]]
+code = 0x24
+name = "heater 110 mW 0.1 s, measure"
+response = 6
+
+[[command]]
+code = 0x1E
+name = "heater 20 mW 1 s, measure"
+response = 6
+
+[[command]]
+code = 0x15
+name = "heater 20 mW 0.1 s, measure"
+response = 6
+
+[[value]]
+name = "temperature"
+of = [0xFD, 0xF6, 0xE0, 0x39, 0x32, 0x2F, 0x24, 0x1E, 0x15]
+at = 0
+scale = 175
+per = 65535
+offset = -45
+unit = "°C"
+digits = 2
+
+[[value]]
+name = "humidity"
+of = [0xFD, 0xF6, 0xE0, 0x39, 0x32, 0x2F, 0x24, 0x1E, 0x15]
+at = 3
+scale = 125
+per = 65535
+offset = -6
+unit = "%RH"
+digits = 2

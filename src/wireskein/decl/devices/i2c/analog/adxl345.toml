@@ -1,0 +1,93 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "ADXL345"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x53, 0x1D]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0xE5
+
+[[register]]
+address = 0x00
+name = "DEVID"
+
+[[register]]
+address = 0x1D
+name = "THRESH_TAP"
+
+[[register]]
+address = 0x1E
+name = "OFSX"
+
+[[register]]
+address = 0x1F
+name = "OFSY"
+
+[[register]]
+address = 0x20
+name = "OFSZ"
+
+[[register]]
+address = 0x24
+name = "THRESH_ACT"
+
+[[register]]
+address = 0x25
+name = "THRESH_INACT"
+
+[[register]]
+address = 0x26
+name = "TIME_INACT"
+
+[[register]]
+address = 0x27
+name = "ACT_INACT_CTL"
+
+[[register]]
+address = 0x2C
+name = "BW_RATE"
+
+[[register]]
+address = 0x2D
+name = "POWER_CTL"
+
+[[register]]
+address = 0x2E
+name = "INT_ENABLE"
+
+[[register]]
+address = 0x2F
+name = "INT_MAP"
+
+[[register]]
+address = 0x30
+name = "INT_SOURCE"
+
+[[register]]
+address = 0x31
+name = "DATA_FORMAT"
+
+[[register]]
+address = 0x32
+name = "DATAX0"
+
+[[register]]
+address = 0x34
+name = "DATAY0"
+
+[[register]]
+address = 0x36
+name = "DATAZ0"
+
+[[register]]
+address = 0x38
+name = "FIFO_CTL"
+
+[[register]]
+address = 0x39
+name = "FIFO_STATUS"

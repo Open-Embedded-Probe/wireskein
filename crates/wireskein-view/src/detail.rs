@@ -260,6 +260,16 @@ impl Session {
                 if let Some(m) = c.params["mode"].as_i64() {
                     out.rows.push(row(t("cap.mode"), m.to_string()));
                 }
+                for (k, p) in c.parts.iter().enumerate() {
+                    let names = p.names.join(", ");
+                    let what = if p.known {
+                        names
+                    } else {
+                        fill(t("detail.part_perhaps"), &[("names", names)])
+                    };
+                    let label = if k == 0 { t("detail.parts") } else { "" };
+                    out.rows.push(row(label, format!("0x{:02x} {what}", p.addr)));
+                }
                 for l in &c.layers {
                     let mut name = layer_name(&l.name, lang);
                     if let Some(p) = &l.pin {

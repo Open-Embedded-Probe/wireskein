@@ -5,6 +5,7 @@
 //! Built up beside the Python engine a part at a time (bench/notes/2026-11-24-rust-plan.ja.md): each part is judged on
 //! the bench against the Python one (equal or better, not the same), and only then made the product's default.
 
+mod ads1115;
 pub mod can;
 pub mod cec;
 pub mod cjtag;
@@ -27,7 +28,9 @@ pub mod j1850;
 pub mod jtag;
 pub mod kernels;
 pub mod lcd;
+pub mod lcdbus;
 pub mod mdio;
+mod oled;
 pub mod onewire;
 pub mod ps2;
 pub mod pulse;
@@ -272,9 +275,9 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 26] = [
+pub const ALONE: [&str; 27] = [
     "mdio", "jtag", "sdmmc", "i2s", "usb", "cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand",
-    "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711", "dshot", "ook",
+    "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711", "dshot", "ook", "hd44780",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -293,7 +296,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 27] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 28] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -320,6 +323,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("hx711", &|| hx711::candidates(view, h)),
             ("dshot", &|| pwmcode::dshot(view)),
             ("ook", &|| pwmcode::ook(view)),
+            ("hd44780", &|| lcdbus::candidates(view, h)),
             ("can", &|| can::candidates_given(view, &h.can_bitrates())),
         ];
         return readers
@@ -395,6 +399,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(hx711::candidates(view, h));
     own.extend(pwmcode::dshot(view));
     own.extend(pwmcode::ook(view));
+    own.extend(lcdbus::candidates(view, h));
     own.extend(can::candidates_given(view, &h.can_bitrates()));
     own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own
@@ -932,6 +937,7 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
         && h.pins.is_empty()
         && h.exclude.is_empty()
         && h.settings.is_empty()
+        && h.buses.is_empty()
         && h.reject.is_empty()
         && h.groups.is_empty()
     {

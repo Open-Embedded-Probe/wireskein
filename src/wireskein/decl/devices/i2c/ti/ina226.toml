@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a current and power monitor (the first byte of its maker's number, 0x5449).
+format = "wireskein-device/1"
+
+[device]
+name = "INA226"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0xFE
+value = 0x54
+
+[[register]]
+address = 0x00
+name = "Configuration"
+
+[[register]]
+address = 0x01
+name = "Shunt Voltage"
+
+[[register]]
+address = 0x02
+name = "Bus Voltage"
+
+[[register]]
+address = 0x03
+name = "Power"
+
+[[register]]
+address = 0x04
+name = "Current"
+
+[[register]]
+address = 0x05
+name = "Calibration"
+
+[[register]]
+address = 0x06
+name = "Mask/Enable"
+
+[[register]]
+address = 0x07
+name = "Alert Limit"
+
+[[register]]
+address = 0xFE
+name = "Manufacturer ID"
+
+[[register]]
+address = 0xFF
+name = "Die ID"
+
+[[value]]
+name = "shunt voltage"
+of = [0x01]
+type = "s16"
+scale = 0.0025
+unit = "mV"
+digits = 4
+
+[[value]]
+name = "bus voltage"
+of = [0x02]
+scale = 0.00125
+unit = "V"
+digits = 3

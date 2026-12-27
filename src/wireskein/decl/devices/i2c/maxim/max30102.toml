@@ -1,0 +1,93 @@
+# Written by hand from the data sheet: a pulse oximeter (the MAX30105 gives the same identity).
+format = "wireskein-device/1"
+
+[device]
+name = "MAX30102"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x57]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFF
+value = 0x15
+
+[[register]]
+address = 0x00
+name = "INTERRUPT_STATUS_1"
+
+[[register]]
+address = 0x01
+name = "INTERRUPT_STATUS_2"
+
+[[register]]
+address = 0x02
+name = "INTERRUPT_ENABLE_1"
+
+[[register]]
+address = 0x03
+name = "INTERRUPT_ENABLE_2"
+
+[[register]]
+address = 0x04
+name = "FIFO_WR_PTR"
+
+[[register]]
+address = 0x05
+name = "OVF_COUNTER"
+
+[[register]]
+address = 0x06
+name = "FIFO_RD_PTR"
+
+[[register]]
+address = 0x07
+name = "FIFO_DATA"
+
+[[register]]
+address = 0x08
+name = "FIFO_CONFIG"
+
+[[register]]
+address = 0x09
+name = "MODE_CONFIG"
+
+[[register]]
+address = 0x0A
+name = "SPO2_CONFIG"
+
+[[register]]
+address = 0x0C
+name = "LED1_PA"
+
+[[register]]
+address = 0x0D
+name = "LED2_PA"
+
+[[register]]
+address = 0x11
+name = "MULTI_LED_1"
+
+[[register]]
+address = 0x12
+name = "MULTI_LED_2"
+
+[[register]]
+address = 0x1F
+name = "TEMP_INTEGER"
+
+[[register]]
+address = 0x20
+name = "TEMP_FRACTION"
+
+[[register]]
+address = 0x21
+name = "TEMP_CONFIG"
+
+[[register]]
+address = 0xFE
+name = "REVISION_ID"
+
+[[register]]
+address = 0xFF
+name = "PART_ID"

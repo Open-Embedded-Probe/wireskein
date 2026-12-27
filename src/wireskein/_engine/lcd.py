@@ -94,11 +94,15 @@ def read(txs: list[dict]) -> tuple[dict, list[dict]] | None:
     got, held = _latched(txs)
     if len(got) < NIBBLES or held < HELD * len(got):
         return None
-    return told(got)
+    if (said := told(got)) is None:
+        return None
+    n, _, odd, messages = said
+    return {"known_commands": n, "unknown_commands": odd}, messages
 
 
-def told(got: list[tuple]) -> tuple[dict, list[dict]] | None:
-    """(evidence, messages) of what is latched, where it works a display: the text of a row in one message."""
+def told(got: list[tuple]) -> tuple[int, int, int, list[dict]] | None:
+    """What is latched, where it works a display: how many bytes, how many of them not the one before again, how many
+    latches made none, and the messages, the text of a row in one."""
     ways = [_bytes(got), _bytes(got[1:])]             # (a recording may begin between a byte's halves)
     said, odd = min(ways, key=lambda x: (x[1], strange(x[0])))
     n = len(said)
@@ -122,4 +126,5 @@ def told(got: list[tuple]) -> tuple[dict, list[dict]] | None:
         last["text"] = "pixels" if drawing else f'"{"".join(_shown(b) for b in bytes.fromhex(last["bytes"]))}"'
     if not any(m["command"] in ("TEXT", "CURSOR", "SETUP") for m in out):
         return None
-    return {"known_commands": n, "unknown_commands": odd}, out
+    new = sum(k == 0 or x[2:] != said[k - 1][2:] for k, x in enumerate(said))
+    return n, new, odd, out

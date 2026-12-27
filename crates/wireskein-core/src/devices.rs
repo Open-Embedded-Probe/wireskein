@@ -13,32 +13,36 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// WireSkein's own packs (src/wireskein/decl/devices), built in.
-const BUILTIN: [(&str, &str); 6] = [
-    (
-        "i2c/hitachi/hd44780.toml",
-        include_str!("../../../src/wireskein/decl/devices/i2c/hitachi/hd44780.toml"),
-    ),
-    (
-        "i2c/qst/qmp6988.toml",
-        include_str!("../../../src/wireskein/decl/devices/i2c/qst/qmp6988.toml"),
-    ),
-    (
-        "i2c/sensirion/sht30.toml",
-        include_str!("../../../src/wireskein/decl/devices/i2c/sensirion/sht30.toml"),
-    ),
-    (
-        "i2c/titan/tm1637.toml",
-        include_str!("../../../src/wireskein/decl/devices/i2c/titan/tm1637.toml"),
-    ),
-    (
-        "spi/flash/spi_nor.toml",
-        include_str!("../../../src/wireskein/decl/devices/spi/flash/spi_nor.toml"),
-    ),
-    (
-        "spi/radio/cc1101.toml",
-        include_str!("../../../src/wireskein/decl/devices/spi/radio/cc1101.toml"),
-    ),
+macro_rules! built_in {
+    ($($rel:literal),* $(,)?) => {
+        &[$(($rel, include_str!(concat!("../../../src/wireskein/decl/devices/", $rel)))),*]
+    };
+}
+
+/// WireSkein's own packs (src/wireskein/decl/devices), built in: every one there (a test looks).
+const BUILTIN: &[(&str, &str)] = built_in![
+    "i2c/analog/adxl345.toml",
+    "i2c/aosong/aht20.toml",
+    "i2c/bosch/bme280.toml",
+    "i2c/bosch/bmp280.toml",
+    "i2c/hitachi/hd44780.toml",
+    "i2c/invensense/mpu6050.toml",
+    "i2c/maxim/ds3231.toml",
+    "i2c/maxim/max30102.toml",
+    "i2c/nxp/pcf8563.toml",
+    "i2c/qst/qmp6988.toml",
+    "i2c/sensirion/scd4x.toml",
+    "i2c/sensirion/sgp30.toml",
+    "i2c/sensirion/sht30.toml",
+    "i2c/sensirion/sht4x.toml",
+    "i2c/solomon/ssd1306.toml",
+    "i2c/st/lis3dh.toml",
+    "i2c/st/vl53l0x.toml",
+    "i2c/ti/ads1115.toml",
+    "i2c/ti/ina226.toml",
+    "i2c/titan/tm1637.toml",
+    "spi/flash/spi_nor.toml",
+    "spi/radio/cc1101.toml",
 ];
 
 const FORMAT: &str = "wireskein-device/1";
@@ -388,7 +392,101 @@ fn name(d: &toml::Table) -> String {
     d.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
-fn i2c_command_table(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
+fn get_f(t: &toml::Table, k: &str, d: f64) -> f64 {
+    let v = t.get(k);
+    v.and_then(|v| v.as_float().or(int(v).map(|i| i as f64))).unwrap_or(d)
+}
+
+/// A number written at so many bytes ([[value]]'s `type`).
+fn raw(kind: &str, b: &[u8]) -> Option<i64> {
+    let two = || Some([*b.first()?, *b.get(1)?]);
+    Some(match kind {
+        "u8" => *b.first()? as i64,
+        "s8" => *b.first()? as i8 as i64,
+        "u16" => u16::from_be_bytes(two()?) as i64,
+        "s16" => i16::from_be_bytes(two()?) as i64,
+        "u16le" => u16::from_le_bytes(two()?) as i64,
+        "s16le" => i16::from_le_bytes(two()?) as i64,
+        // (twenty bits, at the top or at the bottom of three bytes)
+        "u20" => be(b.get(..3)?) >> 4,
+        "u20low" => be(b.get(..3)?) & 0xF_FFFF,
+        _ => return None,
+    })
+}
+
+/// What an answer's bytes are worth ([[value]]: raw * scale / per + offset, in its unit), and in words; of: the command
+/// answered, or the register read from, `step` bytes each (a read goes on into the next ones).
+fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>) -> (Vec<Value>, String) {
+    let (mut out, mut said) = (vec![], vec![]);
+    for v in list(p, "value") {
+        let text = |k: &str, d: &'static str| v.get(k).and_then(|x| x.as_str()).unwrap_or(d).to_string();
+        let ats = v
+            .get("of")
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(int);
+        let at = ats.filter_map(|x| match step {
+            Some(step) => Some((x - of) * step),
+            None => (x == of).then_some(0),
+        });
+        let kind = text("type", "u16");
+        let read = |at: i64| raw(&kind, b.get(usize::try_from(at + get_i(v, "at", 0)).ok()?..)?);
+        let Some(n) = at.filter_map(read).next() else { continue };
+        let got = n as f64 * get_f(v, "scale", 1.0) / get_f(v, "per", 1.0) + get_f(v, "offset", 0.0);
+        let shown = format!("{got:.0$}", get_i(v, "digits", 0).clamp(0, 9) as usize);
+        let (name, unit) = (text("name", ""), text("unit", ""));
+        said.push(format!("{name} {shown} {unit}").trim_end().to_string());
+        out.push(json!({"name": name, "value": shown.parse::<f64>().unwrap_or(got), "unit": unit}));
+    }
+    (out, said.join(", "))
+}
+
+/// A clock's register, binary coded decimal ([clock]'s `order`): the bits that count, the least and the most.
+fn clock_range(k: &str) -> Option<(u8, u8, u8)> {
+    Some(match k {
+        "second" | "minute" => (0x7F, 0, 59),
+        "hour" => (0x3F, 0, 23),
+        "weekday" => (0x07, 0, 7),
+        "day" => (0x3F, 1, 31),
+        "month" => (0x1F, 1, 12),
+        "year" => (0xFF, 0, 99),
+        _ => return None,
+    })
+}
+
+/// The time a clock's registers tell; None where one of them tells none.
+fn time(b: &[u8], order: &[&str]) -> Option<String> {
+    let mut got = BTreeMap::new();
+    for (&x, &k) in b.iter().zip(order) {
+        let (bits, least, most) = clock_range(k)?;
+        let half = k == "hour" && x & 0x40 != 0; // (of twelve hours: bit 5 is the afternoon's)
+        let v = x & if half { 0x1F } else { bits };
+        let n = (v >> 4) * 10 + (v & 15);
+        if v & 15 > 9 || !(least..=most).contains(&n) || half && !(1..=12).contains(&n) {
+            return None;
+        }
+        let afternoon = if x & 0x20 != 0 { 12 } else { 0 };
+        got.insert(k, if half { n % 12 + afternoon } else { n });
+    }
+    let at = |k: &str| got.get(k).copied();
+    Some(format!(
+        "20{:02}-{:02}-{:02} {:02}:{:02}:{:02}",
+        at("year")?,
+        at("month")?,
+        at("day")?,
+        at("hour")?,
+        at("minute")?,
+        at("second")?
+    ))
+}
+
+/// Bytes as they are written in a sentence.
+pub(crate) fn spaced(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let d = device(p);
     let cb = get_i(d, "command_bytes", 2) as usize;
     let table: BTreeMap<i64, &toml::Table> = list(p, "command")
@@ -396,26 +494,34 @@ fn i2c_command_table(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
         .map(|c| (get_i(c, "code", -1), c))
         .collect();
     let crc = d.get("crc").and_then(|v| v.as_table());
-    let addrs = addresses(d);
     let (mut known, mut unknown, mut passed, mut failed) = (0, 0, 0, 0);
     let mut msgs = vec![];
     let mut pending: Option<&toml::Table> = None;
-    for t in txs {
-        if !addrs.contains(&t.addr) {
-            continue;
-        }
+    for t in txs.iter().filter(|t| t.addr == addr) {
         let b = &t.bytes;
         if t.read == Some(false) && b.len() >= cb {
             let code = be(&b[..cb]);
-            match table.get(&code) {
+            // (where words go with a check, a command's own do too: other bytes after it are another chip's)
+            let args = b.len() - cb;
+            let whole = |c: &toml::Table| match c.get("args").and_then(int) {
+                Some(n) => args as i64 == n,
+                None => crc.is_none_or(|c| args.is_multiple_of(get_i(c, "word", 2) as usize + 1)),
+            };
+            match table.get(&code).filter(|c| whole(c)) {
                 None => {
                     unknown += 1;
-                    msgs.push(json!({"s": t.s, "command": format!("0x{code:0w$x}", w = 2 * cb), "known": false}));
+                    let name = format!("0x{code:0w$x}", w = 2 * cb);
+                    let text = format!("unknown command {name}");
+                    msgs.push(json!({"s": t.s, "e": t.e, "command": name, "known": false, "text": text}));
                     pending = None;
                 }
                 Some(c) => {
                     known += 1;
-                    msgs.push(json!({"s": t.s, "command": c.get("name").and_then(|v| v.as_str())}));
+                    let mut text = name(c);
+                    if b.len() > cb {
+                        text += &format!(": {}", spaced(&b[cb..]));
+                    }
+                    msgs.push(json!({"s": t.s, "e": t.e, "command": name(c), "text": text}));
                     pending = (get_i(c, "response", 0) > 0).then_some(*c);
                 }
             }
@@ -424,28 +530,39 @@ fn i2c_command_table(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
             && let Some(c) = pending
         {
             let want = get_i(c, "response", 0) as usize;
-            let ok_len = b.len() == want;
             let mut crc_ok = Value::Null;
-            if let Some(cr) = crc
-                && ok_len
-            {
-                let w = get_i(cr, "word", 2) as usize;
+            // (one may stop before the end: what came is checked and read)
+            let mut checked = false;
+            if let Some(cr) = crc.filter(|_| b.len() <= want) {
+                let w = get_i(cr, "word", 2).max(1) as usize;
                 let (poly, init) = (get_i(cr, "poly", 0x31) as u8, get_i(cr, "init", 0xFF) as u8);
-                let oks: Vec<bool> = (0..b.len())
-                    .step_by(w + 1)
-                    .map(|i| {
-                        b.get(i + w)
-                            .is_some_and(|&x| crc8(&b[i..(i + w).min(b.len())], poly, init) == x)
-                    })
-                    .collect();
-                let n = oks.iter().filter(|&&x| x).count();
-                passed += n;
-                failed += oks.len() - n;
-                crc_ok = json!(oks.iter().all(|&x| x));
+                let words = b.chunks_exact(w + 1);
+                let (n, good) = (words.len(), words.filter(|x| crc8(&x[..w], poly, init) == x[w]).count());
+                if n > 0 {
+                    checked = true;
+                    passed += good;
+                    failed += n - good;
+                    crc_ok = json!(good == n);
+                }
             }
-            msgs.push(json!({"s": t.s, "response_to": c.get("name").and_then(|v| v.as_str()),
-                             "bytes": crate::pulse::hex(b), "crc_ok": crc_ok}));
-            pending = None;
+            let bad = crc_ok == json!(false);
+            let (vals, said) = if bad {
+                Default::default()
+            } else {
+                values(p, get_i(c, "code", -1), b, None)
+            };
+            // (else it was asked whether it is ready)
+            if !vals.is_empty() || checked || b.len() >= want {
+                pending = None;
+            }
+            let said = if vals.is_empty() { spaced(b) } else { said };
+            let text = format!("{}: {said}{}", name(c), if bad { ", wrong CRC" } else { "" });
+            let mut m = json!({"s": t.s, "e": t.e, "response_to": name(c), "bytes": crate::pulse::hex(b),
+                               "crc_ok": crc_ok, "text": text});
+            if !vals.is_empty() {
+                m["values"] = vals.into();
+            }
+            msgs.push(m);
         }
     }
     if known + unknown == 0 {
@@ -453,7 +570,7 @@ fn i2c_command_table(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
     }
     let level = if passed >= 2 && failed == 0 {
         "identified"
-    } else if known >= 3 && known as f64 / (known + unknown) as f64 >= 0.8 {
+    } else if (known >= 3 || passed > 0 && failed == 0) && known as f64 / (known + unknown) as f64 >= 0.8 {
         "consistent"
     } else {
         "address_only"
@@ -467,7 +584,7 @@ fn i2c_command_table(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
     })
 }
 
-fn i2c_register_map(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
+fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let d = device(p);
     let pb = get_i(d, "pointer_bytes", 1) as usize;
     let ident: BTreeSet<(i64, i64)> = list(p, "identify")
@@ -483,22 +600,43 @@ fn i2c_register_map(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
             )
         })
         .collect();
+    let step = get_i(d, "register_bytes", 1);
+    let clock = p.get("clock").and_then(|v| v.as_table());
+    let order: Vec<&str> = (clock.and_then(|c| c.get("order")?.as_array()).into_iter().flatten())
+        .filter_map(|x| x.as_str())
+        .collect();
+    let (mut times, mut strange) = (0, 0);
+    // the time, where this access ends with it (a longer one is no clock's: a memory's page)
+    let mut told = |m: &mut Value, reg: i64, b: &[u8], what: &str| {
+        let at = clock.and_then(|c| usize::try_from(get_i(c, "first", 0) - reg).ok());
+        let Some(at) = at.filter(|at| b.len() == at + order.len()) else {
+            return;
+        };
+        match time(&b[at..], &order) {
+            Some(got) => {
+                times += 1;
+                m["text"] = format!("{what}: {got}").into();
+                m["time"] = got.into();
+            }
+            None => strange += 1,
+        }
+    };
     let reg_name = |r: i64| regs.get(&r).cloned().unwrap_or_else(|| format!("0x{r:02x}"));
-    let addrs = addresses(d);
     let (mut hits, mut misses, mut accesses) = (0, 0, 0);
     let mut msgs = vec![];
     let mut ptr: Option<i64> = None;
-    for t in txs {
-        if !addrs.contains(&t.addr) {
-            continue;
-        }
+    for t in txs.iter().filter(|t| t.addr == addr) {
         let b = &t.bytes;
         if t.read == Some(false) && b.len() == pb {
             ptr = Some(be(b));
         } else if t.read == Some(false) && b.len() > pb {
             let reg = be(&b[..pb]);
             accesses += 1;
-            msgs.push(json!({"s": t.s, "write": reg_name(reg), "value": crate::pulse::hex(&b[pb..])}));
+            let (name, b) = (reg_name(reg), &b[pb..]);
+            let text = format!("write {name}: {}", spaced(b));
+            let mut m = json!({"s": t.s, "e": t.e, "write": name, "value": crate::pulse::hex(b), "text": text});
+            told(&mut m, reg, b, "set the time");
+            msgs.push(m);
         } else if t.read == Some(true)
             && !b.is_empty()
             && let Some(pt) = ptr
@@ -513,7 +651,17 @@ fn i2c_register_map(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
                     }
                 }
             }
-            msgs.push(json!({"s": t.s, "read": reg_name(pt), "value": crate::pulse::hex(b)}));
+            let (name, (vals, said)) = (reg_name(pt), values(p, pt, b, Some(step)));
+            let mut text = format!("read {name}: {}", spaced(b));
+            if !vals.is_empty() {
+                text += &format!(" ({said})");
+            }
+            let mut m = json!({"s": t.s, "e": t.e, "read": name, "value": crate::pulse::hex(b), "text": text});
+            if !vals.is_empty() {
+                m["values"] = vals.into();
+            }
+            told(&mut m, pt, b, "read the time");
+            msgs.push(m);
             ptr = None;
         }
     }
@@ -522,10 +670,16 @@ fn i2c_register_map(p: &toml::Table, txs: &[Tx]) -> Option<Match> {
     }
     let level = if hits >= 1 && misses == 0 {
         "identified"
+    } else if times > 0 && strange == 0 {
+        "consistent"
     } else {
         "address_only"
     };
-    let ev = json!({"identity_hits": hits, "identity_misses": misses, "accesses": accesses});
+    let mut ev = json!({"identity_hits": hits, "identity_misses": misses, "accesses": accesses});
+    if clock.is_some() {
+        ev["times"] = times.into();
+        ev["not_times"] = strange.into();
+    }
     Some(Match {
         device: name(d),
         level,
@@ -591,50 +745,48 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     let mut cands: BTreeMap<i64, BTreeSet<String>> = seen.iter().map(|&a| (a, BTreeSet::new())).collect();
     for p in packs.i2c(&seen) {
         let d = device(&p);
-        let kind = kind(&p);
-        if kind == HD44780 {
-            for a in addresses(d).into_iter().filter(|a| seen.contains(a)) {
-                if let Some(mut m) = crate::lcd::read(&name(d), a, txs) {
+        let (kind, addrs) = (kind(&p), addresses(d));
+        if [HD44780, OLED, ADS1115].contains(&kind) {
+            for &a in seen.iter().filter(|a| addrs.contains(a)) {
+                let m = match kind {
+                    OLED => crate::oled::read(a, txs),
+                    ADS1115 => crate::ads1115::read(&name(d), a, txs),
+                    _ => crate::lcd::read(&name(d), a, txs),
+                };
+                if let Some(mut m) = m {
                     m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
                     claims.push(m);
+                } else if kind == ADS1115 {
+                    cands.entry(a).or_default().insert(name(d));
                 }
             }
             continue;
         }
-        let m = if kind == TM1637 {
-            None
-        } else if kind == "command_table" {
-            i2c_command_table(&p, txs)
-        } else {
-            i2c_register_map(&p, txs)
-        };
-        let Some(mut m) = m else { continue };
-        if m.level == "address_only" {
-            for a in addresses(d) {
-                if let Some(c) = cands.get_mut(&a) {
-                    c.insert(m.device.clone());
-                }
-            }
+        if kind == TM1637 {
             continue;
         }
-        m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
-        claims.push(m);
+        // (each address by itself: two of a part on one bus are two)
+        for &a in seen.iter().filter(|a| addrs.contains(a)) {
+            let m = if kind == "command_table" {
+                i2c_command_table(&p, a, txs)
+            } else {
+                i2c_register_map(&p, a, txs)
+            };
+            let Some(mut m) = m else { continue };
+            if m.level == "address_only" {
+                cands.entry(a).or_default().insert(m.device.clone());
+                continue;
+            }
+            m.evidence.insert("address".into(), json!(a));
+            m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
+            claims.push(m);
+        }
     }
     let mut out = merge_indistinguishable(claims);
-    let claimed: BTreeSet<String> = out
-        .iter()
-        .flat_map(
-            |m| match m.evidence.get("indistinguishable").and_then(|v| v.as_array()) {
-                Some(a) => a
-                    .iter()
-                    .filter_map(|x| x.as_str().map(String::from))
-                    .collect::<Vec<_>>(),
-                None => vec![m.device.clone()],
-            },
-        )
-        .collect();
-    for a in seen {
-        let names: Vec<String> = cands[&a].difference(&claimed).cloned().collect();
+    let known: BTreeSet<Option<i64>> = out.iter().map(|m| m.evidence["address"].as_i64()).collect();
+    // (what it is, is told: no list of what else has its address)
+    for a in seen.into_iter().filter(|a| !known.contains(&Some(*a))) {
+        let names = &cands[&a];
         if !names.is_empty() {
             out.push(Match {
                 device: "candidates".into(),
@@ -652,6 +804,8 @@ const SPI_TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance at m
 /// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`).
 const TM1637: &str = "tm1637";
 const HD44780: &str = "hd44780";
+const OLED: &str = "oled";
+const ADS1115: &str = "ads1115";
 
 fn kind(p: &toml::Table) -> &str {
     device(p).get("kind").and_then(|v| v.as_str()).unwrap_or("")
@@ -824,7 +978,8 @@ mod tests {
     #[test]
     fn an_sht30_by_its_crc_and_a_qmp6988_by_its_id() {
         let packs = PackSet::builtin(&["**".into()]);
-        assert_eq!(packs.len(), 6);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/wireskein/decl/devices");
+        assert_eq!(packs.names(), PackSet::from_dir(&dir, &["**".into()]).names());
         let (t, h) = ([0x66u8, 0x4C], [0x5Au8, 0x10]);
         let mut r = t.to_vec();
         r.push(crc8(&t, 0x31, 0xFF));
@@ -839,8 +994,19 @@ mod tests {
         let ms = match_i2c(&txs, &packs);
         let names: Vec<(&str, &str)> = ms.iter().map(|m| (m.device.as_str(), m.level)).collect();
         assert!(names.contains(&("SHT30", "identified")), "{names:?}");
+        let sht = ms.iter().find(|m| m.device == "SHT30").unwrap();
+        let said = "temperature 24.93 \u{b0}C, humidity 35.18 %RH";
+        assert!(
+            sht.messages[1]["text"].as_str().unwrap().ends_with(said),
+            "{}",
+            sht.messages[1]
+        );
         assert!(names.contains(&("QMP6988", "identified")), "{names:?}");
         assert!(glob("i2c/**", "i2c/qst/qmp6988.toml") && !glob("spi/*", "spi/flash/spi_nor.toml"));
-        assert_eq!(PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(), 3);
+        let i2c = packs.names().iter().filter(|x| x.starts_with("i2c/")).count();
+        assert_eq!(
+            PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(),
+            i2c - 1
+        );
     }
 }

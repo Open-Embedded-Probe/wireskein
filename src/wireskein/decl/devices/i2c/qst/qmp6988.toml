@@ -1,5 +1,5 @@
-# Generated from EmbedBenchDeviceData 0c56bed knowledge/qmp6988.yaml and
-# chips/qmp6988.yaml by tools/knowledge_decl.py. Regenerate rather than edit.
+# Generated from EmbedBenchDeviceData 7ac6651 knowledge/qmp6988.yaml and
+# chips/qmp6988.yaml by wireskein's tools/knowledge_decl.py. Regenerate rather than edit.
 format = "wireskein-device/1"
 
 [device]

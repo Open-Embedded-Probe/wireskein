@@ -165,6 +165,36 @@ pub struct Claim {
     pub reads: Option<crate::reads::Reads>,
     /// who does not answer on it (`unanswered`; None: nobody missing)
     pub unanswered: Option<Unanswered>,
+    /// the parts on it, by their addresses (`parts_of`: an I2C's)
+    pub parts: Vec<Part>,
+}
+
+/// A part on a bus: what it is, or what it may be by its address alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub addr: i64,
+    pub names: Vec<String>,
+    pub known: bool,
+}
+
+/// The parts of a bus's layer `devices`, in their addresses' order.
+fn parts_of(devices: Option<&Value>) -> Vec<Part> {
+    let all = devices.and_then(|d| d.as_array()).into_iter().flatten();
+    let mut out: Vec<Part> = all
+        .filter_map(|d| {
+            let known = d["level"] != "address_only";
+            let names = if known {
+                vec![d["device"].as_str()?.to_string()]
+            } else {
+                let chips = d["evidence"]["chips"].as_array()?;
+                chips.iter().filter_map(|c| c.as_str().map(String::from)).collect()
+            };
+            let addr = d["evidence"]["address"].as_i64()?;
+            Some(Part { addr, names, known })
+        })
+        .collect();
+    out.sort_by_key(|p| (p.addr, !p.known));
+    out
 }
 
 /// Who does not answer on a bus, where its reading tells.
@@ -411,11 +441,29 @@ pub fn control_name(c: char) -> Option<&'static str> {
     })
 }
 
+/// The short form of a message with a text of its own, for a narrow place: of a part on a bus the clock's time (without
+/// its day), the first value in its unit, the register; else how the text begins.
+fn short_of(it: &Value, text: &str) -> String {
+    let word = |k: &str| it.get(k).and_then(|v| v.as_str());
+    if let Some((_, time)) = word("time").and_then(|t| t.split_once(' ')) {
+        return time.into();
+    }
+    if let Some(v) = it.get("values").and_then(|v| v.get(0)) {
+        return format!("{} {}", v["value"], v["unit"].as_str().unwrap_or(""))
+            .trim_end()
+            .into();
+    }
+    match word("read").or(word("write")) {
+        Some(register) => register.into(),
+        None => text.chars().take(8).collect(),
+    }
+}
+
 /// The full and short text of an item: a bus transaction as a viewer writes it, a byte, a bit, else its fields.
 pub fn item_text(it: &Value) -> (String, String) {
     // a message's own text (a protocol table's, docs/extending.md §3)
     if let Some(t) = it.get("text").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
-        return (t.to_string(), t.chars().take(8).collect());
+        return (t.to_string(), short_of(it, t));
     }
     if let (Some(addr), Some(rw)) = (it.get("addr"), it.get("rw").and_then(|v| v.as_str())) {
         let rw = rw.chars().next().unwrap_or('?').to_ascii_uppercase();
@@ -884,9 +932,13 @@ fn claim_of(
     let mut layers: Vec<(u8, Layer)> = vec![];
     let mut reads = None;
     let mut silent = None;
+    let mut parts = vec![];
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
             silent = silent.or_else(|| unanswered(protocol, &c["params"], o));
+            if parts.is_empty() {
+                parts = parts_of(o.get("devices"));
+            }
             // (a chip framed as I2C is, with no address and each byte its lowest bit first)
             let turned = protocol == "i2c"
                 && o.get("devices")
@@ -991,6 +1043,7 @@ fn claim_of(
         clock_ticks: clock_ticks(c),
         reads,
         unanswered: silent,
+        parts,
     }
 }
 
@@ -1217,6 +1270,42 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_s_message_in_short() {
+        let short = |it: Value| item_text(&it).1;
+        let time =
+            json!({"read": "Seconds", "time": "2026-12-27 15:31:05", "text": "read the time: 2026-12-27 15:31:05"});
+        assert_eq!(short(time), "15:31:05");
+        let values = json!([{"name": "CO2", "value": 612.5, "unit": "ppm"}]);
+        assert_eq!(
+            short(json!({"response_to": "read", "values": values, "text": "read: CO2 612.5 ppm"})),
+            "612.5 ppm"
+        );
+        assert_eq!(
+            short(json!({"read": "WHO_AM_I", "value": "68", "text": "read WHO_AM_I: 68"})),
+            "WHO_AM_I"
+        );
+        assert_eq!(
+            short(json!({"command": "TEXT", "text": "\"Hello, World!\""})),
+            "\"Hello, "
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_bus_by_their_addresses() {
+        let d = json!([
+            {"device": "SHT30", "level": "identified", "evidence": {"address": 0x44}},
+            {"device": "candidates", "level": "address_only", "evidence": {"address": 0x29, "chips": ["VL53L0X"]}},
+            {"device": "SFDP flash", "level": "identified", "evidence": {}},
+        ]);
+        let got: Vec<(i64, String, bool)> = parts_of(Some(&d))
+            .into_iter()
+            .map(|p| (p.addr, p.names.join(", "), p.known))
+            .collect();
+        assert_eq!(got, [(0x29, "VL53L0X".into(), false), (0x44, "SHT30".into(), true)]);
+        assert!(parts_of(None).is_empty());
+    }
 
     #[test]
     fn who_does_not_answer_on_a_bus() {

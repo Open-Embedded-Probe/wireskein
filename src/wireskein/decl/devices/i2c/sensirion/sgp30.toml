@@ -1,0 +1,64 @@
+# Written by hand from the data sheet: a gas sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SGP30"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x58]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x2003
+name = "init air quality"
+
+[[command]]
+code = 0x2008
+name = "measure air quality"
+response = 6
+
+[[command]]
+code = 0x2015
+name = "get baseline"
+response = 6
+
+[[command]]
+code = 0x201E
+name = "set baseline"
+
+[[command]]
+code = 0x2061
+name = "set humidity"
+
+[[command]]
+code = 0x2032
+name = "measure test"
+response = 3
+
+[[command]]
+code = 0x202F
+name = "get feature set version"
+response = 3
+
+[[command]]
+code = 0x2050
+name = "measure raw signals"
+response = 6
+
+[[command]]
+code = 0x3682
+name = "get serial id"
+response = 9
+
+[[value]]
+name = "CO2 equivalent"
+of = [0x2008]
+at = 0
+unit = "ppm"
+
+[[value]]
+name = "TVOC"
+of = [0x2008]
+at = 3
+unit = "ppb"

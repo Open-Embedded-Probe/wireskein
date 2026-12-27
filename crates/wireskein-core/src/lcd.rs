@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::devices::{Match, Tx};
 
-const RS: u8 = 1;
+pub(crate) const RS: u8 = 1;
 const RW: u8 = 2;
 const E: u8 = 4;
 const LIGHT: u8 = 8;
@@ -16,18 +16,18 @@ const HELD: f64 = 0.9; // the share of them whose other lines hold through E's f
 const ROWS: [(u8, u8); 4] = [(0x00, 1), (0x14, 3), (0x40, 2), (0x54, 4)]; // where a row begins (a 20 x 4's third, fourth)
 
 /// Four bits latched: from E's rise to its fall, and the port then.
-struct Latch {
-    s: Value,
-    e: Value,
-    port: u8,
+pub(crate) struct Latch {
+    pub s: Value,
+    pub e: Value,
+    pub port: u8,
 }
 
-/// A byte the display was sent.
-struct Sent {
-    s: Value,
-    e: Value,
-    char: bool,
-    value: u8,
+/// A byte the display was sent, from which latch to which.
+pub(crate) struct Sent {
+    from: usize,
+    to: usize,
+    pub char: bool,
+    pub value: u8,
 }
 
 /// What each fall of E latches, and how many of them held the other lines through it.
@@ -51,31 +51,31 @@ fn latched(txs: &[&Tx]) -> (Vec<Latch>, usize) {
 
 /// The bytes, and how many latches made none: a command 3 alone is the start of the display's setting up (three of
 /// them), a 2 after it what puts it on four lines; all else goes by twos.
-fn bytes(got: &[Latch]) -> (Vec<Sent>, usize) {
+pub(crate) fn bytes(got: &[u8]) -> (Vec<Sent>, usize) {
     let (mut out, mut odd, mut k, mut fresh) = (vec![], 0, 0, false);
-    while let Some(g) = got.get(k) {
-        let (n, rs) = (g.port >> 4, g.port & RS);
+    while let Some(&g) = got.get(k) {
+        let (n, rs, from) = (g >> 4, g & RS, k);
         k += 1;
-        if g.port & RW != 0 {
+        if g & RW != 0 {
             continue; // (the busy flag asked for: no byte of the display's)
         }
-        let next = got.get(k);
-        let mut sent = |e: &Value, value: u8| {
+        let next = got.get(k).copied();
+        let mut sent = |to: usize, value: u8| {
             out.push(Sent {
-                s: g.s.clone(),
-                e: e.clone(),
+                from,
+                to,
                 char: rs != 0,
                 value,
             })
         };
-        if rs == 0 && n == 3 && (fresh || next.is_some_and(|x| x.port & RS == 0 && x.port >> 4 == 3)) {
+        if rs == 0 && n == 3 && (fresh || next.is_some_and(|x| x & RS == 0 && x >> 4 == 3)) {
             fresh = true;
-            sent(&g.e, 0x30);
+            sent(from, 0x30);
         } else if rs == 0 && n == 2 && fresh {
             fresh = false;
-            sent(&g.e, 0x20);
-        } else if let Some(x) = next.filter(|x| x.port & RS == rs && x.port & RW == 0) {
-            sent(&x.e, n << 4 | x.port >> 4);
+            sent(from, 0x20);
+        } else if let Some(x) = next.filter(|x| x & RS == rs && x & RW == 0) {
+            sent(k, n << 4 | x >> 4);
             k += 1;
         } else {
             odd += 1;
@@ -140,34 +140,66 @@ pub(crate) fn read(device: &str, addr: i64, txs: &[Tx]) -> Option<Match> {
     if got.len() < NIBBLES || (held as f64) < HELD * got.len() as f64 {
         return None;
     }
+    let said = told(&got)?;
+    Some(Match {
+        device: device.into(),
+        level: "identified",
+        evidence: crate::pulse::obj(vec![
+            ("known_commands", json!(said.bytes)),
+            ("unknown_commands", json!(said.odd)),
+            ("address", json!(addr)),
+        ]),
+        messages: said.messages.into_iter().map(Value::Object).collect(),
+    })
+}
+
+/// What latched levels say, where they work a display.
+pub(crate) struct Told {
+    pub bytes: usize,
+    /// those that are not the one before again
+    pub new: usize,
+    /// latches that made none
+    pub odd: usize,
+    /// the text of a row in one message
+    pub messages: Vec<Map<String, Value>>,
+}
+
+pub(crate) fn told(got: &[Latch]) -> Option<Told> {
+    let ports: Vec<u8> = got.iter().map(|g| g.port).collect();
     // (a recording may begin between a byte's halves)
     let strange = |s: &&Sent| s.value == 0 || s.char && !(0x20..0x7E).contains(&s.value);
-    let (said, odd) = [bytes(&got), bytes(&got[1..])]
+    let ((said, odd), skipped) = [0, 1]
         .into_iter()
-        .min_by_key(|(said, odd)| (*odd, said.iter().filter(strange).count()))?;
+        .map(|k| (bytes(&ports[k..]), k))
+        .min_by_key(|((said, odd), _)| (*odd, said.iter().filter(strange).count()))?;
     let n = said.len();
+    let again = said
+        .windows(2)
+        .filter(|w| (w[0].char, w[0].value) == (w[1].char, w[1].value))
+        .count();
     if odd as f64 > (1.0 - HELD) * n as f64 || said.iter().any(|s| !s.char && s.value == 0) {
         return None;
     }
     let mut out: Vec<Map<String, Value>> = vec![];
     let (mut drawing, mut row) = (false, vec![]);
     for x in said {
+        let (s, e) = (got[skipped + x.from].s.clone(), got[skipped + x.to].e.clone());
         if !x.char {
             let mut m = command(x.value).as_object()?.clone();
             drawing = m["command"] == "GLYPH";
-            m.insert("s".into(), x.s);
-            m.insert("e".into(), x.e);
+            m.insert("s".into(), s);
+            m.insert("e".into(), e);
             out.push(m);
             continue;
         }
         let kind = if drawing { "PIXELS" } else { "TEXT" };
         if out.last().is_none_or(|m| m["command"] != kind) {
             row.clear();
-            out.push(crate::pulse::obj(vec![("s", x.s), ("command", kind.into())]));
+            out.push(crate::pulse::obj(vec![("s", s), ("command", kind.into())]));
         }
         row.push(x.value);
         let m = out.last_mut()?;
-        m.insert("e".into(), x.e);
+        m.insert("e".into(), e);
         m.insert("bytes".into(), crate::pulse::hex(&row).into());
         let text = if drawing {
             "pixels".to_string()
@@ -177,15 +209,11 @@ pub(crate) fn read(device: &str, addr: i64, txs: &[Tx]) -> Option<Match> {
         m.insert("text".into(), text.into());
     }
     let says = |m: &Map<String, Value>| ["TEXT", "CURSOR", "SETUP"].iter().any(|k| m["command"] == *k);
-    out.iter().any(says).then(|| Match {
-        device: device.into(),
-        level: "identified",
-        evidence: crate::pulse::obj(vec![
-            ("known_commands", json!(n)),
-            ("unknown_commands", json!(odd)),
-            ("address", json!(addr)),
-        ]),
-        messages: out.into_iter().map(Value::Object).collect(),
+    out.iter().any(says).then_some(Told {
+        bytes: n,
+        new: n - again,
+        odd,
+        messages: out,
     })
 }
 

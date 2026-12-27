@@ -1,0 +1,77 @@
+# Written by hand from the data sheet: a clock (the BM8563 is the same).
+format = "wireskein-device/1"
+
+[device]
+name = "PCF8563"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x51]
+pointer_bytes = 1
+
+[clock]
+first = 0x02
+order = ["second", "minute", "hour", "day", "weekday", "month", "year"]
+
+[[register]]
+address = 0x00
+name = "Control_status_1"
+
+[[register]]
+address = 0x01
+name = "Control_status_2"
+
+[[register]]
+address = 0x02
+name = "VL_seconds"
+
+[[register]]
+address = 0x03
+name = "Minutes"
+
+[[register]]
+address = 0x04
+name = "Hours"
+
+[[register]]
+address = 0x05
+name = "Days"
+
+[[register]]
+address = 0x06
+name = "Weekdays"
+
+[[register]]
+address = 0x07
+name = "Century_months"
+
+[[register]]
+address = 0x08
+name = "Years"
+
+[[register]]
+address = 0x09
+name = "Minute_alarm"
+
+[[register]]
+address = 0x0A
+name = "Hour_alarm"
+
+[[register]]
+address = 0x0B
+name = "Day_alarm"
+
+[[register]]
+address = 0x0C
+name = "Weekday_alarm"
+
+[[register]]
+address = 0x0D
+name = "CLKOUT_control"
+
+[[register]]
+address = 0x0E
+name = "Timer_control"
+
+[[register]]
+address = 0x0F
+name = "Timer"

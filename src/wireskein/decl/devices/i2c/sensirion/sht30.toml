@@ -1,5 +1,5 @@
-# Generated from EmbedBenchDeviceData 0c56bed knowledge/sht30.yaml and
-# chips/sht30.yaml by tools/knowledge_decl.py. Regenerate rather than edit.
+# Generated from EmbedBenchDeviceData 7ac6651 knowledge/sht30.yaml and
+# chips/sht30.yaml by wireskein's tools/knowledge_decl.py. Regenerate rather than edit.
 format = "wireskein-device/1"
 
 [device]
@@ -69,3 +69,22 @@ response = 6
 [[command]]
 code = 0x3093
 name = "break (stop periodic mode)"
+
+[[value]]
+of = [0x2400, 0x240B, 0x2416, 0x2C06, 0x2C0D, 0x2C10, 0xE000]
+name = "temperature"
+at = 0
+scale = 175
+per = 65535
+offset = -45
+unit = "°C"
+digits = 2
+
+[[value]]
+of = [0x2400, 0x240B, 0x2416, 0x2C06, 0x2C0D, 0x2C10, 0xE000]
+name = "humidity"
+at = 3
+scale = 100
+per = 65535
+unit = "%RH"
+digits = 2

@@ -25,7 +25,7 @@ import synth
 
 IN_SCOPE = {"uart", "i2c", "spi", "lin", "dmx512", "rvswd", "swio", "swd", "can", "onewire", "rgb_led", "ir_nec",
             "cec", "swim", "dali", "dcc", "sent", "j1850", "wiegand", "ps2", "usb", "usb_pd", "spdif", "sdmmc", "jtag",
-            "mdio", "i2s", "dht", "hx711", "dshot", "ook"}
+            "mdio", "i2s", "dht", "hx711", "dshot", "ook", "hd44780"}
 WORK = corpus.WORK
 
 
