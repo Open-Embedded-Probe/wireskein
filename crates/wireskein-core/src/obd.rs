@@ -96,7 +96,7 @@ fn pid(p: u8) -> String {
 }
 
 /// Trouble codes, two bytes each (zeros fill a frame up).
-fn codes(b: &[u8]) -> String {
+pub(crate) fn codes(b: &[u8]) -> String {
     let two = b.as_chunks::<2>().0.iter().filter(|c| **c != [0, 0]);
     let said: Vec<String> = two
         .map(|c| {
@@ -124,7 +124,7 @@ fn characters(b: &[u8]) -> String {
 }
 
 /// What a message says, and the values it brings.
-type Said = (String, Vec<Value>);
+pub(crate) type Said = (String, Vec<Value>);
 
 /// What was asked with service 01's data answered.
 fn values(mut rest: &[u8]) -> Said {
@@ -172,7 +172,7 @@ fn values(mut rest: &[u8]) -> Said {
 }
 
 /// What a whole message says; None: none known.
-fn message(b: &[u8], asked: bool) -> Option<Said> {
+pub(crate) fn message(b: &[u8], asked: bool) -> Option<Said> {
     let plain = |t: String| Some((t, vec![]));
     let with = |t: &str, rest: &[u8]| match rest.is_empty() {
         true => t.to_string(),

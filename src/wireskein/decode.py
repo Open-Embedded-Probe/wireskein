@@ -540,6 +540,7 @@ def reading(out: dict, frames: list, cap: Capture, b: dict) -> dict:
     return r
 
 
+PAUSE = 16           # a pause between transfers is this many times longer than what is usual between changes
 STOPPED_AFTER = 16   # a bus line silent while the others change this many times more has stopped (a working bus's
                      # lines move together), if the others go on past its own longest silence before (a half-duplex
                      # transfer's quiet line, MOSI after a read's command, has its silences between transfers)
@@ -563,7 +564,10 @@ def line_faults(cap: Capture, pins: list[str]) -> dict:
         # its longest silence before, from the capture's start on, against the others' going on after it
         quiet = int(np.diff(e, prepend=0).max()) if len(e) else 0
         on = max((int(o[-1]) for n, o in edges.items() if n != name and len(o)), default=0) - last
-        if after >= STOPPED_AFTER and on > quiet and (not len(e) or last < cap.n_samples - 1):
+        # (the rest of the transfer it was last heard in is no going on: the others start again after a pause)
+        rest = np.diff(np.sort(np.concatenate([o[o > last] for n, o in edges.items() if n != name] or [e[:0]])))
+        again = len(rest) and rest.max() > PAUSE * np.median(rest)
+        if after >= STOPPED_AFTER and again and on > quiet and (not len(e) or last < cap.n_samples - 1):
             out.setdefault("stopped", []).append({"line": name, "tick": last, "others_after": after})
         if len(e) > OSCILLATING:
             close = np.diff(e) <= 2

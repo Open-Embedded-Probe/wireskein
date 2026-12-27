@@ -1,0 +1,51 @@
+# Written by hand from the data sheet: a UV sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "VEML6075"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x10]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x0C
+value = 0x2600
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "UV_CONF"
+
+[[register]]
+address = 0x07
+name = "UVA_DATA"
+
+[[register]]
+address = 0x09
+name = "UVB_DATA"
+
+[[register]]
+address = 0x0A
+name = "UVCOMP1_DATA"
+
+[[register]]
+address = 0x0B
+name = "UVCOMP2_DATA"
+
+[[register]]
+address = 0x0C
+name = "ID"
+
+[[value]]
+name = "UVA"
+of = [0x07]
+type = "u16le"
+unit = "counts"
+
+[[value]]
+name = "UVB"
+of = [0x09]
+type = "u16le"
+unit = "counts"

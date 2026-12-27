@@ -119,7 +119,7 @@ pub struct Bus {
     pub protocol: String,
     /// role → channel
     pub roles: BTreeMap<String, String>,
-    /// "confirmed", "likely", "ambiguous", "declared"
+    /// "confirmed", "likely", "ambiguous", "named", "declared"
     pub verdict: String,
     pub score: f64,
     pub params: Value,
@@ -134,6 +134,9 @@ pub struct Bus {
     /// the parts on it that are known by what they said (absent: none)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,
+    /// the last of each value read on it: `name`, `value`, `unit`, and the part it is of (absent: none)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measured: Vec<Value>,
     /// a UART's rate near a usual one but off it (absent: a usual rate, or one of its own)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off_usual: Option<OffUsual>,
@@ -163,7 +166,41 @@ fn devices_of(parts: &[crate::analysis::Part]) -> Vec<Device> {
         .collect()
 }
 
+/// The values said of a bus in its line at most.
+const MEASURED: usize = 6;
+
 impl Bus {
+    /// "temperature 25.9 °C, humidity 48 %": the last of each value, each part's (or thermometer's) name before its own
+    /// where there are several.
+    pub fn measured_text(&self) -> Option<String> {
+        let of = |v: &Value| match (v["device"].as_str(), v["address"].as_i64(), v["rom"].as_str()) {
+            (Some(d), Some(a), _) => format!("{d} 0x{a:02x}"),
+            (Some(d), None, _) => d.to_string(),
+            (_, _, rom) => rom.unwrap_or("").to_string(),
+        };
+        let several = self.measured.iter().any(|v| of(v) != of(&self.measured[0]));
+        let mut said: Vec<String> = vec![];
+        for (i, v) in self.measured.iter().take(MEASURED).enumerate() {
+            let mut words = vec![];
+            if several && (i == 0 || of(v) != of(&self.measured[i - 1])) {
+                words.push(format!("{}:", of(v)));
+            }
+            words.extend(v["channel"].as_i64().map(|c| format!("channel {c}")));
+            words.push(v["name"].as_str().unwrap_or("").to_string());
+            words.push(match &v["value"] {
+                Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), |x| x.to_string()),
+                x => x.as_str().unwrap_or("").to_string(),
+            });
+            words.push(v["unit"].as_str().unwrap_or("").to_string());
+            words.retain(|w| !w.is_empty());
+            said.push(words.join(" "));
+        }
+        if self.measured.len() > MEASURED {
+            said.push("...".into());
+        }
+        (!said.is_empty()).then(|| said.join(", "))
+    }
+
     /// "BME280 0x76, SHT30 0x44": its parts, but the one its settings name already (a TM1637).
     pub fn devices_text(&self) -> Option<String> {
         let own = self.params["device"].as_str();
@@ -485,6 +522,16 @@ pub fn fmt_secs(s: f64) -> String {
     format!("{} {u}", trim(v, 3))
 }
 
+/// What a layer's items are called, where its name does not say.
+fn items_called(layer: &str) -> &str {
+    match layer {
+        "nmea" => "sentences",
+        "modbus_rtu" | "midi" | "modules" => "messages",
+        "rc" => "frames",
+        _ => layer,
+    }
+}
+
 fn trim(v: f64, digits: usize) -> String {
     let s = format!("{v:.digits$}");
     if s.contains('.') {
@@ -545,6 +592,7 @@ pub fn bus_of(i: usize, c: &Claim, rate: f64) -> Bus {
         unread: k.unread,
         restored: k.restored,
         devices: devices_of(&c.parts),
+        measured: c.measured.clone(),
         off_usual: OffUsual::of(&c.protocol, &c.params, rate),
         no_answer: c.unanswered.as_ref().map(NoAnswer::from),
         findings: vec![],
@@ -623,9 +671,17 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "encoder" if wireskein_analysis::other_lines::steps(d).2 == 0 => "does.encoder_one_way",
         "encoder" => "does.encoder",
         "ppm" => "does.ppm",
+        "radio_clock" if d["time"].is_string() => "does.radio_clock",
+        "radio_clock" if d["seconds"].as_u64().unwrap_or(0) < wireskein_analysis::other_lines::RADIO_S => {
+            "does.radio_clock_short"
+        }
+        "radio_clock" => "does.radio_clock_unread",
         "fast" => "does.fast",
+        "voltage" if wireskein_analysis::other_lines::too_small(d) => "does.small_voltage",
         "voltage" => "does.voltage",
         _ if d["as_uart"].is_object() => "does.as_uart",
+        _ if d["pulses"].is_u64() && d["low_s"].is_array() => "does.low_pulses_moves",
+        _ if d["pulses"].is_u64() => "does.pulses_moves",
         _ if d["changes"] == 1 => "does.once",
         _ => "does.moves",
     };
@@ -654,6 +710,11 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
                 "long",
                 wireskein_analysis::other_lines::long(d, if lang == Lang::Ja { "〜" } else { " to " }).1,
             ),
+            ("pulses", d["pulses"].to_string()),
+            (
+                "apart",
+                wireskein_analysis::other_lines::apart(d, if lang == Lang::Ja { "〜" } else { " to " }),
+            ),
             ("bursts", d["bursts"].to_string()),
             ("bits", d["slot_bits"].to_string()),
             ("steps", steps.0.to_string()),
@@ -664,6 +725,19 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
             ("low", trim(f("low"), 2)),
             ("high", trim(f("high"), 2)),
             ("unit", d["unit"].as_str().unwrap_or("").into()),
+            (
+                "stations",
+                wireskein_analysis::other_lines::stations(d, if lang == Lang::Ja { "か " } else { " or " }),
+            ),
+            (
+                "time",
+                format!(
+                    "{} {}",
+                    d["time"].as_str().unwrap_or(""),
+                    d["zone"].as_str().unwrap_or("")
+                ),
+            ),
+            ("at", trim(f("time_s"), 3)),
         ],
     )
 }
@@ -1067,6 +1141,7 @@ impl Summary {
                         "likely" => t("verdict.likely"),
                         "ambiguous" => t("verdict.ambiguous"),
                         "declared" => t("verdict.declared"),
+                        "named" => t("verdict.named"),
                         x => x,
                     };
                     let mut parts: Vec<String> = b.devices_text().into_iter().collect();
@@ -1078,6 +1153,7 @@ impl Summary {
                     if b.restored > 0 {
                         parts.push(fill(t("summary.restored"), &[("n", b.restored.to_string())]));
                     }
+                    parts.extend(b.measured_text().map(|m| fill(t("summary.measured"), &[("values", m)])));
                     parts.extend(b.off_usual.map(|o| o.text(lang)));
                     parts.extend(b.no_answer.as_ref().map(|n| n.text(lang)));
                     let level = if b.errors > 0 {
@@ -1143,6 +1219,8 @@ impl Summary {
                 for x in &q.stopped {
                     let k: &'static str = if x.oscillating {
                         "summary.oscillating"
+                    } else if x.tick == 0 {
+                        "summary.never_changed"
                     } else {
                         "summary.stopped"
                     };
@@ -1352,6 +1430,10 @@ pub fn bus_of_document(i: usize, c: &Value, rate: f64) -> Bus {
             .unwrap_or_else(|| count(&r["unread"])),
         restored: restored.max(count(&r["restored"])),
         devices: devices_of(&crate::analysis::parts_of(c.get("devices"))),
+        measured: match c["result"].as_object() {
+            Some(o) => wireskein_analysis::measured(c["protocol"].as_str().unwrap_or(""), o, c.get("devices")),
+            None => vec![],
+        },
         off_usual: OffUsual::of(c["protocol"].as_str().unwrap_or(""), &c["params"], rate),
         no_answer: c["result"]
             .as_object()
@@ -1488,7 +1570,8 @@ impl Summary {
                 out.extend(wireskein_analysis::other_lines::text(&self.other_lines, false));
             }
             let pw = bs.iter().map(|b| b.protocol.chars().count()).max().unwrap_or(0);
-            let vw = bs.iter().map(|b| b.verdict.chars().count()).max().unwrap_or(0);
+            let said = |v: &str| (if v == "named" { "by name" } else { v }).to_string();
+            let vw = bs.iter().map(|b| said(&b.verdict).chars().count()).max().unwrap_or(0);
             for b in bs {
                 let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
                 let mut what = roles.join(" ");
@@ -1507,7 +1590,7 @@ impl Summary {
                 if let Some(d) = b.devices_text() {
                     what += &format!(" with {d}");
                 }
-                let mut items: Vec<String> = b.items.iter().map(|(l, n)| counted(*n, l)).collect();
+                let mut items: Vec<String> = b.items.iter().map(|(l, n)| counted(*n, items_called(l))).collect();
                 if items.is_empty() {
                     items.push("no items".into());
                 }
@@ -1517,6 +1600,9 @@ impl Summary {
                 }
                 if b.restored > 0 {
                     tail += &format!(", {} restored", b.restored);
+                }
+                if let Some(m) = b.measured_text() {
+                    tail += &format!(", last {m}");
                 }
                 if let Some(o) = &b.off_usual {
                     tail += &format!(", {}", o.text(Lang::En));
@@ -1541,7 +1627,7 @@ impl Summary {
                 if !look.is_empty() {
                     tail += &format!("; worth a look: {}", look.join(", "));
                 }
-                out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, b.verdict));
+                out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, said(&b.verdict)));
             }
             if !bs.is_empty() {
                 out.extend(wireskein_analysis::other_lines::text(&self.other_lines, true));
@@ -1575,17 +1661,13 @@ impl Summary {
                 ));
             }
             for x in &q.stopped {
-                let what = if x.oscillating {
-                    "oscillates from"
-                } else {
-                    "stopped changing at"
+                let at = g(x.tick as f64 / rate, 6);
+                let what = match (x.oscillating, x.tick) {
+                    (true, _) => format!("oscillates from {at} s"),
+                    (_, 0) => "never changed".into(),
+                    _ => format!("stopped changing at {at} s"),
                 };
-                out.push(format!(
-                    "quality: {}: {} {what} {} s",
-                    name(x.bus),
-                    x.line,
-                    g(x.tick as f64 / rate, 6)
-                ));
+                out.push(format!("quality: {}: {} {what}", name(x.bus), x.line));
             }
             if self.buses.as_ref().is_some_and(|b| !b.is_empty())
                 && q.undersampled.is_empty()
@@ -1646,6 +1728,7 @@ pub fn opened_anew(before: &Option<(u64, String)>, now: &Option<(u64, String)>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn rates_times_and_notices_as_text() {
@@ -1660,6 +1743,30 @@ mod tests {
         assert_eq!(
             notices_of("3 ok, 1 ng, 0 unchecked, 0 measured (4 segments, 1 captures)"),
             0
+        );
+    }
+
+    #[test]
+    fn what_was_measured_is_the_last_of_each() {
+        let on = |c: Value| bus_of_document(0, &c, 1e6).measured_text();
+        let t = |v: f64, rom: &str| json!({"rom": rom, "checksum_ok": true, "values": [{"name": "temperature", "value": v, "unit": "\u{b0}C"}]});
+        let one = json!({"protocol": "onewire", "result": {"resets": [t(20.0, "28ff"), {"s": 1}, t(25.0625, "28ff")]}});
+        assert_eq!(on(one).as_deref(), Some("temperature 25.0625 \u{b0}C"));
+        let two = json!({"protocol": "onewire", "result": {"resets": [t(20.0, "28ff"), t(25.0, "28aa")]}});
+        assert_eq!(
+            on(two).as_deref(),
+            Some("28ff: temperature 20 \u{b0}C, 28aa: temperature 25 \u{b0}C")
+        );
+        let bad = json!({"protocol": "dht", "result": {"readings": [{"t": 99.0, "rh": 1.0, "checksum_ok": false}]}});
+        assert_eq!(on(bad), None);
+        // (a part's, as the document's `devices` have them; past six: cut)
+        let v = |k: usize| json!({"name": format!("cell {k}"), "value": 3300 + k, "unit": "mV"});
+        let cells: Vec<Value> = (1..9).map(v).collect();
+        let part = json!({"protocol": "uart", "result": {}, "devices": [{"device": "JBD BMS", "level": "identified", "values": cells}]});
+        let said = on(part).unwrap();
+        assert!(
+            said.starts_with("cell 1 3301 mV, ") && said.ends_with("cell 6 3306 mV, ..."),
+            "{said}"
         );
     }
 

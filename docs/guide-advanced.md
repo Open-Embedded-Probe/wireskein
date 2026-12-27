@@ -168,7 +168,7 @@ uart(data=TX) confirmed: 380 of 380 frames fit
 10788 bytes -> analysis.json
 ```
 
-Each bus found is a **claim** with a verdict: `confirmed`, `likely`, `ambiguous`. Only what the evidence carries is claimed; a capture of one short transfer may claim nothing (then use `decode`, §4.3).
+Each bus found is a **claim** with a verdict: `confirmed`, `likely`, `ambiguous`. Only what the evidence carries is claimed; a capture of one short transfer may claim nothing (then use `decode`, §4.3). An SPI bus of a command or two is still read where its lines are named for it (`CLK`, `CS`, `MOSI`, `MISO`), and said to be read `by name`; so is a JTAG on `TCK`, `TMS`, `TDI`, `TDO` that sends no instruction.
 
 What to pass, to keep the document to what the question needs:
 

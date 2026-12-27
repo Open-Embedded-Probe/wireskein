@@ -8,11 +8,16 @@ results listed up to MAX_LISTED with the rest counted."""
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from pathlib import Path
 
 FORMAT = "wireskein-summary/1"
 MAX_LISTED = 20         # the losses and the failed results listed at most (the rest counted)
 NOISY = 0.01            # a line's share of glitches or ringing over this is noisy (the analysis's own threshold)
+RADIO_S = 120        # so many seconds of a radio clock have a whole minute among them
+SMALL_V = 0.25          # volts that move less are not read as digital unasked (the analysis's LEAST_SWING_V)
+# (the layers whose names are not what their items are called)
+ITEMS = {"nmea": "sentences", "modbus_rtu": "messages", "midi": "messages", "rc": "frames", "modules": "messages"}
 MOST_SAID = 16          # what the lines in no bus do, told in words: so many rows at most (the rest counted)
 ENCODINGS = ("bits", "events", "analog", "analog-f32", "any_high", "any_low", "change_latch")
 
@@ -239,6 +244,54 @@ def devices_of(devices) -> list[dict]:
     return sorted(out, key=lambda d: d.get("address", -1))
 
 
+MEASURED = 6      # the values said of a bus in its line at most
+
+
+def measured(protocol: str, layers: dict, devices) -> list[dict]:
+    """What was measured on a bus, the last of each value: of the parts known on it (device, address), else of its own
+    readings (a thermometer's on 1-Wire, a DHT, a caliper) (the Rust core's analysis `measured`)."""
+    from ._engine.export import last_values
+
+    out = []
+    for d in devices if isinstance(devices, list) else ():
+        if not isinstance(d, dict) or d.get("level") == "address_only" or not isinstance(d.get("device"), str):
+            continue
+        a = (d.get("evidence") or {}).get("address", d.get("address"))
+        of = {"device": d["device"], **({"address": a} if isinstance(a, int) else {})}
+        got = d.get("values") or last_values(d.get("messages")) or last_values(layers.get("modules"))
+        out += [{**v, **of} for v in got]
+    if out:
+        return out
+    rows = [r for r in layers.get("readings") or () if isinstance(r, dict)]
+    last = next((r for r in reversed(rows) if r.get("ok") is not False and r.get("checksum_ok") is not False), None)
+    if protocol == "dht" and last:
+        return [{"name": "temperature", "value": last.get("t"), "unit": "\u00b0C"},
+                {"name": "humidity", "value": last.get("rh"), "unit": "%"}]
+    if protocol == "caliper" and last:
+        return [{"name": "length", "value": last.get("value"), "unit": last.get("unit")}]
+    return last_values([r for r in layers.get("resets") or () if isinstance(r, dict)] + rows)
+
+
+def measured_text(values: list) -> str:
+    """"temperature 25.9 °C, humidity 48 %": the last of each value, each part's (or thermometer's) name before its own
+    where there are several."""
+    def of(v):
+        if "device" not in v:
+            return v.get("rom") or ""
+        return v["device"] + (f" 0x{v['address']:02x}" if "address" in v else "")
+
+    several = any(of(v) != of(values[0]) for v in values)
+    said = []
+    for i, v in enumerate(values[:MEASURED]):
+        x = v.get("value")
+        words = [f"{of(v)}:" if several and (i == 0 or of(v) != of(values[i - 1])) else "",
+                 f"channel {v['channel']}" if isinstance(v.get("channel"), int) else "", v.get("name") or "",
+                 format(Decimal(repr(x)).normalize(), "f") if isinstance(x, (int, float)) else x or "",
+                 v.get("unit") or ""]
+        said.append(" ".join(w for w in words if w))
+    return ", ".join(said + ["..."] * (len(values) > MEASURED))
+
+
 def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
     """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document), of a recording
     of `rate_hz` ticks a second."""
@@ -274,6 +327,8 @@ def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
          "restored": max(restored, _count(r.get("restored")))}
     if known := devices_of(c.get("devices")):
         b["devices"] = known
+    if got := measured(b["protocol"], c.get("result") or {}, c.get("devices")):
+        b["measured"] = got
     off = off_usual(b["protocol"], c.get("params"), rate_hz)
     if off:
         b["off_usual"] = off
@@ -514,12 +569,27 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
         elif d["does"] == "ppm":
             what = (f"a radio receiver's {len(d['channels_s'])} channels (PPM), at {_hz(d['freq_hz'])}: "
                     + ", ".join(f"{x * 1e3:.3g}" for x in d["channels_s"]) + " ms")
+        elif d["does"] == "radio_clock":
+            if "time" in d:
+                time = f": {d['time']} {d['zone']}, at {d['time_s']:.6g} s"
+            else:
+                why = "record two minutes" if d["seconds"] < RADIO_S else "no minute whole enough"
+                time = f", {d['seconds']} s of it: {why} to read the time"
+            what = f"a radio clock's signal ({' or '.join(d['stations'])}){time}"
         elif d["does"] == "fast":
             what = f"{d['changes']} changes, most within 3 samples of the last: capture faster"
+        elif d["does"] == "voltage" and d["unit"] == "V" and d["high"] - d["low"] < SMALL_V:
+            mid = f"{(d['low'] + d['high']) / 2:.2g}"
+            what = (f"{d['low']:.4g} to {d['high']:.4g} V, too small to be taken for a digital signal (a x10 probe the "
+                    f"scope was not told of?): --threshold {d['line']}={mid} reads it as one")
         elif d["does"] == "voltage":
             what = f"{d['low']:.4g} to {d['high']:.4g} {d['unit']}, not a digital signal"
         else:
             what = "1 change" if d["changes"] == 1 else f"{d['changes']} changes"
+            if "pulses" in d:
+                (a, b), (x, y) = ([_time_text(t) for t in v] for v in (d.get("low_s") or d["high_s"], d["apart_s"]))
+                what = (f"{d['pulses']} {'low ' if 'low_s' in d else ''}pulses of {a if a == b else f'{a} to {b}'}, "
+                        f"{x if x == y else f'{x} to {y}'} apart")
             if u := d.get("as_uart"):
                 what += f"; read as a UART at {u['baud']} baud: {_characters(u)}"
         rows.setdefault(what, []).append(d["line"])
@@ -567,7 +637,8 @@ def text(s: dict) -> list[str]:
         if not bs:
             out += other_lines_text(s.get("other_lines") or [], False)
         pw = max((len(b["protocol"]) for b in bs), default=0)
-        vw = max((len(b["verdict"]) for b in bs), default=0)
+        said = {"named": "by name"}
+        vw = max((len(said.get(b["verdict"], b["verdict"])) for b in bs), default=0)
         for b in bs:
             what = " ".join(f"{k}={v}" for k, v in b["roles"].items())
             p = b["params"] if isinstance(b["params"], dict) else {}
@@ -583,12 +654,14 @@ def text(s: dict) -> list[str]:
                      for d in b.get("devices") or [] if d["device"] != p.get("device")]
             if parts:
                 what += f" with {', '.join(parts)}"
-            items = [_counted(n, k) for k, n in b["items"].items()] or ["no items"]
+            items = [_counted(n, ITEMS.get(k, k)) for k, n in b["items"].items()] or ["no items"]
             tail = f"{', '.join(items)}, {_counted(b['errors'], 'errors')}"
             if b["unread"]:
                 tail += f", {b['unread']} unread"
             if b["restored"]:
                 tail += f", {b['restored']} restored"
+            if b.get("measured"):
+                tail += f", last {measured_text(b['measured'])}"
             if b.get("off_usual"):
                 tail += f", {_off_usual_text(b['off_usual'])}"
             if b.get("no_answer"):
@@ -597,7 +670,7 @@ def text(s: dict) -> list[str]:
                     for f in b.get("findings") or [] if not b.get(FOUND_SAID.get(f["kind"], ""))]
             if look:
                 tail += f"; worth a look: {', '.join(look)}"
-            out.append(f"{b['protocol']:{pw}}  {b['verdict']:{vw}}  {what}  {tail}")
+            out.append(f"{b['protocol']:{pw}}  {said.get(b['verdict'], b['verdict']):{vw}}  {what}  {tail}")
         if bs:
             out += other_lines_text(s.get("other_lines") or [], True)
     q = s.get("quality")
@@ -614,7 +687,8 @@ def text(s: dict) -> list[str]:
                        f"glitches or ringing")
         for x in q["stopped"]:
             what = "oscillates from" if x.get("oscillating") else "stopped changing at"
-            out.append(f"quality: {name(x['bus'])}: {x['line']} {what} {_g(x['tick'] / rate)} s")
+            at = f"{what} {_g(x['tick'] / rate)} s" if x["tick"] else "never changed"
+            out.append(f"quality: {name(x['bus'])}: {x['line']} {at}")
         if bs and not (q["undersampled"] or q["noisy"] or q["stopped"]):
             out.append("quality: the rate is enough for every clock, no noise, no line stopped")
     v = s.get("verdict")

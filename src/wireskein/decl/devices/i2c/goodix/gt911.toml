@@ -1,0 +1,76 @@
+# Written by hand from the data sheet: a touch panel's controller.
+format = "wireskein-device/1"
+
+[device]
+name = "GT911"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5D, 0x14]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x8140
+value = 0x393131
+bytes = 3
+
+[[register]]
+address = 0x8040
+name = "COMMAND"
+
+[[register]]
+address = 0x8047
+name = "CONFIG"
+bytes = 0
+
+[[register]]
+address = 0x80FF
+name = "CONFIG_CHECKSUM"
+
+[[register]]
+address = 0x8100
+name = "CONFIG_FRESH"
+
+[[register]]
+address = 0x8140
+name = "PRODUCT_ID"
+bytes = 0
+
+[[register]]
+address = 0x8144
+name = "FIRMWARE_VERSION"
+bytes = 0
+
+[[register]]
+address = 0x814E
+name = "STATUS"
+usual = ["00"]
+
+[[register]]
+address = 0x814F
+name = "POINTS"
+bytes = 0
+
+[[register]]
+address = 0x8150
+name = "POINT_1"
+bytes = 0
+
+[[register]]
+address = 0x8158
+name = "POINT_2"
+bytes = 0
+
+[[register]]
+address = 0x8160
+name = "POINT_3"
+bytes = 0
+
+[[register]]
+address = 0x8168
+name = "POINT_4"
+bytes = 0
+
+[[register]]
+address = 0x8170
+name = "POINT_5"
+bytes = 0

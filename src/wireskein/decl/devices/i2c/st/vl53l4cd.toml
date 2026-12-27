@@ -1,0 +1,48 @@
+# Written by hand from the data sheet: a distance sensor (time of flight).
+format = "wireskein-device/1"
+
+[device]
+name = "VL53L4CD"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x29]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x010F
+value = 0xEBAA
+bytes = 2
+
+[[register]]
+address = 0x010F
+name = "IDENTIFICATION__MODEL_ID"
+
+[[register]]
+address = 0x0031
+name = "GPIO__TIO_HV_STATUS"
+
+[[register]]
+address = 0x0086
+name = "SYSTEM__INTERRUPT_CLEAR"
+
+[[register]]
+address = 0x0087
+name = "SYSTEM_START"
+
+[[register]]
+address = 0x0089
+name = "RESULT__RANGE_STATUS"
+
+[[register]]
+address = 0x0096
+name = "RESULT__DISTANCE"
+
+[[register]]
+address = 0x00E5
+name = "FIRMWARE__SYSTEM_STATUS"
+
+[[value]]
+name = "distance"
+of = [0x0096]
+type = "u16"
+unit = "mm"

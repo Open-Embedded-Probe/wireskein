@@ -2221,11 +2221,11 @@ fn whole_readings(out: Vec<Candidate>, windows: Vec<Win>) -> (Vec<Candidate>, Ve
 }
 
 /// An SPI bus read on exactly the lines the hints name (its clock, a select, its data lines) on the edge they give it
-/// (its mode): its words however few, where the lines' own evidence is too little for a reading of them - a lone
-/// word, the first of a stream, a data line that does not change - as a decode with the user's settings, or a trigger
-/// on a decoded value, reads them. No claim (`reading_only`): what the hints say is no evidence that it is SPI.
+/// (its mode; none given: the one farther from where the data changes, the rising one where it does not): its words
+/// however few, where the lines' own evidence is too little for a reading of them - a lone word, the first of a
+/// stream, a data line that does not change - as a decode with the user's settings, or a trigger on a decoded value,
+/// reads them. No claim (`reading_only`): what the hints say is no evidence that it is SPI.
 pub fn fixed(view: &View, clk: &str, cs: Option<&str>, data: &[&str], given: Given) -> Option<Candidate> {
-    given.rise?;
     let clk = view.channel(clk)?;
     let cs = match cs {
         Some(c) => Some(view.channel(c)?),
@@ -2236,7 +2236,12 @@ pub fn fixed(view: &View, clk: &str, cs: Option<&str>, data: &[&str], given: Giv
         return None;
     }
     let ck = clock_of(clk, deglitch, AS_IS)?;
-    let (mut c, mut p) = read(view, clk, &ck, cs, &datas, given, &Paced::new(view), &Lines::default())?;
+    let as_told = |given| read(view, clk, &ck, cs, &datas, given, &Paced::new(view), &Lines::default());
+    let rising = Given {
+        rise: Some(true),
+        ..given
+    };
+    let (mut c, mut p) = as_told(given).or_else(|| as_told(rising).filter(|_| given.rise.is_none()))?;
     c.params.insert("clean".into(), json!(CLEAN_NAMES[AS_IS]));
     c.evidence.insert("reading_only".into(), json!(true));
     let m = cs

@@ -29,7 +29,7 @@ fn strength(v: &Verdict) -> u8 {
     match v {
         Verdict::Confirmed | Verdict::Declared => 0,
         Verdict::Likely => 1,
-        Verdict::Ambiguous => 2,
+        Verdict::Ambiguous | Verdict::Named => 2,
         Verdict::Other(_) => 3,
     }
 }
@@ -462,6 +462,9 @@ pub fn why_unsure(c: &Claim, lang: Lang) -> Option<String> {
         return None;
     }
     let t = |k: &'static str| tr(k, lang);
+    if c.verdict == Verdict::Named {
+        return Some(t("unsure.named").into());
+    }
     let fill = crate::plan::fill;
     let mut out = vec![];
     // the frames it cut and those that read, where the document counts them

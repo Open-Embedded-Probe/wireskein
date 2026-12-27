@@ -30,6 +30,16 @@ def test_a_half_duplex_line_quiet_to_its_transfer_s_end_has_not_stopped():
     assert "stopped" not in r
 
 
+def test_a_line_quiet_through_its_only_transfer_has_not_stopped():
+    """A read's command, then a page: one transfer in the recording, or a long one at its end."""
+    page = [3000 + 4 * k for k in range(2000)]
+    lines = {"CLK": page, "MOSI": [3000, 3008, 3024], "CS": [2990, page[-1] + 10]}
+    assert "stopped" not in line_faults(_cap(lines, 20_000), ["CLK", "MOSI", "CS"])
+    short = _transfers(3)
+    lines = {"CLK": short["CLK"] + [30_000 + t for t in page], "MOSI": short["MOSI"] + [33_000, 33_008]}
+    assert "stopped" not in line_faults(_cap(lines, 50_000), ["CLK", "MOSI"])
+
+
 def test_a_line_quiet_past_its_own_silences_has_stopped():
     r = line_faults(_cap(_transfers(40, 100_000), 200_000), ["CLK", "MOSI"])
     assert [(s["line"], s["tick"]) for s in r["stopped"]] == [("MOSI", 98_032)]

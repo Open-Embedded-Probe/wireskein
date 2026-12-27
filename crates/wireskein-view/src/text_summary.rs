@@ -75,6 +75,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: ラジコン受信機の {channels} チャンネル（PPM、{freq}）: {ms} ms",
     ),
     (
+        "does.radio_clock",
+        "{line}: a radio clock's signal ({stations}): {time}, at {at} s",
+        "{line}: 電波時計の信号（{stations}）。{at} s の位置で {time}",
+    ),
+    (
+        "does.radio_clock_short",
+        "{line}: a radio clock's signal ({stations}); record two minutes to read the time",
+        "{line}: 電波時計の信号（{stations}）。時刻を読むには 2 分以上取り込んでください",
+    ),
+    (
+        "does.radio_clock_unread",
+        "{line}: a radio clock's signal ({stations}); no minute whole enough to read the time",
+        "{line}: 電波時計の信号（{stations}）。時刻を読める 1 分がありません",
+    ),
+    (
         "does.fast",
         "{line}: {n} changes, too fast for the sampling rate",
         "{line}: 変化 {n} 回。サンプリングレートに対して速すぎます",
@@ -130,6 +145,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {n} changes; read as a UART at {baud} baud: {chars}",
         "{line}: 変化 {n} 回。{baud} baud の UART として読むと {chars}",
     ),
+    (
+        "does.pulses_moves",
+        "{line}: {pulses} pulses of {long}, {apart} apart",
+        "{line}: 幅 {long} のパルス {pulses} 個（間隔 {apart}）",
+    ),
+    (
+        "does.low_pulses_moves",
+        "{line}: {pulses} low pulses of {long}, {apart} apart",
+        "{line}: 幅 {long} の Low パルス {pulses} 個（間隔 {apart}）",
+    ),
     ("does.once", "{line}: changes once", "{line}: 変化 1 回"),
     ("does.moves", "{line}: {n} changes", "{line}: 変化 {n} 回"),
     (
@@ -137,9 +162,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {low} to {high} {unit}, not a digital signal",
         "{line}: {low}〜{high} {unit}。デジタルの信号ではないようです",
     ),
+    (
+        "does.small_voltage",
+        "{line}: {low} to {high} V, too small to be taken for a digital signal (a x10 probe the scope was not told of?); read as one with a threshold set by hand",
+        "{line}: {low}〜{high} V。小さすぎるのでデジタルの信号とは見なしていません（10:1 のプローブの設定違いかもしれません）。しきい値を手で決めると読めます",
+    ),
     ("summary.errors", "{n} errors", "エラー {n} 件"),
     ("summary.unread", "{n} unread", "未解読 {n} 件"),
     ("summary.restored", "{n} restored", "復元 {n} 件"),
+    ("summary.measured", "last {values}", "最後の値 {values}"),
     (
         "summary.undersampled",
         "{bus}: the rate {rate} is too low for {clock}; {least} at least, {best} recommended",
@@ -154,6 +185,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "summary.stopped",
         "{bus}: {line} stopped at {time} while the bus went on",
         "{bus}: {line} が {time} で止まり、バスのほかのチャンネルは動き続けました",
+    ),
+    (
+        "summary.never_changed",
+        "{bus}: {line} never changed while the bus went on",
+        "{bus}: {line} が一度も変化せず、バスのほかのチャンネルは動いていました",
     ),
     (
         "summary.oscillating",

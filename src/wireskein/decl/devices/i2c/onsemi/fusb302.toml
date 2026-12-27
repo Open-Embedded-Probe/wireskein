@@ -1,0 +1,113 @@
+# Written by hand from the data sheet: a USB-C port's controller.
+format = "wireskein-device/1"
+
+[device]
+name = "FUSB302"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x22, 0x23, 0x24, 0x25]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x01
+value = 0x80
+
+[[identify]]
+register = 0x01
+value = 0x81
+
+[[identify]]
+register = 0x01
+value = 0x90
+
+[[identify]]
+register = 0x01
+value = 0x91
+
+[[register]]
+address = 0x01
+name = "DEVICE_ID"
+
+[[register]]
+address = 0x02
+name = "SWITCHES0"
+
+[[register]]
+address = 0x03
+name = "SWITCHES1"
+
+[[register]]
+address = 0x04
+name = "MEASURE"
+
+[[register]]
+address = 0x05
+name = "SLICE"
+
+[[register]]
+address = 0x06
+name = "CONTROL0"
+
+[[register]]
+address = 0x07
+name = "CONTROL1"
+
+[[register]]
+address = 0x08
+name = "CONTROL2"
+
+[[register]]
+address = 0x09
+name = "CONTROL3"
+
+[[register]]
+address = 0x0A
+name = "MASK1"
+
+[[register]]
+address = 0x0B
+name = "POWER"
+
+[[register]]
+address = 0x0C
+name = "RESET"
+
+[[register]]
+address = 0x0E
+name = "MASKA"
+
+[[register]]
+address = 0x0F
+name = "MASKB"
+
+[[register]]
+address = 0x3C
+name = "STATUS0A"
+
+[[register]]
+address = 0x3D
+name = "STATUS1A"
+
+[[register]]
+address = 0x3E
+name = "INTERRUPTA"
+
+[[register]]
+address = 0x3F
+name = "INTERRUPTB"
+
+[[register]]
+address = 0x40
+name = "STATUS0"
+
+[[register]]
+address = 0x41
+name = "STATUS1"
+
+[[register]]
+address = 0x42
+name = "INTERRUPT"
+
+[[register]]
+address = 0x43
+name = "FIFOS"

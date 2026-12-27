@@ -511,7 +511,7 @@ fn run(
     let code = say(out, &req, &got, wsk);
     // the pass conditions: the recording summarised (with what to measure as its hints) and judged
     if let Some(s) = preset.filter(|s| s.conditions.any() && wsk) {
-        let sum = crate::summary::of_file(out, None, Some("saved"), None)?;
+        let sum = crate::summary::of_file(out, None, Some("saved"), None, &Default::default())?;
         for line in sum.text() {
             println!("{line}");
         }

@@ -1,0 +1,57 @@
+# Written by hand from the data sheet: a power management chip.
+format = "wireskein-device/1"
+
+[device]
+name = "AXP192"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x34]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x03
+value = 0x03
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "MODE_CHGSTATUS"
+
+[[register]]
+address = 0x03
+name = "IC_TYPE"
+
+[[register]]
+address = 0x12
+name = "OUTPUT_CTL"
+
+[[register]]
+address = 0x26
+name = "DCDC1_VOLTAGE"
+
+[[register]]
+address = 0x28
+name = "LDO23_VOLTAGE"
+
+[[register]]
+address = 0x33
+name = "CHARGE_CONTROL1"
+
+[[register]]
+address = 0x46
+name = "IRQ_STATUS3"
+
+[[register]]
+address = 0x78
+name = "BAT_AVERVOL_H8"
+
+[[register]]
+address = 0x82
+name = "ADC_ENABLE1"
+
+[[register]]
+address = 0x90
+name = "GPIO0_FUNCTION"

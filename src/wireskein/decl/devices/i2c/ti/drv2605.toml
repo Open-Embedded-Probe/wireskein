@@ -1,0 +1,97 @@
+# Written by hand from the data sheet: a vibration motor's driver.
+format = "wireskein-device/1"
+
+[device]
+name = "DRV2605"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5A]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x60
+
+[[identify]]
+register = 0x00
+value = 0xE0
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "MODE"
+
+[[register]]
+address = 0x02
+name = "RTP_INPUT"
+
+[[register]]
+address = 0x03
+name = "LIBRARY_SEL"
+
+[[register]]
+address = 0x04
+name = "WAVESEQ1"
+
+[[register]]
+address = 0x05
+name = "WAVESEQ2"
+
+[[register]]
+address = 0x06
+name = "WAVESEQ3"
+
+[[register]]
+address = 0x07
+name = "WAVESEQ4"
+
+[[register]]
+address = 0x08
+name = "WAVESEQ5"
+
+[[register]]
+address = 0x09
+name = "WAVESEQ6"
+
+[[register]]
+address = 0x0A
+name = "WAVESEQ7"
+
+[[register]]
+address = 0x0B
+name = "WAVESEQ8"
+
+[[register]]
+address = 0x0C
+name = "GO"
+
+[[register]]
+address = 0x0D
+name = "OVERDRIVE"
+
+[[register]]
+address = 0x16
+name = "RATED_VOLTAGE"
+
+[[register]]
+address = 0x17
+name = "OD_CLAMP"
+
+[[register]]
+address = 0x1A
+name = "FEEDBACK_CONTROL"
+
+[[register]]
+address = 0x1B
+name = "CONTROL1"
+
+[[register]]
+address = 0x1C
+name = "CONTROL2"
+
+[[register]]
+address = 0x1D
+name = "CONTROL3"

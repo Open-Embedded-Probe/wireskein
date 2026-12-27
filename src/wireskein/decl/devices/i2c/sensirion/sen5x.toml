@@ -1,0 +1,134 @@
+# Written by hand from the data sheet: a dust, gas, humidity and temperature sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SEN54 / SEN55"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x69]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x0021
+name = "start measuring"
+
+[[command]]
+code = 0x0037
+name = "start measuring, no dust"
+
+[[command]]
+code = 0x0104
+name = "stop measuring"
+
+[[command]]
+code = 0x0202
+name = "ready?"
+response = 3
+
+[[command]]
+code = 0x03C4
+name = "read values"
+response = 24
+
+[[command]]
+code = 0x5607
+name = "clean the fan"
+
+[[command]]
+code = 0x60B2
+name = "temperature offset"
+response = 9
+
+[[command]]
+code = 0xD014
+name = "product name"
+response = 48
+
+[[command]]
+code = 0xD033
+name = "serial number"
+response = 48
+
+[[command]]
+code = 0xD100
+name = "firmware version"
+response = 3
+
+[[command]]
+code = 0xD206
+name = "status"
+response = 6
+
+[[command]]
+code = 0xD304
+name = "reset"
+
+[[value]]
+name = "PM1.0"
+of = [0x03C4]
+type = "u16"
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM2.5"
+of = [0x03C4]
+type = "u16"
+at = 3
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM4"
+of = [0x03C4]
+type = "u16"
+at = 6
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM10"
+of = [0x03C4]
+type = "u16"
+at = 9
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "humidity"
+of = [0x03C4]
+type = "s16"
+at = 12
+per = 100
+digits = 2
+unit = "%RH"
+
+[[value]]
+name = "temperature"
+of = [0x03C4]
+type = "s16"
+at = 15
+per = 200
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "VOC index"
+of = [0x03C4]
+type = "s16"
+at = 18
+per = 10
+digits = 1
+
+[[value]]
+name = "NOx index"
+of = [0x03C4]
+type = "s16"
+at = 21
+per = 10
+digits = 1

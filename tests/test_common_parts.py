@@ -53,7 +53,28 @@ ID = [("MPU-6050", 0x68, 0x75, [0x68]), ("BME280", 0x76, 0xD0, [0x60]), ("BMP280
       ("DPS310", 0x77, 0x0D, [0x10]), ("TSL2591", 0x29, 0xB2, [0x50]), ("TCS34725", 0x29, 0x92, [0x44]),
       ("CCS811", 0x5B, 0x20, [0x81]), ("LTR390", 0x53, 0x06, [0xB2]), ("PAJ7620U2", 0x73, 0x01, [0x76]),
       ("MAX30100", 0x57, 0xFF, [0x11]), ("MAX17048 / MAX17049", 0x36, 0x08, [0x00, 0x12]),
-      ("INA260", 0x41, 0xFF, [0x22, 0x70]), ("INA3221", 0x40, 0xFF, [0x32, 0x20])]
+      ("INA260", 0x41, 0xFF, [0x22, 0x70]), ("INA3221", 0x40, 0xFF, [0x32, 0x20]),
+      ("QMI8658", 0x6B, 0x00, [0x05]), ("BMA423", 0x19, 0x00, [0x13]), ("BMA400", 0x14, 0x00, [0x90]),
+      ("BMP581", 0x47, 0x01, [0x50]), ("LIS2DW12", 0x19, 0x0F, [0x44]),
+      ("LIS2MDL / LSM303AGR magnetometer", 0x1E, 0x4F, [0x40]), ("ISM330DHCX", 0x6A, 0x0F, [0x6B]),
+      ("LSM6DSV16X", 0x6B, 0x0F, [0x70]), ("LPS22DF / LPS28DFW", 0x5D, 0x0F, [0xB4]),
+      ("ICM-20602", 0x68, 0x75, [0x12]), ("ICM-20608", 0x69, 0x75, [0xAF]), ("ICM-42670-P", 0x68, 0x75, [0x67]),
+      ("FXAS21002C", 0x21, 0x0C, [0xD7]), ("KXTJ3", 0x0E, 0x0F, [0x35]), ("MMC5603", 0x30, 0x39, [0x10]),
+      ("MMC5983MA", 0x30, 0x2F, [0x30]), ("AK8963", 0x0C, 0x00, [0x48]), ("AK09916", 0x0C, 0x01, [0x09]),
+      ("TMAG5273", 0x35, 0x0E, [0x49, 0x54]), ("VEML7700", 0x10, 0x07, [0x81, 0xC4]),
+      ("VEML6075", 0x10, 0x0C, [0x26, 0x00]), ("VCNL4040", 0x60, 0x0C, [0x86, 0x01]),
+      ("LTR-303 / LTR-329", 0x29, 0x86, [0xA0]), ("LTR-553 / LTR-559", 0x23, 0x86, [0x92]),
+      ("BH1745", 0x38, 0x92, [0xE0]), ("TSL2561", 0x39, 0x8A, [0x50]), ("AS7341", 0x39, 0x92, [0x24]),
+      ("OPT3001", 0x44, 0x7F, [0x30, 0x01]), ("SI1145", 0x60, 0x00, [0x45]), ("HDC2080", 0x40, 0xFE, [0xD0, 0x07]),
+      ("TMP116", 0x49, 0x0F, [0x11, 0x16]), ("ENS160", 0x53, 0x00, [0x60, 0x01]),
+      ("MCP9600", 0x67, 0x20, [0x40, 0x12]), ("AXP2101", 0x34, 0x03, [0x4A]), ("AXP192", 0x34, 0x03, [0x03]),
+      ("INA228", 0x40, 0x3F, [0x22, 0x81]), ("INA238", 0x45, 0x3F, [0x23, 0x81]),
+      ("BQ27441", 0x55, 0x00, [0x21, 0x04]), ("FUSB302", 0x22, 0x01, [0x91]), ("PAC1934", 0x10, 0xFD, [0x5B]),
+      ("FT6206 / FT6236 / FT6336", 0x38, 0xA3, [0x64]), ("CST816", 0x15, 0xA7, [0xB4]),
+      ("CAP1188", 0x29, 0xFD, [0x50]), ("CAP1203", 0x28, 0xFD, [0x6D]), ("AW9523", 0x58, 0x10, [0x23]),
+      ("EMC2101", 0x4C, 0xFD, [0x16]), ("ES8311", 0x18, 0xFD, [0x83, 0x11]),
+      ("ES7210", 0x40, 0xFD, [0x72]), ("OV2640", 0x30, 0x0A, [0x26]), ("OV7670", 0x21, 0x0A, [0x76]),
+      ("GC0308", 0x21, 0x00, [0x9B]), ("GC2145", 0x3C, 0xF0, [0x21])]
 
 
 @pytest.mark.parametrize("name,addr,reg,value", ID, ids=[x[0] for x in ID])
@@ -184,6 +205,48 @@ def test_a_converter_s_volts_by_the_range_set():
     assert d["device"] == "INA219"
 
 
+def test_a_bus_s_switch_and_what_is_behind_it():
+    """One bit for each channel, and others spoken to between; at the same addresses there are other parts."""
+    seen = [W(0x44, 0x24, 0), R(0x44, *words(0x6123, 0x8abc))]
+    got = found([W(0x70, 0x01), *seen, W(0x70, 0x20), *seen, W(0x70, 0)])
+    assert {(d["device"], d["level"]) for d in got} == {("SHT30", "identified"), ("TCA9548A / PCA9548A", "consistent")}
+    d = next(d for d in got if d["level"] == "consistent")
+    assert [m["text"] for m in d["messages"]] == ["channel 0", "channel 5", "no channel"]
+    # one channel only: where it is read back
+    assert len(found([W(0x71, 0x04), *seen])) == 1
+    d = next(d for d in found([W(0x71, 0x04), R(0x71, 0x04), *seen]) if d["level"] == "consistent")
+    assert [m["text"] for m in d["messages"]] == ["channel 2", "read back: channel 2"]
+    # nothing goes on behind it; it does not say what it was told
+    assert not found([W(0x70, 0x01), W(0x70, 0x02), W(0x70, 0)])
+    assert len(found([W(0x70, 0x01), R(0x70, 0x03), *seen, W(0x70, 0x02), *seen])) == 1
+
+
+def test_the_digits_of_a_led_driver():
+    show = [0x06, 0, 0x5B, 0, 0x02, 0, 0x4F, 0, 0x66]
+    (d,) = found([W(0x70, 0x21), W(0x70, 0x81), W(0x70, 0xEF), W(0x70, 0, *show), W(0x70, 0, *[0] * 16),
+                  W(0x70, 0, 0x3C, 0x42, 0xA5), W(0x70, 0x85)])
+    assert (d["device"], d["level"]) == ("HT16K33", "consistent")
+    assert [m["text"] for m in d["messages"]] == ["clock on", "display on", "brightness 16/16", '"12:34"', "clear",
+                                                  "show: 3c 42 a5", "display on, blinking once a second"]
+    assert not found([W(0x70, 0x21), W(0x70, 0x81), W(0x70, 0xEF)])
+
+
+def test_a_battery_pack():
+    def word(reg, v):
+        b = v.to_bytes(2, "little")
+        return [W(0x0B, reg), R(0x0B, *b, devices.crc8(bytes([0x16, reg, 0x17]) + b, 0x07, 0))]
+    (d,) = found([*word(0x09, 12345), *word(0x0A, 65536 - 850), *word(0x08, 2982), *word(0x0D, 87)])
+    assert (d["device"], d["level"]) == ("Smart Battery", "identified")
+    said = [m["text"].partition("(")[2] for m in d["messages"]]
+    assert said == ["voltage 12.345 V)", "current -0.850 A)", "temperature 25.05 \u00b0C)", "charge 87 %)"]
+    # asked only for what a cell's gauge at its address has too
+    (d,) = found([*word(0x09, 4100), *word(0x0D, 87)])
+    assert d["device"] == "LC709203F | Smart Battery"
+    # with no check asked for: by its chemistry
+    (d,) = found([W(0x0B, 0x22), R(0x0B, 4, *b"LION"), W(0x0B, 0x09), R(0x0B, 0x39, 0x30)])
+    assert (d["device"], d["level"]) == ("Smart Battery", "identified")
+
+
 def test_two_of_a_part_are_two():
     """Each address by itself: what one is asked is not answered by the other; and what an address alone may be."""
     a, b = words(0x6123, 0x8abc), words(0x7000, 0x4000)
@@ -213,6 +276,13 @@ def test_a_clock_by_the_time_it_tells():
     (d,) = found([W(0x51, 2), R(0x51, 0x05, 0x31, 0x15, 0x27, 0x00, 0x12, 0x26)])
     assert (d["device"], d["messages"][0]["time"]) == ("PCF8563 / RTC-8564", "2026-12-27 15:31:05")
     assert not found([W(0x51, 0, *range(16))] * 3)                       # (a memory at its address)
+    day_first = [0x05, 0x31, 0x15, 0x27, 0x00, 0x12, 0x26]
+    for name, addr, first, sent in (("PCF85063", 0x51, 4, day_first), ("PCF8523", 0x68, 3, day_first),
+                                    ("RV-3028", 0x52, 0, now[:5] + [0x12, 0x26]),
+                                    ("RX8900 / RX8025T", 0x32, 0, now[:3] + [0x01, 0x27, 0x12, 0x26]),
+                                    ("MCP7940", 0x6F, 0, [0x85, *now[1:3], 0x29, 0x27, 0x12, 0x26])):
+        (d,) = found([W(addr, first), R(addr, *sent)] * 2)
+        assert (d["device"], d["messages"][0]["time"]) == (name, "2026-12-27 15:31:05")
 
 
 SETUP = [0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF,
@@ -290,6 +360,33 @@ NO_IDENTITY = [
     ("Wii Nunchuk", "identified", [W(0x52, 0xF0, 0x55), W(0x52, 0xFB, 0), W(0x52, 0xFA),
                                    R(0x52, 0, 0, 0xA4, 0x20, 0, 0)],
      {2: "read IDENTITY: 00 00 a4 20 00 00"}),
+    ("MCP4725", "consistent", [W(0x62, 0x40, 0x10 * k + 8, 0x30) for k in range(5)],
+     {0: "write DAC: 08 30 (output 3.20 %)"}),
+    ("QMC5883L", "consistent", [W(0x0D, 0x0B, 1), W(0x0D, 9, 0x1D), W(0x0D, 0), R(0x0D, 1, 2, 3, 4, 5, 6)],
+     {0: "write SET_RESET_PERIOD: 01", 2: "read X_LSB: 01 02 03 04 05 06"}),
+    ("MPR121", "consistent", [W(0x5A, 0x80, 0x63), W(0x5A, 0x5E, 0), W(0x5A, 0x5E, 0x8F), W(0x5A, 0), R(0x5A, 4, 0)],
+     {0: "write SOFT_RESET: 63", 3: "read TOUCH_STATUS: 04 00"}),
+    ("GT911", "consistent", [W(0x5D, 0x81, 0x4E), R(0x5D, 0x81), W(0x5D, 0x81, 0x4F), R(0x5D, *range(8)),
+                             W(0x5D, 0x81, 0x4E, 0)], {0: "read STATUS: 81", 2: "write STATUS: 00"}),
+    ("GT911", "identified", [W(0x14, 0x81, 0x40), R(0x14, *b"911\0")] * 2, {0: "read PRODUCT_ID: 39 31 31 00"}),
+    ("SI5351", "consistent", [W(0x60, 3, 0xFF), W(0x60, 0xB7, 0xD2), W(0x60, 0xB1, 0xAC), W(0x60, 3, 0)],
+     {1: "write CRYSTAL_LOAD: d2", 2: "write PLL_RESET: ac"}),
+    ("LC709203F", "identified", [x for r, v in ((9, 3700), (0x0D, 55), (7, 0xAA55)) for x in (
+        W(0x0B, r), R(0x0B, v & 255, v >> 8, devices.crc8(bytes([0x16, r, 0x17, v & 255, v >> 8]), 7, 0)))],
+     {0: "read CELL_VOLTAGE: 74 0e b7 (voltage 3.700 V)"}),
+    ("VL53L4CD", "identified", [W(0x29, 1, 0x0F), R(0x29, 0xEB, 0xAA), W(0x29, 0, 0x96), R(0x29, 1, 0x2C)],
+     {1: "read RESULT__DISTANCE: 01 2c (distance 300 mm)"}),
+    ("OV5640", "identified", [W(0x3C, 0x30, 0x0A), R(0x3C, 0x56), W(0x3C, 0x30, 0x08, 0x82)],
+     {1: "write SYSTEM_CTROL0: 82"}),
+    ("SGP40 / SGP41", "identified", [W(0x59, 0x26, 0x0F, *words(0x8000, 0x6666)), R(0x59, *words(30000))] * 2,
+     {1: "measure raw signal: VOC, raw 30000"}),
+    ("SEN54 / SEN55", "identified", [W(0x69, 0, 0x21), W(0x69, 3, 0xC4),
+                                     R(0x69, *words(25, 31, 33, 34, 4550, 4600, 1000, 10))] * 2,
+     {2: "read values: PM1.0 2.5 ug/m3, PM2.5 3.1 ug/m3, PM4 3.3 ug/m3, PM10 3.4 ug/m3, humidity 45.50 %RH, "
+         "temperature 23.00 \u00b0C, VOC index 100.0, NOx index 1.0"}),
+    ("DRV2605", "identified", [W(0x5A, 0), R(0x5A, 0xE0), W(0x5A, 4, 1)], {1: "write WAVESEQ1: 01"}),
+    ("SCD30", "identified", [W(0x61, 2, 2), R(0x61, *words(1)), W(0x61, 3, 0), R(0x61, *words(0x4380, 0, 0x41C8, 0,
+                                                                                               0x4230, 0))], {}),
     ("MLX90614", "identified", ir(6, 14800) + ir(7, 15500),
      {1: "read TOBJ1: 8c 3c f8 (temperature 36.85 \u00b0C)"}),
 ]

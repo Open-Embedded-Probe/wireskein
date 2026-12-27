@@ -1,0 +1,49 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "BMA400"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x14, 0x15]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x90
+
+[[register]]
+address = 0x00
+name = "CHIPID"
+
+[[register]]
+address = 0x03
+name = "STATUS"
+
+[[register]]
+address = 0x04
+name = "ACC_X_LSB"
+
+[[register]]
+address = 0x11
+name = "TEMP_DATA"
+
+[[register]]
+address = 0x15
+name = "STEP_CNT_0"
+
+[[register]]
+address = 0x19
+name = "ACC_CONFIG0"
+
+[[register]]
+address = 0x1A
+name = "ACC_CONFIG1"
+
+[[register]]
+address = 0x1B
+name = "ACC_CONFIG2"
+
+[[register]]
+address = 0x7E
+name = "CMD"

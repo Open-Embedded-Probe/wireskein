@@ -59,6 +59,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("layer.modbus_rtu", "Modbus messages", "Modbus のメッセージ"),
     ("layer.midi", "MIDI messages", "MIDI のメッセージ"),
     ("layer.rc", "Radio receiver's frames", "ラジコン受信機のフレーム"),
+    ("layer.modules", "Module's messages", "モジュールの通信"),
     (
         "layer_about.transactions",
         "Each exchange from a START to a STOP or a repeated START: R (read) or W (write), the address and the data bytes; NACK when the address was not acknowledged",
@@ -155,6 +156,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "layer_about.rc",
         "Each frame: SBUS, iBUS or CRSF, the channels as pulses in us, and the link",
         "フレームごと（SBUS、iBUS、CRSF）。各チャンネルの値（us に換算）と、リンクの状態",
+    ),
+    (
+        "layer_about.modules",
+        "Each frame of the module on the line whose check held: which module it is, and what is asked or measured",
+        "検査の合ったフレームごと。どのモジュールか、何を指示し、何を測ったか",
     ),
     // a lane's tip (`Session::lane_tip`)
     ("lane.items", "{n} items", "{n} 件"),

@@ -18,6 +18,8 @@ const FAST: usize = 16;
 /// A wave in bursts: so many and more, of so many periods each and more; the carriers infrared remotes use.
 const BURSTS: (usize, usize) = (3, 4);
 const REMOTE_HZ: (f64, f64) = (30e3, 60e3);
+/// Pulses of one length, however far apart: so many.
+const ALIKE: usize = 6;
 /// Its high (or its low) this share of the time or less: pulses, told by how long they are.
 const PULSES: f64 = 0.1;
 /// Two lines a quarter of a period apart: so many changes, this share of them one line's and the other's in turn, and
@@ -191,8 +193,8 @@ pub fn as_a_remote(d: &Value) -> bool {
     (REMOTE_HZ.0..=REMOTE_HZ.1).contains(&d["freq_hz"].as_f64().unwrap_or(0.0))
 }
 
-/// A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), `fast` for its
-/// rate, or `moves` (so many times).
+/// A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), a time
+/// station's seconds (`radio_clock`), `fast` for its rate, or `moves` (so many times).
 fn logic(l: &Line, rate: f64) -> Value {
     let e = &l.edges;
     if e.is_empty() {
@@ -200,6 +202,10 @@ fn logic(l: &Line, rate: f64) -> Value {
     }
     let step = l.step.max(1);
     let seen = &e[..e.len().min(MOST)];
+    if let Some(mut d) = crate::radio_clock::read(seen, l.initial, rate) {
+        d["line"] = json!(l.name);
+        return d;
+    }
     let rises: Vec<i64> = seen.iter().skip(l.initial as usize).step_by(2).copied().collect();
     let mut per: Vec<i64> = rises.windows(2).map(|w| w[1] - w[0]).collect();
     if per.len() >= PERIODS {
@@ -260,8 +266,44 @@ fn logic(l: &Line, rate: f64) -> Value {
     let mut d = json!({"line": l.name, "does": if fast { "fast" } else { "moves" }, "changes": e.len()});
     if let Some(u) = (!fast && l.initial == 1).then(|| as_uart(seen, step, rate)).flatten() {
         d["as_uart"] = u;
+    } else if !fast && let Some(mut p) = alike_pulses(seen, l.initial, step, rate) {
+        d.as_object_mut().into_iter().for_each(|d| d.append(&mut p));
     }
     d
+}
+
+/// Pulses of one length that come as they please: a flow meter's, a wheel's, the steps told a motor's driver. How many,
+/// how long (the shortest and the longest; high ones, or low), and the times from each to the next.
+fn alike_pulses(seen: &[i64], initial: u8, step: i64, rate: f64) -> Option<serde_json::Map<String, Value>> {
+    let of = |low: bool| {
+        let from = ((initial == 1) != low) as usize;
+        let p = seen.get(from..)?.as_chunks::<2>().0;
+        let long: Vec<i64> = p.iter().map(|p| p[1] - p[0]).collect();
+        let m = middle(&long);
+        let one = long
+            .iter()
+            .all(|&x| (x as f64 - m).abs() <= (0.1 * m).max(2.0 * step as f64));
+        (p.len() >= ALIKE && one && m >= 3.0 * step as f64).then_some((m, low, p, long))
+    };
+    let (_, low, p, long) = [of(false), of(true)]
+        .into_iter()
+        .flatten()
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let ends = |v: &mut dyn Iterator<Item = i64>| {
+        let (least, most) = v.fold((i64::MAX, 0), |r, x| (r.0.min(x), r.1.max(x)));
+        json!([secs(least as f64, rate), secs(most as f64, rate)])
+    };
+    Some(serde_json::Map::from_iter([
+        ("pulses".to_string(), json!(p.len())),
+        (
+            (if low { "low_s" } else { "high_s" }).to_string(),
+            ends(&mut long.iter().copied()),
+        ),
+        (
+            "apart_s".to_string(),
+            ends(&mut p.windows(2).map(|w| w[1][0] - w[0][0])),
+        ),
+    ]))
 }
 
 /// The steps one way and the other of two lines a quarter of a period apart, as a rotary encoder's are; None where they
@@ -335,6 +377,12 @@ pub fn voltage(name: &str, unit: &str, low: f64, high: f64) -> Value {
     } else {
         json!({"line": name, "does": "voltage", "low": round(low), "high": round(high), "unit": unit})
     }
+}
+
+/// Whether a line's voltage (an entry of `other_lines`) moves too little for it to be read as digital unasked.
+pub fn too_small(d: &Value) -> bool {
+    let v = |k: &str| d[k].as_f64().unwrap_or(0.0);
+    d["does"] == "voltage" && d["unit"] == "V" && v("high") - v("low") < LEAST_SWING_V
 }
 
 /// A line of a bus recorded at a second place (after a level shifter, a clock handed back): which, and how much later
@@ -489,6 +537,13 @@ pub fn long(d: &Value, to: &str) -> (bool, String) {
     (low, t.join(to))
 }
 
+/// How far apart its pulses are, the least and the most.
+pub fn apart(d: &Value, to: &str) -> String {
+    let mut t: Vec<String> = [0, 1].map(|k| time(d["apart_s"][k].as_f64().unwrap_or(0.0))).to_vec();
+    t.dedup();
+    t.join(to)
+}
+
 /// An encoder's steps: all, and those of the way of most and of the other.
 pub fn steps(d: &Value) -> (u64, u64, u64) {
     let n = |k: usize| d["steps"][k].as_u64().unwrap_or(0);
@@ -556,6 +611,15 @@ fn what(d: &Value) -> String {
             let (n, at) = (ms.len(), hz(f("freq_hz")));
             format!("a radio receiver's {n} channels (PPM), at {at}: {} ms", ms.join(", "))
         }
+        ("radio_clock", _) => {
+            let (of, seconds) = (stations(d, " or "), d["seconds"].as_u64().unwrap_or(0));
+            let time = match (d["time"].as_str(), seconds) {
+                (Some(t), _) => format!(": {t} {}, at {} s", d["zone"].as_str().unwrap_or(""), g(f("time_s"), 6)),
+                (_, ..RADIO_S) => format!(", {seconds} s of it: record two minutes to read the time"),
+                _ => format!(", {seconds} s of it: no minute whole enough to read the time"),
+            };
+            format!("a radio clock's signal ({of}){time}")
+        }
         ("same", _) => {
             let when = late(d).map(|(t, after)| format!(", {t} {} it", if after { "after" } else { "before" }));
             let with = d["with"].as_str().unwrap_or("");
@@ -567,6 +631,14 @@ fn what(d: &Value) -> String {
             g(f("duty") * 1e2, 3)
         ),
         ("fast", Some(n)) => format!("{n} changes, most within 3 samples of the last: capture faster"),
+        ("voltage", _) if too_small(d) => format!(
+            "{} to {} V, too small to be taken for a digital signal (a x10 probe the scope was not told of?): \
+             --threshold {}={} reads it as one",
+            g(f("low"), 4),
+            g(f("high"), 4),
+            d["line"].as_str().unwrap_or(""),
+            g((f("low") + f("high")) / 2.0, 2)
+        ),
         ("voltage", _) => format!(
             "{} to {} {}, not a digital signal",
             g(f("low"), 4),
@@ -578,9 +650,27 @@ fn what(d: &Value) -> String {
             d["as_uart"]["baud"],
             characters(&d["as_uart"])
         ),
+        (_, Some(_)) if d["pulses"].is_u64() => {
+            let (low, long) = long(d, " to ");
+            format!(
+                "{} {}pulses of {long}, {} apart",
+                d["pulses"],
+                if low { "low " } else { "" },
+                apart(d, " to ")
+            )
+        }
         (_, Some(1)) => "1 change".into(),
         (_, n) => format!("{} changes", n.unwrap_or(0)),
     }
+}
+
+/// So many seconds of a radio clock have a whole minute among them.
+pub const RADIO_S: u64 = 120;
+
+/// The stations a radio clock's line may be of.
+pub fn stations(d: &Value, or: &str) -> String {
+    let all = d["stations"].as_array().into_iter().flatten();
+    all.filter_map(|s| s.as_str()).collect::<Vec<_>>().join(or)
 }
 
 /// In words for the command lines (Python's `summary.other_lines_text`): what the lines in no bus do, those that do the

@@ -1,0 +1,36 @@
+# Written by hand from the data sheet: a digital to analog converter, told by the bits that are never set.
+format = "wireskein-device/1"
+
+[device]
+name = "MCP4725"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "FAST"
+count = 16
+
+[[register]]
+address = 0x40
+name = "DAC"
+bytes = 2
+clear = "000f"
+
+[[register]]
+address = 0x60
+name = "DAC_AND_EEPROM"
+bytes = 2
+clear = "000f"
+
+[[value]]
+name = "output"
+of = [0x40, 0x60]
+type = "u16"
+per = 4096
+scale = 6.25
+digits = 2
+unit = "%"
+written = true

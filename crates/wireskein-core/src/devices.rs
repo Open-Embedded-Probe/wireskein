@@ -21,12 +21,19 @@ macro_rules! built_in {
 
 /// WireSkein's own packs (src/wireskein/decl/devices), built in: every one there (a test looks).
 const BUILTIN: &[(&str, &str)] = built_in![
+    "i2c/akm/ak09916.toml",
+    "i2c/akm/ak8963.toml",
     "i2c/ams/as5600.toml",
+    "i2c/ams/as7341.toml",
     "i2c/ams/ccs811.toml",
     "i2c/ams/tcs34725.toml",
+    "i2c/ams/tsl2561.toml",
     "i2c/ams/tsl2591.toml",
     "i2c/analog/adxl345.toml",
     "i2c/aosong/aht20.toml",
+    "i2c/awinic/aw9523.toml",
+    "i2c/bosch/bma400.toml",
+    "i2c/bosch/bma423.toml",
     "i2c/bosch/bme280.toml",
     "i2c/bosch/bme680.toml",
     "i2c/bosch/bmi160.toml",
@@ -36,65 +43,130 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/bosch/bmp280.toml",
     "i2c/bosch/bmp388.toml",
     "i2c/bosch/bmp390.toml",
+    "i2c/bosch/bmp581.toml",
     "i2c/bosch/bno055.toml",
     "i2c/broadcom/apds9960.toml",
+    "i2c/epson/rx8900.toml",
+    "i2c/everest/es7210.toml",
+    "i2c/everest/es8311.toml",
+    "i2c/focaltech/ft6x36.toml",
+    "i2c/galaxycore/gc0308.toml",
+    "i2c/galaxycore/gc2145.toml",
+    "i2c/goodix/gt911.toml",
     "i2c/hitachi/hd44780.toml",
+    "i2c/holtek/ht16k33.toml",
     "i2c/honeywell/hmc5883l.toml",
+    "i2c/hynitron/cst816.toml",
     "i2c/infineon/dps310.toml",
+    "i2c/invensense/icm20602.toml",
+    "i2c/invensense/icm20608.toml",
     "i2c/invensense/icm20948.toml",
+    "i2c/invensense/icm42670.toml",
     "i2c/invensense/icm42688.toml",
     "i2c/invensense/mpu6050.toml",
     "i2c/invensense/mpu6500.toml",
     "i2c/invensense/mpu6886.toml",
     "i2c/invensense/mpu9250.toml",
+    "i2c/kionix/kxtj3.toml",
+    "i2c/liteon/ltr303.toml",
     "i2c/liteon/ltr390.toml",
+    "i2c/liteon/ltr553.toml",
     "i2c/maxim/ds3231.toml",
     "i2c/maxim/max17048.toml",
     "i2c/maxim/max30100.toml",
     "i2c/maxim/max30102.toml",
     "i2c/melexis/mlx90614.toml",
+    "i2c/memsic/mmc5603.toml",
+    "i2c/memsic/mmc5983.toml",
+    "i2c/microchip/cap1188.toml",
+    "i2c/microchip/cap1203.toml",
     "i2c/microchip/eeprom.toml",
+    "i2c/microchip/emc2101.toml",
     "i2c/microchip/mcp23017.toml",
+    "i2c/microchip/mcp4725.toml",
+    "i2c/microchip/mcp7940.toml",
+    "i2c/microchip/mcp9600.toml",
     "i2c/microchip/mcp9808.toml",
+    "i2c/microchip/pac1934.toml",
+    "i2c/microcrystal/rv3028.toml",
     "i2c/nintendo/nunchuk.toml",
+    "i2c/nxp/fxas21002.toml",
     "i2c/nxp/fxos8700.toml",
     "i2c/nxp/mma8451.toml",
     "i2c/nxp/mpl3115a2.toml",
+    "i2c/nxp/mpr121.toml",
     "i2c/nxp/pca9685.toml",
+    "i2c/nxp/pcf85063.toml",
+    "i2c/nxp/pcf8523.toml",
     "i2c/nxp/pcf8563.toml",
+    "i2c/omnivision/ov2640.toml",
+    "i2c/omnivision/ov5640.toml",
+    "i2c/omnivision/ov7670.toml",
+    "i2c/onsemi/fusb302.toml",
+    "i2c/onsemi/lc709203f.toml",
     "i2c/pixart/paj7620u2.toml",
+    "i2c/qst/qmc5883l.toml",
+    "i2c/qst/qmi8658.toml",
     "i2c/qst/qmp6988.toml",
+    "i2c/rohm/bh1745.toml",
     "i2c/rohm/bh1750.toml",
+    "i2c/sbs/smart_battery.toml",
+    "i2c/sciosense/ens160.toml",
+    "i2c/sensirion/scd30.toml",
     "i2c/sensirion/scd4x.toml",
+    "i2c/sensirion/sen5x.toml",
     "i2c/sensirion/sgp30.toml",
+    "i2c/sensirion/sgp40.toml",
     "i2c/sensirion/sht30.toml",
     "i2c/sensirion/sht4x.toml",
     "i2c/sensirion/shtc3.toml",
+    "i2c/silabs/si1145.toml",
+    "i2c/silabs/si5351.toml",
     "i2c/silabs/si7021.toml",
     "i2c/solomon/ssd1306.toml",
     "i2c/st/hts221.toml",
+    "i2c/st/ism330dhcx.toml",
+    "i2c/st/lis2dw12.toml",
+    "i2c/st/lis2mdl.toml",
     "i2c/st/lis3dh.toml",
     "i2c/st/lis3mdl.toml",
+    "i2c/st/lps22df.toml",
     "i2c/st/lps22hb.toml",
     "i2c/st/lps25hb.toml",
     "i2c/st/lsm6ds3.toml",
     "i2c/st/lsm6dsl.toml",
     "i2c/st/lsm6dso.toml",
+    "i2c/st/lsm6dsv16x.toml",
     "i2c/st/lsm9ds1.toml",
     "i2c/st/lsm9ds1_mag.toml",
     "i2c/st/sths34pf80.toml",
     "i2c/st/vl53l0x.toml",
     "i2c/st/vl53l1x.toml",
+    "i2c/st/vl53l4cd.toml",
     "i2c/st/vl6180x.toml",
     "i2c/ti/ads1115.toml",
+    "i2c/ti/bq27441.toml",
+    "i2c/ti/drv2605.toml",
     "i2c/ti/hdc1080.toml",
+    "i2c/ti/hdc2080.toml",
     "i2c/ti/ina219.toml",
     "i2c/ti/ina226.toml",
+    "i2c/ti/ina228.toml",
+    "i2c/ti/ina238.toml",
     "i2c/ti/ina260.toml",
     "i2c/ti/ina3221.toml",
+    "i2c/ti/opt3001.toml",
+    "i2c/ti/tca9548a.toml",
+    "i2c/ti/tmag5273.toml",
     "i2c/ti/tmp102.toml",
+    "i2c/ti/tmp116.toml",
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
+    "i2c/vishay/vcnl4040.toml",
+    "i2c/vishay/veml6075.toml",
+    "i2c/vishay/veml7700.toml",
+    "i2c/xpowers/axp192.toml",
+    "i2c/xpowers/axp2101.toml",
     "spi/analog/adxl345.toml",
     "spi/analog/max31855.toml",
     "spi/analog/max6675.toml",
@@ -987,19 +1059,24 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     for p in packs.i2c(&seen) {
         let d = device(&p);
         let (kind, addrs) = (kind(&p), addresses(d));
-        if [HD44780, OLED, ADS1115, EEPROM].contains(&kind) {
+        if [HD44780, OLED, ADS1115, EEPROM, SWITCH, HT16K33].contains(&kind) {
             for &a in seen.iter().filter(|a| addrs.contains(a)) {
+                let maybe = kind == ADS1115 || kind == EEPROM;
                 let m = match kind {
-                    OLED => crate::oled::read(a, txs),
-                    ADS1115 => crate::ads1115::read(&name(d), a, txs),
-                    EEPROM => crate::eeprom::read(a, txs),
-                    _ => crate::lcd::read(&name(d), a, txs),
+                    OLED => crate::oled::read(a, txs).ok_or(maybe),
+                    ADS1115 => crate::ads1115::read(&name(d), a, txs).ok_or(maybe),
+                    EEPROM => crate::eeprom::read(a, txs).ok_or(maybe),
+                    SWITCH => crate::i2cparts::switch(&name(d), a, txs),
+                    HT16K33 => crate::i2cparts::ht16k33(&name(d), a, txs),
+                    _ => crate::lcd::read(&name(d), a, txs).ok_or(maybe),
                 };
-                if let Some(mut m) = m {
-                    m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
-                    claims.push(m);
-                } else if kind == ADS1115 || kind == EEPROM {
-                    cands.entry(a).or_default().push((0.0, name(d)));
+                match m {
+                    Ok(mut m) => {
+                        m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
+                        claims.push(m);
+                    }
+                    Err(true) => cands.entry(a).or_default().push((0.0, name(d))),
+                    Err(false) => {}
                 }
             }
             continue;
@@ -1026,6 +1103,17 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
             claims.push(m);
         }
     }
+    // (a check tells whose rules it follows, not which part: one that gave its identity, then what has all that is asked)
+    let tells = |m: &Match| {
+        let checked = m.level == "identified" && m.evidence.contains_key("crc_passed");
+        let hits = m.evidence.get("identity_hits").filter(|_| checked)?.as_i64()?;
+        Some((m.evidence["address"].as_i64(), hits > 0, fit(m).unwrap_or(0.0)))
+    };
+    let told: Vec<_> = claims.iter().filter_map(tells).collect();
+    claims.retain(|m| match tells(m) {
+        Some((at, hit, fit)) => !told.iter().any(|t| t.0 == at && (t.1, t.2) > (hit, fit)),
+        None => true,
+    });
     // (a part told surely: no other whose use fits as well)
     let sure = |m: &Match| m.level == "identified";
     let known: BTreeSet<Option<i64>> = claims
@@ -1054,12 +1142,14 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     out
 }
 
-/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`, `oled`, `ads1115`, `eeprom`, `display`).
+/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`, `oled`, `ads1115`, `eeprom`, `i2cparts`, `display`).
 const TM1637: &str = "tm1637";
 const HD44780: &str = "hd44780";
 const OLED: &str = "oled";
 const ADS1115: &str = "ads1115";
 const EEPROM: &str = "eeprom";
+const SWITCH: &str = "switch";
+const HT16K33: &str = "ht16k33";
 const DISPLAY: &str = "display";
 
 pub(crate) fn kind(p: &toml::Table) -> &str {
@@ -1152,7 +1242,7 @@ mod tests {
         assert!(glob("i2c/**", "i2c/qst/qmp6988.toml") && !glob("spi/*", "spi/flash/spi_nor.toml"));
         let i2c = packs.names().iter().filter(|x| x.starts_with("i2c/")).count();
         assert_eq!(
-            PackSet::builtin(&["i2c/**".into(), "!i2c/qst/**".into()]).len(),
+            PackSet::builtin(&["i2c/**".into(), "!i2c/qst/qmp*".into()]).len(),
             i2c - 1
         );
     }

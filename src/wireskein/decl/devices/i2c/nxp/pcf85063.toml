@@ -1,0 +1,61 @@
+# Written by hand from the data sheet: a clock.
+format = "wireskein-device/1"
+
+[device]
+name = "PCF85063"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x51]
+pointer_bytes = 1
+
+[clock]
+first = 0x04
+order = ["second", "minute", "hour", "day", "weekday", "month", "year"]
+
+[[register]]
+address = 0x00
+name = "Control_1"
+
+[[register]]
+address = 0x01
+name = "Control_2"
+
+[[register]]
+address = 0x02
+name = "Offset"
+
+[[register]]
+address = 0x03
+name = "RAM"
+
+[[register]]
+address = 0x04
+name = "Seconds"
+
+[[register]]
+address = 0x05
+name = "Minutes"
+
+[[register]]
+address = 0x06
+name = "Hours"
+
+[[register]]
+address = 0x07
+name = "Day"
+
+[[register]]
+address = 0x08
+name = "Weekday"
+
+[[register]]
+address = 0x09
+name = "Month"
+
+[[register]]
+address = 0x0A
+name = "Year"
+
+[[register]]
+address = 0x0B
+name = "Alarm_Second"

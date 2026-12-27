@@ -1573,7 +1573,7 @@ pub fn on_claims(claims: &mut [crate::Claim], relations: &mut Vec<Value>, tables
                 c.margin = (margin * 1e4).round() / 1e4;
                 let rank = |v: &str| ["ambiguous", "likely", "confirmed"].iter().position(|x| *x == v);
                 let now = crate::verdict(s, margin, false);
-                if rank(now) > rank(&c.verdict) {
+                if rank(now) > rank(&c.verdict) && c.verdict != crate::named::NAMED {
                     c.verdict = now.into();
                 }
             }

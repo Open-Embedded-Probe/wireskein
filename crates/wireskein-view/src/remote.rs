@@ -327,6 +327,7 @@ pub fn claims(s: &Session) -> Value {
                     crate::analysis::Verdict::Likely => "likely".to_string(),
                     crate::analysis::Verdict::Ambiguous => "ambiguous".to_string(),
                     crate::analysis::Verdict::Declared => "declared".to_string(),
+                    crate::analysis::Verdict::Named => "named".to_string(),
                     crate::analysis::Verdict::Other(x) => x.clone(),
                 },
                 "score": c.score,

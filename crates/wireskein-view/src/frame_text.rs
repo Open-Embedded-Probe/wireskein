@@ -344,6 +344,7 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.extend(is(it, "answered", false).then(|| "no answer".into()));
         }
         // (a reading of the second input says so; the first's gains do not change what it is of)
+        "caliper" | "sht1x" => p.push(word(it, "text")?.into()),
         "hx711" => {
             p.extend(word(it, "input").filter(|i| i.starts_with('B')).map(|_| "B:".into()));
             p.push(num(it, "value")?.to_string());
@@ -719,6 +720,16 @@ mod tests {
                 "21.5 \u{b0}C 48.2 %",
             ),
             ("hx711", json!({"value": -1520, "input": "A128", "ok": true}), "-1520"),
+            (
+                "sht1x",
+                json!({"command": "humidity", "raw": 848, "humidity": 28.4, "text": "28.4 %", "ok": true}),
+                "28.4 %",
+            ),
+            (
+                "caliper",
+                json!({"value": -0.5, "unit": "mm", "text": "-0.50 mm"}),
+                "-0.50 mm",
+            ),
             ("hx711", json!({"value": 377, "input": "B32", "ok": true}), "B: 377"),
             (
                 "sync_unknown",

@@ -1,0 +1,62 @@
+# Written by hand from the data sheet: an accelerometer and a gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "ISM330DHCX"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x6A, 0x6B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x6B
+
+[[register]]
+address = 0x01
+name = "FUNC_CFG_ACCESS"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "CTRL1_XL"
+
+[[register]]
+address = 0x11
+name = "CTRL2_G"
+
+[[register]]
+address = 0x12
+name = "CTRL3_C"
+
+[[register]]
+address = 0x13
+name = "CTRL4_C"
+
+[[register]]
+address = 0x1E
+name = "STATUS_REG"
+
+[[register]]
+address = 0x20
+name = "OUT_TEMP_L"
+
+[[register]]
+address = 0x22
+name = "OUTX_L_G"
+
+[[register]]
+address = 0x28
+name = "OUTX_L_A"
+
+[[value]]
+name = "temperature"
+of = [0x20]
+type = "s16le"
+per = 256
+offset = 25
+digits = 2
+unit = "°C"

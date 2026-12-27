@@ -1,0 +1,95 @@
+# Written by hand from the data sheet: a touch sensor of twelve electrodes, told by its reset.
+format = "wireskein-device/1"
+
+[device]
+name = "MPR121"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5A, 0x5B, 0x5C, 0x5D]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "TOUCH_STATUS"
+bytes = 0
+
+[[register]]
+address = 0x02
+name = "OOR_STATUS"
+bytes = 0
+
+[[register]]
+address = 0x04
+name = "ELECTRODE_DATA"
+bytes = 0
+
+[[register]]
+address = 0x1E
+name = "BASELINE"
+bytes = 0
+
+[[register]]
+address = 0x2B
+name = "FILTER"
+count = 22
+
+[[register]]
+address = 0x41
+name = "THRESHOLD"
+count = 26
+
+[[register]]
+address = 0x5B
+name = "DEBOUNCE"
+
+[[register]]
+address = 0x5C
+name = "AFE1"
+
+[[register]]
+address = 0x5D
+name = "AFE2"
+
+[[register]]
+address = 0x5E
+name = "ELECTRODE_CONFIG"
+
+[[register]]
+address = 0x5F
+name = "ELECTRODE_CURRENT"
+count = 13
+
+[[register]]
+address = 0x6C
+name = "ELECTRODE_TIME"
+count = 7
+
+[[register]]
+address = 0x73
+name = "GPIO"
+count = 8
+
+[[register]]
+address = 0x7B
+name = "AUTOCONFIG0"
+
+[[register]]
+address = 0x7C
+name = "AUTOCONFIG1"
+
+[[register]]
+address = 0x7D
+name = "UPLIMIT"
+
+[[register]]
+address = 0x7E
+name = "LOWLIMIT"
+
+[[register]]
+address = 0x7F
+name = "TARGETLIMIT"
+
+[[register]]
+address = 0x80
+name = "SOFT_RESET"
+usual = ["63"]

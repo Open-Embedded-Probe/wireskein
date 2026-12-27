@@ -225,6 +225,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("verdict.likely", "likely", "有力"),
     ("verdict.ambiguous", "ambiguous", "あいまい"),
     ("verdict.declared", "as declared", "指定どおり"),
+    ("verdict.named", "by name", "線の名前から"),
     ("flag.unread", "activity not read", "未解読の信号あり"),
     ("flag.restored", "clock restored", "クロックを補って解読"),
     ("flag.repaired", "glitches removed", "グリッチを除去"),

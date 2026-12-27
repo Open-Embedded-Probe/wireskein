@@ -1,0 +1,64 @@
+# Written by hand from the data sheet: a UV and light sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SI1145"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x60]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x45
+
+[[register]]
+address = 0x00
+name = "PART_ID"
+
+[[register]]
+address = 0x01
+name = "REV_ID"
+
+[[register]]
+address = 0x02
+name = "SEQ_ID"
+
+[[register]]
+address = 0x07
+name = "HW_KEY"
+
+[[register]]
+address = 0x17
+name = "PARAM_WR"
+
+[[register]]
+address = 0x18
+name = "COMMAND"
+
+[[register]]
+address = 0x20
+name = "RESPONSE"
+
+[[register]]
+address = 0x21
+name = "IRQ_STATUS"
+
+[[register]]
+address = 0x22
+name = "ALS_VIS_DATA0"
+
+[[register]]
+address = 0x24
+name = "ALS_IR_DATA0"
+
+[[register]]
+address = 0x2C
+name = "UVINDEX0"
+
+[[value]]
+name = "UV index"
+of = [0x2C]
+type = "u16le"
+per = 100
+digits = 2

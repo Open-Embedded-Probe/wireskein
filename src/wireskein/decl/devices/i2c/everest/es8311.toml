@@ -1,0 +1,81 @@
+# Written by hand from the data sheet: an audio codec.
+format = "wireskein-device/1"
+
+[device]
+name = "ES8311"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFD
+value = 0x83
+
+[[identify]]
+register = 0xFE
+value = 0x11
+
+[[register]]
+address = 0x00
+name = "RESET"
+
+[[register]]
+address = 0x01
+name = "CLK_MANAGER1"
+
+[[register]]
+address = 0x02
+name = "CLK_MANAGER2"
+
+[[register]]
+address = 0x03
+name = "CLK_MANAGER3"
+
+[[register]]
+address = 0x09
+name = "SDP_IN"
+
+[[register]]
+address = 0x0A
+name = "SDP_OUT"
+
+[[register]]
+address = 0x0D
+name = "SYSTEM1"
+
+[[register]]
+address = 0x0E
+name = "SYSTEM2"
+
+[[register]]
+address = 0x12
+name = "SYSTEM6"
+
+[[register]]
+address = 0x14
+name = "SYSTEM8"
+
+[[register]]
+address = 0x17
+name = "ADC_VOLUME"
+
+[[register]]
+address = 0x31
+name = "DAC_MUTE"
+
+[[register]]
+address = 0x32
+name = "DAC_VOLUME"
+
+[[register]]
+address = 0xFD
+name = "CHIP_ID1"
+
+[[register]]
+address = 0xFE
+name = "CHIP_ID2"
+
+[[register]]
+address = 0xFF
+name = "CHIP_VERSION"

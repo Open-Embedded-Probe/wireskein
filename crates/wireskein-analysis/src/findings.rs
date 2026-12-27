@@ -90,7 +90,7 @@ pub fn of(
     let read: Vec<(usize, &wireskein_core::Claim, Map<String, Value>)> = claims
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.verdict != "ambiguous")
+        .filter(|(_, c)| !matches!(c.verdict.as_str(), "ambiguous" | "named"))
         .map(|(i, c)| {
             // (an SPI's frames tell their clocks)
             let skip: Vec<&str> = order::sampled_layers(&c.protocol)

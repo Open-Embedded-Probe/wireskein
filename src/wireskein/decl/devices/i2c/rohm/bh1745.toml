@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a colour sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "BH1745"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x38, 0x39]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x92
+value = 0xE0
+
+[[register]]
+address = 0x40
+name = "SYSTEM_CONTROL"
+
+[[register]]
+address = 0x41
+name = "MODE_CONTROL1"
+
+[[register]]
+address = 0x42
+name = "MODE_CONTROL2"
+
+[[register]]
+address = 0x44
+name = "MODE_CONTROL3"
+
+[[register]]
+address = 0x50
+name = "RED_DATA_LSB"
+
+[[register]]
+address = 0x52
+name = "GREEN_DATA_LSB"
+
+[[register]]
+address = 0x54
+name = "BLUE_DATA_LSB"
+
+[[register]]
+address = 0x56
+name = "CLEAR_DATA_LSB"
+
+[[register]]
+address = 0x92
+name = "MANUFACTURER_ID"
+
+[[value]]
+name = "red"
+of = [0x50]
+type = "u16le"
+
+[[value]]
+name = "green"
+of = [0x52]
+type = "u16le"
+
+[[value]]
+name = "blue"
+of = [0x54]
+type = "u16le"
+
+[[value]]
+name = "clear"
+of = [0x56]
+type = "u16le"

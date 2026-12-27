@@ -14,11 +14,13 @@ const BEST_HALF: f64 = 10.0;
 pub const SAME_SPEED: f64 = 1.25;
 const RING: i64 = 3; // samples: a data line's pulses this short, where the clock is slow, a reflection's
 pub const STOPPED_AFTER: usize = 16;
+/// A pause between transfers is this many times longer than what is usual between changes.
+const PAUSE: i64 = 16;
 const OSCILLATING: usize = 1000;
 pub const NOISY: f64 = 0.01;
 
 /// The protocols a clock samples (their bits and frames are where they were cut, not what was read).
-pub const SYNC: [&str; 15] = [
+pub const SYNC: [&str; 17] = [
     "i2c",
     "spi",
     "rvswd",
@@ -30,6 +32,8 @@ pub const SYNC: [&str; 15] = [
     "ps2",
     "sdmmc",
     "hx711",
+    "caliper",
+    "sht1x",
     "microwire",
     "hd44780",
     "lcd8080",
@@ -74,7 +78,7 @@ pub fn lower(protocol: &str) -> &'static str {
         "lcd8080" => "writes",
         "spdif" => "subframes",
         "jtag" => "scans",
-        "dht" | "hx711" => "readings",
+        "dht" | "hx711" | "caliper" | "sht1x" => "readings",
         "onewire" => "resets",
         _ => "frames",
     }
@@ -360,7 +364,20 @@ fn line_faults(lines: &[&Line], n_samples: i64) -> Map<String, Value> {
             .max()
             .unwrap_or(0)
             - last;
-        if after >= STOPPED_AFTER && on > quiet && (l.edges.is_empty() || last < n_samples - 1) {
+        // (the rest of the transfer it was last heard in is no going on: the others start again after a pause)
+        let again = || {
+            let others = edges.iter().filter(|o| o.name != l.name);
+            let mut t: Vec<i64> = others
+                .flat_map(|o| o.edges[o.edges.partition_point(|&x| x <= last)..].iter().copied())
+                .collect();
+            t.sort_unstable();
+            let mut gaps: Vec<i64> = t.windows(2).map(|w| w[1] - w[0]).collect();
+            gaps.sort_unstable();
+            let median = gaps.get(gaps.len() / 2).copied().unwrap_or(0)
+                + gaps.get(gaps.len().saturating_sub(1) / 2).copied().unwrap_or(0);
+            gaps.last().is_some_and(|&g| 2 * g > PAUSE * median)
+        };
+        if after >= STOPPED_AFTER && on > quiet && again() && (l.edges.is_empty() || last < n_samples - 1) {
             stopped.push(json!({"line": l.name, "tick": last, "others_after": after}));
         }
         if l.edges.len() > OSCILLATING {

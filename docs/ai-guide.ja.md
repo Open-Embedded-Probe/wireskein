@@ -49,7 +49,7 @@ claude mcp add wireskein -- wireskein mcp
 
 | 取り方 | 形 |
 | --- | --- |
-| `wireskein summary FILE\|RUN_DIR` | 数行のテキスト。`--json` で下の文書。`--part K`、`--window FROM TO`、`--hint`、テスト実行には `--allow-unchecked` も使えます |
+| `wireskein summary FILE\|RUN_DIR` | 数行のテキスト。`--json` で下の文書。`--part K`、`--window FROM TO`、`--hint`、`--threshold NAME=V`（アナログの線を V のしきい値でロジックとして読む）、テスト実行には `--allow-unchecked` も使えます |
 | MCP `summarize_file` | `path` と、`part`、`window`、`hints`。テスト実行のディレクトリも可。下の文書を返します |
 | MCP `gui_summary`、`GET /api/summary` | デスクトップアプリのタブ（`tab`）について同じもの |
 
@@ -75,7 +75,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
 - `recording`: 長さ、サンプリングレート、区画の数、チャンネル、`complete` / `lost`（データ欠落。§4.3）。
-- `buses[]`: 検出したバスを解析の主張の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。判定と点数、設定（`params`: UART のボーレート、SPI のモードなど）、最後の層の項目数（`items`: 読みが行き着く層。UART なら `lines`。アプリでも同じ）、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームとしても読めなかった範囲の数）、`restored`（失われたクロックを補って読んだフレームの数）。通信の内容から部品が分かったときは `devices`: `[{"device": "BME280", "address": 118}]` が付きます（SPI では `address` なし。テキストでは `with` の後）。UART の速度が、よく使われる値の近くでずれているときだけ `off_usual` が付きます。`{"baud": 115200, "percent": -6.0}` は 115200 より 6 % 遅いという意味です（2〜7.5 % のずれ。負なら遅い）。ここでは測った速度で正しく読めますが、115200 に設定した受信側では化けるか読めません。送る側のクロックが、ファームウェアの想定と違うときに起きます。応答がなかったときだけ `no_answer` も付きます。`{"addr": [72]}` は 1 度も応答のなかった I2C のアドレス（3 個まで。それより多いときはバスの走査とみなして出しません）、`{"frames": 21}` はどれにも ACK がなかった CAN のフレームの数です（送り手しかいないか、届いていない）。応答がないだけでは `errors` に数えません（波形どおりに読めているため）。そのバスで分析が気づいた点があるときだけ `findings` も付きます。種類ごとに 1 つで、`{"kind": "clock_stretch", "level": "note", "count": 1, "first": 0.000355, "lines": ["SCL"]}` の形です（`level` はその中で最も重いもの、`first` は最初の場所の秒。種類は[解析の文書](analysis-format.ja.md) §4.2 にあり、1 つずつの場所は解析の文書の `findings` に出ます）。テキストでは `worth a look:` の後に出ます。不具合はここにあることが多いので、項目より先に読んでください。
+- `buses[]`: 検出したバスを解析の主張の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。判定と点数、設定（`params`: UART のボーレート、SPI のモードなど）、最後の層の項目数（`items`: 読みが行き着く層。UART なら `lines`。アプリでも同じ）、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームとしても読めなかった範囲の数）、`restored`（失われたクロックを補って読んだフレームの数）。通信の内容から部品が分かったときは `devices`: `[{"device": "BME280", "address": 118}]` が付きます（SPI では `address` なし。テキストでは `with` の後）。測定値が読めたときは `measured` に、それぞれの最後の値が入ります: `[{"name": "temperature", "value": 25.9, "unit": "°C", "device": "SHT4x", "address": 68}]`（テキストでは `last temperature 25.9 °C`）。UART の速度が、よく使われる値の近くでずれているときだけ `off_usual` が付きます。`{"baud": 115200, "percent": -6.0}` は 115200 より 6 % 遅いという意味です（2〜7.5 % のずれ。負なら遅い）。ここでは測った速度で正しく読めますが、115200 に設定した受信側では化けるか読めません。送る側のクロックが、ファームウェアの想定と違うときに起きます。応答がなかったときだけ `no_answer` も付きます。`{"addr": [72]}` は 1 度も応答のなかった I2C のアドレス（3 個まで。それより多いときはバスの走査とみなして出しません）、`{"frames": 21}` はどれにも ACK がなかった CAN のフレームの数です（送り手しかいないか、届いていない）。応答がないだけでは `errors` に数えません（波形どおりに読めているため）。そのバスで分析が気づいた点があるときだけ `findings` も付きます。種類ごとに 1 つで、`{"kind": "clock_stretch", "level": "note", "count": 1, "first": 0.000355, "lines": ["SCL"]}` の形です（`level` はその中で最も重いもの、`first` は最初の場所の秒。種類は[解析の文書](analysis-format.ja.md) §4.2 にあり、1 つずつの場所は解析の文書の `findings` に出ます）。テキストでは `worth a look:` の後に出ます。不具合はここにあることが多いので、項目より先に読んでください。
 - `other_lines`: どのバスにも入らない線が、それぞれどうだったか（`{"line": "SDA", "does": "still", "level": 0}`。[解析結果の文書](analysis-format.ja.md) §4.3）。文では、バスの後の `in no bus:` の下に、バスが 1 つもなければ `no bus found` の下に出ます。`no bus found: no line moves` なら、解析の前に、配線・GND・電源・プルアップを確かめます。`fast` の線は、レートを上げて取り直します。
 - `quality`: `undersampled`（`bus`、`clock`、`rate_hz`、`least_rate_hz`、`best_rate_hz`）、`noisy`（`bus`、`line`、グリッチやリンギングの割合 `share`）、`stopped`（`bus`、`line`、`tick`: バスが動いているのに止まったチャンネル、または発振しているチャンネル）。
 - `verdict`: テスト実行のディレクトリでは件数（`ok`、`ng`、`unchecked`、`measured`、`notices`）と、不合格の結果の一覧 `failed`（`path`、`check`、`capture`、`reason`）。記録では null です。
@@ -200,6 +200,7 @@ jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' 
 | `confirmed`（確定） | 根拠が十分。フレームが合い、そのチェックも通っている | 読んだとおりに |
 | `likely`（有力） | おそらくそうだが根拠が薄い（フレームが少ない、チェックが 95 % 未満、近い対抗がある） | 「おそらく」と、確かめるのに何が要るかを添えて |
 | `ambiguous`（あいまい） | 複数の読みが同じくらい合う | 1 つに決めず、候補を挙げて |
+| `named` | 通信が短くて信号からは決められず、線の名前から SPI（または JTAG）として読んだ | 読んだ内容と、根拠は線の名前だけであること |
 | `unknown-sync` | クロック同期のバスだが、プロトコルがわからない | クロック同期のバスがあることだけ |
 | （`decode`）`fit.claimed: false` | 指定した役割ではデコードできるが、analyze なら検出しなかった | デコード結果と、チャンネルだけからはそう言えなかったこと |
 

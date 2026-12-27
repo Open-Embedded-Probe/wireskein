@@ -1,0 +1,33 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "KXTJ3"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0E, 0x0F]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x35
+
+[[register]]
+address = 0x06
+name = "XOUT_L"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x1B
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x1D
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x21
+name = "DATA_CTRL_REG"

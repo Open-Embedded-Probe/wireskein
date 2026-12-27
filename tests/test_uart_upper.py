@@ -136,6 +136,23 @@ def test_what_modbus_messages_say():
     assert (got[11]["error"], got[11]["function"], "error" in got[10]) == (2, 4, False)
 
 
+@pytest.mark.parametrize("bad", [False, True])
+def test_modbus_in_ascii(bad):
+    """A colon, the bytes in hex, a check that makes their sum 0, the line's end; one whose check does not hold is
+    left out."""
+    def ascii(*b):
+        return b":" + bytes([*b, -sum(b) & 0xFF]).hex().upper().encode() + b"\r\n"
+    w, t = gen.Wave(1), 200e-6
+    sent = [ascii(1, 3, 0, 0, 0, 2), ascii(1, 3, 4, 0, 17, 0, 4), ascii(1, 6, 0, 5, 0, 100), ascii(1, 0x86, 2)]
+    for x in sent + [b":010300000002FF\r\n"] * bad:
+        t = put(w, t, x) + 0.01
+    c, got = _messages(w, t)
+    assert [m["text"] for m in got] == [
+        "unit 1: read holding registers 0 to 1", "unit 1: holding registers 0 to 1 = 17, 4",
+        "unit 1: write register 5 = 100", "unit 1: error 2, illegal data address"]
+    assert (got[0]["bytes"], all(m["ascii"] for m in got)) == ("010300000002fa", True)
+
+
 def test_a_line_of_requests_alone_answers_none():
     """The same write again and again on the master's own line: each is a request."""
     got = words([1, 3, 0, 0, 0, 3], *[[1, 6, 0, 5, 0, 100]] * 3)

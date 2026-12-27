@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a pressure sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "BMP581"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x46, 0x47]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x01
+value = 0x50
+
+[[register]]
+address = 0x01
+name = "CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "REV_ID"
+
+[[register]]
+address = 0x1D
+name = "TEMP_DATA_XLSB"
+
+[[register]]
+address = 0x20
+name = "PRESS_DATA_XLSB"
+
+[[register]]
+address = 0x27
+name = "INT_STATUS"
+
+[[register]]
+address = 0x28
+name = "STATUS"
+
+[[register]]
+address = 0x30
+name = "DSP_CONFIG"
+
+[[register]]
+address = 0x36
+name = "OSR_CONFIG"
+
+[[register]]
+address = 0x37
+name = "ODR_CONFIG"
+
+[[register]]
+address = 0x7E
+name = "CMD"
+
+[[value]]
+name = "temperature"
+of = [0x1D]
+type = "u24le"
+per = 65536
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "pressure"
+of = [0x20]
+type = "u24le"
+per = 6400
+digits = 2
+unit = "hPa"

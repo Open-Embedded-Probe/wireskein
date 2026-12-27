@@ -119,6 +119,45 @@ def test_the_parts_on_a_bus_are_said(tmp_path):
     assert "mosi=MOSI with SPI NOR flash  " in text and "sda=SDA with ADXL345 0x53  " in text, text
 
 
+def test_what_was_measured_is_said(tmp_path):
+    """The last of each value, of two parts on one I2C (SHT4x, their checks held); of a DHT."""
+    import numpy as np
+
+    from wireskein import _fileformat as fileformat
+    from wireskein import summary
+    from wireskein._engine import fileio, gen
+
+    def crc(b):
+        c = 0xFF
+        for x in b:
+            c ^= x
+            for _ in range(8):
+                c = (c << 1 ^ (0x31 if c & 0x80 else 0)) & 0xFF
+        return c
+
+    def ask(addr, t, rh):
+        t, rh = round((t + 45) / 175 * 65535).to_bytes(2, "big"), round((rh + 6) / 125 * 65535).to_bytes(2, "big")
+        return [{"addr": addr, "rw": "write", "bytes": [0xFD]},
+                {"addr": addr, "rw": "read", "bytes": [*t, crc(t), *rh, crc(rh)]}]
+    lines = {k: gen.Wave(1) for k in ("SCL", "SDA")}
+    asks = ask(0x44, 20, 40) + ask(0x44, 25, 50) + ask(0x45, 30, 60)
+    end = gen.i2c(lines["SCL"], lines["SDA"], 50e-6, asks, 400e3)
+    cap = gen.quantize(lines, 20e6, end + 1e-4, np.random.default_rng(0))
+    f = fileformat.write(tmp_path / "two.wireskein", 20_000_000, parts=[fileformat.Part(
+        [fileio.to_channel(c, cap.n_samples) for c in cap.channels], {}, 0)])
+    (b,) = json.loads(run("summary", f, "--json")[0])["buses"]
+    got = [(v["address"], v["name"], round(v["value"]), v["unit"]) for v in b["measured"]]
+    assert got == [(0x44, "temperature", 25, "°C"), (0x44, "humidity", 50, b["measured"][1]["unit"]),
+                   (0x45, "temperature", 30, "°C"), (0x45, "humidity", 60, b["measured"][3]["unit"])], got
+    text = run("summary", f)[0]
+    assert ", last SHT4x 0x44: temperature 25" in text and ", SHT4x 0x45: temperature 30" in text, text
+
+    rows = [{"t": 21.0, "rh": 40.0, "checksum_ok": True}, {"t": 21.5, "rh": 48.2, "checksum_ok": True},
+            {"t": 99.0, "rh": 0.0, "checksum_ok": False}]
+    assert summary.measured_text(summary.measured("dht", {"readings": rows}, None)) == \
+        "temperature 21.5 °C, humidity 48.2 %"
+
+
 def test_a_can_node_with_nobody_to_acknowledge_it_is_said():
     f = DATA / "can_truth" / "can_B_no_ack.wireskein"
     (b,) = json.loads(run("summary", f, "--json")[0])["buses"]

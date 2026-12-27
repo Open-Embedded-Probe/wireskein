@@ -1,0 +1,73 @@
+# Written by hand from the data sheet: a touch panel's controller.
+format = "wireskein-device/1"
+
+[device]
+name = "FT6206 / FT6236 / FT6336"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x38]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xA3
+value = 0x06
+
+[[identify]]
+register = 0xA3
+value = 0x36
+
+[[identify]]
+register = 0xA3
+value = 0x64
+
+[[identify]]
+register = 0xA8
+value = 0x11
+
+[[register]]
+address = 0x00
+name = "DEV_MODE"
+
+[[register]]
+address = 0x01
+name = "GEST_ID"
+
+[[register]]
+address = 0x02
+name = "TD_STATUS"
+
+[[register]]
+address = 0x03
+name = "P1_XH"
+
+[[register]]
+address = 0x09
+name = "P2_XH"
+
+[[register]]
+address = 0x80
+name = "TH_GROUP"
+
+[[register]]
+address = 0x86
+name = "CTRL"
+
+[[register]]
+address = 0x88
+name = "PERIODACTIVE"
+
+[[register]]
+address = 0xA3
+name = "CHIP_ID"
+
+[[register]]
+address = 0xA4
+name = "G_MODE"
+
+[[register]]
+address = 0xA6
+name = "FIRMID"
+
+[[register]]
+address = 0xA8
+name = "FOCALTECH_ID"

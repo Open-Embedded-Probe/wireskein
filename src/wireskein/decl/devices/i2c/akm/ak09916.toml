@@ -1,0 +1,46 @@
+# Written by hand from the data sheet: a magnetometer (in an ICM-20948).
+format = "wireskein-device/1"
+
+[device]
+name = "AK09916"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0C]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x01
+value = 0x09
+
+[[identify]]
+register = 0x00
+value = 0x4809
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "WIA1"
+
+[[register]]
+address = 0x01
+name = "WIA2"
+
+[[register]]
+address = 0x10
+name = "ST1"
+
+[[register]]
+address = 0x11
+name = "HXL"
+
+[[register]]
+address = 0x18
+name = "ST2"
+
+[[register]]
+address = 0x31
+name = "CNTL2"
+
+[[register]]
+address = 0x32
+name = "CNTL3"

@@ -1,0 +1,209 @@
+# Written by hand from the data sheet: a battery pack of the SMBus' own kind (SBS): words, the lower byte first, each with a check where it is asked for (told by its check or by its chemistry).
+format = "wireskein-device/1"
+
+[device]
+name = "Smart Battery"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0B]
+pointer_bytes = 1
+register_bytes = 2
+pec = true
+
+[[identify]]
+register = 0x22
+value = 0x044C494F
+bytes = 4
+
+[[identify]]
+register = 0x22
+value = 0x044C4950
+bytes = 4
+
+[[identify]]
+register = 0x22
+value = 0x044C694F
+bytes = 4
+
+[[identify]]
+register = 0x22
+value = 0x044C6950
+bytes = 4
+
+[[identify]]
+register = 0x22
+value = 0x034C4950
+bytes = 4
+
+[[register]]
+address = 0x00
+name = "ManufacturerAccess"
+
+[[register]]
+address = 0x01
+name = "RemainingCapacityAlarm"
+
+[[register]]
+address = 0x02
+name = "RemainingTimeAlarm"
+
+[[register]]
+address = 0x03
+name = "BatteryMode"
+
+[[register]]
+address = 0x08
+name = "Temperature"
+
+[[register]]
+address = 0x09
+name = "Voltage"
+
+[[register]]
+address = 0x0A
+name = "Current"
+
+[[register]]
+address = 0x0B
+name = "AverageCurrent"
+
+[[register]]
+address = 0x0C
+name = "MaxError"
+
+[[register]]
+address = 0x0D
+name = "RelativeStateOfCharge"
+
+[[register]]
+address = 0x0E
+name = "AbsoluteStateOfCharge"
+
+[[register]]
+address = 0x0F
+name = "RemainingCapacity"
+
+[[register]]
+address = 0x10
+name = "FullChargeCapacity"
+
+[[register]]
+address = 0x11
+name = "RunTimeToEmpty"
+
+[[register]]
+address = 0x12
+name = "AverageTimeToEmpty"
+
+[[register]]
+address = 0x13
+name = "AverageTimeToFull"
+
+[[register]]
+address = 0x14
+name = "ChargingCurrent"
+
+[[register]]
+address = 0x15
+name = "ChargingVoltage"
+
+[[register]]
+address = 0x16
+name = "BatteryStatus"
+
+[[register]]
+address = 0x17
+name = "CycleCount"
+
+[[register]]
+address = 0x18
+name = "DesignCapacity"
+
+[[register]]
+address = 0x19
+name = "DesignVoltage"
+
+[[register]]
+address = 0x1A
+name = "SpecificationInfo"
+
+[[register]]
+address = 0x1B
+name = "ManufactureDate"
+
+[[register]]
+address = 0x1C
+name = "SerialNumber"
+
+[[register]]
+address = 0x20
+name = "ManufacturerName"
+bytes = 0
+
+[[register]]
+address = 0x21
+name = "DeviceName"
+bytes = 0
+
+[[register]]
+address = 0x22
+name = "DeviceChemistry"
+bytes = 0
+
+[[register]]
+address = 0x3C
+name = "CellVoltage4"
+
+[[register]]
+address = 0x3D
+name = "CellVoltage3"
+
+[[register]]
+address = 0x3E
+name = "CellVoltage2"
+
+[[register]]
+address = 0x3F
+name = "CellVoltage1"
+
+[[value]]
+name = "temperature"
+of = [0x08]
+type = "u16le"
+per = 10
+offset = -273.15
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "voltage"
+of = [0x09, 0x19, 0x3C, 0x3D, 0x3E, 0x3F]
+type = "u16le"
+per = 1000
+digits = 3
+unit = "V"
+
+[[value]]
+name = "current"
+of = [0x0A, 0x0B]
+type = "s16le"
+per = 1000
+digits = 3
+unit = "A"
+
+[[value]]
+name = "charge"
+of = [0x0D, 0x0E]
+type = "u16le"
+unit = "%"
+
+[[value]]
+name = "capacity"
+of = [0x0F, 0x10, 0x18]
+type = "u16le"
+unit = "mAh"
+
+[[value]]
+name = "cycles"
+of = [0x17]
+type = "u16le"

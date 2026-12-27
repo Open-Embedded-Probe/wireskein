@@ -1,0 +1,58 @@
+# Written by hand from the data sheet: a proximity and light sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "VCNL4040"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x60]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x0C
+value = 0x8601
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "ALS_CONF"
+
+[[register]]
+address = 0x03
+name = "PS_CONF1"
+
+[[register]]
+address = 0x04
+name = "PS_CONF3"
+
+[[register]]
+address = 0x08
+name = "PS_DATA"
+
+[[register]]
+address = 0x09
+name = "ALS_DATA"
+
+[[register]]
+address = 0x0A
+name = "WHITE_DATA"
+
+[[register]]
+address = 0x0B
+name = "INT_FLAG"
+
+[[register]]
+address = 0x0C
+name = "ID"
+
+[[value]]
+name = "proximity"
+of = [0x08]
+type = "u16le"
+
+[[value]]
+name = "light"
+of = [0x09]
+type = "u16le"
+unit = "counts"

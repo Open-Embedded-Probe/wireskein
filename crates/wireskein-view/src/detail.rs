@@ -167,7 +167,7 @@ impl Session {
                 Sure::Declared => (Level::Ok, None),
                 Sure::Likely => (Level::Warn, Some("detail.likely")),
                 Sure::Ambiguous => (Level::Warn, Some("detail.ambiguous")),
-                Sure::Other(_) => (Level::Warn, None),
+                Sure::Named | Sure::Other(_) => (Level::Warn, None),
             };
             let name = t(v.text_key());
             match about {

@@ -11,6 +11,7 @@ held (each child's support by the same formula: s + 0.5 (1 - s) · support · s)
 this stage; their verdicts are made again after it from the raised score (the margin raised as much)."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -148,6 +149,27 @@ def _bytes_upper(node: Node, up: Upper) -> None:
             up.layers["lines"] = list(ch.output.items)
         elif ch.analyzer in ("nmea", "modbus_rtu", "midi", "rc"):
             up.layers[ch.analyzer] = list(ch.output.items)
+    _modules(node, up)
+
+
+def _modules(node: Node, up: Upper) -> None:
+    """The frames of a module the UART joins (a sensor, a servo, a bootloader ...), read by the Rust core where it is
+    built (its textup::modules), where nothing but text was read of the line."""
+    from . import _rust
+    from ._engine.devices import Match
+    b = node.output.items
+    if set(up.layers) - {"lines", "markers"} or not _rust.built() or not len(b["value"]) or (b["value"] > 0xFF).any():
+        return
+    from . import _core
+    got = json.loads(_core.uart_modules(b["value"].astype(np.uint8).tobytes(), b["start"], float(b["char_samples"])))
+    if not got:
+        return
+    support = max(up.evidence["_support"], 1 - 0.5 ** len(got))
+    up.evidence["_support"] = support
+    up.score = _support(node.layer_score, support, node.layer_score)
+    up.layers["modules"] = got
+    up.devices = [Match(got[0]["module"], "identified", {})]
+    up.layers["devices"] = [{"device": got[0]["module"], "level": "identified", "evidence": {}, "messages": []}]
 
 
 def _devices(r: dict, up: Upper, hints) -> None:

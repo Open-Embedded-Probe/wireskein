@@ -1,0 +1,57 @@
+# Written by hand from the data sheet: a current monitor of four channels.
+format = "wireskein-device/1"
+
+[device]
+name = "PAC1934"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFD
+value = 0x5B
+
+[[register]]
+address = 0x00
+name = "REFRESH"
+
+[[register]]
+address = 0x01
+name = "CTRL"
+
+[[register]]
+address = 0x02
+name = "ACC_COUNT"
+
+[[register]]
+address = 0x07
+name = "VBUS1"
+
+[[register]]
+address = 0x0B
+name = "VSENSE1"
+
+[[register]]
+address = 0x17
+name = "VPOWER1"
+
+[[register]]
+address = 0x1C
+name = "CHANNEL_DIS"
+
+[[register]]
+address = 0x1F
+name = "REFRESH_V"
+
+[[register]]
+address = 0xFD
+name = "PRODUCT_ID"
+
+[[register]]
+address = 0xFE
+name = "MANUFACTURER_ID"
+
+[[register]]
+address = 0xFF
+name = "REVISION_ID"

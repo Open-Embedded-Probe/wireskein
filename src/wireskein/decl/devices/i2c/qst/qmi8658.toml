@@ -1,0 +1,89 @@
+# Written by hand from the data sheet: an accelerometer and a gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "QMI8658"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x6A, 0x6B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x05
+
+[[register]]
+address = 0x00
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x01
+name = "REVISION_ID"
+
+[[register]]
+address = 0x02
+name = "CTRL1"
+
+[[register]]
+address = 0x03
+name = "CTRL2"
+
+[[register]]
+address = 0x04
+name = "CTRL3"
+
+[[register]]
+address = 0x06
+name = "CTRL5"
+
+[[register]]
+address = 0x08
+name = "CTRL7"
+
+[[register]]
+address = 0x09
+name = "CTRL8"
+
+[[register]]
+address = 0x0A
+name = "CTRL9"
+
+[[register]]
+address = 0x2D
+name = "STATUSINT"
+
+[[register]]
+address = 0x2E
+name = "STATUS0"
+
+[[register]]
+address = 0x2F
+name = "STATUS1"
+
+[[register]]
+address = 0x33
+name = "TEMP_L"
+
+[[register]]
+address = 0x34
+name = "TEMP_H"
+
+[[register]]
+address = 0x35
+name = "AX_L"
+
+[[register]]
+address = 0x3B
+name = "GX_L"
+
+[[register]]
+address = 0x60
+name = "RESET"
+
+[[value]]
+name = "temperature"
+of = [0x33]
+type = "s16le"
+per = 256
+digits = 2
+unit = "°C"

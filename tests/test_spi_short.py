@@ -51,7 +51,7 @@ def _spi(env: dict, cap):
     keep = {k: os.environ.pop(k, None) for k in (_rust.RUST_ENV, _engines.ENGINE_ENV)}
     os.environ.update(env or {_rust.RUST_ENV: "none"})
     try:
-        claims = decode.export(decode.analyze(cap), cap)["claims"]
+        claims = decode.export(decode.analyze(cap, {"names": False}), cap)["claims"]
     finally:
         for k in keep:
             os.environ.pop(k, None)

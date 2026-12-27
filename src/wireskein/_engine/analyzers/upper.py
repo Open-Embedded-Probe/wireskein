@@ -147,6 +147,27 @@ MODBUS_RESTARTS = 2                  # starts tried again after junk, in a chunk
 MODBUS_MAX = 256                     # bytes a message at most (address, PDU of 253, CRC)
 
 
+MODBUS_ASCII = re.compile(rb":((?:[0-9A-Fa-f]{2})+)\r\n")
+
+
+def modbus_ascii(v, st, cs) -> tuple[list[dict], int]:
+    """Modbus ASCII's messages (a colon, the bytes in hex, a check that makes their sum 0, the line's end), in words as
+    RTU's, each `ascii`; and how many whose check does not hold."""
+    msgs, sent, bad = [], [], 0
+    b = np.where((v >= 0) & (v < 256), v, 0).astype(np.uint8).tobytes()
+    for m in MODBUS_ASCII.finditer(b):
+        d = bytes.fromhex(m[1].decode())
+        if not 3 <= len(d) <= MODBUS_MAX:
+            continue
+        if sum(d) & 0xFF:
+            bad += 1
+            continue
+        # (a check of two bytes in place of its one, as serial.modbus takes a message)
+        msgs.append((int(st[m.start()]), int(st[m.end() - 1] + cs) - 1, d[:-1] + bytes(2)))
+        sent.append(d)
+    return [it | {"bytes": d.hex(), "ascii": True} for it, d in zip(serial.modbus(msgs), sent)], bad
+
+
 class ModbusRtu:
     """Frames split on >= 3.5 character times of silence, CRC-16 checked."""
     name = "modbus_rtu"
@@ -163,6 +184,9 @@ class ModbusRtu:
         if len(v) < 4:
             return parent.roles, None, {"checks_passed": 0}
         cs = parent.output.meta["char_samples"]
+        got, bad = modbus_ascii(v, st, cs)
+        if got:
+            return parent.roles, Stream("messages", got), {"checks_passed": len(got), "checks_failed": bad}
         # a message's characters follow with 1.5 characters of silence at most, messages with 3.5 or more: a chunk
         # between 3.5's may still hold a request and its answer (a slave may answer sooner: sigrok-dumps' wizmodbus
         # after 2.8) and a byte or two after a message (an RS-485 driver's turn-off). In each chunk one CRC run from

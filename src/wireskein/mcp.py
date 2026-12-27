@@ -769,7 +769,7 @@ class Server:
         args = ["summary", _abs(a["path"]), "--json"]
         if a.get("allow_unchecked"):
             args.append("--allow-unchecked")
-        doc, _, notes = self._cli_json(args + self._narrow({k: a.get(k) for k in ("hints", "part", "window")}),
+        doc, _, notes = self._cli_json(args + self._narrow({k: a.get(k) for k in ("hints", "part", "window", "threshold")}),
                                        float(a.get("timeout", 600)))
         notes = [n for n in notes if not n.startswith(("INCOMPLETE", "  after part", "  ..."))]
         return {**doc, **({"notes": notes} if notes else {})}
@@ -1335,6 +1335,7 @@ TOOLS: dict[str, dict] = {
               "window": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
                          "description": "[from, to] seconds from the part's start."},
               "hints": {"description": "As analyze_file's, or \"saved\" (the hints the recording keeps)."},
+              "threshold": {"type": "object", "description": "As analyze_file's."},
               "allow_unchecked": {"type": "boolean", "default": False},
               "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
         Server.t_summarize_file, RO),

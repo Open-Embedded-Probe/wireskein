@@ -1,0 +1,53 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "LIS2DW12"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x44
+
+[[register]]
+address = 0x0D
+name = "OUT_T_L"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x20
+name = "CTRL1"
+
+[[register]]
+address = 0x21
+name = "CTRL2"
+
+[[register]]
+address = 0x22
+name = "CTRL3"
+
+[[register]]
+address = 0x23
+name = "CTRL4"
+
+[[register]]
+address = 0x24
+name = "CTRL5"
+
+[[register]]
+address = 0x25
+name = "CTRL6"
+
+[[register]]
+address = 0x27
+name = "STATUS"
+
+[[register]]
+address = 0x28
+name = "OUT_X_L"

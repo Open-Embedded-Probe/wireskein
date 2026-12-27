@@ -2,7 +2,7 @@
 //! apps show (`wireskein_view::summary`); and the losses of a recording said on stderr by the subcommands that read
 //! one (`INCOMPLETE`, as `capture` says them: docs/interface.md §3).
 
-use crate::{Args, Takes, fail, usage_error};
+use crate::{Args, Takes, fail, thresholds, usage_error};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::ExitCode;
@@ -102,6 +102,7 @@ pub fn of_file(
     part: Option<usize>,
     hint: Option<&str>,
     window: Option<(f64, f64)>,
+    cuts: &wireskein_analysis::analog::Cuts,
 ) -> Result<Summary, String> {
     let target = path.display().to_string();
     let rec = rec_of(path)?;
@@ -113,6 +114,7 @@ pub fn of_file(
     let hints = crate::hint_or_saved(hint, path)?;
     let asked = wireskein_analysis::Asked {
         depth: Some("protocol"),
+        thresholds: cuts,
         ..Default::default()
     };
     // (a recording of one part read as analyze reads it, in pieces when long; of several, the part asked or the
@@ -160,7 +162,7 @@ pub fn of_file(
 /// `wireskein summary TARGET`: a recording analysed (final mode) or a test run verified, summarised.
 pub fn summary(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--part", "--hint"],
+        values: &["--part", "--hint", "--threshold"],
         flags: &["--json", "--allow-unchecked"],
         lists: &[("--window", Some(2))],
     };
@@ -185,6 +187,10 @@ pub fn summary(args: &[String]) -> ExitCode {
             }
         },
     };
+    let ths = match thresholds(&a.all("--threshold")) {
+        Ok(t) => t,
+        Err(e) => return fail("summary", &e),
+    };
     let path = Path::new(target);
     let run = if path.is_dir() {
         Some(path.to_path_buf())
@@ -202,7 +208,7 @@ pub fn summary(args: &[String]) -> ExitCode {
         let v: Value = serde_json::from_str(&rep.dumps()).unwrap_or(Value::Null);
         Summary::of_report(&v)
     } else {
-        match of_file(path, part, a.get("--hint"), window) {
+        match of_file(path, part, a.get("--hint"), window, &ths) {
             Ok(s) => s,
             Err(e) => return fail("summary", &e),
         }

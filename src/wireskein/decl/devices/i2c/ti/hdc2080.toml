@@ -1,0 +1,61 @@
+# Written by hand from the data sheet: a humidity sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "HDC2080"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40, 0x41]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFE
+value = 0xD007
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "TEMPERATURE_LOW"
+
+[[register]]
+address = 0x02
+name = "HUMIDITY_LOW"
+
+[[register]]
+address = 0x04
+name = "STATUS"
+
+[[register]]
+address = 0x0E
+name = "CONFIG"
+
+[[register]]
+address = 0x0F
+name = "MEASUREMENT_CONFIG"
+
+[[register]]
+address = 0xFC
+name = "MANUFACTURER_ID"
+
+[[register]]
+address = 0xFE
+name = "DEVICE_ID"
+
+[[value]]
+name = "temperature"
+of = [0x00]
+type = "u16le"
+scale = 165
+per = 65536
+offset = -40.5
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "humidity"
+of = [0x02]
+type = "u16le"
+scale = 100
+per = 65536
+digits = 2
+unit = "%RH"

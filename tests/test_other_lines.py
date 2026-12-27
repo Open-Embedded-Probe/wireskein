@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from wireskein import summary
+from wireskein import decode, summary
 from wireskein._engine import other_lines
 from wireskein._engine.model import AnalogTrace, Capture, Channel
 
@@ -19,7 +19,8 @@ def test_each_line_by_what_it_does():
     pwm = [100 * (k // 2) + (25 if k % 2 else 0) + 100 for k in range(40)]
     fast = list(np.cumsum([1, 2, 1, 1] * 100))
     cap = _cap([("SDA", 0, []), ("SCL", 1, []), ("PWM", 0, pwm), ("CLK", 0, fast), ("RST", 0, [500])],
-               [_volts("VDD", [3.28, 3.3, 3.29]), _volts("IN", [0.2, 1.4, 0.6])])
+               [_volts("VDD", [3.28, 3.3, 3.29]), _volts("IN", [0.2, 1.4, 0.6]),
+                _volts("X10", [0.0, 0.08, 0.0])])
     assert summary.other_lines_text(other_lines.of(cap), False) == [
         "no bus found",
         "  SDA: stays low",
@@ -29,6 +30,8 @@ def test_each_line_by_what_it_does():
         "  RST: 1 change",
         "  VDD: stays at 3.29 V",
         "  IN: 0.2 to 1.4 V, not a digital signal",
+        "  X10: 0 to 0.08 V, too small to be taken for a digital signal (a x10 probe the scope was not told of?): "
+        "--threshold X10=0.04 reads it as one",
     ]
 
 
@@ -162,3 +165,61 @@ def test_a_servo_a_receivers_channels_and_a_pwm_that_changes():
         "  RX, RXN: a radio receiver's 6 channels (PPM), at 45.45 Hz: 1.5, 1.2, 1, 1.5, 1.8, 2 ms",
     ]
     assert does[3]["channels_s"] == [x / 1e6 for x in at]
+
+
+def test_pulses_of_one_length_at_any_pace(tmp_path):
+    at = np.cumsum([1000, 700, 900, 2500, 40000, 800, 667, 1200, 3000])
+    e = np.sort(np.concatenate((at, at + 10)))
+    cap = _cap([("STEP", 0, e), ("STEPN", 1, e), ("X", 0, np.sort(np.concatenate((at, at + 10 * np.arange(1, 10)))))])
+    does = other_lines.of(cap)
+    assert does[0] == {"line": "STEP", "does": "moves", "changes": 18, "pulses": 9, "high_s": [1e-5, 1e-5],
+                       "apart_s": [0.000667, 0.04]}
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  STEP: 9 pulses of 10 us, 667 us to 40 ms apart",
+        "  STEPN: 9 low pulses of 10 us, 667 us to 40 ms apart",
+        "  X: 18 changes",
+    ]
+    decode._save(tmp_path / "a.wireskein", cap)
+    assert decode.analyze_file(tmp_path / "a.wireskein")["parts"][0]["other_lines"] == does
+
+
+def _second(k, station, ones):
+    """What the line of a station's second `k` does: (from, for) in tenths of a second."""
+    one = k in ones
+    if station == "DCF77":
+        return [] if k == 59 else [(0, 1 + one)]
+    if station == "MSF":
+        return [(0, 5)] if k == 0 else [(0, 1 + one)]
+    mark, zero = (2, 8) if station == "JJY" else (8, 2)
+    return [(0, mark if k == 0 or k % 10 == 9 else 5 if one else zero)]
+
+
+# 2026-12-28 (a Monday) 10:45, each station's way: DCF77 and MSF of the minute to come, JJY and WWVB of their own
+CLOCKS = {
+    "DCF77": ("CET", 60, [18, 20, 21, 23, 27, 28, 33, 35, 39, 41, 42, 46, 49, 51, 52, 55]),
+    "JJY": ("JST", 0, [1, 6, 8, 13, 22, 23, 26, 27, 32, 36, 37, 43, 46, 47, 52]),
+    "WWVB": ("UTC", 0, [1, 6, 8, 13, 22, 23, 26, 27, 32, 37, 47, 51, 52]),
+}
+
+
+@pytest.mark.parametrize("station", CLOCKS)
+@pytest.mark.parametrize("up", [0, 1])
+def test_a_radio_clocks_time(station, up, tmp_path):
+    zone, at, ones = CLOCKS[station]
+    e = [300_000 + 1_000_000 * k + 100_000 * t for k in range(75) for a, n in _second(k % 60, station, ones)
+         for t in (a, a + n)]
+    cap = Capture(1e6, 76_000_000, [Channel("T", up, np.array(e, np.int64))], {})
+    decode._save(tmp_path / "a.wireskein", cap)
+    (d,) = decode.analyze_file(tmp_path / "a.wireskein")["parts"][0]["other_lines"]
+    assert d == {"line": "T", "does": "radio_clock", "stations": [station], "seconds": 75,
+                 "time": "2026-12-28 10:45", "zone": zone, "time_s": at + 0.3, "minutes": 1}
+    assert other_lines.of(cap)[0] == d
+    assert summary.other_lines_text([d], False)[1] == \
+        f"  T: a radio clock's signal ({station}): 2026-12-28 10:45 {zone}, at {at + 0.3:g} s"
+
+
+def test_a_blink_each_second_is_no_radio_clock():
+    for high in (lambda k: 1, lambda k: 5, lambda k: 5 + 3 * (k % 2), lambda k: 2 if k % 5 == 0 else 8):
+        e = [1_000_000 * k + 100_000 * t for k in range(90) for t in (1, 1 + high(k))]
+        (d,) = other_lines.of(Capture(1e6, 91_000_000, [Channel("T", 0, np.array(e, np.int64))], {}))
+        assert d["does"] in ("clock", "pulses")

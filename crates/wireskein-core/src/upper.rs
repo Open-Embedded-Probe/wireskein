@@ -140,6 +140,12 @@ fn bytes_upper(c: &Claim, rate: f64, up: &mut Upper) -> Option<crate::duplex::Li
     up.score = support(c.total, best, c.total);
     for x in ch {
         if x.total >= crate::textup::SHOWN {
+            if x.name == "modules" {
+                // (the module on the line, as a part is on a bus)
+                let part =
+                    json!([{"device": x.items[0]["module"], "level": "identified", "evidence": {}, "messages": []}]);
+                up.layers.insert("devices".into(), part);
+            }
             up.layers.insert(x.name.into(), x.items);
         }
     }
@@ -424,7 +430,10 @@ pub fn stage_with_packs(
             let margin = c.margin + d;
             c.score = (up.score * 1e4).round() / 1e4;
             c.margin = (margin * 1e4).round() / 1e4;
-            c.verdict = crate::verdict(up.score, margin, c.rival).into();
+            // (one by its lines' names stays that: what it says is as little)
+            if c.verdict != crate::named::NAMED {
+                c.verdict = crate::verdict(up.score, margin, c.rival).into();
+            }
         }
         // (a chip framed as I2C is, with no address: said beside the bus, whose transactions mean nothing by themselves)
         if c.protocol == "i2c" && up.layers.get("devices").is_some_and(|d| d[0]["device"] == "TM1637") {
@@ -437,6 +446,7 @@ pub fn stage_with_packs(
     // an SPI bus's data lines named by direction where it can be told (the device packs read: their command line),
     // a bus's targets alike
     crate::spi::name_directions(&mut claims);
+    crate::named::directions(&mut claims);
     (claims, rel)
 }
 

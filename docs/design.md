@@ -30,7 +30,7 @@ Edges
     └ Pin classification (static pins excluded) → pin groups (clock + highly correlated pins + select line / single pin)
        ├ Synchronous: SyncBits → Frames (CS / START・STOP / gaps) → Words → I²C, SPI, RVSWD, SWD, unknown synchronous serial
        ├ Asynchronous: RateBlocks (blocks per bit time) → Chars (with breaks) → UART, LIN, DMX512
-       │    └ Timestamped bytes → lines, NMEA, Modbus RTU, MIDI, a radio receiver's frames, markers / TX・RX pairs → SCPI
+       │    └ Timestamped bytes → lines, NMEA, Modbus, MIDI, a radio receiver's frames, markers / TX・RX pairs → SCPI
        ├ Pulse: PulseSymbols → SWIO
        └ The lone line itself (pulse widths): RGB LED (WS2812 and its kind), 1-Wire, IR (NEC, experimental)
                     RVSWD・SWIO → DMI → RISC-V Debug Module
@@ -90,7 +90,7 @@ Decisions and reasons:
   memory read 80 % whole; the Debug Module's own bookkeeping counts what the frames do not.
 - **The amount of evidence is included in the score.** For each check, the "probability of passing by chance" is estimated and counted as its information content. This keeps a run with only a few frames from mistaking a chance match for confirmation.
 - **Upper-layer support is returned to the lower layer, but absence of support is not penalized.** This lets raw binary with no upper layer still be confirmed.
-  - The upper stage (text lines, NMEA, Modbus RTU, MIDI, a radio receiver's frames, SCPI on a UART pair, device packs, devices on I²C, SD on SPI, the RISC-V Debug Module, protocols of your own) runs after the engine has chosen its claims, on each claim as the analysis exports it (its bytes, transactions, transfers, DMI accesses), whichever engine read it (`wireskein/_upper.py`). A check that holds raises the claim's score by one formula (s + 0.5 (1 − s) · support · s), its margin as much, and the verdict is made again by the engine's rule.
+  - The upper stage (text lines, NMEA, Modbus, MIDI, a radio receiver's frames, SCPI on a UART pair, device packs, devices on I²C, SD on SPI, the RISC-V Debug Module, protocols of your own) runs after the engine has chosen its claims, on each claim as the analysis exports it (its bytes, transactions, transfers, DMI accesses), whichever engine read it (`wireskein/_upper.py`). A check that holds raises the claim's score by one formula (s + 0.5 (1 − s) · support · s), its margin as much, and the verdict is made again by the engine's rule.
   - Why apart from the engine: the readings above a bus outlive a change of the engine that finds the bus: each engine (Python's, the Rust core's, which has the same stage of its own, the bench's trial engines) chooses its claims, and the same readings are raised on them. Measured before the move (2026-11-23): choosing the claims without the upper stage's support and raising them after reads the same buses with the same verdicts (534 buses on the bench); the support mostly takes a claim from likely to confirmed.
 - **An "unknown synchronous serial" is based only on what known rules cannot explain.** Hypotheses for known protocols are placed first, and an unknown hypothesis whose pins overlap them does not win over them.
 

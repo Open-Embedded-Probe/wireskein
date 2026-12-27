@@ -1,0 +1,41 @@
+# Written by hand from the data sheet: a magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "LIS2MDL / LSM303AGR magnetometer"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1E]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x4F
+value = 0x40
+
+[[register]]
+address = 0x4F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x60
+name = "CFG_REG_A"
+
+[[register]]
+address = 0x61
+name = "CFG_REG_B"
+
+[[register]]
+address = 0x62
+name = "CFG_REG_C"
+
+[[register]]
+address = 0x67
+name = "STATUS_REG"
+
+[[register]]
+address = 0x68
+name = "OUTX_L"
+
+[[register]]
+address = 0x6E
+name = "TEMP_OUT_L"

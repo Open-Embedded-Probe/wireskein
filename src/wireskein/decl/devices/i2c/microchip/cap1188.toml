@@ -1,0 +1,49 @@
+# Written by hand from the data sheet: a touch sensor of eight electrodes.
+format = "wireskein-device/1"
+
+[device]
+name = "CAP1188"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFD
+value = 0x50
+
+[[register]]
+address = 0x00
+name = "MAIN_CONTROL"
+
+[[register]]
+address = 0x02
+name = "GENERAL_STATUS"
+
+[[register]]
+address = 0x03
+name = "SENSOR_INPUT_STATUS"
+
+[[register]]
+address = 0x1F
+name = "SENSITIVITY_CONTROL"
+
+[[register]]
+address = 0x20
+name = "CONFIGURATION"
+
+[[register]]
+address = 0x2A
+name = "MULTIPLE_TOUCH"
+
+[[register]]
+address = 0xFD
+name = "PRODUCT_ID"
+
+[[register]]
+address = 0xFE
+name = "MANUFACTURER_ID"
+
+[[register]]
+address = 0xFF
+name = "REVISION"

@@ -254,6 +254,51 @@ fn modbus(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
     })
 }
 
+/// Modbus ASCII's messages: a colon, the bytes in hex, a check that makes their sum 0, the line's end. In words as
+/// RTU's, each `ascii`; none where no message's check holds.
+fn modbus_ascii(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
+    let hex = |x: i64| {
+        u8::try_from(x)
+            .ok()
+            .and_then(|c| (c as char).to_digit(16))
+            .map(|d| d as u8)
+    };
+    let (mut msgs, mut bad) = (vec![], 0);
+    let mut i = 0;
+    while let Some(k) = v[i..].iter().position(|&x| x == b':' as i64) {
+        let (from, mut j) = (i + k, i + k + 1);
+        let mut b = vec![];
+        while let Some((h, l)) = v.get(j).and_then(|&x| hex(x)).zip(v.get(j + 1).and_then(|&x| hex(x))) {
+            b.push(h << 4 | l);
+            j += 2;
+        }
+        i = j;
+        let ends = v[j..].starts_with(&[b'\r' as i64, b'\n' as i64]);
+        if !ends || !(3..=MAX).contains(&b.len()) {
+            continue;
+        }
+        if b.iter().fold(0u8, |a, &x| a.wrapping_add(x)) == 0 {
+            // (a check of two bytes in place of its one, as `serial::modbus` takes a message)
+            let n = b.len() - 1;
+            let rtu = [&b[..n], &[0, 0]].concat();
+            msgs.push((st[from], crate::serial::last(st[j + 1], cs), rtu, b));
+        } else {
+            bad += 1;
+        }
+    }
+    let rtu: Vec<_> = msgs.iter().map(|m| (m.0, m.1, &m.2[..])).collect();
+    let mut items = crate::serial::modbus(&rtu);
+    for (it, m) in items.iter_mut().zip(&msgs) {
+        it["bytes"] = m.3.iter().map(|x| format!("{x:02x}")).collect::<String>().into();
+        it["ascii"] = true.into();
+    }
+    (!items.is_empty()).then(|| Child {
+        name: "modbus_rtu",
+        total: combine(checked(msgs.len(), bad), 0.0),
+        items: items.into(),
+    })
+}
+
 /// MIDI, where nearly all of the bytes are its messages.
 fn midi(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
     let vb: Vec<u8> = v.iter().map(|&x| u8::try_from(x).ok()).collect::<Option<_>>()?;
@@ -277,16 +322,30 @@ fn rc(v: &[i64], st: &[i64], cs: f64, baud: f64) -> Option<Child> {
     })
 }
 
+/// The frames of a module a UART joins: a sensor, a servo, a bootloader ...
+fn modules(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
+    let vb: Vec<u8> = v.iter().map(|&x| u8::try_from(x).ok()).collect::<Option<_>>()?;
+    let msgs = crate::modules::frames(&vb, st, cs);
+    (!msgs.is_empty()).then(|| Child {
+        name: "modules",
+        total: combine(checked(msgs.len(), 0), 0.0),
+        items: msgs.into(),
+    })
+}
+
 /// The upper readings of a UART's bytes (values, their start ticks, a character's ticks, the line's baud).
 pub fn children(v: &[i64], st: &[i64], char_samples: f64, baud: f64) -> Vec<Child> {
     let mut out = vec![];
     out.extend(lines(v));
     out.push(nmea(v, st, char_samples));
-    out.extend(modbus(v, st, char_samples));
+    out.extend(modbus_ascii(v, st, char_samples).or_else(|| modbus(v, st, char_samples)));
     if crate::serial::is_midi(baud) {
         out.extend(midi(v, st, char_samples));
     }
     out.extend(rc(v, st, char_samples, baud));
+    if !out.iter().any(|c| c.name != "lines" && c.total >= SHOWN) {
+        out.extend(modules(v, st, char_samples));
+    }
     out
 }
 
@@ -321,5 +380,25 @@ mod tests {
         let m = modbus(&v, &st, 10.0).unwrap();
         assert_eq!(m.items.as_array().unwrap().len(), 3);
         assert!(m.total > 0.8);
+    }
+
+    #[test]
+    fn modbus_in_ascii() {
+        // (the standard's own example of the check: unit 0xF7, function 3, registers 0x1389, 10 of them: 0x60)
+        let s = b":F7031389000A60\r\n:F7031389000A61\r\n:F7830284\r\n";
+        let v: Vec<i64> = s.iter().map(|&c| c as i64).collect();
+        let st: Vec<i64> = (0..v.len() as i64).map(|i| i * 10).collect();
+        let m = children(&v, &st, 10.0, 9600.0)
+            .into_iter()
+            .find(|c| c.name == "modbus_rtu")
+            .unwrap();
+        let of = |k: usize, w: &str| m.items[k][w].clone();
+        assert_eq!(m.items.as_array().unwrap().len(), 2);
+        assert_eq!(of(0, "text"), "unit 247: read holding registers 5001 to 5010");
+        assert_eq!(
+            (of(0, "bytes"), of(0, "ascii"), of(0, "s")),
+            (json!("f7031389000a60"), json!(true), json!(0))
+        );
+        assert_eq!(of(1, "error"), 2);
     }
 }

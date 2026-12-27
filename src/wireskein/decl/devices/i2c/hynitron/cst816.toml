@@ -1,0 +1,57 @@
+# Written by hand from the data sheet: a touch panel's controller.
+format = "wireskein-device/1"
+
+[device]
+name = "CST816"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x15]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xA7
+value = 0xB4
+
+[[identify]]
+register = 0xA7
+value = 0xB5
+
+[[identify]]
+register = 0xA7
+value = 0xB6
+
+[[register]]
+address = 0x00
+name = "DATA"
+
+[[register]]
+address = 0x01
+name = "GESTURE_ID"
+
+[[register]]
+address = 0x02
+name = "FINGER_NUM"
+
+[[register]]
+address = 0x03
+name = "XPOS_H"
+
+[[register]]
+address = 0xA7
+name = "CHIP_ID"
+
+[[register]]
+address = 0xA9
+name = "FW_VERSION"
+
+[[register]]
+address = 0xE5
+name = "SLEEP"
+
+[[register]]
+address = 0xFA
+name = "IRQ_CTL"
+
+[[register]]
+address = 0xFE
+name = "DIS_AUTO_SLEEP"

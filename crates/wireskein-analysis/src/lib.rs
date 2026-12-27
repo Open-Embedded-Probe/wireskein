@@ -13,6 +13,7 @@ pub mod decode;
 pub mod findings;
 pub mod order;
 pub mod other_lines;
+pub mod radio_clock;
 pub mod report;
 pub mod segments;
 pub mod split;
@@ -33,7 +34,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
     match protocol {
         "i2c" => &["transactions"],
         "spi" => &["sd", "commands", "transfers"],
-        "uart" => &["nmea", "modbus_rtu", "midi", "rc", "lines", "bytes"],
+        "uart" => &["nmea", "modbus_rtu", "midi", "rc", "modules", "lines", "bytes"],
         "lin" => &["frames"],
         "dmx512" => &["packets"],
         "rvswd" | "swio" => &["dm", "dmi"],
@@ -45,7 +46,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
         "parallel" => &["transfers"],
         "spdif" => &["subframes"],
         "jtag" => &["scans"],
-        "dht" | "hx711" => &["readings"],
+        "dht" | "hx711" | "caliper" | "sht1x" => &["readings"],
         "onewire" => &["resets"],
         "usb" => &["transactions", "packets"],
         _ => &["frames"],
@@ -472,8 +473,76 @@ pub fn claim_doc_shaped(
     Some(Value::Object(out))
 }
 
-/// The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one (Python's
-/// `export.known_devices`).
+/// The last of each value some readings give (`values`: `name`, `value`, `unit`), in the order they first came, with
+/// the converter's `channel` or the thermometer's `rom` it is of; one whose check does not hold gives none (Python's
+/// `export.last_values`).
+pub fn last_values<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = vec![];
+    for r in rows
+        .into_iter()
+        .filter(|r| r["ok"] != false && r["checksum_ok"] != false)
+    {
+        for v in r["values"].as_array().into_iter().flatten() {
+            let mut v = v.clone();
+            for k in ["channel", "rom"] {
+                if let Some(x) = r.get(k).filter(|x| !x.is_null()) {
+                    v[k] = x.clone();
+                }
+            }
+            let same = |x: &&mut Value| ["name", "channel", "rom"].iter().all(|k| x.get(k) == v.get(k));
+            match out.iter_mut().find(same) {
+                Some(x) => *x = v,
+                None => out.push(v),
+            }
+        }
+    }
+    out
+}
+
+/// What was measured on a bus, the last of each value: of the parts known on it (`device`, `address`), else of its own
+/// readings (a thermometer's on 1-Wire, a DHT, a caliper). `layers` are a claim's, or its result's (Python's
+/// `summary.measured`).
+pub fn measured(protocol: &str, layers: &Map<String, Value>, devices: Option<&Value>) -> Vec<Value> {
+    let mut out = vec![];
+    let rows = |k: &str| layers.get(k).and_then(|v| v.as_array()).into_iter().flatten();
+    for d in devices.and_then(|d| d.as_array()).into_iter().flatten() {
+        if d["level"] == "address_only" || !d["device"].is_string() {
+            continue;
+        }
+        let mut got = d["values"].as_array().cloned().unwrap_or_default();
+        if got.is_empty() {
+            got = last_values(d["messages"].as_array().into_iter().flatten());
+        }
+        if got.is_empty() {
+            got = last_values(rows("modules"));
+        }
+        let address = [&d["evidence"]["address"], &d["address"]]
+            .into_iter()
+            .find(|a| a.is_i64());
+        for mut v in got {
+            v["device"] = d["device"].clone();
+            if let Some(a) = address {
+                v["address"] = a.clone();
+            }
+            out.push(v);
+        }
+    }
+    if out.is_empty() {
+        let last = rows("readings").rfind(|r| r["ok"] != false && r["checksum_ok"] != false);
+        match (protocol, last) {
+            ("dht", Some(r)) => {
+                out.push(json!({"name": "temperature", "value": r["t"], "unit": "\u{b0}C"}));
+                out.push(json!({"name": "humidity", "value": r["rh"], "unit": "%"}));
+            }
+            ("caliper", Some(r)) => out.push(json!({"name": "length", "value": r["value"], "unit": r["unit"]})),
+            _ => out = last_values(rows("resets").chain(rows("readings"))),
+        }
+    }
+    out
+}
+
+/// The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one, the last
+/// of each value it gave (Python's `export.known_devices`).
 fn known_devices(lay: &Map<String, Value>) -> Option<Value> {
     let all = lay.get("devices")?.as_array()?.iter();
     let known = all.filter(|m| matches!(m["level"].as_str(), Some("identified" | "consistent")));
@@ -481,6 +550,14 @@ fn known_devices(lay: &Map<String, Value>) -> Option<Value> {
         let mut d = json!({"device": m["device"], "level": m["level"]});
         if let Some(a) = m["evidence"].get("address").filter(|a| a.is_i64()) {
             d["address"] = a.clone();
+        }
+        let got = last_values(m["messages"].as_array().into_iter().flatten());
+        let got = match lay.get("modules").and_then(|v| v.as_array()) {
+            Some(rows) if got.is_empty() => last_values(rows),
+            _ => got,
+        };
+        if !got.is_empty() {
+            d["values"] = got.into();
         }
         d
     });

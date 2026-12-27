@@ -1,0 +1,91 @@
+# Written by hand from the data sheet: a battery's gauge.
+format = "wireskein-device/1"
+
+[device]
+name = "BQ27441"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x55]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x2104
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "Control"
+
+[[register]]
+address = 0x02
+name = "Temperature"
+
+[[register]]
+address = 0x04
+name = "Voltage"
+
+[[register]]
+address = 0x06
+name = "Flags"
+
+[[register]]
+address = 0x08
+name = "NominalAvailableCapacity"
+
+[[register]]
+address = 0x0A
+name = "FullAvailableCapacity"
+
+[[register]]
+address = 0x0C
+name = "RemainingCapacity"
+
+[[register]]
+address = 0x0E
+name = "FullChargeCapacity"
+
+[[register]]
+address = 0x10
+name = "AverageCurrent"
+
+[[register]]
+address = 0x18
+name = "AveragePower"
+
+[[register]]
+address = 0x1C
+name = "StateOfCharge"
+
+[[register]]
+address = 0x20
+name = "StateOfHealth"
+
+[[value]]
+name = "voltage"
+of = [0x04]
+type = "u16le"
+per = 1000
+digits = 3
+unit = "V"
+
+[[value]]
+name = "current"
+of = [0x10]
+type = "s16le"
+unit = "mA"
+
+[[value]]
+name = "charge"
+of = [0x1C]
+type = "u16le"
+unit = "%"
+
+[[value]]
+name = "temperature"
+of = [0x02]
+type = "u16le"
+per = 10
+offset = -273.15
+digits = 1
+unit = "°C"

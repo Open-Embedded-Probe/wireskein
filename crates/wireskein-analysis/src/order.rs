@@ -256,7 +256,7 @@ const BUS_JOINED: &[&str] = &[
 const FINDING: &[&str] = &["kind", "level", "claim", "lines", "s", "e"];
 const FIT: &[&str] = &["score", "claimed", "verdict", "pieces"];
 /// a device pack's match beside a claim or bus at depth device (`export.devices_of`)
-const DEVICE: &[&str] = &["device", "level", "address", "evidence", "messages"];
+const DEVICE: &[&str] = &["device", "level", "address", "values", "evidence", "messages"];
 /// its evidence (`devices._i2c_command_table`, `_i2c_register_map`, `match_spi`, the candidates of an address,
 /// `_merge_indistinguishable`'s packs)
 const DEVICE_EVIDENCE: &[&str] = &[
@@ -315,7 +315,7 @@ const DEVICE_MESSAGE: &[&str] = &[
     "time",
 ];
 /// one of its values, in its unit
-const DEVICE_VALUE: &[&str] = &["name", "value", "unit"];
+const DEVICE_VALUE: &[&str] = &["name", "value", "unit", "channel", "rom"];
 /// `decode.reading` (with `noise`, `_shares`, `line_faults`)
 const READING: &[&str] = &[
     "frames",

@@ -1,0 +1,78 @@
+# Written by hand from the data sheet: a battery's gauge, told by its checks.
+format = "wireskein-device/1"
+
+[device]
+name = "LC709203F"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0B]
+pointer_bytes = 1
+register_bytes = 2
+pec = true
+
+[[register]]
+address = 0x06
+name = "THERMISTOR_B"
+
+[[register]]
+address = 0x07
+name = "INITIAL_RSOC"
+
+[[register]]
+address = 0x08
+name = "CELL_TEMPERATURE"
+
+[[register]]
+address = 0x09
+name = "CELL_VOLTAGE"
+
+[[register]]
+address = 0x0B
+name = "APA"
+
+[[register]]
+address = 0x0D
+name = "RSOC"
+
+[[register]]
+address = 0x0F
+name = "INDICATOR_TO_EMPTY"
+
+[[register]]
+address = 0x11
+name = "IC_VERSION"
+
+[[register]]
+address = 0x12
+name = "CHANGE_OF_PARAMETER"
+
+[[register]]
+address = 0x15
+name = "IC_POWER_MODE"
+
+[[register]]
+address = 0x16
+name = "STATUS"
+
+[[value]]
+name = "voltage"
+of = [0x09]
+type = "u16le"
+per = 1000
+digits = 3
+unit = "V"
+
+[[value]]
+name = "charge"
+of = [0x0D]
+type = "u16le"
+unit = "%"
+
+[[value]]
+name = "temperature"
+of = [0x08]
+type = "u16le"
+per = 10
+offset = -273.15
+digits = 2
+unit = "°C"

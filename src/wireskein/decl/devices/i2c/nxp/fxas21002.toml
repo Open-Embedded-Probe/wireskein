@@ -1,0 +1,43 @@
+# Written by hand from the data sheet: a gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "FXAS21002C"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x20, 0x21]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0C
+value = 0xD7
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "OUT_X_MSB"
+
+[[register]]
+address = 0x0C
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x0D
+name = "CTRL_REG0"
+
+[[register]]
+address = 0x12
+name = "TEMP"
+
+[[register]]
+address = 0x13
+name = "CTRL_REG1"
+
+[[value]]
+name = "temperature"
+of = [0x12]
+type = "s8"
+unit = "°C"

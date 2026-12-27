@@ -45,7 +45,7 @@ fn character(segments: u8) -> char {
 }
 
 /// What the digits show; a digit's eighth segment is its point (a clock's: the colon after its second digit).
-fn shown(digits: &[u8]) -> String {
+pub(crate) fn shown(digits: &[u8]) -> String {
     let mut t = String::new();
     for d in digits {
         t.push(character(*d));

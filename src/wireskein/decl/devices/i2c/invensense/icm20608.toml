@@ -1,0 +1,70 @@
+# Written by hand from the data sheet: an accelerometer and a gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "ICM-20608"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68, 0x69]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x75
+value = 0xAF
+
+[[register]]
+address = 0x00
+name = "SELF_TEST_X"
+
+[[register]]
+address = 0x19
+name = "SMPLRT_DIV"
+
+[[register]]
+address = 0x1A
+name = "CONFIG"
+
+[[register]]
+address = 0x1B
+name = "GYRO_CONFIG"
+
+[[register]]
+address = 0x1C
+name = "ACCEL_CONFIG"
+
+[[register]]
+address = 0x3A
+name = "INT_STATUS"
+
+[[register]]
+address = 0x3B
+name = "ACCEL_XOUT"
+
+[[register]]
+address = 0x41
+name = "TEMP_OUT"
+
+[[register]]
+address = 0x43
+name = "GYRO_XOUT"
+
+[[register]]
+address = 0x6B
+name = "PWR_MGMT_1"
+
+[[register]]
+address = 0x6C
+name = "PWR_MGMT_2"
+
+[[register]]
+address = 0x75
+name = "WHO_AM_I"
+
+[[value]]
+name = "temperature"
+of = [0x41]
+type = "s16"
+per = 326.8
+offset = 25
+digits = 2
+unit = "°C"

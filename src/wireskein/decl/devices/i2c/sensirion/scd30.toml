@@ -1,0 +1,62 @@
+# Written by hand from the data sheet: a CO2 sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SCD30"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x61]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x0010
+name = "start measuring"
+
+[[command]]
+code = 0x0104
+name = "stop measuring"
+
+[[command]]
+code = 0x4600
+name = "set interval"
+response = 3
+
+[[command]]
+code = 0x0202
+name = "ready?"
+response = 3
+
+[[command]]
+code = 0x0300
+name = "read measurement"
+response = 18
+
+[[command]]
+code = 0x5306
+name = "calibrate by itself"
+response = 3
+
+[[command]]
+code = 0x5204
+name = "calibrate to"
+response = 3
+
+[[command]]
+code = 0x5403
+name = "temperature offset"
+response = 3
+
+[[command]]
+code = 0x5102
+name = "altitude"
+response = 3
+
+[[command]]
+code = 0xD100
+name = "firmware version"
+response = 3
+
+[[command]]
+code = 0xD304
+name = "reset"

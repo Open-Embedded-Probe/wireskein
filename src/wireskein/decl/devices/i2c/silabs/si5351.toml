@@ -1,0 +1,113 @@
+# Written by hand from the data sheet: a clock generator, told by its usual settings.
+format = "wireskein-device/1"
+
+[device]
+name = "SI5351"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x60, 0x61]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "DEVICE_STATUS"
+
+[[register]]
+address = 0x01
+name = "INTERRUPT_STATUS"
+
+[[register]]
+address = 0x02
+name = "INTERRUPT_MASK"
+
+[[register]]
+address = 0x03
+name = "OUTPUT_ENABLE"
+
+[[register]]
+address = 0x09
+name = "OUTPUT_ENABLE_PIN"
+
+[[register]]
+address = 0x0F
+name = "PLL_SOURCE"
+
+[[register]]
+address = 0x10
+name = "CLK_CONTROL"
+count = 8
+
+[[register]]
+address = 0x18
+name = "CLK_DISABLE_STATE"
+count = 2
+
+[[register]]
+address = 0x1A
+name = "PLL_A"
+count = 8
+
+[[register]]
+address = 0x22
+name = "PLL_B"
+count = 8
+
+[[register]]
+address = 0x2A
+name = "MULTISYNTH0_"
+count = 8
+
+[[register]]
+address = 0x32
+name = "MULTISYNTH1_"
+count = 8
+
+[[register]]
+address = 0x3A
+name = "MULTISYNTH2_"
+count = 8
+
+[[register]]
+address = 0x42
+name = "MULTISYNTH3_"
+count = 8
+
+[[register]]
+address = 0x4A
+name = "MULTISYNTH4_"
+count = 8
+
+[[register]]
+address = 0x52
+name = "MULTISYNTH5_"
+count = 8
+
+[[register]]
+address = 0x5A
+name = "MULTISYNTH67_"
+count = 3
+
+[[register]]
+address = 0x95
+name = "SPREAD_SPECTRUM"
+count = 13
+
+[[register]]
+address = 0xA2
+name = "VCXO"
+count = 3
+
+[[register]]
+address = 0xA5
+name = "PHASE"
+count = 6
+
+[[register]]
+address = 0xB1
+name = "PLL_RESET"
+usual = ["ac"]
+
+[[register]]
+address = 0xB7
+name = "CRYSTAL_LOAD"
+usual = ["d2"]

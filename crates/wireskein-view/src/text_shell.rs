@@ -159,6 +159,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "区切った {n} 件のうち {fit} 件が読めました。",
     ),
     (
+        "unsure.named",
+        "Too little was sent for the signal to say what this is; it is read as what its lines are named. Record more of it to be sure.",
+        "通信が短く、信号だけでは何のバスか決められません。線の名前どおりのバスとして読みました。言い切るには、もっと長く取り込んでください。",
+    ),
+    (
         "unsure.score",
         "The signal fits this protocol {score} of 1; confirmed needs 0.85 or more (a short or repetitive signal scores lower).",
         "信号がこのプロトコルに合う度合いは 1 のうち {score} で、確定には 0.85 以上が要ります（短い信号や同じ内容の繰り返しでは低くなります）。",

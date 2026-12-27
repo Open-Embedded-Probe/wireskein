@@ -1,0 +1,50 @@
+# Written by hand from the data sheet: a camera's settings.
+format = "wireskein-device/1"
+
+[device]
+name = "OV5640"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x3C]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x300A
+value = 0x56
+
+[[identify]]
+register = 0x300A
+value = 0x5640
+bytes = 2
+
+[[register]]
+address = 0x3008
+name = "SYSTEM_CTROL0"
+
+[[register]]
+address = 0x300A
+name = "CHIP_ID_HIGH"
+
+[[register]]
+address = 0x300B
+name = "CHIP_ID_LOW"
+
+[[register]]
+address = 0x3035
+name = "SC_PLL_CONTRL1"
+
+[[register]]
+address = 0x3103
+name = "SCCB_SYSTEM_CTRL1"
+
+[[register]]
+address = 0x3808
+name = "TIMING_X_OUTPUT"
+
+[[register]]
+address = 0x4300
+name = "FORMAT_CONTROL"
+
+[[register]]
+address = 0x501F
+name = "FORMAT_MUX_CONTROL"

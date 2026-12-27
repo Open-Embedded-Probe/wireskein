@@ -1,0 +1,25 @@
+# Written by hand from the data sheet: a camera's settings.
+format = "wireskein-device/1"
+
+[device]
+name = "GC0308"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x21]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x9B
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x24
+name = "OUTPUT_FORMAT"
+
+[[register]]
+address = 0xFE
+name = "PAGE_SELECT"

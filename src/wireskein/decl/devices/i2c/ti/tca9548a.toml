@@ -1,0 +1,9 @@
+# A switch that puts the bus through to one of eight channels (of four: a PCA9546A). Written by hand from the data sheet:
+# what tells it is what else goes on between, so it has a reader of its own (_engine/i2cparts.py).
+format = "wireskein-device/1"
+
+[device]
+name = "TCA9548A / PCA9548A"
+bus = "i2c"
+kind = "switch"
+addresses = [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77]

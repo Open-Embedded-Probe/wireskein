@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 
-from . import copies
+from . import copies, radio_clock
 from .analog import LEAST_SWING_V
 
 MOST = 100_000   # the changes of a line looked at, from its first
@@ -24,6 +24,7 @@ PPM_PULSE_S = (0.1e-3, 0.6e-3)   # the pulses, of one length
 BAUDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000)
 OFF = (0.1, 0.015)               # a character's change off its bit's end, in bits: so much, and more each bit
 TELLING = 6                      # a character of so many changes among them: fewer fit a rate by chance
+ALIKE = 6        # pulses of one length, however far apart: so many
 FAST = 16        # of so many changes and more, three in five within three samples of the one before: too fast for the
                  # rate (half are of a line of thin pulses)
 BURSTS = (3, 4)  # a wave in bursts: so many and more, of so many periods each and more
@@ -111,12 +112,14 @@ def _bursts(rises, falls, m: int, step: int, rate: float) -> dict | None:
 
 
 def _logic(c, rate: float) -> dict:
-    """A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), `fast`
-    for its rate, or `moves` (so many times)."""
+    """A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), a time
+    station's seconds (`radio_clock`), `fast` for its rate, or `moves` (so many times)."""
     n = len(c.edges)
     if n == 0:
         return {"line": c.name, "does": "still", "level": int(c.initial)}
     step, seen = max(int(c.step), 1), np.asarray(c.edges[:MOST], np.int64)
+    if (d := radio_clock.read(seen, int(c.initial), rate)) is not None:
+        return {"line": c.name, **d}
     rises, falls = seen[int(c.initial)::2], seen[int(c.initial) + 1::2]
     per = np.sort(np.diff(rises))
     if len(per) >= PERIODS:
@@ -149,7 +152,29 @@ def _logic(c, rate: float) -> dict:
     d = {"line": c.name, "does": "fast" if fast else "moves", "changes": n}
     if not fast and c.initial == 1 and (u := _as_uart(seen, step, rate)):
         d["as_uart"] = u
+    elif not fast:
+        d |= _alike_pulses(seen, int(c.initial), step, rate) or {}
     return d
+
+
+def _alike_pulses(seen, initial: int, step: int, rate: float) -> dict | None:
+    """Pulses of one length that come as they please: a flow meter's, a wheel's, the steps told a motor's driver. How
+    many, how long (the shortest and the longest; high ones, or low), and the times from each to the next."""
+    best = None
+    for low in (False, True):
+        e = seen[int((initial == 1) != low):]
+        n = len(e) // 2
+        if n < ALIKE:
+            continue
+        long = e[1:2 * n:2] - e[:2 * n:2]
+        m = float(np.median(long))
+        if m >= 3 * step and np.all(np.abs(long - m) <= max(0.1 * m, 2 * step)) and (best is None or m < best[0]):
+            best = m, low, long, np.diff(e[:2 * n:2])
+    if best is None:
+        return None
+    _, low, long, apart = best
+    ends = [[_s(int(v.min()), rate), _s(int(v.max()), rate)] for v in (long, apart)]
+    return {"pulses": len(long), "low_s" if low else "high_s": ends[0], "apart_s": ends[1]}
 
 
 def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:

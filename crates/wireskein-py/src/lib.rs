@@ -67,6 +67,16 @@ fn analyze(
     Ok(ws_core::claim::to_json(&claims))
 }
 
+/// uart_modules(bytes, starts, char_ticks) -> the frames of the module a UART's bytes are of (`modules`) as JSON.
+#[pyfunction]
+fn uart_modules(data: &[u8], starts: PyReadonlyArray1<'_, i64>, char_ticks: f64) -> PyResult<String> {
+    let st = starts.as_array().to_vec();
+    if st.len() != data.len() {
+        return Err(PyValueError::new_err("as many starts as bytes"));
+    }
+    Ok(serde_json::Value::Array(ws_core::modules::frames(data, &st, char_ticks)).to_string())
+}
+
 /// analyze_with_relations(rate, n_samples, channels, hints_json) -> {"claims": [...], "relations": [...]} as JSON.
 #[pyfunction]
 #[pyo3(signature = (rate, n_samples, channels, hints_json="null"))]
@@ -1010,6 +1020,7 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_part, m)?)?;
     m.add_function(wrap_pyfunction!(candidates, m)?)?;
     m.add_function(wrap_pyfunction!(readings, m)?)?;
+    m.add_function(wrap_pyfunction!(uart_modules, m)?)?;
     m.add_function(wrap_pyfunction!(measure_file, m)?)?;
     m.add_function(wrap_pyfunction!(picture_file, m)?)?;
     Ok(())

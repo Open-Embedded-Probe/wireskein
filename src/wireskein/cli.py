@@ -1042,7 +1042,7 @@ def hint_or_saved(text: str | None, path) -> dict | None:
     return h
 
 
-def _summary_of_file(target: Path, part: int | None, hint: str | None, window) -> dict:
+def _summary_of_file(target: Path, part: int | None, hint: str | None, window, thresholds: dict | None = None) -> dict:
     """A recording analysed (final mode: part `part`, or the first) and summarised, with the hints `hint` (as --hint
     takes them, `saved` too); judged by the pass conditions it keeps (view/conditions.json, wireskein-format §5.12:
     the capture's form asked them), the buses to measure being those its saved hints name."""
@@ -1053,7 +1053,7 @@ def _summary_of_file(target: Path, part: int | None, hint: str | None, window) -
         raise ValueError(f"{target}: no part {k} ({n} parts)")
     hints = hint_or_saved(hint, target)
     from .decode import analyze_file
-    doc = analyze_file(target, hints, "final", [], False, "protocol", window, None, None, False, {},
+    doc = analyze_file(target, hints, "final", [], False, "protocol", window, None, None, False, thresholds or {},
                        k if n > 1 else None, None, None, None)
     r = summary.recording(target.name, rec["tick_hz"], rec["ticks"][k] if rec["ticks"] else 0, n, k,
                           rec["channels"][k] if rec["channels"] else [], rec["lost"])
@@ -1073,7 +1073,7 @@ def summary_cmd(args) -> None:
         from . import verify
         s = summary.of_report(verify.verify(run))
     else:
-        s = _summary_of_file(target, args.part, args.hint, args.window)
+        s = _summary_of_file(target, args.part, args.hint, args.window, _thresholds(args.threshold))
     if s.get("recording") and not s["recording"]["complete"]:
         _incomplete(target)
     print(export.dumps(s) if args.json else "\n".join(summary.text(s)))
@@ -1602,6 +1602,9 @@ def _main() -> None:
     sm.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                     help="only the items inside this time range of the part")
     sm.add_argument("--hint", default=None, help=HINT_HELP)
+    sm.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
+                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
+                         "read at a threshold found from their samples unless off)")
     sm.add_argument("--allow-unchecked", action="store_true", help="a run's checks not made do not fail it")
     inf = sub.add_parser("info", help="what a WireSkein file holds: channels, rates, metadata, attachments, notes")
     inf.add_argument("file", type=Path)

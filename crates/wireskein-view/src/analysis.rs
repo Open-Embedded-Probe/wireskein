@@ -20,6 +20,8 @@ pub enum Verdict {
     Ambiguous,
     /// a bus a decode spec named (read with its roles, however weak the evidence)
     Declared,
+    /// a bus read by its lines' names: too little was sent to tell it by
+    Named,
     Other(String),
 }
 
@@ -31,6 +33,7 @@ impl Verdict {
             Verdict::Likely => "likely",
             Verdict::Ambiguous => "ambiguous",
             Verdict::Declared => "declared",
+            Verdict::Named => "named",
             Verdict::Other(x) => x,
         }
     }
@@ -40,6 +43,7 @@ impl Verdict {
             "likely" => Verdict::Likely,
             "ambiguous" => Verdict::Ambiguous,
             "declared" => Verdict::Declared,
+            "named" => Verdict::Named,
             x => Verdict::Other(x.into()),
         }
     }
@@ -47,7 +51,7 @@ impl Verdict {
     pub fn status(&self) -> Status {
         match self {
             Verdict::Confirmed | Verdict::Declared => Status::Ok,
-            Verdict::Likely => Status::Note,
+            Verdict::Likely | Verdict::Named => Status::Note,
             _ => Status::Warn,
         }
     }
@@ -57,6 +61,7 @@ impl Verdict {
             Verdict::Confirmed => "verdict.confirmed",
             Verdict::Likely => "verdict.likely",
             Verdict::Declared => "verdict.declared",
+            Verdict::Named => "verdict.named",
             _ => "verdict.ambiguous",
         }
     }
@@ -167,6 +172,8 @@ pub struct Claim {
     pub unanswered: Option<Unanswered>,
     /// the parts on it, by their addresses (`parts_of`: an I2C's; an SPI's have none)
     pub parts: Vec<Part>,
+    /// the last of each value read on it (`wireskein_analysis::measured`)
+    pub measured: Vec<Value>,
 }
 
 /// A part on a bus: what it is, or what it may be by its address alone.
@@ -968,11 +975,15 @@ fn claim_of(
     let mut reads = None;
     let mut silent = None;
     let mut parts = vec![];
+    let mut measured = vec![];
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
             silent = silent.or_else(|| unanswered(protocol, &c["params"], o));
             if parts.is_empty() {
                 parts = parts_of(o.get("devices"));
+            }
+            if measured.is_empty() {
+                measured = wireskein_analysis::measured(protocol, o, o.get("devices").or(c.get("devices")));
             }
             // (a chip framed as I2C is, with no address and each byte its lowest bit first)
             let turned = protocol == "i2c"
@@ -1082,6 +1093,7 @@ fn claim_of(
         reads,
         unanswered: silent,
         parts,
+        measured,
     }
 }
 

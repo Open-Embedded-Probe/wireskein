@@ -365,6 +365,19 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bit
             .filter_map(|(_, l)| Some((l.as_str(), (scale_bits(doc, c, l, vp)?, vec![]))))
             .collect();
     }
+    if c.protocol == "jtag" && c.params["cjtag"].is_null() {
+        return jtag_bits(doc, c, vp).unwrap_or_default();
+    }
+    if c.protocol == "sht1x" {
+        let line = c.roles.iter().find(|(r, _)| r == "data").map(|(_, l)| l.as_str());
+        let bits = line.and_then(|l| Some((l, (sht_bits(doc, c, l, vp)?, vec![]))));
+        return bits.into_iter().collect();
+    }
+    if c.protocol == "caliper" {
+        let line = c.roles.iter().find(|(r, _)| r == "data").map(|(_, l)| l.as_str());
+        let bits = line.and_then(|l| Some((l, (caliper_bits(doc, c, l, vp)?, vec![]))));
+        return bits.into_iter().collect();
+    }
     if c.protocol == "microwire" {
         return eeprom_bits(doc, c, vp).unwrap_or_default();
     }
@@ -655,6 +668,137 @@ fn scale_bits(doc: &Document, c: &Claim, line: &str, vp: &Viewport) -> Option<Ve
     Some(out)
 }
 
+/// A caliper's bits, each where the clock comes back to where it rests: 24, the reading's lowest first, or a
+/// Digimatic's 52, digit by digit.
+fn caliper_bits(doc: &Document, c: &Claim, line: &str, vp: &Viewport) -> Option<Vec<Bit>> {
+    let clk = c.roles.iter().find(|(r, _)| r == "clk").map(|(_, l)| l.as_str())?;
+    let clk = &doc.lines[doc.line_index(clk)?];
+    let readings = c.layers.iter().find(|l| l.name == "readings")?;
+    let line = &doc.lines[doc.line_index(line)?];
+    let n = if c.params["format"] == "digimatic" { 52 } else { 24 };
+    let other = c.params["inverted"] == true;
+    let (a, b) = span(vp);
+    let mut out = vec![];
+    for i in readings.track.range(a, b) {
+        let it = readings.track.item(i);
+        if !room((it.e - it.s) as f64 / n as f64, vp) {
+            return None;
+        }
+        let mut edges = vec![];
+        clk.src.edges_in(it.s, it.e + 1, 2 * n + 2, &mut edges);
+        if edges.len() != 2 * n {
+            continue;
+        }
+        out.extend(edges.iter().skip(1).step_by(2).enumerate().map(|(k, &t)| {
+            let bit = (crate::measure::level_before(line, t + 1) != 0) != other;
+            (t as f64, bit as u8, if n == 24 { What::Nth(k) } else { What::Data })
+        }));
+    }
+    out.retain(|b| (vp.t0..=vp.t1()).contains(&b.0));
+    Some(out)
+}
+
+/// A Sensirion SHT1x's bits, where the clock rises: after the start (whose second clock is no bit) eight and an
+/// acknowledge, over and over.
+fn sht_bits(doc: &Document, c: &Claim, line: &str, vp: &Viewport) -> Option<Vec<Bit>> {
+    const MOST: usize = 36;
+    let clk = c.roles.iter().find(|(r, _)| r == "clk").map(|(_, l)| l.as_str())?;
+    let clk = &doc.lines[doc.line_index(clk)?];
+    let readings = c.layers.iter().find(|l| l.name == "readings")?;
+    let line = &doc.lines[doc.line_index(line)?];
+    let (a, b) = span(vp);
+    let mut out = vec![];
+    for i in readings.track.range(a, b) {
+        let it = readings.track.item(i);
+        let mut edges = vec![];
+        clk.src.edges_in(it.s, it.e + 1, 2 * MOST + 4, &mut edges);
+        edges.retain(|&t| crate::measure::level_before(clk, t + 1) != 0);
+        // (a measurement waits between its bytes: the room is a clock's, not the reading's share)
+        let clock = edges.windows(2).map(|w| w[1] - w[0]).min()?;
+        if !room(clock as f64, vp) {
+            return None;
+        }
+        out.extend(edges.iter().skip(1).enumerate().map(|(k, &t)| {
+            let bit = crate::measure::level_before(line, t + 1) != 0;
+            (t as f64, bit as u8, if k % 9 == 8 { What::Ack } else { What::Data })
+        }));
+    }
+    out.retain(|b| (vp.t0..=vp.t1()).contains(&b.0));
+    Some(out)
+}
+
+/// The clock's rises in a scan that shift a bit, its first being the capture (`edges` from there on, TMS at each).
+fn shifted(rises: &[(Tick, bool)]) -> Vec<Tick> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum At {
+        Capture,
+        Shift,
+        Exit1,
+        Pause,
+        Exit2,
+    }
+    let mut at = At::Capture;
+    let mut out = vec![];
+    for &(t, tms) in rises {
+        if at == At::Shift {
+            out.push(t);
+        }
+        at = match (at, tms) {
+            (At::Capture | At::Shift | At::Exit2, false) => At::Shift,
+            (At::Capture | At::Shift, true) => At::Exit1,
+            (At::Exit1 | At::Pause, false) => At::Pause,
+            (At::Pause, true) => At::Exit2,
+            (At::Exit1 | At::Exit2, true) => break,
+        };
+    }
+    out
+}
+
+/// A JTAG's bits on TDI and TDO, at the clock's rises that shift them; what they are is the scan's.
+fn jtag_bits<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Option<Vec<(&'a str, Bits)>> {
+    const MOST: usize = 4096;
+    let role = |r: &str| c.roles.iter().find(|x| x.0 == r).map(|x| x.1.as_str());
+    let line = |r: &str| doc.line_index(role(r)?).map(|i| &doc.lines[i]);
+    let (clk, tms) = (line("tck")?, line("tms")?);
+    let scans = c.layers.iter().find(|l| l.name == "scans")?;
+    let (a, b) = span(vp);
+    let mut out: Vec<(&str, Bits)> = ["tdi", "tdo"]
+        .iter()
+        .filter_map(|r| Some((role(r)?, (vec![], vec![]))))
+        .collect();
+    for i in scans.track.range(a, b) {
+        let (it, v) = (scans.track.item(i), scans.value(i));
+        let n = v["bits"].as_u64()? as usize;
+        if !room((it.e - it.s) as f64 / (n + 2) as f64, vp) {
+            return None;
+        }
+        let mut edges = vec![];
+        clk.src.edges_in(it.s, it.e + 1, MOST, &mut edges);
+        let level = |l: &crate::document::DLine, t: Tick| crate::measure::level_before(l, t) != 0;
+        let rises: Vec<(Tick, bool)> = (edges.into_iter())
+            .filter(|&t| level(clk, t + 1))
+            .map(|t| (t, level(tms, t)))
+            .collect();
+        let at = shifted(&rises);
+        if at.len() != n {
+            continue;
+        }
+        for (r, (_, (bits, _))) in ["tdi", "tdo"].iter().filter(|r| role(r).is_some()).zip(&mut out) {
+            // (the first shifted is the number's lowest)
+            let Some(hex) = v[*r].as_str() else { continue };
+            let digits: Vec<u32> = hex.chars().rev().filter_map(|c| c.to_digit(16)).collect();
+            bits.extend(at.iter().enumerate().map(|(k, &t)| {
+                let bit = digits.get(k / 4).is_some_and(|d| d >> (k % 4) & 1 == 1);
+                (t as f64, bit as u8, What::Nth(k))
+            }));
+        }
+    }
+    for (_, (bits, _)) in &mut out {
+        bits.retain(|b| (vp.t0..=vp.t1()).contains(&b.0));
+    }
+    Some(out)
+}
+
 /// An EEPROM's bits: the command's on DI, where the clock takes each, and what is read on DO (on DI where one line is
 /// both), at the clock's falls: the chip sets it after a rise, until the next one.
 fn eeprom_bits<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Option<Vec<(&'a str, Bits)>> {
@@ -914,32 +1058,24 @@ mod tests {
         assert_eq!(down[3], (100.0, 46.0, 101.0, 51.0));
     }
 
-    /// An EEPROM's: the command on DI at the clock's rises, what is read on DO at its falls, as it is until the next rise.
-    #[test]
-    fn an_eeprom_s_command_and_what_it_answers() {
-        let line = |name: &str, edges: Vec<Tick>| wireskein_io::Line {
-            name: name.into(),
+    /// A recording of so many ticks at 1 MHz, each line low at first.
+    fn recorded(lines: &[(&str, Vec<Tick>)], ticks: Tick) -> Document {
+        let line = |(name, edges): &(&str, Vec<Tick>)| wireskein_io::Line {
+            name: name.to_string(),
             initial: 0,
-            edges,
+            edges: edges.clone(),
             step: 1,
             phase: 0,
             reduction: None,
             acquisition: Default::default(),
         };
-        // seven clocks: a start, read, the address 01, then 10
-        let clk = (0..7).flat_map(|k| [1000 + 400 * k, 1200 + 400 * k]).collect();
-        let lines = vec![
-            line("SK", clk),
-            line("DI", vec![900, 1700, 2500, 2700]),
-            line("DO", vec![3050, 3450]),
-        ];
         let part = wireskein_io::Part {
             part: 0,
             parts: None,
-            ticks: 5000,
+            ticks,
             tick0: Some(0),
             meta: Default::default(),
-            lines,
+            lines: lines.iter().map(line).collect(),
             events: vec![],
             analog: vec![],
             skipped: vec![],
@@ -956,7 +1092,64 @@ mod tests {
             parts: vec![part],
         };
         let source = crate::document::Source::Memory(std::sync::Arc::new(cap.clone()));
-        let doc = Document::from_capture(cap, "eeprom", source, 0, &[], &[]).unwrap();
+        Document::from_capture(cap, "made", source, 0, &[], &[]).unwrap()
+    }
+
+    /// A claim's bits in view, by line.
+    fn seen(doc: &Document, c: &Claim, vp: Viewport) -> Vec<(String, Vec<(f64, u8)>)> {
+        (bits_of(doc, c, &vp).into_iter())
+            .map(|(n, (b, _))| (n.to_string(), b.iter().map(|b| (b.0, b.1)).collect()))
+            .collect()
+    }
+
+    /// A JTAG's scan of four bits with a pause in its middle: the clocks that shift, and no other.
+    #[test]
+    fn a_scan_s_bits_are_where_it_shifts() {
+        // capture, shift, two bits (the second leaves), pause, exit2, shift, two bits, update
+        let tms = [0, 0, 1, 0, 1, 0, 0, 1, 1u8];
+        let clk = (0..9).flat_map(|k| [1000 + 400 * k, 1200 + 400 * k]).collect();
+        let (mut edges, mut level) = (vec![], 0);
+        for (k, &b) in tms.iter().enumerate() {
+            if b != level {
+                edges.push(800 + 400 * k as Tick);
+                level = b;
+            }
+        }
+        let doc = recorded(&[("TCK", clk), ("TMS", edges), ("TDI", vec![]), ("TDO", vec![])], 6000);
+        let a = |bits: usize| {
+            json!({"capture": {"tick_hz": [1_000_000, 1]}, "parts": [{"part": 0, "claims": [{
+                "protocol": "jtag", "verdict": "confirmed", "score": 1.0, "params": {},
+                "roles": {"tck": "TCK", "tms": "TMS", "tdi": "TDI", "tdo": "TDO"},
+                "layers": {"scans": [
+                    {"s": 1000, "e": 4200, "type": "DR", "bits": bits, "tdi": "5", "tdo": "c"}]}}]}]})
+        };
+        let names = ["TCK", "TMS", "TDI", "TDO"].map(String::from);
+        let claim = |bits: usize| crate::analysis::from_document(&a(bits), 0, &names).claims.remove(0);
+        let at = [1400.0, 1800.0, 3400.0, 3800.0];
+        let want = |bits: [u8; 4]| at.into_iter().zip(bits).collect::<Vec<_>>();
+        assert_eq!(
+            seen(&doc, &claim(4), Viewport::new(0.0, 10.0, 1000.0)),
+            [
+                ("TDI".to_string(), want([1, 0, 1, 0])),
+                ("TDO".to_string(), want([0, 0, 1, 1]))
+            ]
+        );
+        // (one whose clocks do not come out as the scan has them: nothing said)
+        let none = seen(&doc, &claim(5), Viewport::new(0.0, 10.0, 1000.0));
+        assert!(none.iter().all(|(_, b)| b.is_empty()));
+    }
+
+    /// An EEPROM's: the command on DI at the clock's rises, what is read on DO at its falls, as it is until the next rise.
+    #[test]
+    fn an_eeprom_s_command_and_what_it_answers() {
+        // seven clocks: a start, read, the address 01, then 10
+        let clk = (0..7).flat_map(|k| [1000 + 400 * k, 1200 + 400 * k]).collect();
+        let lines = [
+            ("SK", clk),
+            ("DI", vec![900, 1700, 2500, 2700]),
+            ("DO", vec![3050, 3450]),
+        ];
+        let doc = recorded(&lines, 5000);
         let a = json!({"capture": {"tick_hz": [1_000_000, 1]}, "parts": [{"part": 0, "claims": [{
             "protocol": "microwire", "verdict": "confirmed", "score": 1.0,
             "params": {"address_bits": 2, "data_bits": 2},
@@ -965,11 +1158,7 @@ mod tests {
                 {"s": 1000, "e": 3900, "op": "READ", "addr": 1, "data": "2", "words": 1, "ok": true}]}}]}]});
         let names = ["SK", "DI", "DO"].map(String::from);
         let c = crate::analysis::from_document(&a, 0, &names).claims.remove(0);
-        let at = |tpp: f64| -> Vec<(String, Vec<(f64, u8)>)> {
-            (bits_of(&doc, &c, &Viewport::new(0.0, tpp, 1000.0)).into_iter())
-                .map(|(n, (b, _))| (n.to_string(), b.iter().map(|b| (b.0, b.1)).collect()))
-                .collect()
-        };
+        let at = |tpp: f64| seen(&doc, &c, Viewport::new(0.0, tpp, 1000.0));
         let di = [(1000.0, 1), (1400.0, 1), (1800.0, 0), (2200.0, 0), (2600.0, 1)];
         let want = [("DI", di.to_vec()), ("DO", vec![(3200.0, 1), (3600.0, 0)])];
         assert_eq!(at(10.0), want.map(|(n, b)| (n.to_string(), b)));

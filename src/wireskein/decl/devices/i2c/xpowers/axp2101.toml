@@ -1,0 +1,91 @@
+# Written by hand from the data sheet: a power management chip.
+format = "wireskein-device/1"
+
+[device]
+name = "AXP2101"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x34]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x03
+value = 0x4A
+
+[[register]]
+address = 0x00
+name = "STATUS1"
+
+[[register]]
+address = 0x01
+name = "STATUS2"
+
+[[register]]
+address = 0x03
+name = "CHIP_ID"
+
+[[register]]
+address = 0x10
+name = "COMMON_CONFIG"
+
+[[register]]
+address = 0x18
+name = "CHARGE_GAUGE_WDT"
+
+[[register]]
+address = 0x30
+name = "ADC_CHANNEL_CTRL"
+
+[[register]]
+address = 0x34
+name = "VBAT_H"
+
+[[register]]
+address = 0x38
+name = "VBUS_H"
+
+[[register]]
+address = 0x3A
+name = "VSYS_H"
+
+[[register]]
+address = 0x40
+name = "INTEN1"
+
+[[register]]
+address = 0x48
+name = "INTSTS1"
+
+[[register]]
+address = 0x62
+name = "ICC_CHG_SET"
+
+[[register]]
+address = 0x64
+name = "CV_CHG_VOL_SET"
+
+[[register]]
+address = 0x80
+name = "DC_ONOFF"
+
+[[register]]
+address = 0x82
+name = "DC_VOL0"
+
+[[register]]
+address = 0x90
+name = "LDO_ONOFF0"
+
+[[register]]
+address = 0x92
+name = "LDO_VOL0"
+
+[[register]]
+address = 0xA4
+name = "BAT_PERCENT"
+
+[[value]]
+name = "battery"
+of = [0xA4]
+type = "u8"
+unit = "%"

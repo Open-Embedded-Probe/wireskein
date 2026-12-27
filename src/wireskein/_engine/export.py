@@ -292,7 +292,7 @@ def layers_of(n, up=None) -> dict:
         out["frames"] = list(n.output.items)
     elif a == "jtag":
         out["scans"] = list(n.output.items)
-    elif a in ("dht", "hx711"):
+    elif a in ("dht", "hx711", "caliper", "sht1x"):
         out["readings"] = list(n.output.items)
     elif a == "microwire":
         out["transactions"] = list(n.output.items)
@@ -332,9 +332,9 @@ def _mdio_addresses(rows: list) -> None:
                 at[key] = (at[key] + 1) & 0xFFFF
 
 
-FINAL = {"i2c": "transactions", "spi": ("sd", "commands", "transfers"), "uart": ("nmea", "modbus_rtu", "midi", "rc", "lines", "bytes"),
+FINAL = {"i2c": "transactions", "spi": ("sd", "commands", "transfers"), "uart": ("nmea", "modbus_rtu", "midi", "rc", "modules", "lines", "bytes"),
          "lin": "frames", "dmx512": "packets", "rvswd": ("dm", "dmi"), "swio": ("dm", "dmi"), "sync_unknown": ("transfers", "summary"),
-         "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "microwire": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "lcd8080": "writes", "parallel": "transfers", "can": "frames", "rgb_led": "frames", "onewire": "resets",
+         "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "microwire": "transactions", "caliper": "readings", "sht1x": "readings", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "lcd8080": "writes", "parallel": "transfers", "can": "frames", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": ("transactions", "packets")}
 
 
@@ -428,7 +428,7 @@ def _window_items(lay: dict, s0: int, s1: int) -> dict:
 
 DEPTHS = ("transport", "frames", "protocol", "device")
 LOWER = {"i2c": "transactions", "spi": "transfers", "uart": "bytes", "lin": "frames", "dmx512": "packets",
-         "rvswd": "dmi", "swio": "dmi", "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "microwire": "transactions", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "lcd8080": "writes", "parallel": "transfers", "can": "frames", "sync_unknown": "transfers", "rgb_led": "frames", "onewire": "resets",
+         "rvswd": "dmi", "swio": "dmi", "swd": "packets", "mdio": "frames", "ps2": "frames", "sdmmc": "frames", "wiegand": "frames", "swim": "transactions", "microwire": "transactions", "caliper": "readings", "sht1x": "readings", "cec": "messages", "usb_pd": "packets", "spdif": "subframes", "dali": "frames", "dcc": "packets", "sent": "messages", "j1850": "frames", "i2s": "frames", "jtag": "scans", "dshot": "frames", "ook": "frames", "dht": "readings", "hx711": "readings", "hd44780": "messages", "lcd8080": "writes", "parallel": "transfers", "can": "frames", "sync_unknown": "transfers", "rgb_led": "frames", "onewire": "resets",
          "ir_nec": "frames", "usb": "packets"}
 
 
@@ -442,11 +442,30 @@ def devices_of(up, with_candidates: bool) -> list[dict]:
     return out
 
 
-def known_devices(up) -> list[dict]:
-    """The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one."""
-    return [{"device": m.device, "level": m.level,
-             **({"address": m.evidence["address"]} if isinstance(m.evidence.get("address"), int) else {})}
-            for m in getattr(up, "devices", None) or [] if m.level in ("identified", "consistent")]
+def last_values(rows) -> list[dict]:
+    """The last of each value some readings give (`values`: name, value, unit), in the order they first came, with the
+    converter's `channel` or the thermometer's `rom` it is of; one whose check does not hold gives none."""
+    out = {}
+    for r in rows or ():
+        if r.get("ok") is False or r.get("checksum_ok") is False:
+            continue
+        of = {k: r[k] for k in ("channel", "rom") if r.get(k) is not None}
+        for v in r.get("values") or ():
+            out[v.get("name"), of.get("channel"), of.get("rom")] = {**v, **of}
+    return list(out.values())
+
+
+def known_devices(up, lay: dict) -> list[dict]:
+    """The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one, the
+    last of each value it gave."""
+    out = []
+    for m in getattr(up, "devices", None) or []:
+        if m.level in ("identified", "consistent"):
+            got = last_values(m.messages) or last_values(lay.get("modules"))
+            out.append({"device": m.device, "level": m.level,
+                        **({"address": m.evidence["address"]} if isinstance(m.evidence.get("address"), int) else {}),
+                        **({"values": got} if got else {})})
+    return out
 
 
 def export(res, cap, mode: str = "final", select: list[str] | None = None, alternatives: bool = False,
@@ -479,7 +498,7 @@ def export(res, cap, mode: str = "final", select: list[str] | None = None, alter
                     ds = devices_of(up, with_candidates=True)
                     if ds:
                         rec["devices"] = ds
-                elif ds := known_devices(up):
+                elif ds := known_devices(up, lay):
                     rec["devices"] = ds
         elif mode == "all":
             rec["layers"] = lay

@@ -99,7 +99,7 @@ def ten_bit_items(items: list[dict]) -> list[dict]:
 
 def regrade(c: Claim, total: float, margin: float) -> str:
     """A claim's verdict again at a raised score and margin (after the upper stage), by the rule that gave it."""
-    if c.verdict == "unknown-sync":
+    if c.verdict in ("unknown-sync", "named"):
         return c.verdict
     v = _verdict(total, margin, c.runner_up is not None)
     return "likely" if c.held and v == "confirmed" else v
@@ -2136,13 +2136,13 @@ UNKNOWN_FIT = 0.9         # a known word reading's length fit and check rate thi
 UNKNOWN_KNOWN_MIN = 0.5   # ... scoring this at least
 UNKNOWN_EVIDENCE = 16     # ... and against the unknown reading (frames of one length, nothing checked) these
 SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc", "hx711",
-                  "microwire", "hd44780", "lcd8080", "parallel"}
+                  "microwire", "caliper", "sht1x", "hd44780", "lcd8080", "parallel"}
 ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
 # the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
               "rvswd", "swio", "can", "hx711", "microwire", "dshot", "ook", "hd44780", "lcd8080",
-              "parallel"}
+              "parallel", "caliper", "sht1x"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850",

@@ -337,6 +337,82 @@ fn read(g: &Group) -> Option<Candidate> {
     best
 }
 
+/// The reading of lines told to be a JTAG's (`crate::named`), whatever their bits weigh: the scans the walk of TMS
+/// gives. None where it gives no whole one, or where TDI changes outside the shift states, as a line of a bus named
+/// so for another reason does. (TDO may: undriven there, it goes where it is pulled.) The lines settled as a group's
+/// are, else as they were captured: a clock of a sample or two a half is no glitch where it is told to be the clock.
+pub fn fixed(view: &View, tck: &str, tms: &str, tdi: Option<&str>, tdo: Option<&str>) -> Option<Candidate> {
+    let of = |n: &str| view.channels.iter().find(|c| c.name == n).cloned();
+    let clk = of(tck)?;
+    let lines: Vec<_> = [Some(tck), Some(tms), tdi, tdo]
+        .into_iter()
+        .flatten()
+        .filter_map(of)
+        .collect();
+    let part = View::new(view.rate, view.n_samples, lines).ok()?;
+    let roles = [("tck", Some(tck)), ("tms", Some(tms)), ("tdi", tdi), ("tdo", tdo)];
+    let settled = groups(&part)
+        .into_iter()
+        .find(|g| g.clock == tck)
+        .and_then(|g| told(view, &roles, g.how, g.width, (g.rises, g.falls)));
+    settled.or_else(|| {
+        let one = |k: usize| clk.edges.iter().skip(k).step_by(2).copied().collect::<Vec<i64>>();
+        let up = clk.initial as usize;
+        told(view, &roles, 0, 0, (one(up), one(1 - up)))
+    })
+}
+
+/// A reading of `fixed`'s lines, taken at the clock's rises, what is no longer than `width` left out of the lines.
+fn told(
+    view: &View,
+    roles: &[(&str, Option<&str>); 4],
+    how: usize,
+    width: i64,
+    (rises, falls): (Vec<i64>, Vec<i64>),
+) -> Option<Candidate> {
+    let bits = |n: &str| -> Option<Vec<u8>> {
+        let ch = view.channels.iter().find(|c| c.name == n)?;
+        let settled = match width {
+            0 => ch.edges.to_vec(),
+            k => crate::kernels::deglitch(ch.edges, k),
+        };
+        Some(crate::clocked::sample(ch.initial, &settled, &rises, &falls))
+    };
+    let (tms, tdi, tdo) = (roles[1].1?, roles[2].1, roles[3].1);
+    let m = bits(tms)?;
+    let (i, o) = (tdi.and_then(bits), tdo.and_then(bits));
+    let st = walk(&m);
+    let sc = scans(&st, &rises, i.as_deref(), o.as_deref(), Some(&m));
+    if !sc.iter().any(|s| s.bits() > 0) {
+        return None;
+    }
+    let (inside, all) = i.as_deref().map_or((0, 0), |r| changes_in_shift(r, &st));
+    if (inside as f64) < IN_SHIFT * all as f64 {
+        return None;
+    }
+    let ir: Vec<usize> = sc.iter().filter(|s| s.ir).map(|s| s.bits()).collect();
+    let mut params = Map::new();
+    params.insert("sample_edge".into(), json!("rise"));
+    if let Some(n) = mode(&ir) {
+        params.insert("ir_bits".into(), json!(n));
+    }
+    params.insert("clean".into(), json!(crate::clocked::CLEANS[how]));
+    let mut evidence = Map::new();
+    evidence.insert("scans".into(), json!(sc.len()));
+    evidence.insert("ir_scans".into(), json!(ir.len()));
+    Some(Candidate {
+        protocol: "jtag".into(),
+        roles: (roles.iter())
+            .filter_map(|&(r, l)| Some((r.to_string(), l?.to_string())))
+            .collect(),
+        score: 0.0,
+        alt: None,
+        params,
+        evidence,
+        layers: crate::claim::raw(serde_json::to_string(&json!({ "scans": scan_items(&sc, false) })).unwrap()),
+    })
+}
+
 /// The JTAG readings of a part: each clock's group of data lines read on its rises.
 pub fn candidates(view: &View) -> Vec<Candidate> {
     candidates_of(&groups(view))

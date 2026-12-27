@@ -1,0 +1,50 @@
+# Written by hand from the data sheet: a gas sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SGP40 / SGP41"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x59]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x260F
+name = "measure raw signal"
+response = 3
+
+[[command]]
+code = 0x2612
+name = "condition"
+response = 3
+
+[[command]]
+code = 0x2619
+name = "measure raw signals"
+response = 6
+
+[[command]]
+code = 0x280E
+name = "self test"
+response = 3
+
+[[command]]
+code = 0x3615
+name = "heater off"
+
+[[command]]
+code = 0x3682
+name = "get serial number"
+response = 9
+
+[[value]]
+name = "VOC, raw"
+of = [0x260F, 0x2612, 0x2619]
+type = "u16"
+
+[[value]]
+name = "NOx, raw"
+of = [0x2619]
+type = "u16"
+at = 3

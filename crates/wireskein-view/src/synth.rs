@@ -418,6 +418,7 @@ fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<S
         reads: None,
         unanswered: None,
         parts: vec![],
+        measured: vec![],
     };
     Analysis {
         claims: vec![claim],

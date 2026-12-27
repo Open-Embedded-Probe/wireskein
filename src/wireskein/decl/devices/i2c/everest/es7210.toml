@@ -1,0 +1,65 @@
+# Written by hand from the data sheet: a microphones' converter.
+format = "wireskein-device/1"
+
+[device]
+name = "ES7210"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40, 0x41, 0x42, 0x43]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xFD
+value = 0x72
+
+[[register]]
+address = 0x00
+name = "RESET"
+
+[[register]]
+address = 0x01
+name = "CLOCK_OFF"
+
+[[register]]
+address = 0x02
+name = "MAINCLK"
+
+[[register]]
+address = 0x06
+name = "POWER_DOWN"
+
+[[register]]
+address = 0x11
+name = "SDP_INTERFACE1"
+
+[[register]]
+address = 0x12
+name = "SDP_INTERFACE2"
+
+[[register]]
+address = 0x40
+name = "ANALOG"
+
+[[register]]
+address = 0x43
+name = "MIC1_GAIN"
+
+[[register]]
+address = 0x44
+name = "MIC2_GAIN"
+
+[[register]]
+address = 0x45
+name = "MIC3_GAIN"
+
+[[register]]
+address = 0x46
+name = "MIC4_GAIN"
+
+[[register]]
+address = 0xFD
+name = "CHIP_ID1"
+
+[[register]]
+address = 0xFE
+name = "CHIP_ID2"

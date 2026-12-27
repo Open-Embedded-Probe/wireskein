@@ -10,6 +10,8 @@ Three kinds of description, following how datasheets describe devices:
   display        a display on SPI, its commands told by a line of their own (display.py)
   ads1115        a converter whose range is told before its result (ads1115.py)
   eeprom         a memory: a place in it, then its bytes; a monitor's (eeprom.py)
+  switch         a bus put through to one of several channels (i2cparts.py)
+  ht16k33        a driver of LED digits and matrices (i2cparts.py)
   reading, blocks  parts on SPI with readings alone, with several blocks of registers (spiparts.py)
   (message framing for UART upper protocols lives in analyzers/upper.py and duplex.py)
 
@@ -27,7 +29,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import ads1115, defs, display, eeprom, lcd, lcd8080, oled, spiparts, tm1637
+from . import ads1115, defs, display, eeprom, i2cparts, lcd, lcd8080, oled, spiparts, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -418,12 +420,15 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
                     claims.append(Match(p["device"]["name"], "identified", got[0] | {"address": a, "pack": p["_file"]},
                                         got[1]))
             continue
-        if kind == "ads1115":
+        if kind in ("ads1115", "switch", "ht16k33"):
             for a in sorted(set(p["device"]["addresses"]) & set(seen)):
-                if (got := ads1115.read([t for t in txs if t["addr"] == a])):
+                own = [t for t in txs if t["addr"] == a]
+                got = (i2cparts.switch(a, txs) if kind == "switch" else
+                       i2cparts.ht16k33(own) if kind == "ht16k33" else ads1115.read(own) or True)
+                if isinstance(got, tuple):
                     claims.append(Match(p["device"]["name"], "consistent", got[0] | {"address": a, "pack": p["_file"]},
                                         got[1]))
-                else:
+                elif got:
                     cands[a][p["device"]["name"]] = 0.0
             continue
         if kind == "eeprom":
@@ -450,6 +455,16 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
                 continue
             m.evidence |= {"address": a, "pack": p["_file"]}
             claims.append(m)
+    # (a check tells whose rules it follows, not which part: one that gave its identity, then the one that has all that
+    # is asked)
+    def tells(m: Match) -> tuple[bool, float]:
+        return m.evidence["identity_hits"] > 0, _fit(m) or 0.0
+    checked = [m for m in claims if m.level == "identified" and {"crc_passed", "identity_hits"} <= m.evidence.keys()]
+    best = {}
+    for m in checked:
+        a = m.evidence["address"]
+        best[a] = max(best.get(a, (False, 0.0)), tells(m))
+    claims = [m for m in claims if m not in checked or tells(m) == best[m.evidence["address"]]]
     # (a part told surely: no other whose use fits as well)
     sure = {m.evidence["address"] for m in claims if m.level == "identified"}
     out = _merge_indistinguishable([m for m in claims if m.level == "identified" or m.evidence["address"] not in sure])

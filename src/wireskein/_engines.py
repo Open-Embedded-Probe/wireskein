@@ -71,6 +71,7 @@ def main(view, hints: dict | None = None):
             if "dc_pin" in m.evidence:
                 _no_select(c, m.evidence["dc_pin"], res.roots)
     name_directions(res.claims)
+    directions_by_name(res.claims)
     name_device(res.claims)
     return res
 
@@ -272,6 +273,40 @@ def displays_without_select(view, claims, hints: dict | None) -> None:
             claims[:] = [c for c in claims if c.bus != free.bus]
 
 
+# (not SDI and SDO: a part's names, or as often its controller's, the other way about)
+_SENDS = {"MOSI", "COPI", "SI", "DI", "DIN", "SPIMOSI"}
+_ANSWERS = {"MISO", "CIPO", "SO", "DO", "DOUT", "SPIMISO"}
+_CONTROL = {"SCK", "SCLK", "CLK", "SPICLK", "SCLOCK", "CS", "NCS", "CSN", "CSB", "SS", "NSS", "SSN", "SSEL", "SEL", "CE",
+            "SPICS", "CSX"}
+
+
+def _named_direction(line: str) -> str | None:
+    """"mosi" or "miso" where a line's name says it is (named::role)."""
+    for w in re.split(r"[\W_]+", line.upper()):
+        w = w.rstrip("0123456789")
+        if w in _SENDS | _ANSWERS | _CONTROL:
+            return "mosi" if w in _SENDS else "miso" if w in _ANSWERS else None
+    return None
+
+
+def directions_by_name(claims) -> None:
+    """The data lines of the SPI claims whose signal does not tell which is which (direction "unknown"), by their names:
+    MOSI, MISO and the like (direction "names"). As the Rust core's (named::directions)."""
+    other = {"mosi": "miso", "miso": "mosi"}
+    for c in claims:
+        if c.protocol != "spi" or c.params.get("direction") != "unknown":
+            continue
+        data = {r: ln for r, ln in sorted(c.roles.items()) if r.startswith("data")}
+        says = [_named_direction(ln) for ln in data.values()]
+        if len(says) == 2 and None in says and says != [None, None]:        # (one named tells the other)
+            says = [s or other[says[1 - k]] for k, s in enumerate(says)]
+        if None in says or len(says) > 2 or len(set(says)) != len(says):
+            continue
+        roles = {r: ln for r, ln in c.roles.items() if r not in data}
+        c.roles = dict(sorted({**roles, **dict(zip(says, data.values()))}.items()))
+        c.params = {**c.params, "direction": "names"}
+
+
 def name_directions(claims) -> None:
     """The SPI claims' data lines named by direction where it can be told (docs/analysis-format.md §3.1: mosi,
     miso), once for each bus: the claims of one clock and the same data lines (a bus's targets, each on its select)
@@ -430,6 +465,7 @@ def rust(view, hints: dict | None = None, readings: bool = False) -> ForeignResu
             if _RANK.get(v, -1) > _RANK.get(c.verdict, -1):
                 c.verdict = v
     name_directions(claims)
+    directions_by_name(claims)
     name_device(claims)
     return res
 
