@@ -99,6 +99,26 @@ def test_an_address_that_never_answers_is_said(tmp_path, sent, silent):
     assert ("worth a look: no answer x4" in text) == (len(alone) == 4), text       # (more than `no_answer` lists)
 
 
+def test_the_parts_on_a_bus_are_said(tmp_path):
+    """Those known by what they said: a flash by its ID on SPI, an ADXL345 by its own at 0x53."""
+    import numpy as np
+
+    from wireskein import _fileformat as fileformat
+    from wireskein._engine import fileio, gen
+    lines = {k: gen.Wave(int(k in ("CS", "SCL", "SDA"))) for k in ("SCK", "MOSI", "MISO", "CS", "SCL", "SDA")}
+    frames = [(b"\x9f\0\0\0", b"\0\xef\x40\x18"), (b"\x06", b"\0"), (b"\x05\0", b"\0\x02")] * 2
+    gen.spi(lines["SCK"], lines["MOSI"], lines["MISO"], lines["CS"], 50e-6, frames, 1e6)
+    ask = [{"addr": 0x53, "rw": "write", "bytes": [0]}, {"addr": 0x53, "rw": "read", "bytes": [0xE5]}]
+    end = gen.i2c(lines["SCL"], lines["SDA"], 50e-6, ask * 3, 400e3)
+    cap = gen.quantize(lines, 20e6, end + 1e-4, np.random.default_rng(0))
+    f = fileformat.write(tmp_path / "parts.wireskein", 20_000_000, parts=[fileformat.Part(
+        [fileio.to_channel(c, cap.n_samples) for c in cap.channels], {}, 0)])
+    got = {b["protocol"]: b.get("devices") for b in json.loads(run("summary", f, "--json")[0])["buses"]}
+    assert got == {"spi": [{"device": "SPI NOR flash"}], "i2c": [{"device": "ADXL345", "address": 0x53}]}
+    text = run("summary", f)[0]
+    assert "mosi=MOSI with SPI NOR flash  " in text and "sda=SDA with ADXL345 0x53  " in text, text
+
+
 def test_a_can_node_with_nobody_to_acknowledge_it_is_said():
     f = DATA / "can_truth" / "can_B_no_ack.wireskein"
     (b,) = json.loads(run("summary", f, "--json")[0])["buses"]

@@ -170,7 +170,7 @@ RVSWD には `bits` と `frames` だけがあります。
 | キー | 意味 |
 | --- | --- |
 | `part`、`ticks`、`tick0`、`start_ns` など | §2.1 と同じ |
-| `claims[]` | 証拠が裏付けるもの: `protocol`、`roles`（役割 → チャンネル）、`verdict`（`confirmed` / `likely` / `ambiguous` / `unknown-sync`）、`score`、`margin`、`params`、それに `result`（`--mode final`、`--depth` まで）、`layers` と `evidence`（`--mode all`。`evidence` はエンジン独自の測定値で、キーはエンジンによって異なり、形式で定めたものではない）または `--select` で指定した層、`reading`、`clock_speeds`、`undersampled`（§3.1。`clk` の役割を持つ主張に付く）、`devices`（`--depth device`）、`runner_up`（`--alternatives`）。CS ごとにターゲットがつながった 1 本の SPI バスでは、ターゲットごとに主張を出し、すべて同じ `bus` を持つ（共有の CLK とデータ線はどれにも入る）。tick は区画の tick 0 から |
+| `claims[]` | 証拠が裏付けるもの: `protocol`、`roles`（役割 → チャンネル）、`verdict`（`confirmed` / `likely` / `ambiguous` / `unknown-sync`）、`score`、`margin`、`params`、それに `result`（`--mode final`、`--depth` まで）、`layers` と `evidence`（`--mode all`。`evidence` はエンジン独自の測定値で、キーはエンジンによって異なり、形式で定めたものではない）または `--select` で指定した層、`reading`、`clock_speeds`、`undersampled`（§3.1。`clk` の役割を持つ主張に付く）、`devices`（通信の内容から分かった部品: `device`、`level`、I2C では `address`。`--depth device` では全部。§3）、`runner_up`（`--alternatives`）。CS ごとにターゲットがつながった 1 本の SPI バスでは、ターゲットごとに主張を出し、すべて同じ `bus` を持つ（共有の CLK とデータ線はどれにも入る）。tick は区画の tick 0 から |
 | `relations[]` | 組にして読んだ主張（コマンドの信号線とその応答）: `scpi` とその `exchanges`、UART の組の上のユーザー定義のプロトコル（`uart_pair`、[プロトコルの追加](protocols.ja.md) §3.1）とその `messages`、`checks_passed`、`checks_failed` |
 | `thresholds_found` | 指定がなくてもロジックとして読んだアナログチャンネル（デジタルの信号であるもの）: `{NAME: [LOW, HIGH]}`。サンプルから見つけたしきい値（ボルト）。`--threshold` で変えるか、読まないようにできる |
 | `findings` | 気を付けて見たい所（§4.2）。なければキーごとない |

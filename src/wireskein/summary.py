@@ -229,6 +229,16 @@ def found_on(findings: list, i: int, rate_hz: float) -> list[dict]:
     return list(out.values())
 
 
+def devices_of(devices) -> list[dict]:
+    """The parts on a bus that are known by what they said, by their addresses (Device)."""
+    out = []
+    for d in devices if isinstance(devices, list) else ():
+        if isinstance(d, dict) and d.get("level") != "address_only" and isinstance(d.get("device"), str):
+            a = (d.get("evidence") or {}).get("address", d.get("address"))
+            out.append({"device": d["device"], **({"address": a} if isinstance(a, int) else {})})
+    return sorted(out, key=lambda d: d.get("address", -1))
+
+
 def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
     """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document), of a recording
     of `rate_hz` ticks a second."""
@@ -262,6 +272,8 @@ def bus_of_document(i: int, c: dict, rate_hz: float) -> dict:
          "params": _sorted(c.get("params")),
          "items": dict(sorted(items.items())), "errors": max(bad, not_ok, not_fit), "unread": unread,
          "restored": max(restored, _count(r.get("restored")))}
+    if known := devices_of(c.get("devices")):
+        b["devices"] = known
     off = off_usual(b["protocol"], c.get("params"), rate_hz)
     if off:
         b["off_usual"] = off
@@ -558,6 +570,10 @@ def text(s: dict) -> list[str]:
                 what += f" mode {p['mode']}"
             if isinstance(p.get("device"), str):
                 what += f" {p['device']}"
+            parts = [d["device"] + (f" 0x{d['address']:02x}" if "address" in d else "")
+                     for d in b.get("devices") or [] if d["device"] != p.get("device")]
+            if parts:
+                what += f" with {', '.join(parts)}"
             items = [_counted(n, k) for k, n in b["items"].items()] or ["no items"]
             tail = f"{', '.join(items)}, {_counted(b['errors'], 'errors')}"
             if b["unread"]:

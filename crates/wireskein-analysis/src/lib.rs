@@ -460,12 +460,30 @@ pub fn claim_doc_shaped(
                     if !ds.is_empty() {
                         out.insert("devices".into(), Value::Array(ds));
                     }
+                } else if let Some(ds) = known_devices(&lay) {
+                    out.insert("devices".into(), ds);
                 }
             }
         },
     }
     out.extend(notes);
     Some(Value::Object(out))
+}
+
+/// The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one (Python's
+/// `export.known_devices`).
+fn known_devices(lay: &Map<String, Value>) -> Option<Value> {
+    let all = lay.get("devices")?.as_array()?.iter();
+    let known = all.filter(|m| matches!(m["level"].as_str(), Some("identified" | "consistent")));
+    let short = known.map(|m| {
+        let mut d = json!({"device": m["device"], "level": m["level"]});
+        if let Some(a) = m["evidence"].get("address").filter(|a| a.is_i64()) {
+            d["address"] = a.clone();
+        }
+        d
+    });
+    let ds: Vec<Value> = short.collect();
+    (!ds.is_empty()).then(|| ds.into())
 }
 
 /// A part's claims as the document gives them (`claim_doc_shaped` with what analyze tells beside each: its notes and

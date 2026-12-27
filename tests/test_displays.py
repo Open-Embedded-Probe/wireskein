@@ -73,9 +73,10 @@ def said(c):
 PIXELS = np.random.default_rng(4).integers(0, 256, 8 * 4 * 2, dtype=np.uint8).tobytes()
 
 
-@pytest.mark.parametrize("one_select", [False, True])
-def test_a_colour_display(one_select):
-    c = read(*lines(split(ILI9341 + window(16, 300, 23, 303, PIXELS)), one_select, 5e-6 if one_select else 20e-6))
+@pytest.mark.parametrize("one_select, rest", [(False, 20e-6), (False, 5e-6), (True, 5e-6)])
+def test_a_colour_display(one_select, rest):
+    c = read(*lines(split(ILI9341 + window(16, 300, 23, 303, PIXELS)), one_select, rest))
+    assert c["verdict"] == "confirmed"
     d, texts = said(c)
     assert (d["device"], d["level"]) == ("ILI9341", "identified")
     assert texts == ["reset", "setting 0xcb: 0x39 0x2c 0x00 0x34 0x02", "setting 0xcf: 0x00 0xc1 0x30",

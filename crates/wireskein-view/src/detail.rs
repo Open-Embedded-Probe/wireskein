@@ -268,7 +268,8 @@ impl Session {
                         fill(t("detail.part_perhaps"), &[("names", names)])
                     };
                     let label = if k == 0 { t("detail.parts") } else { "" };
-                    out.rows.push(row(label, format!("0x{:02x} {what}", p.addr)));
+                    out.rows
+                        .push(row(label, p.addr.map_or(what.clone(), |a| format!("0x{a:02x} {what}"))));
                 }
                 for l in &c.layers {
                     let mut name = layer_name(&l.name, lang);

@@ -116,7 +116,7 @@
     },
     "device": {
       "required": {"device": "str", "level": "str"},
-      "optional": {"evidence": "dict", "messages": "[dict]"}
+      "optional": {"address": "int", "evidence": "dict", "messages": "[dict]"}
     },
     "sampled.bits": {
       "required": {"clock": "str", "data": "[str]", "sample_edge": "str", "t": "[int]", "values": "[[int]]",

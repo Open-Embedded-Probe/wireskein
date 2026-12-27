@@ -165,20 +165,28 @@ pub struct Claim {
     pub reads: Option<crate::reads::Reads>,
     /// who does not answer on it (`unanswered`; None: nobody missing)
     pub unanswered: Option<Unanswered>,
-    /// the parts on it, by their addresses (`parts_of`: an I2C's)
+    /// the parts on it, by their addresses (`parts_of`: an I2C's; an SPI's have none)
     pub parts: Vec<Part>,
 }
 
 /// A part on a bus: what it is, or what it may be by its address alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
-    pub addr: i64,
+    pub addr: Option<i64>,
     pub names: Vec<String>,
     pub known: bool,
 }
 
-/// The parts of a bus's layer `devices`, in their addresses' order.
-fn parts_of(devices: Option<&Value>) -> Vec<Part> {
+impl Part {
+    /// "BME280 0x76".
+    pub fn text(&self) -> String {
+        let names = self.names.join(", ");
+        self.addr.map_or(names.clone(), |a| format!("{names} 0x{a:02x}"))
+    }
+}
+
+/// The parts of a bus's `devices` (its layer, or beside a final reading: the known ones), in their addresses' order.
+pub fn parts_of(devices: Option<&Value>) -> Vec<Part> {
     let all = devices.and_then(|d| d.as_array()).into_iter().flatten();
     let mut out: Vec<Part> = all
         .filter_map(|d| {
@@ -189,7 +197,7 @@ fn parts_of(devices: Option<&Value>) -> Vec<Part> {
                 let chips = d["evidence"]["chips"].as_array()?;
                 chips.iter().filter_map(|c| c.as_str().map(String::from)).collect()
             };
-            let addr = d["evidence"]["address"].as_i64()?;
+            let addr = d["evidence"]["address"].as_i64().or(d["address"].as_i64());
             Some(Part { addr, names, known })
         })
         .collect();
@@ -1037,6 +1045,9 @@ fn claim_of(
             }
         }
     }
+    if parts.is_empty() {
+        parts = parts_of(c.get("devices"));
+    }
     // (a flash's transfers, each line's bits by themselves, say less than its commands and their parts: after them)
     if layers.iter().any(|(_, l)| l.name == "commands") {
         layers
@@ -1334,13 +1345,20 @@ mod tests {
         let d = json!([
             {"device": "SHT30", "level": "identified", "evidence": {"address": 0x44}},
             {"device": "candidates", "level": "address_only", "evidence": {"address": 0x29, "chips": ["VL53L0X"]}},
-            {"device": "SFDP flash", "level": "identified", "evidence": {}},
+            {"device": "SPI NOR flash", "level": "identified", "evidence": {}},
         ]);
-        let got: Vec<(i64, String, bool)> = parts_of(Some(&d))
-            .into_iter()
-            .map(|p| (p.addr, p.names.join(", "), p.known))
-            .collect();
-        assert_eq!(got, [(0x29, "VL53L0X".into(), false), (0x44, "SHT30".into(), true)]);
+        let got: Vec<(String, bool)> = parts_of(Some(&d)).iter().map(|p| (p.text(), p.known)).collect();
+        assert_eq!(
+            got,
+            [
+                ("SPI NOR flash".into(), true),
+                ("VL53L0X 0x29".into(), false),
+                ("SHT30 0x44".into(), true)
+            ]
+        );
+        // (beside a final reading)
+        let short = json!([{"device": "SHT30", "level": "identified", "address": 0x44}]);
+        assert_eq!(parts_of(Some(&short))[0].text(), "SHT30 0x44");
         assert!(parts_of(None).is_empty());
     }
 

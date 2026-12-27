@@ -131,6 +131,9 @@ pub struct Bus {
     pub unread: usize,
     /// items read with a lost clock restored
     pub restored: usize,
+    /// the parts on it that are known by what they said (absent: none)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<Device>,
     /// a UART's rate near a usual one but off it (absent: a usual rate, or one of its own)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off_usual: Option<OffUsual>,
@@ -140,6 +143,39 @@ pub struct Bus {
     /// what the analysis found worth a look on it, by kind (absent: nothing)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Found>,
+}
+
+/// A part on a bus, and its address where it has one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<i64>,
+}
+
+fn devices_of(parts: &[crate::analysis::Part]) -> Vec<Device> {
+    let known = parts.iter().filter(|p| p.known);
+    known
+        .map(|p| Device {
+            device: p.names.join(", "),
+            address: p.addr,
+        })
+        .collect()
+}
+
+impl Bus {
+    /// "BME280 0x76, SHT30 0x44": its parts, but the one its settings name already (a TM1637).
+    pub fn devices_text(&self) -> Option<String> {
+        let own = self.params["device"].as_str();
+        let of = self.devices.iter().filter(|d| Some(d.device.as_str()) != own);
+        let all: Vec<String> = of
+            .map(|d| match d.address {
+                Some(a) => format!("{} 0x{a:02x}", d.device),
+                None => d.device.clone(),
+            })
+            .collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
 }
 
 /// A kind of thing found worth a look on a bus (docs/analysis-format.md §4.2).
@@ -508,6 +544,7 @@ pub fn bus_of(i: usize, c: &Claim, rate: f64) -> Bus {
         errors: k.errors,
         unread: k.unread,
         restored: k.restored,
+        devices: devices_of(&c.parts),
         off_usual: OffUsual::of(&c.protocol, &c.params, rate),
         no_answer: c.unanswered.as_ref().map(NoAnswer::from),
         findings: vec![],
@@ -1020,7 +1057,8 @@ impl Summary {
                         "declared" => t("verdict.declared"),
                         x => x,
                     };
-                    let mut parts: Vec<String> = b.items.iter().map(|(l, n)| format!("{l} {n}")).collect();
+                    let mut parts: Vec<String> = b.devices_text().into_iter().collect();
+                    parts.extend(b.items.iter().map(|(l, n)| format!("{l} {n}")));
                     parts.push(fill(t("summary.errors"), &[("n", b.errors.to_string())]));
                     if b.unread > 0 {
                         parts.push(fill(t("summary.unread"), &[("n", b.unread.to_string())]));
@@ -1301,6 +1339,7 @@ pub fn bus_of_document(i: usize, c: &Value, rate: f64) -> Bus {
             .or_else(|| c["uninterpreted_summary"]["count"].as_u64().map(|n| n as usize))
             .unwrap_or_else(|| count(&r["unread"])),
         restored: restored.max(count(&r["restored"])),
+        devices: devices_of(&crate::analysis::parts_of(c.get("devices"))),
         off_usual: OffUsual::of(c["protocol"].as_str().unwrap_or(""), &c["params"], rate),
         no_answer: c["result"]
             .as_object()
@@ -1452,6 +1491,9 @@ impl Summary {
                 }
                 if let Some(d) = b.params.get("device").and_then(|v| v.as_str()) {
                     what += &format!(" {d}");
+                }
+                if let Some(d) = b.devices_text() {
+                    what += &format!(" with {d}");
                 }
                 let mut items: Vec<String> = b.items.iter().map(|(l, n)| counted(*n, l)).collect();
                 if items.is_empty() {

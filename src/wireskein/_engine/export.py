@@ -436,6 +436,13 @@ def devices_of(up, with_candidates: bool) -> list[dict]:
     return out
 
 
+def known_devices(up) -> list[dict]:
+    """The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one."""
+    return [{"device": m.device, "level": m.level,
+             **({"address": m.evidence["address"]} if isinstance(m.evidence.get("address"), int) else {})}
+            for m in getattr(up, "devices", None) or [] if m.level in ("identified", "consistent")]
+
+
 def export(res, cap, mode: str = "final", select: list[str] | None = None, alternatives: bool = False,
            window: tuple[int, int] | None = None, depth: str = "protocol") -> dict:
     doc = {"rate": cap.rate, "n_samples": cap.n_samples, "claims": []}
@@ -466,6 +473,8 @@ def export(res, cap, mode: str = "final", select: list[str] | None = None, alter
                     ds = devices_of(up, with_candidates=True)
                     if ds:
                         rec["devices"] = ds
+                elif ds := known_devices(up):
+                    rec["devices"] = ds
         elif mode == "all":
             rec["layers"] = lay
             rec["evidence"] = {k: (float(v) if isinstance(v, (np.floating, float, np.integer)) else v)

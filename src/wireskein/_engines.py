@@ -57,7 +57,7 @@ def main(view, hints: dict | None = None):
     res = staged.analyze(view, hints)
     res.hints = hints
     displays_without_select(view, res.claims, hints)
-    command_lines(view, res.claims)
+    command_lines(view, res.claims, res.roots)
     mine = [c for c in res.claims if not c.bus and c.node.output is not None]
     ups, res.relations = _upper.run([reading(c.node, c.total) for c in mine], float(view.rate), hints)
     for c, up in zip(mine, ups):
@@ -66,6 +66,9 @@ def main(view, hints: dict | None = None):
         if d:
             c.total, c.margin = up.score, c.margin + d
             c.verdict = staged.regrade(c, c.total, c.margin)
+        for m in up.devices if c.protocol == "spi" else ():
+            if "dc_pin" in m.evidence:
+                _no_select(c, m.evidence["dc_pin"], res.roots)
     name_directions(res.claims)
     name_device(res.claims)
     return res
@@ -166,12 +169,25 @@ def command_select(transfers: list, lines: list) -> str | None:
     return next((ln for ln in lines if one(ln)), None)
 
 
-def command_lines(view, claims) -> None:
+def _no_select(c, dc: str, roots) -> None:
+    """A claim whose line `dc` tells a display's commands: the reading of the bus with that line as its select is no
+    rival of it any more; its margin is over the next one."""
+    other = c.runner_up
+    if other is None or other.analyzer != "spi" or other.roles.get("cs") != dc:
+        return
+    lines = set(c.roles.values())
+    rest = [float(n.total) for n in roots if lines & set(n.roles.values())
+            and not (n.analyzer == "spi" and n.roles.get("clk") == c.roles["clk"])]
+    c.runner_up, c.margin = None, c.total - max(rest, default=0.0)
+    c.verdict = staged.regrade(c, c.total, c.margin)
+
+
+def command_lines(view, claims, roots=()) -> None:
     """The SPI claims read over with the line that tells a display's commands from data, where one that no claim has
     does so: it moves between the transfers as often as in them (low before the select, or between a command and its
     data), as no data line does, so the reading left it out. By its look (command_select) where the bus has a select;
     without one, or where several commands come before their data (a small OLED's), only by what is said (display.py).
-    As the Rust core's spi::with_command_line."""
+    As the Rust core's spi::with_command_line. roots: every reading (_no_select)."""
     from dataclasses import replace
 
     from ._engine import display
@@ -216,6 +232,7 @@ def command_lines(view, claims) -> None:
             c.node.layers = {**lay, "bits": sb, "frames": replace(fr, source=sb)}
             c.roles = c.node.roles = {**c.roles, role: ch.name}
             used.add(ch.name)
+            _no_select(c, ch.name, roots)
             break
 
 
