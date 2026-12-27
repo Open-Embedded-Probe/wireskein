@@ -1,0 +1,101 @@
+# Written by hand from the data sheet: a USB PD sink that works by itself.
+format = "wireskein-device/1"
+
+[device]
+name = "STUSB4500"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x28, 0x29, 0x2A, 0x2B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x2F
+value = 0x21
+
+[[identify]]
+register = 0x2F
+value = 0x25
+
+[[register]]
+address = 0x06
+name = "BCD_TYPEC_REV"
+
+[[register]]
+address = 0x08
+name = "BCD_USBPD_REV"
+
+[[register]]
+address = 0x0B
+name = "ALERT_STATUS"
+
+[[register]]
+address = 0x0C
+name = "ALERT_MASK"
+
+[[register]]
+address = 0x0D
+name = "PORT_STATUS_0"
+
+[[register]]
+address = 0x0E
+name = "PORT_STATUS_1"
+
+[[register]]
+address = 0x0F
+name = "TYPEC_MONITORING_0"
+
+[[register]]
+address = 0x10
+name = "TYPEC_MONITORING_1"
+
+[[register]]
+address = 0x11
+name = "CC_STATUS"
+
+[[register]]
+address = 0x13
+name = "HW_FAULT_0"
+
+[[register]]
+address = 0x14
+name = "HW_FAULT_1"
+
+[[register]]
+address = 0x16
+name = "PRT_STATUS"
+
+[[register]]
+address = 0x1A
+name = "PD_COMMAND"
+
+[[register]]
+address = 0x23
+name = "RESET"
+
+[[register]]
+address = 0x2F
+name = "DEVICE_ID"
+
+[[register]]
+address = 0x51
+name = "TX_HEADER"
+
+[[register]]
+address = 0x70
+name = "PDO_COUNT"
+
+[[register]]
+address = 0x85
+name = "PDO_1"
+
+[[register]]
+address = 0x89
+name = "PDO_2"
+
+[[register]]
+address = 0x8D
+name = "PDO_3"
+
+[[register]]
+address = 0x91
+name = "RDO"

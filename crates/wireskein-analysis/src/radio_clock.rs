@@ -14,6 +14,8 @@ const NEAR_S: f64 = 0.06;
 const FLASH_S: f64 = 0.03;
 /// Changes a second at most, noise and all.
 const CHANGES: f64 = 40.0;
+/// And at least: a second has two, a line with fewer is mostly at rest (or its rate was not given).
+const FEW: f64 = 0.5;
 /// Marks a tenth of a minute apart, seen: for a JJY or a WWVB; and others there may be, one in so many seconds.
 const MARKS: usize = 2;
 const STRAY: usize = 20;
@@ -244,7 +246,7 @@ fn marks(s: &[Second], mark: impl Fn(&Second) -> bool) -> Option<usize> {
 /// A line that is a radio clock's, or None: the stations it may be, its seconds, and the time of a minute's start.
 pub fn read(edges: &[i64], initial: u8, rate: f64) -> Option<Value> {
     let span = (edges.last()? - edges[0]) as f64 / rate;
-    if span < LEAST as f64 - 1.0 || edges.len() as f64 > CHANGES * span {
+    if span < LEAST as f64 - 1.0 || !(FEW * span..=CHANGES * span).contains(&(edges.len() as f64)) {
         return None;
     }
     [true, false].into_iter().find_map(|up| {

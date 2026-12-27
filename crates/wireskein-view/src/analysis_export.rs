@@ -194,7 +194,7 @@ impl ExportWork {
         }
         if !read {
             let lines: &[wireskein_io::Line] = whole.as_deref().unwrap_or(&p.lines);
-            let (claims, relations, findings) = wireskein_analysis::analyze_found(
+            let (claims, relations, mut findings) = wireskein_analysis::analyze_found(
                 lines,
                 &p.volts,
                 p.tick_hz,
@@ -209,6 +209,7 @@ impl ExportWork {
                 &wireskein_analysis::other_lines::used(&claims),
                 p.tick_hz,
             );
+            wireskein_analysis::findings::of_other_lines(&does, lines, p.tick_hz, &mut findings);
             if !does.is_empty() || claims.is_empty() {
                 part.insert("other_lines".into(), Value::Array(does));
             }

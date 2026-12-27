@@ -3041,11 +3041,13 @@ pub const DIRECTION_WORD: usize = 8; // bits: a command's word, the answer's lin
 /// an SD card's, a sensor's register address), its line idle meanwhile. Which line moves first was asked before (rust
 /// plan notes §82): random bits both ways give that to one line or the other half the time, and the tail at 1 % named
 /// one random bus in a hundred, half of them the wrong way round; a line holding still through the command in most
-/// of the transfers random bits never give (rust plan notes §89). None when no line does so.
+/// of the transfers random bits never give (rust plan notes §89). None when no line does so. Where the other line holds
+/// still to the end of every such transfer, it may as well be the controller's, with nothing to say to a converter that
+/// only answers: told so only where each of them is of the one line and the names do not say otherwise.
 /// transfers: each with its bit order (`lsb`: each byte's lowest bit sent first).
 pub fn sender<'a>(transfers: &[(&Map<String, Value>, bool)], lines: &[&'a str; 2]) -> Option<&'a str> {
     let w = DIRECTION_WORD;
-    let (mut votes, mut total) = ([0usize; 2], 0usize);
+    let (mut votes, mut answered, mut total) = ([0usize; 2], [false; 2], 0usize);
     for (t, lsb) in transfers {
         let hex = lines.map(|l| t.get(l).and_then(|v| v.as_str()));
         let [Some(a), Some(b)] = hex else { continue };
@@ -3054,16 +3056,24 @@ pub fn sender<'a>(transfers: &[(&Map<String, Value>, bool)], lines: &[&'a str; 2
         }
         total += 1;
         // (still: no change within the first word)
-        let still = [a, b].map(|h| first_change(h, *lsb).is_none_or(|k| k >= w));
-        match still {
-            [false, true] => votes[0] += 1,
-            [true, false] => votes[1] += 1,
-            _ => {}
+        let first = [a, b].map(|h| first_change(h, *lsb));
+        if let Some(i) = match first.map(|k| k.is_none_or(|k| k >= w)) {
+            [false, true] => Some(0),
+            [true, false] => Some(1),
+            _ => None,
+        } {
+            votes[i] += 1;
+            answered[i] |= first[1 - i].is_some();
         }
     }
+    let otherwise = |i: usize| {
+        let says = lines.map(crate::named::direction);
+        votes[1 - i] > 0 || says[i] == Some("miso") || says[1 - i] == Some("mosi")
+    };
     let chance = 0.5f64.powi(w as i32 - 2);
     (0..2)
         .find(|&i| 2 * votes[i] > total && crate::i2c::tail(total, votes[i], chance) <= DIRECTION_CHANCE)
+        .filter(|&i| answered[i] || !otherwise(i))
         .map(|i| lines[i])
 }
 
@@ -3154,9 +3164,10 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
                 _ => None,
             })
             .map(String::from);
-        // (a part that only answers: a thermocouple's converter)
+        // (a part that only answers: a thermocouple's converter, a shift register read in)
+        let loaded = members.iter().any(|&i| claims[i].params.contains_key("load"));
         let answers = match ls.as_slice() {
-            [a] if mosi.is_none() => devices.iter().any(|d| d["evidence"]["answer_pin"] == **a),
+            [a] if mosi.is_none() => devices.iter().any(|d| d["evidence"]["answer_pin"] == **a) || loaded,
             _ => false,
         };
         for &i in &members {
@@ -3186,6 +3197,25 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_only_line_that_moves_is_the_controllers_unless_the_names_say_otherwise() {
+        // a converter: zeros go out, results come in
+        let told = |lines: &[&str; 2]| {
+            let maps: Vec<Map<String, Value>> = (0..12)
+                .map(|k| {
+                    json!({lines[0]: "000000", lines[1]: format!("1234{:02x}", 9 * k)})
+                        .as_object()
+                        .cloned()
+                        .unwrap()
+                })
+                .collect();
+            let all: Vec<_> = maps.iter().map(|m| (m, false)).collect();
+            sender(&all, lines).map(|s| s.to_string())
+        };
+        assert_eq!(told(&["MOSI", "MISO"]), None);
+        assert_eq!(told(&["MISO", "MOSI"]).as_deref(), Some("MOSI"));
+    }
 
     #[test]
     fn the_data_lines_named_by_who_sends_while_the_other_holds_still_or_the_command_a_pack_read() {

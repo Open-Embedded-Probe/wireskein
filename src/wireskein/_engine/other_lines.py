@@ -8,11 +8,15 @@ import math
 
 import numpy as np
 
-from . import copies, radio_clock
+from . import beside, copies, counter, drives, matrix, pdm, radio_clock
 from .analog import LEAST_SWING_V
+from .model import Channel
 
 MOST = 100_000   # the changes of a line looked at, from its first
 PERIODS = 5      # a clock: this many periods at least, ...
+FEW = (6, 0.02)  # ... or, where each is as the others this nearly, this many (its rises' and its falls')
+HELD = 40        # of so many changes at most it is told how long it is high and low
+TACHO_HZ = 1000.0        # a fan tells its turns so often at most
 ODD = 50         # ... and all but one in so many of them alike
 SMALL_SWING_V = 0.05     # a signal of volts too small to be read as digital is told by its two ends from here on
 STEADY = 0.02    # a clock's high told as one share: its least and its most this near
@@ -31,6 +35,11 @@ BOUNCE_S = (10e-3, 30e-3)        # a contact that bounces: changes this near are
                                  # this far apart, ...
 BOUNCES = 60                     # ... so many at most in one, ...
 CONTACT = (3, 2)                 # ... so many presses and releases, so many of them bouncing
+CLICKS = (24, 0.9, 0.4)         # ... or, of so many changes where they take turns this surely, this share so near
+SETTLE_S = (3e-3, 1e-3, 0.3e-3, 0.1e-3)    # a rotary encoder's contacts bounce: changes this near are one, ...
+SETTLED = (8, 3.0)               # ... then so many of each line and more, so many times as far apart (the middle one)
+ASKED = (("dht", 17.5e-3, 26e-3, 0.25), ("onewire", 470e-6, 520e-6, 2e-3))     # a line at rest high, told low alone: a
+                                 # DHT's start or a 1-Wire reset (that long, so far apart and more) nobody answers
 PHASES = (8, 8, 0.95, 0.2)       # a stepper motor's four phases: so many lines alike in how often they change at most,
                                  # so many steps, this share of them as they must be; changes this near, of a step, are
                                  # of one
@@ -52,11 +61,18 @@ SLOTS = (16, 24, 32)             # an I2S's clocks with no data beside: so many 
 SAMPLE_HZ = (8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000)
 SAMPLE_OFF = 0.02                # ... WS this near an audio's sample rate, ...
 IN_STEP = (0.15, 0.9)            # ... and on the bit clock's edges of one way: this near, in bits, this share of them
+TONES = (24, 0.15, 0.9, 1.05)    # a square wave whose frequency changes (a buzzer, a fan's tacho): so many changes,
+                                 # each as long as the one before it this near, this share of them; its highest over
+                                 # its lowest, at least
+NOTE_S = 0.04                    # a note: a frequency kept so long (a fiftieth either way), ...
+NOTES = (3, 32, 0.012)           # ... so many of them, those told at most, this near the scale's
+SCALE = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 
 def _s(ticks, rate: float) -> float:
-    """A time in s, to 0.1 us."""
-    return math.floor(ticks / rate * 1e7 + 0.5) / 1e7
+    """A time in s, to 0.1 us; a shorter one than 1 us to 1 ns."""
+    part = 1e9 if (s := ticks / rate) < 1e-6 else 1e7
+    return math.floor(s * part + 0.5) / part
 
 
 def _ppm(lead, trail, rate: float) -> dict | None:
@@ -135,9 +151,11 @@ def _logic(c, rate: float) -> dict:
     step, seen = max(int(c.step), 1), np.asarray(c.edges[:MOST], np.int64)
     if (d := radio_clock.read(seen, int(c.initial), rate)) is not None:
         return {"line": c.name, **d}
+    if (d := _asked(c, rate)) is not None:
+        return {"line": c.name, **d}
     rises, falls = seen[int(c.initial)::2], seen[int(c.initial) + 1::2]
     per = np.sort(np.diff(rises))
-    if len(per) >= PERIODS:
+    if len(per) >= PERIODS or _few_alike(c, step, rate):
         m = int(per[len(per) // 2])
         odd = int(np.count_nonzero(10 * np.abs(per - m) > max(m, 10 * step)))
         if m >= 4 * step and odd * ODD <= len(per):
@@ -154,6 +172,8 @@ def _logic(c, rate: float) -> dict:
             if d["duty"] >= 1 - PULSES:
                 lows = rises[1:] - falls[:len(rises) - 1]
                 return {**d, "does": "pulses", "low_s": [_s(int(lows.min()), rate), _s(int(lows.max()), rate)]}
+            if drives.a_tacho(c.name) and d["freq_hz"] < TACHO_HZ:
+                return {**d, "rpm": float(math.floor(d["freq_hz"] * 30 + 0.5))}
             if most - least > max(STEADY * m, 2 * step):
                 d["duty_range"] = [math.floor(min(x / m, 1.0) * 1e4 + 0.5) / 1e4 for x in (least, most)]
             return d
@@ -167,9 +187,23 @@ def _logic(c, rate: float) -> dict:
     d = {"line": c.name, "does": "fast" if fast else "moves", "changes": n}
     if not fast and c.initial == 1 and (u := _as_uart(seen, step, rate)):
         d["as_uart"] = u
-    elif not fast:
-        d |= _alike_pulses(seen, int(c.initial), step, rate) or {}
+    elif not fast and (p := _alike_pulses(seen, int(c.initial), step, rate)):
+        d |= p
+    elif not fast and n <= HELD:
+        for k, first in (("high_s", int(c.initial)), ("low_s", 1 - int(c.initial))):
+            runs = np.diff(seen)[first::2]
+            if len(runs):
+                d[k] = [_s(int(runs.min()), rate), _s(int(runs.max()), rate)]
     return d
+
+
+def _few_alike(c, step: int, rate: float) -> bool:
+    """Whether a line changes a few times only, each period as the others: a light that blinks, once a second."""
+    e = np.asarray(c.edges[:MOST], np.int64)
+    per = e[2:] - e[:-2]
+    if len(per) < FEW[0] or per.max() - per.min() > max(FEW[1] * per.min(), 2 * step):
+        return False
+    return not (int(c.initial) == 1 and _as_uart(e, step, rate))
 
 
 def _alike_pulses(seen, initial: int, step: int, rate: float) -> dict | None:
@@ -295,7 +329,9 @@ def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
     g = np.diff(t)
     amid = turn[1:] & turn[:-1]
     near = np.minimum(g[1:], g[:-1])[amid] >= (EVEN[2] if steady else QUARTER[3]) * np.maximum(g[1:], g[:-1])[amid]
-    if np.count_nonzero(near) < QUARTER[2] * len(near):
+    # (one turned by hand rests at each click, a few steps from the last)
+    clicks = not steady and len(t) >= CLICKS[0] and np.count_nonzero(turn) >= CLICKS[1] * len(turn)
+    if np.count_nonzero(near) < (CLICKS[2] if clicks else QUARTER[2]) * len(near):
         return None
     n = np.arange(1, len(t) + 1)
     la = (int(a.initial) + np.cumsum(~of_b)) % 2
@@ -303,6 +339,40 @@ def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
     # (after its change a line is as the other, or not: which one leads)
     ahead = np.where(of_b, la == lb, la != lb)
     return int(np.count_nonzero(ahead)), int(np.count_nonzero(~ahead))
+
+
+def _settled(c, near: float) -> tuple[Channel, int]:
+    """A line whose changes nearer than so much are one, or none where they end at the level they began at; and the
+    longest such bounce."""
+    e = np.asarray(c.edges[:MOST], np.int64)
+    first = np.flatnonzero(np.concatenate(([True], np.diff(e) >= near)))
+    n = np.diff(np.concatenate((first, [len(e)])))
+    return Channel(c.name, c.initial, e[first[n % 2 == 1]]), int((e[first + n - 1] - e[first]).max())
+
+
+def _bouncing_encoder(a, b, rate: float) -> dict | None:
+    """A rotary encoder whose contacts bounce, read as its changes settle: its steps, and the longest bounce."""
+    for s in SETTLE_S:
+        (x, long), (y, long_y) = _settled(a, s * rate), _settled(b, s * rate)
+        if min(len(x.edges), len(y.edges)) < SETTLED[0]:
+            continue
+        gaps = np.diff(np.sort(np.concatenate((x.edges, y.edges))))
+        if float(np.median(gaps)) >= SETTLED[1] * s * rate and (n := _encoder(x, y)):
+            return {"steps": n, "bounce_s": _s(max(long, long_y), rate)}
+    return None
+
+
+def _asked(c, rate: float) -> dict | None:
+    """A sensor asked again and again, and no answer on the line: a DHT's start, a 1-Wire reset."""
+    e, step = [int(x) for x in c.edges[:MOST]], max(int(c.step), 1)
+    if not c.initial or len(e) < 4 or len(e) % 2:
+        return None
+    low = [b - a for a, b in zip(e[::2], e[1::2])]
+    apart = min(b - a for a, b in zip(e[1::2], e[2::2]))
+    for to, least, most, far in ASKED:
+        if least * rate - step <= min(low) and max(low) <= most * rate + step and apart >= far * rate:
+            return {"does": "asked", "to": to, "count": len(low), "low_s": [_s(min(low), rate), _s(max(low), rate)]}
+    return None
 
 
 def _i2s_clocks(bit, ws, f: float, fs: float, rate: float) -> int | None:
@@ -344,6 +414,46 @@ def _same(c, lines, used: set, rate: float) -> dict | None:
     return None
 
 
+def _tones(c, rate: float) -> dict | None:
+    """A square wave whose frequency changes: a buzzer's tune or siren, a fan's tacho as it speeds up. The lowest and
+    the highest, and the notes where they are the scale's (A4 at 440 Hz)."""
+    e, step = [int(x) for x in c.edges[:MOST]], max(int(c.step), 1)
+    g = [b - a for a, b in itertools.pairwise(e)]
+    if len(g) < TONES[0]:
+        return None
+    like = [abs(b - a) <= max(TONES[1] * max(a, b), 2 * step) for a, b in itertools.pairwise(g)]
+    if sum(like) < TONES[2] * len(like) or sorted(g)[len(g) // 2] < 3 * step:
+        return None
+    twice = [e[k + 4] - e[k] for k in range(len(g) - 3) if like[k] and like[k + 1] and like[k + 2]]
+    if not twice or max(twice) < TONES[3] * min(twice):
+        return None
+    d = {"does": "tones", "changes": len(c.edges), "freq_hz": [2 * rate / max(twice), 2 * rate / min(twice)]}
+    kept, k = [], 0
+    while k + 2 < len(e):
+        first, j = e[k + 2] - e[k], k + 1
+        while j + 2 < len(e) and abs(e[j + 2] - e[j] - first) <= max(first / 50, 2 * step):
+            j += 1
+        # (the edges from k to j + 1 are its own)
+        if e[j + 1] - e[k] >= NOTE_S * rate:
+            kept.append((j + 1 - k) / 2 * rate / (e[j + 1] - e[k]))
+        k = j + 1
+    names = []
+    for f in kept:
+        n = math.floor(12 * math.log2(f / 440) + 0.5)
+        if abs(f / (440 * 2 ** (n / 12)) - 1) > NOTES[2]:
+            break
+        names.append(f"{SCALE[(n + 9) % 12]}{4 + (n + 9) // 12}")
+    if len(names) == len(kept) >= NOTES[0] and len(set(names)) > 1:
+        d["notes"] = names[:NOTES[1]]
+    return d
+
+
+def _microphone(clock, data, rate: float) -> dict | None:
+    """The bits of a microphone (`pdm`) on the clock beside."""
+    m = pdm.read(clock.edges, data.edges, data.initial, rate)
+    return m and {"does": "pdm", "freq_hz": m[0], "channels": len(m[1]), "level_db": m[1]}
+
+
 def of(cap, claims: list = ()) -> list[dict]:
     """What the lines of a part that no claim has do, one entry a line, its voltages too (those a logic line was made of
     are told by it)."""
@@ -351,6 +461,18 @@ def of(cap, claims: list = ()) -> list[dict]:
     rate = float(cap.rate)
     out = [_same(c, cap.channels, used, rate) or _logic(c, rate) for c in cap.channels if c.name not in used]
     free = {c.name: c for c in cap.channels if c.name not in used}
+    entry = {d["line"]: d for d in out}
+    own = [free[d["line"]] for d in out if d["does"] in ("still", "pulses", "moves", "clock", "servo", "fast")]
+    for d in matrix.find(own, rate):
+        entry[d["line"]].clear()
+        entry[d["line"]].update(d)
+    for d in drives.find([c for c in own if entry[c.name]["does"] not in ("still", "keys", "digits")], rate):
+        entry[d["line"]].clear()
+        entry[d["line"]].update(d)
+    apart = ("pulses", "moves", "clock", "servo", "fast")
+    for d in counter.find([c for c in own if entry[c.name]["does"] in apart], rate):
+        entry[d["line"]].clear()
+        entry[d["line"]].update(d)
     told = {d["line"]: d for d in out if d["does"] == "moves" or EVEN[0] <= d.get("duty", 0) <= EVEN[1]}
     for k, x in enumerate(a := list(told)):
         for y in a[k + 1:]:
@@ -360,7 +482,6 @@ def of(cap, claims: list = ()) -> list[dict]:
                     changes = len(free[me].edges)
                     told[me].clear()
                     told[me].update(line=me, does="encoder", changes=changes, steps=list(steps), **{"with": other})
-    apart = ("pulses", "moves", "clock", "servo", "fast")
     for x in out:
         for y in out:
             shared = x.get("part") == "trigger"                     # (one trigger may be of several sensors)
@@ -376,8 +497,28 @@ def of(cap, claims: list = ()) -> list[dict]:
             for c in four:
                 entry[c.name].clear()
                 entry[c.name].update(line=c.name, **d)
+    for x in out:
+        if x["does"] != "clock" or pdm.clock(free[x["line"]].edges, rate) is None:
+            continue
+        for y in out:
+            if y["does"] == "moves" and (d := _microphone(free[x["line"]], free[y["line"]], rate)):
+                a, b = x["line"], y["line"]
+                for me, part, line, other in ((x, "clock", a, b), (y, "data", b, a)):
+                    me.clear()
+                    me.update(line=line, **d, part=part, **{"with": other})
+                break
+    free_yet = [d for d in out if d["does"] == "moves" and "as_uart" not in d]
+    for k, x in enumerate(free_yet):
+        for y in free_yet[k + 1:]:
+            if x["does"] == y["does"] == "moves" and (d := _bouncing_encoder(free[x["line"]], free[y["line"]], rate)):
+                a, b = x["line"], y["line"]
+                for me, line, other, steps in ((x, a, b, d["steps"]), (y, b, a, d["steps"][::-1])):
+                    me.clear()
+                    me.update(line=line, does="encoder", changes=len(free[line].edges), steps=list(steps),
+                              bounce_s=d["bounce_s"], **{"with": other})
     for d in out:
-        if d["does"] == "moves" and "as_uart" not in d and (c := _contact(free[d["line"]], rate)):
+        if d["does"] == "moves" and "as_uart" not in d and (
+                c := _contact(free[d["line"]], rate) or ("pulses" not in d and _tones(free[d["line"]], rate))):
             line = d["line"]
             d.clear()
             d.update(line=line, **c)
@@ -391,6 +532,10 @@ def of(cap, claims: list = ()) -> list[dict]:
                     for d, me, other in ((x, *both), (y, *both[::-1])):
                         d.clear()
                         d.update(line=me, does="i2s_clocks", freq_hz=fs, slot_bits=n, **{"with": other})
+    own = [free[d["line"]] for d in out if d["does"] in (*apart, "contact", "tones")]
+    for d in beside.find(own, [c for c in cap.channels if c.name in used], rate):
+        entry[d["line"]].clear()
+        entry[d["line"]].update(d)
     names = {c.name for c in cap.channels}
     for a in cap.analog:
         if a.name not in names and (v := a.volts()) is not None and len(v):

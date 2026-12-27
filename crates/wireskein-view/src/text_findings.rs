@@ -91,6 +91,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{clocks} clocks, not a multiple of {word}",
         "クロックが {clocks} 回（{word} の倍数でない）",
     ),
+    ("finding.contact_bounce", "Bouncing contact", "ばたつき"),
+    ("finding.contact_bounce.n", "Bounces {time}", "ばたつき {time}"),
+    ("finding.no_echo", "Nothing came back", "何も戻らず"),
+    ("finding.both_on", "Both halves on", "両方が同時に ON"),
     ("finding.led_paused", "Paused in the middle", "途中で途切れた"),
     (
         "finding.led_paused.n",

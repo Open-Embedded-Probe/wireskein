@@ -17,7 +17,59 @@
 - 証拠がなくアドレスが合うだけの定義は、アドレスごとに 1 つの候補一覧にまとめます。使われたレジスタやコマンドを持つものから順に並べ、識別番号を読んで違うと分かったものは入れません。
 - `register_map` は `[[identify]]` で部品を見分けます。`register` と、そこから読める `value` を書きます。比べるのはレジスタの幅全体（`register_bytes`）です。メーカーの番号は別の部品も返すので、部品そのものの番号を書いてください。
 
-型は 5 つと、専用のコードで読む部品が 13 種類あります（`kind = "hd44780"`。I²C のポート拡張 IC につないだ文字液晶。`_engine/lcd.py`。`kind = "oled"`。I²C につないだ小さな OLED。`_engine/oled.py`。`kind = "display"`。SPI につないだ表示器（カラー液晶、OLED、白黒の液晶、電子ペーパー）。`_engine/display.py`。`kind = "ads1115"`。結果の前に測定範囲を決める変換 IC。`_engine/ads1115.py`。`kind = "eeprom"`。24Cxx の仲間のメモリと、モニターの EDID。`_engine/eeprom.py`。`kind = "switch"`。バスのチャンネルを切り替えるスイッチと、`kind = "ht16k33"`。LED 数字表示のドライバー。`_engine/i2cparts.py`。`kind = "tm1637"`。区切り方は I²C と同じですが、アドレスがなく、各バイトを下位ビットから送ります。`_engine/tm1637.py`。`kind = "pn532"`、`"key_chip"`、`"satellites"`、`"onewire_bridge"`。NFC リーダー、鍵を保管する IC、衛星測位の受信機、1-Wire へのブリッジ。それぞれ独自のフレームやコマンドで通信します。読めるのは Rust のコアだけです。`crates/wireskein-core/src/i2cframes.rs`。`kind = "max7219"`。SPI につなぐ LED の数字表示とドットマトリクスのドライバー（複数の直列接続も可）。これも Rust のコアだけです。`crates/wireskein-core/src/max7219.rs`。ここの定義は、使うかどうかを選ぶためのものです）。`register_map`（レジスタ表）、`command_table`（コマンド表）、`blocks`（いくつもの区画を持つ部品。後述）、`reading`（測った値だけを返す部品。後述）はこのフォルダに置き、メッセージのフレーム（NMEA、Modbus、SCPI など）は `_engine/analyzers/` にあります。一致の強さは 3 段階です: `identified`（識別子の値や CRC などの検算が一致）、`consistent`（表には合うが、検算するものがない）、`address_only`（主張はせず、候補一覧だけ）。理由は [設計上の決定](../../../../docs/design.ja.md) §3.4 にあります。
+型は 5 つと、専用のコードで読む部品が 47 種類あります（次の表）。`register_map`（レジスタ表）、`command_table`（コマンド表）、`blocks`（いくつもの区画を持つ部品。後述）、`reading`（測った値だけを返す部品。後述）はこのフォルダに置き、メッセージのフレーム（NMEA、Modbus、SCPI など）は `_engine/analyzers/` にあります。一致の強さは 3 段階です: `identified`（識別子の値や CRC などの検算が一致）、`consistent`（表には合うが、検算するものがない）、`address_only`（主張はせず、候補一覧だけ）。理由は [設計上の決定](../../../../docs/design.ja.md) §3.4 にあります。
+
+| `kind` | バス | 部品 | 読むコード |
+|---|---|---|---|
+| `hd44780` | I²C | ポート拡張 IC につないだ文字液晶 | `_engine/lcd.py` |
+| `oled` | I²C | 小さな OLED | `_engine/oled.py` |
+| `ads1115` | I²C | 結果の前に測定範囲を決める変換 IC | `_engine/ads1115.py` |
+| `eeprom` | I²C | 24Cxx の仲間のメモリと、モニターの EDID | `_engine/eeprom.py` |
+| `switch` | I²C | バスのチャンネルを切り替えるスイッチ | `_engine/i2cparts.py` |
+| `ht16k33` | I²C | LED 数字表示のドライバー | `_engine/i2cparts.py` |
+| `tm1637` | I²C | 区切り方は I²C と同じですが、アドレスがなく、各バイトを下位ビットから送る表示器 | `_engine/tm1637.py` |
+| `pn532` | I²C | NFC リーダー | `i2cframes.rs` |
+| `key_chip` | I²C | 鍵を保管する IC | `i2cframes.rs` |
+| `satellites` | I²C | 衛星測位の受信機 | `i2cframes.rs` |
+| `onewire_bridge` | I²C | 1-Wire へのブリッジ | `i2cframes.rs` |
+| `thermometer_modbus` | I²C | Modbus と同じ形で答える温湿度センサー（AM2320） | `i2cmore.rs` |
+| `adc_settings` | I²C | 答えの最後に設定が付く AD 変換 IC（MCP3421〜MCP3428） | `i2cmore.rs` |
+| `adc_dac` | I²C | 8 ビットの入力 4 つと出力 1 つ（PCF8591） | `i2cmore.rs` |
+| `adc_commands` | I²C | コマンドで選ぶ入力 8 つの AD 変換 IC（ADS7830、ADS7828） | `i2cmore.rs` |
+| `dac_four` | I²C | 出力が 4 つの DA 変換 IC（MCP4728） | `i2cmore.rs` |
+| `barometer` | I²C | 気圧センサーとその校正値（MS5611、MS5607） | `i2cmore.rs` |
+| `radio` | I²C | FM ラジオ（TEA5767） | `i2cmore.rs` |
+| `radio_ring` | I²C | レジスタが輪になっている FM ラジオ（Si4703） | `i2cmore.rs` |
+| `heat_camera` | I²C | 熱を見るカメラ（MLX90640） | `i2cmore.rs` |
+| `audio_nine_bits` | I²C | 9 ビットの設定を書くオーディオ IC（WM8960、WM8978、WM8731） | `i2cmore.rs` |
+| `plain_port` | I²C | レジスタのない 8 本の入出力（PCF8574） | `i2cmore.rs` |
+| `display` | SPI | 表示器（カラー液晶、OLED、白黒の液晶、電子ペーパー） | `_engine/display.py` |
+| `max7219` | SPI | LED の数字表示とドットマトリクスのドライバー（直列接続も可） | `max7219.rs` |
+| `led_strip` | SPI | クロック線のある LED テープ（APA102） | `spiframes.rs` |
+| `touch` | SPI | タッチパネルの IC（XPT2046） | `spiframes.rs` |
+| `spi_ports` | SPI | ポート拡張 IC（MCP23S17） | `spiframes.rs` |
+| `digits_keys` | SPI | 3 本の線でつなぐ LED の数字とキー（TM1638） | `spiframes.rs` |
+| `nfc_spi` | SPI | NFC リーダー（PN532） | `spiframes.rs` |
+| `motor_driver` | SPI | ステッピングモーターのドライバー（TMC2130、TMC5160） | `spiframes.rs` |
+| `rtd` | SPI | 白金測温抵抗体の変換 IC（MAX31865） | `spiframes.rs` |
+| `ethernet_banks` | SPI | レジスタがバンクに分かれたイーサネット IC（ENC28J60） | `spiframes.rs` |
+| `game_pad` | SPI | プレイステーションのコントローラー | `spiframes.rs` |
+| `clock_3wire` | SPI | 3 本の線でつなぐメモリー付きの時計（DS1302） | `spichips.rs` |
+| `spi_memory` | SPI | EEPROM、FRAM、RAM（25LC256、23LC1024）。書いた値の読み返しから、アドレスの長さを決める | `spichips.rs` |
+| `adc_ranges` | SPI | 結果のたびに次のレンジを設定する A/D コンバーター（ADS1118） | `spichips.rs` |
+| `dac` | SPI | D/A コンバーター（MCP4921、MCP4922） | `spichips.rs` |
+| `adjustable` | SPI | デジタルポテンショメーター（MCP41010） | `spichips.rs` |
+| `angle` | SPI | 磁石の角度のセンサー（AS5047、AS5048） | `spichips.rs` |
+| `wave_generator` | SPI | 波形の発生器（AD9833） | `spichips.rs` |
+| `thermocouple` | SPI | レジスターのある熱電対の変換 IC（MAX31856） | `spimore.rs` |
+| `adc_registers` | SPI | レジスターが 4 つの 24 ビット A/D コンバーター（ADS1220） | `spimore.rs` |
+| `adc_inputs` | SPI | 入力が 8 つの 24 ビット A/D コンバーター（ADS1256） | `spimore.rs` |
+| `clock_spi` | SPI | 時計（DS3234、DS1306） | `spimore.rs` |
+| `synthesizer` | SPI | 高周波のシンセサイザー（ADF4351） | `spimore.rs` |
+| `avr_programming` | SPI | AVR への書き込み（ISP） | `spimore.rs` |
+| `sound_decoder` | SPI | 音声のデコーダー（VS1053） | `spimore.rs` |
+
+`.rs` のファイルで読むものは、Rust のコアだけが読めます（`crates/wireskein-core/src/`）。ここの定義に表はなく、使うかどうかを選ぶためのものです。
 
 ### SPI の部品
 

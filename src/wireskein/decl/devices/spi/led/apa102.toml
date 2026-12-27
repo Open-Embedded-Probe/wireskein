@@ -1,0 +1,8 @@
+# LEDs with a clock line (APA102, SK9822; "DotStar"), a strip of them told at once. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "APA102 / SK9822"
+bus = "spi"
+kind = "led_strip"

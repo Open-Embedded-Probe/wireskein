@@ -1,0 +1,8 @@
+# TI ADS1118: a converter of four voltages with a thermometer. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spichips.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ADS1118"
+bus = "spi"
+kind = "adc_ranges"

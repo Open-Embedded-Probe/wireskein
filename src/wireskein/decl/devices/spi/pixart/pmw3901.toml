@@ -1,0 +1,92 @@
+# PixArt PMW3901, PAA5100JE (optical flow over the ground): the first bit is set in a writing. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "PMW3901 / PAA5100"
+bus = "spi"
+kind = "register_map"
+write_bit = 0x80
+
+[[identify]]
+register = 0x00
+value = 0x49
+
+[[register]]
+address = 0x00
+name = "Product_ID"
+
+[[register]]
+address = 0x01
+name = "Revision_ID"
+
+[[register]]
+address = 0x02
+name = "Motion"
+
+[[register]]
+address = 0x03
+name = "Delta_X_L"
+
+[[register]]
+address = 0x04
+name = "Delta_X_H"
+
+[[register]]
+address = 0x05
+name = "Delta_Y_L"
+
+[[register]]
+address = 0x06
+name = "Delta_Y_H"
+
+[[register]]
+address = 0x07
+name = "SQUAL"
+
+[[register]]
+address = 0x08
+name = "RawData_Sum"
+
+[[register]]
+address = 0x0B
+name = "Shutter_L"
+
+[[register]]
+address = 0x0C
+name = "Shutter_H"
+
+[[register]]
+address = 0x15
+name = "Observation"
+
+[[register]]
+address = 0x16
+name = "Motion_Burst"
+
+[[register]]
+address = 0x3A
+name = "Power_Up_Reset"
+
+[[register]]
+address = 0x3B
+name = "Shutdown"
+
+[[register]]
+address = 0x5F
+name = "Inverse_Product_ID"
+
+[[register]]
+address = 0x7F
+name = "Page"
+
+[[value]]
+name = "dx"
+of = [0x16]
+at = 2
+type = "s16le"
+
+[[value]]
+name = "dy"
+of = [0x16]
+at = 4
+type = "s16le"

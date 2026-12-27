@@ -1,0 +1,8 @@
+# Written by hand from the data sheet: converters of up to 18 bits, each answer with the settings it was made by. It has a reader of its own (crates/wireskein-core/src/i2cmore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP3421 / MCP3424"
+bus = "i2c"
+kind = "adc_settings"
+addresses = [0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F]

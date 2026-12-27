@@ -9,8 +9,12 @@
 pub mod align;
 pub mod analog;
 pub mod annotate;
+mod beside;
+mod counter;
 pub mod decode;
+mod drives;
 pub mod findings;
+mod matrix;
 pub mod order;
 pub mod other_lines;
 pub mod radio_clock;
@@ -1233,10 +1237,7 @@ pub fn analyze_file_asked(
         // (select mode gives the layers asked for, and nothing beside them)
         if shape.mode != "select" {
             let volts = volts::of_lines(lines, &p.analog, cap.tick_hz);
-            let found = findings::of(&claims, lines, &volts, rate, p.ticks, window);
-            if !found.is_empty() {
-                d.insert("findings".into(), Value::Array(found));
-            }
+            let mut found = findings::of(&claims, lines, &volts, rate, p.ticks, window);
             if window.is_none() {
                 let used: Vec<&str> = claims
                     .iter()
@@ -1244,9 +1245,13 @@ pub fn analyze_file_asked(
                     .map(|l| l.as_str())
                     .collect();
                 let does = other_lines::of(lines, &p.analog, asked.pins, &used, rate);
+                findings::of_other_lines(&does, lines, rate, &mut found);
                 if !does.is_empty() || claims.is_empty() {
                     d.insert("other_lines".into(), Value::Array(does));
                 }
+            }
+            if !found.is_empty() {
+                d.insert("findings".into(), Value::Array(found));
             }
         }
         if let Some((a, b)) = window {

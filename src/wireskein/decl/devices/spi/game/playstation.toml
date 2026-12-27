@@ -1,0 +1,9 @@
+# The controllers of the PlayStation and the PlayStation 2 (and what plays them on a microcontroller). Written by hand
+# from what is known of them; read by code of its own (crates/wireskein-core/src/spiframes.rs; the Python engine has
+# none).
+format = "wireskein-device/1"
+
+[device]
+name = "PlayStation controller"
+bus = "spi"
+kind = "game_pad"

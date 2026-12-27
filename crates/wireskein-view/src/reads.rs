@@ -432,6 +432,8 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
         None => frame.checked_sub(2 + parity as usize)?,
     };
     let low_rest = c.params["idle"].as_u64() == Some(0);
+    // (a zero that is a short pulse is at its bit's beginning)
+    let pulse = c.params["pulse_s"].as_f64().map(|s| s * doc.tick_hz);
     let (a, b) = span(vp);
     let (mut out, mut cells) = (vec![], vec![]);
     for i in chars.track.range(a, b) {
@@ -448,7 +450,8 @@ fn uart_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &View
         // (from its start bit's beginning to its stop bit's)
         cells.extend((0..n + 2 + parity as usize).map(|k| s as f64 + unit * k as f64));
         let at = |k: usize| s as f64 + unit * (k as f64 + 1.5);
-        let read = |t: f64| ((crate::measure::level_before(line, t.round() as Tick) != 0) != low_rest) as u8;
+        let seen = |t: f64| pulse.map_or(t, |p| t + (p - unit) / 2.0);
+        let read = |t: f64| ((crate::measure::level_before(line, seen(t).round() as Tick) != 0) != low_rest) as u8;
         // (its start and stop too, dimmer: left empty, they look like bits not read)
         out.push((at(0) - unit, 0, What::Start));
         out.extend((0..n).map(|k| (at(k), (value >> k & 1) as u8, What::Nth(k))));

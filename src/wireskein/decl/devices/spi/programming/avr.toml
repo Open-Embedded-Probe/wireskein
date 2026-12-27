@@ -1,0 +1,9 @@
+# An AVR written by a programmer (ISP, ICSP). Written by hand from the data sheets (ATmega328P): instructions of four
+# bytes, many of them in one transfer, so it has a reader of its own (crates/wireskein-core/src/spimore.rs; the Python
+# engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "AVR (ISP)"
+bus = "spi"
+kind = "avr_programming"

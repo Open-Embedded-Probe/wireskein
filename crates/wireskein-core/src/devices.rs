@@ -23,6 +23,7 @@ macro_rules! built_in {
 const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/akm/ak09916.toml",
     "i2c/akm/ak8963.toml",
+    "i2c/ams/as3935.toml",
     "i2c/ams/as5600.toml",
     "i2c/ams/as7341.toml",
     "i2c/ams/ccs811.toml",
@@ -31,6 +32,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ams/tsl2591.toml",
     "i2c/analog/adxl345.toml",
     "i2c/aosong/aht20.toml",
+    "i2c/aosong/am2320.toml",
     "i2c/awinic/aw9523.toml",
     "i2c/bosch/bma400.toml",
     "i2c/bosch/bma423.toml",
@@ -46,18 +48,21 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/bosch/bmp581.toml",
     "i2c/bosch/bno055.toml",
     "i2c/broadcom/apds9960.toml",
+    "i2c/devantech/srf02.toml",
     "i2c/epson/rx8900.toml",
     "i2c/everest/es7210.toml",
     "i2c/everest/es8311.toml",
     "i2c/focaltech/ft6x36.toml",
     "i2c/galaxycore/gc0308.toml",
     "i2c/galaxycore/gc2145.toml",
+    "i2c/garmin/lidar_lite.toml",
     "i2c/goodix/gt911.toml",
     "i2c/hitachi/hd44780.toml",
     "i2c/holtek/ht16k33.toml",
     "i2c/honeywell/hmc5883l.toml",
     "i2c/hynitron/cst816.toml",
     "i2c/infineon/dps310.toml",
+    "i2c/injoinic/ip5306.toml",
     "i2c/invensense/icm20602.toml",
     "i2c/invensense/icm20608.toml",
     "i2c/invensense/icm20948.toml",
@@ -67,6 +72,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/invensense/mpu6500.toml",
     "i2c/invensense/mpu6886.toml",
     "i2c/invensense/mpu9250.toml",
+    "i2c/issi/is31fl3731.toml",
     "i2c/kionix/kxtj3.toml",
     "i2c/liteon/ltr303.toml",
     "i2c/liteon/ltr390.toml",
@@ -77,6 +83,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/maxim/max30100.toml",
     "i2c/maxim/max30102.toml",
     "i2c/melexis/mlx90614.toml",
+    "i2c/melexis/mlx90640.toml",
     "i2c/memsic/mmc5603.toml",
     "i2c/memsic/mmc5983.toml",
     "i2c/microchip/atecc608.toml",
@@ -84,8 +91,11 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/microchip/cap1203.toml",
     "i2c/microchip/eeprom.toml",
     "i2c/microchip/emc2101.toml",
+    "i2c/microchip/mcp23008.toml",
     "i2c/microchip/mcp23017.toml",
+    "i2c/microchip/mcp3421.toml",
     "i2c/microchip/mcp4725.toml",
+    "i2c/microchip/mcp4728.toml",
     "i2c/microchip/mcp7940.toml",
     "i2c/microchip/mcp9600.toml",
     "i2c/microchip/mcp9808.toml",
@@ -101,12 +111,16 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/nxp/pcf85063.toml",
     "i2c/nxp/pcf8523.toml",
     "i2c/nxp/pcf8563.toml",
+    "i2c/nxp/pcf8574.toml",
+    "i2c/nxp/pcf8591.toml",
     "i2c/nxp/pn532.toml",
+    "i2c/nxp/tea5767.toml",
     "i2c/omnivision/ov2640.toml",
     "i2c/omnivision/ov5640.toml",
     "i2c/omnivision/ov7670.toml",
     "i2c/onsemi/fusb302.toml",
     "i2c/onsemi/lc709203f.toml",
+    "i2c/panasonic/amg8833.toml",
     "i2c/pixart/paj7620u2.toml",
     "i2c/qst/qmc5883l.toml",
     "i2c/qst/qmi8658.toml",
@@ -117,6 +131,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/sciosense/ens160.toml",
     "i2c/sensirion/scd30.toml",
     "i2c/sensirion/scd4x.toml",
+    "i2c/sensirion/sdp8xx.toml",
     "i2c/sensirion/sen5x.toml",
     "i2c/sensirion/sgp30.toml",
     "i2c/sensirion/sgp40.toml",
@@ -124,11 +139,14 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/sensirion/sht4x.toml",
     "i2c/sensirion/shtc3.toml",
     "i2c/silabs/si1145.toml",
+    "i2c/silabs/si4703.toml",
     "i2c/silabs/si5351.toml",
     "i2c/silabs/si7021.toml",
     "i2c/solomon/ssd1306.toml",
     "i2c/st/hts221.toml",
     "i2c/st/ism330dhcx.toml",
+    "i2c/st/l3gd20.toml",
+    "i2c/st/l3gd20h.toml",
     "i2c/st/lis2dw12.toml",
     "i2c/st/lis2mdl.toml",
     "i2c/st/lis3dh.toml",
@@ -143,11 +161,15 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/st/lsm9ds1.toml",
     "i2c/st/lsm9ds1_mag.toml",
     "i2c/st/sths34pf80.toml",
+    "i2c/st/stusb4500.toml",
     "i2c/st/vl53l0x.toml",
     "i2c/st/vl53l1x.toml",
     "i2c/st/vl53l4cd.toml",
     "i2c/st/vl6180x.toml",
+    "i2c/te/ms5611.toml",
     "i2c/ti/ads1115.toml",
+    "i2c/ti/ads7828.toml",
+    "i2c/ti/ads7830.toml",
     "i2c/ti/bq27441.toml",
     "i2c/ti/drv2605.toml",
     "i2c/ti/hdc1080.toml",
@@ -160,6 +182,8 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/ina3221.toml",
     "i2c/ti/opt3001.toml",
     "i2c/ti/tca9548a.toml",
+    "i2c/ti/tca9554.toml",
+    "i2c/ti/tca9555.toml",
     "i2c/ti/tmag5273.toml",
     "i2c/ti/tmp102.toml",
     "i2c/ti/tmp116.toml",
@@ -169,14 +193,29 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/vishay/vcnl4040.toml",
     "i2c/vishay/veml6075.toml",
     "i2c/vishay/veml7700.toml",
+    "i2c/wolfson/wm8731.toml",
+    "i2c/wolfson/wm8960.toml",
+    "i2c/wolfson/wm8978.toml",
     "i2c/xpowers/axp192.toml",
     "i2c/xpowers/axp2101.toml",
+    "spi/analog/ad9833.toml",
+    "spi/analog/adf4351.toml",
+    "spi/analog/ads1118.toml",
+    "spi/analog/ads1220.toml",
+    "spi/analog/ads1256.toml",
     "spi/analog/adxl345.toml",
+    "spi/analog/adxl362.toml",
+    "spi/analog/as5047.toml",
     "spi/analog/max31855.toml",
+    "spi/analog/max31856.toml",
+    "spi/analog/max31865.toml",
     "spi/analog/max6675.toml",
     "spi/analog/max7219.toml",
     "spi/analog/mcp3008.toml",
     "spi/analog/mcp3208.toml",
+    "spi/analog/mcp41010.toml",
+    "spi/analog/mcp4922.toml",
+    "spi/audio/vs1053.toml",
     "spi/bosch/bme280.toml",
     "spi/bosch/bmi160.toml",
     "spi/bosch/bmi270.toml",
@@ -184,16 +223,35 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "spi/bosch/bmp388.toml",
     "spi/bosch/bmp390.toml",
     "spi/can/mcp2515.toml",
+    "spi/clock/ds1302.toml",
+    "spi/clock/ds3234.toml",
     "spi/display/displays.toml",
+    "spi/display/tm1638.toml",
+    "spi/display/xpt2046.toml",
+    "spi/flash/spi_nand.toml",
     "spi/flash/spi_nor.toml",
+    "spi/game/playstation.toml",
     "spi/invensense/icm42688.toml",
     "spi/invensense/mpu6500.toml",
     "spi/invensense/mpu9250.toml",
+    "spi/io/ls7366.toml",
+    "spi/io/mcp23s17.toml",
+    "spi/led/apa102.toml",
+    "spi/memory/eeprom.toml",
+    "spi/motor/tmc.toml",
+    "spi/net/enc28j60.toml",
     "spi/net/w5500.toml",
+    "spi/pixart/pmw3360.toml",
+    "spi/pixart/pmw3389.toml",
+    "spi/pixart/pmw3901.toml",
+    "spi/programming/avr.toml",
     "spi/radio/cc1101.toml",
     "spi/radio/nrf24l01.toml",
+    "spi/radio/rfm69.toml",
+    "spi/radio/sx1262.toml",
     "spi/radio/sx1276.toml",
     "spi/rfid/mfrc522.toml",
+    "spi/rfid/pn532.toml",
     "spi/st/lis3dh.toml",
     "spi/st/lps22hb.toml",
     "spi/st/lsm6ds3.toml",
@@ -614,7 +672,7 @@ pub(crate) fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>, writ
 }
 
 /// A clock's register, binary coded decimal ([clock]'s `order`): the bits that count, the least and the most.
-fn clock_range(k: &str) -> Option<(u8, u8, u8)> {
+pub(crate) fn clock_range(k: &str) -> Option<(u8, u8, u8)> {
     Some(match k {
         "second" | "minute" => (0x7F, 0, 59),
         "hour" => (0x3F, 0, 23),
@@ -627,7 +685,7 @@ fn clock_range(k: &str) -> Option<(u8, u8, u8)> {
 }
 
 /// The time a clock's registers tell; None where one of them tells none.
-fn time(b: &[u8], order: &[&str]) -> Option<String> {
+pub(crate) fn time(b: &[u8], order: &[&str]) -> Option<String> {
     let mut got = BTreeMap::new();
     for (&x, &k) in b.iter().zip(order) {
         let (bits, least, most) = clock_range(k)?;
@@ -1182,12 +1240,23 @@ const MAX7219: &str = "max7219";
 
 type Framed = fn(&str, i64, &[Tx]) -> Option<Match>;
 
-/// Those told by frames or commands of their own (`i2cframes`).
-const FRAMED: [(&str, Framed); 4] = [
+/// Those told by frames or commands of their own (`i2cframes`, `i2cmore`).
+const FRAMED: [(&str, Framed); 15] = [
     ("pn532", crate::i2cframes::pn532),
     ("key_chip", crate::i2cframes::key_chip),
     ("satellites", crate::i2cframes::satellites),
     ("onewire_bridge", crate::i2cframes::onewire_bridge),
+    ("thermometer_modbus", crate::i2cmore::thermometer_modbus),
+    ("adc_settings", crate::i2cmore::adc_settings),
+    ("adc_dac", crate::i2cmore::adc_dac),
+    ("adc_commands", crate::i2cmore::adc_commands),
+    ("dac_four", crate::i2cmore::dac_four),
+    ("barometer", crate::i2cmore::barometer),
+    ("radio", crate::i2cmore::radio),
+    ("radio_ring", crate::i2cmore::radio_ring),
+    ("heat_camera", crate::i2cmore::heat_camera),
+    ("audio_nine_bits", crate::i2cmore::audio_nine_bits),
+    ("plain_port", crate::i2cmore::plain_port),
 ];
 
 pub(crate) fn kind(p: &toml::Table) -> &str {
@@ -1217,14 +1286,27 @@ pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &P
                 m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
                 m
             }),
+            k if crate::spiframes::reads(k) => crate::spiframes::read(k, p, lines, spans),
             _ => crate::spiparts::read(p, lines, spans, flash),
         })
         .collect();
+    // (what the only line answers are no commands)
+    if let Some((line, _)) = crate::spiframes::answers_alone(lines) {
+        out.retain(|m| m.evidence.get("command_pin").is_none_or(|p| p != line));
+    }
     // (a part told surely, or by all that it is sent: no other whose commands fit as well)
     let pin = |m: &Match| m.evidence.get("command_pin").cloned();
     let first = |m: &Match| m.level == "identified" || m.evidence.contains_key("readings");
     let sure: Vec<Option<Value>> = out.iter().filter(|m| first(m)).map(pin).collect();
     out.retain(|m| first(m) || !sure.contains(&pin(m)));
+    // (of tables of commands that fit, those that know the most of what is sent)
+    let strange = |m: &Match| m.evidence.get("unknown_commands").and_then(Value::as_u64);
+    let least = |p: &Option<Value>| out.iter().filter(|m| pin(m) == *p).filter_map(strange).min();
+    let keep: Vec<bool> = (out.iter())
+        .map(|m| m.level == "identified" || strange(m).is_none() || strange(m) == least(&pin(m)))
+        .collect();
+    let mut keep = keep.into_iter();
+    out.retain(|_| keep.next() == Some(true));
     out
 }
 

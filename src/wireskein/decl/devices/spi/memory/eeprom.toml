@@ -1,0 +1,8 @@
+# Memories whose addresses are not a flash's (25LC256, 25LC040, MB85RS64) and RAMs (23LC1024). Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spichips.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "SPI EEPROM / RAM"
+bus = "spi"
+kind = "spi_memory"

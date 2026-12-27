@@ -28,14 +28,17 @@ def _round(x: float) -> int:
 
 
 def _uart_format(p: dict) -> str | None:
-    """A UART's characters, where they are not of 8 data bits without a parity: "7E1" (the view's
-    lane_info::uart_format)."""
+    """A UART's characters, where they are not of 8 data bits without a parity: "7E1"; "IrDA" or "KNX" where its zeros
+    are short pulses (the view's lane_info::uart_format)."""
     parity = {"even": "E", "odd": "O"}.get(p.get("parity"), "N")
     n = p.get("L")
     if not isinstance(n, int) or isinstance(n, bool):
         return None
     data = n - (2 if parity == "N" else 3)        # (a start bit, the data, the parity, a stop bit)
-    return None if (data, parity) == (8, "N") or data < 0 else f"{data}{parity}1"
+    if data < 0:
+        return None
+    pulses = {"irda": "IrDA", "knx": "KNX"}.get(p.get("pulses"))
+    return " ".join(filter(None, ["" if (data, parity) == (8, "N") else f"{data}{parity}1", pulses])) or None
 
 
 def _count(v) -> int:
@@ -217,6 +220,8 @@ FOUND = {
     "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise",
     "short_setup": "data late before the clock", "ringing": "ringing",
     "not_read": "read badly or not at all",
+    "contact_bounce": "bouncing contact", "no_echo": "no echo came back",
+    "both_on": "both halves of a bridge on at once",
     "names_crossed": "lines read in other roles than their names say",
 }
 # (kinds the summary's text says by a key of the bus's, where it has it)
@@ -541,14 +546,10 @@ REMOTE_HZ = (30e3, 60e3)     # the carriers infrared remotes use
 
 
 def _time_text(s: float) -> str:
-    """A time to three digits: "10 us", "1.5 ms"."""
-    v, u = (s, "s") if s >= 1 else (s * 1e3, "ms") if s >= 1e-3 else (s * 1e6, "us")
+    """A time to three digits: "41.7 ns", "10 us", "1.5 ms"."""
+    v, u = ((s, "s") if s >= 1 else (s * 1e3, "ms") if s >= 1e-3 else
+            (s * 1e6, "us") if s >= 1e-6 or s <= 0 else (s * 1e9, "ns"))
     return f"{v:.3g} {u}"
-
-
-def _short_time(s: float) -> str:
-    """A time to three digits, down to ns: "41.7 ns", "1.5 us"."""
-    return f"{s * 1e9:.3g} ns" if s < 1e-6 else _time_text(s)
 
 
 def other_lines_text(does: list, buses: bool) -> list[str]:
@@ -566,6 +567,8 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
         elif d["does"] == "clock":
             high = " to ".join(f"{x * 1e2:.3g}" for x in d.get("duty_range", [d["duty"]]))
             what = f"{'a PWM' if 'duty_range' in d else 'a steady square wave'} of {_hz(d['freq_hz'])}, high {high} %"
+            if "rpm" in d:
+                what += f": {d['rpm']:.4g} rpm of a fan of two pulses a turn"
         elif d["does"] == "pulses":
             low = "low " if "low_s" in d else ""
             a, b = (_time_text(x) for x in d.get("low_s", d.get("high_s")))
@@ -580,12 +583,34 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
                     "its data line silent, or not captured")
         elif d["does"] == "same":
             late = d["late_s"]
-            when = f", {_short_time(abs(late))} {'after' if late > 0 else 'before'} it" if late else ""
+            when = f", {_time_text(abs(late))} {'after' if late > 0 else 'before'} it" if late else ""
             what = f"the same as {d['with']}{when}"
         elif d["does"] == "encoder":
             a, b = max(d["steps"]), min(d["steps"])
             ways = f"{a} one way, {b} the other" if b else "all one way"
             what = f"two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {a + b} steps, {ways}"
+            if "bounce_s" in d:
+                what = (f"a rotary encoder: {a + b} steps, {ways}, its contacts bouncing up to "
+                        f"{_time_text(d['bounce_s'])}")
+        elif d["does"] == "asked":
+            a, b = (_time_text(x) for x in d["low_s"])
+            who = "a DHT sensor is asked" if d["to"] == "dht" else "1-Wire devices are asked who is there"
+            what = f"{who} {d['count']} times (low for {a if a == b else f'{a} to {b}'}), and nothing answers"
+        elif d["does"] == "dimmer" and d["part"] == "zero":
+            what = f"the zero crossings of the mains, {d['mains_hz']} Hz, a dimmer's gate {d['with']} fired after each"
+        elif d["does"] == "dimmer":
+            (a, b), power = (_time_text(x) for x in d["delay_s"]), [f"{x * 100:.3g}" for x in d["power"]]
+            what = (f"a dimmer's gate, fired {a if a == b else f'{a} to {b}'} after each zero crossing on {d['with']}: "
+                    f"{' to '.join(dict.fromkeys(power))} % of the power")
+        elif d["does"] == "latch":
+            what = (f"a {'low' if d['low'] else 'high'} pulse of {_time_text(d['width_s'])} {d['when']} each transfer on "
+                    f"{d['with']}, as a shift register's latch or load: {d['pulses']} of them")
+        elif d["does"] == "enable":
+            what = (f"{'low' if d['low'] else 'high'} while {d['with']} is busy and only then, {d['count']} times: "
+                    "an enable (an RS-485 driver's, a select)")
+        elif d["does"] == "flow":
+            what = (f"{d['with']} waits while it is {'low' if d['low'] else 'high'}, {d['count']} times: flow control "
+                    "(RTS / CTS) or a busy line")
         elif d["does"] == "phases":
             a, b = d["steps"]
             what = {"wave": "one after another, as a stepper motor's four phases (one at a time) or the digits of a "
@@ -607,6 +632,54 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
             a, b = (_time_text(x) for x in d["held_s"])
             what = (f"a button's or a switch's contact, {d['presses']} times for {a if a == b else f'{a} to {b}'}, "
                     f"bouncing up to {_time_text(d['bounce_s'])}")
+        elif d["does"] == "counter":
+            a, b = (d["top"], 0) if d["down"] else (0, d["top"])
+            what = (f"bit {d['bit']} of a number counted from {a} to {b} ({', '.join(d['of'])}), "
+                    f"a step every {_time_text(1 / d['freq_hz'])}")
+        elif d["does"] == "keys" and d["part"] == "row":
+            what = f"the rows of a key matrix, read {d['freq_hz']:.4g} times a second"
+        elif d["does"] == "keys":
+            each = []
+            for k in d["keys"]:
+                a, b = (_time_text(x) for x in k["held_s"])
+                each.append(f"the key at {k['row']} {k['presses']} time{'s' if k['presses'] != 1 else ''} for "
+                            f"{a if a == b else f'{a} to {b}'}")
+            what = f"a column of a key matrix: {', '.join(each)}"
+        elif d["does"] == "digits":
+            what = "the segments of a display"
+            if d["part"] == "digit":
+                shows = f"; it shows {', '.join(repr(x) for x in d['shows'])}" if "shows" in d else ""
+                what = f"the digits of a display, lit in turn {d['freq_hz']:.4g} times a second{shows}"
+        elif d["does"] == "bridge":
+            (a, b), n = (_time_text(x) for x in d["dead_s"]), d["both_on"]
+            dead = a if a == b else f"{a} to {b}"
+            what = f"the two halves of a bridge, {_hz(d['freq_hz'])}, both off for {dead} between"
+            what += "" if d["on"] else " if on is low (if it is high, both on for that long)"
+            what += f", both on {n} time{'s' if n != 1 else ''}" if n else ""
+        elif d["does"] == "halls":
+            a, b = d["steps"]
+            ways = f"{a} one way, {b} the other" if b else "all one way"
+            slow, fast = (f"{x:.4g}" for x in d["freq_hz"])
+            what = (f"the Hall sensors of a brushless motor ({', '.join(d['order'])} in turn): {a + b} steps, {ways}, "
+                    f"{slow if slow == fast else f'{slow} to {fast}'} electrical turns a second")
+        elif d["does"] == "steps" and d["part"] == "dir":
+            what = f"which way a stepper motor's driver is told to step (its steps: {d['with']})"
+        elif d["does"] == "steps":
+            a, b = d["steps"]
+            what = (f"a stepper motor's steps: {a} with {d['with']} high, {b} with it low, {_hz(d['most_hz'])} at the "
+                    "fastest")
+        elif d["does"] == "tones":
+            a, b = (_hz(x) for x in d["freq_hz"])
+            notes = f", the notes {' '.join(d['notes'])}" if "notes" in d else ""
+            what = f"a square wave whose frequency changes, {a} to {b}{notes}"
+        elif d["does"] == "pdm":
+            two = d["channels"] == 2
+            of = "two microphones" if two else "a microphone"
+            if d["part"] == "clock":
+                what = f"the clock of {of} (PDM), {_hz(d['freq_hz'])} ({'their' if two else 'its'} bits: {d['with']})"
+            else:
+                loud = ", ".join(f"{x:.3g}" for x in d["level_db"])
+                what = f"the bits of {of} (PDM), {_hz(d['freq_hz'])}; the sound at {loud} dB"
         elif d["does"] == "servo":
             a, b = (f"{x * 1e3:.3g}" for x in d["high_s"])
             what = f"a servo's pulses of {a if a == b else f'{a} to {b}'} ms, at {_hz(d['freq_hz'])}"
@@ -630,6 +703,10 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
             what = f"{d['low']:.4g} to {d['high']:.4g} {d['unit']}, not a digital signal"
         else:
             what = "1 change" if d["changes"] == 1 else f"{d['changes']} changes"
+            for level in ("high", "low"):
+                if f"{level}_s" in d:
+                    a, b = (_time_text(x) for x in d[f"{level}_s"])
+                    what += f", {level} for {a if a == b else f'{a} to {b}'}"
             if "pulses" in d:
                 (a, b), (x, y) = ([_time_text(t) for t in v] for v in (d.get("low_s") or d["high_s"], d["apart_s"]))
                 what = (f"{d['pulses']} {'low ' if 'low_s' in d else ''}pulses of {a if a == b else f'{a} to {b}'}, "

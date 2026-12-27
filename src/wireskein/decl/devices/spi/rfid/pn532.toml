@@ -1,0 +1,8 @@
+# NXP PN532: an NFC reader, its frames on SPI (the lowest bit first). Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "PN532"
+bus = "spi"
+kind = "nfc_spi"

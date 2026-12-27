@@ -1,0 +1,100 @@
+# PixArt PMW3389 (a mouse's sensor): the first bit is set in a writing. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "PMW3389"
+bus = "spi"
+kind = "register_map"
+write_bit = 0x80
+
+[[identify]]
+register = 0x00
+value = 0x47
+
+[[register]]
+address = 0x00
+name = "Product_ID"
+
+[[register]]
+address = 0x01
+name = "Revision_ID"
+
+[[register]]
+address = 0x02
+name = "Motion"
+
+[[register]]
+address = 0x03
+name = "Delta_X_L"
+
+[[register]]
+address = 0x04
+name = "Delta_X_H"
+
+[[register]]
+address = 0x05
+name = "Delta_Y_L"
+
+[[register]]
+address = 0x06
+name = "Delta_Y_H"
+
+[[register]]
+address = 0x07
+name = "SQUAL"
+
+[[register]]
+address = 0x0D
+name = "Control"
+
+[[register]]
+address = 0x0F
+name = "Config1"
+
+[[register]]
+address = 0x10
+name = "Config2"
+
+[[register]]
+address = 0x13
+name = "SROM_Enable"
+
+[[register]]
+address = 0x24
+name = "Observation"
+
+[[register]]
+address = 0x2A
+name = "SROM_ID"
+
+[[register]]
+address = 0x3A
+name = "Power_Up_Reset"
+
+[[register]]
+address = 0x3B
+name = "Shutdown"
+
+[[register]]
+address = 0x3F
+name = "Inverse_Product_ID"
+
+[[register]]
+address = 0x50
+name = "Motion_Burst"
+
+[[register]]
+address = 0x62
+name = "SROM_Load_Burst"
+
+[[value]]
+name = "dx"
+of = [0x50]
+at = 2
+type = "s16le"
+
+[[value]]
+name = "dy"
+of = [0x50]
+at = 4
+type = "s16le"

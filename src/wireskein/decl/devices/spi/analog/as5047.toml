@@ -1,0 +1,8 @@
+# ams AS5047, AS5048A: a magnet's angle. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spichips.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "AS5047 / AS5048"
+bus = "spi"
+kind = "angle"

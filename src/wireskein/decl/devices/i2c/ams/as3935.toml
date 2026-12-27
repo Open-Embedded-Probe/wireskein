@@ -1,0 +1,53 @@
+# Written by hand from the data sheet: a sensor of lightning (nothing in it tells it from others at its address: a candidate).
+format = "wireskein-device/1"
+
+[device]
+name = "AS3935"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x01, 0x02, 0x03]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "AFE_GAIN"
+
+[[register]]
+address = 0x01
+name = "THRESHOLD"
+
+[[register]]
+address = 0x02
+name = "LIGHTNING_REG"
+
+[[register]]
+address = 0x03
+name = "INTERRUPT"
+
+[[register]]
+address = 0x04
+name = "ENERGY_L"
+
+[[register]]
+address = 0x05
+name = "ENERGY_M"
+
+[[register]]
+address = 0x06
+name = "ENERGY_MM"
+
+[[register]]
+address = 0x07
+name = "DISTANCE"
+
+[[register]]
+address = 0x08
+name = "TUNE"
+
+[[register]]
+address = 0x3C
+name = "PRESET_DEFAULT"
+
+[[register]]
+address = 0x3D
+name = "CALIB_RCO"

@@ -1,0 +1,8 @@
+# Maxim DS3234, DS1305, DS1306: clocks. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spimore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "DS3234 / DS1306"
+bus = "spi"
+kind = "clock_spi"

@@ -187,7 +187,7 @@ fn say_doubtful(part: &J, prefix: &str) {
 fn say_findings(part: &J, prefix: &str, tick_hz: &J) {
     let mut groups: Vec<((i64, String), Vec<&J>)> = vec![];
     for f in part.get("findings").list() {
-        let key = (f.get("claim").i().unwrap_or(0), py_str(f.get("kind")));
+        let key = (f.get("claim").i().unwrap_or(-1), py_str(f.get("kind")));
         match groups.iter_mut().find(|g| g.0 == key) {
             Some(g) => g.1.push(f),
             None => groups.push((key, vec![f])),

@@ -7,11 +7,25 @@
 //! same: `paint` and the desktop app.
 
 use crate::analog::AnalogView;
+use crate::layout::LaneKind;
 use crate::measure::Pulse;
 use crate::scene::{LaneContent, LaneScene, Scene};
 use crate::session::Session;
 use crate::text::tr;
 use crate::time::fmt_freq;
+
+/// What a pulse of so many seconds says on a line that is in no bus: the distance an ultrasonic sensor's echo measured.
+fn means(s: &Session, l: &LaneScene, level: u8, seconds: f64) -> Option<String> {
+    let LaneKind::Digital(i) = l.lane.kind else { return None };
+    let name = &s.doc.as_ref()?.lines.get(i)?.name;
+    let d = s.analysis()?.other_lines.iter().find(|d| d["line"] == name.as_str())?;
+    (level == 1 && d["does"] == "ultrasonic" && d["part"] == "echo").then(|| {
+        match wireskein_analysis::other_lines::echo_cm(seconds) {
+            Some(cm) => format!("{cm:.1} cm"),
+            None => tr("pulse.no_echo", s.lang).into(),
+        }
+    })
+}
 
 /// A few words on a box of their own (`text`: lines apart by "\n").
 #[derive(Clone, Debug, PartialEq)]
@@ -97,7 +111,9 @@ impl Pointed {
         self.shades.push((x0, top + 1.0, x1.max(x0 + 1.0), bot - 1.0, 0.18));
         // the width, across the pulse at the lane's middle where there is room; at its top over the bits written there
         let digits = scene.bits.iter().any(|m| m.lane == li && !m.bits.is_empty());
-        let wide = axis.duration(wide as f64);
+        let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
+        let means = means(s, l, p.level, wide as f64 / hz).map_or(String::new(), |m| format!(" = {m}"));
+        let wide = axis.duration(wide as f64) + &means;
         let y = if digits { top + 3.0 } else { (top + bot) / 2.0 };
         self.arrow(a, b, y, w);
         let mut under = String::new();
@@ -123,7 +139,6 @@ impl Pointed {
             self.arrow(a, c, y, w);
             y += HEAD.1 + 3.0;
             mid = (x0 + xc) / 2.0;
-            let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
             if !under.is_empty() {
                 under.push('\n');
             }

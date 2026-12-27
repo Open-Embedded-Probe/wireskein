@@ -3,6 +3,7 @@
 //! and a check of what is in it (or its end, where it has no check). Read by a small function each (`READERS`), in
 //! words, with the numbers a measurement gives; the frames of the one kind that hold most of a line's bytes are given.
 
+use crate::modules_links as links;
 use crate::modules_more as more;
 use serde_json::{Value, json};
 
@@ -20,7 +21,7 @@ pub(crate) fn val(name: &str, value: impl Into<f64>, unit: &str) -> Value {
 type Reader = fn(&[u8]) -> Option<Said>;
 
 /// The kinds, each with the fewest frames that tell it (more where a frame is short or has no check).
-const READERS: [(&str, Reader, usize); 34] = [
+const READERS: [(&str, Reader, usize); 46] = [
     ("RDM6300", rdm6300, 1),
     ("PMS5003", pms5003, 1),
     ("SDS011", sds011, 1),
@@ -55,6 +56,18 @@ const READERS: [(&str, Reader, usize); 34] = [
     ("JBD BMS", more::jbd, 1),
     ("Daly BMS", more::daly, 1),
     ("LD2450", more::ld2450, 1),
+    ("RTCM 3", links::rtcm3, 1),
+    ("SML", links::sml, 1),
+    ("EnOcean", links::enocean, 1),
+    ("Zigbee (TI)", links::zigbee, 3),
+    ("Z-Wave", links::z_wave, 4),
+    ("Bluetooth HCI", links::bluetooth, 3),
+    ("STM32 bootloader", links::stm32, 4),
+    ("SUMD", links::sumd, 1),
+    ("SRXL2", links::srxl2, 1),
+    ("PPP", links::ppp, 1),
+    ("SWO (ITM)", links::swo, 1),
+    ("KNX", links::knx, 1),
 ];
 
 pub(crate) fn said(n: usize, text: impl Into<String>) -> Option<Said> {

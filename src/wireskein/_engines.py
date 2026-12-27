@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import _rust, _upper
-from ._engine import copies, staged
+from ._engine import copies, pdm, staged
 
 ENGINE_ENV = "WIRESKEIN_ENGINE"
 ENGINES = ("python", "rust")
@@ -59,6 +59,7 @@ def main(view, hints: dict | None = None):
     displays_without_select(view, res.claims, hints)
     command_lines(view, res.claims, res.roots)
     three_lines_and_no_select(res.claims, hints)
+    res.claims = pdm.no_claims(view, hints, res.claims)
     mine = [c for c in res.claims if not c.bus and c.node.output is not None]
     ups, res.relations = _upper.run([reading(c.node, c.total) for c in mine], float(view.rate), hints)
     for c, up in zip(mine, ups):
@@ -120,26 +121,31 @@ def sender(transfers: list, lines: list) -> str | None:
     one in 2^(word - 2)): a controller sends a command in every transfer and the target answers after it, its line
     idle meanwhile. Which line moves first (rust plan notes §82) random bits give to one line or the other half the
     time, and the tail at 1 % named one random bus in a hundred, half the wrong way round (§89). None when no line
-    does so. transfers: (transfer, lsb) pairs, each with its bit order. As the Rust core's spi::sender."""
+    does so. Where the other line holds still to the end of every such transfer, it may as well be the controller's, with
+    nothing to say to a converter that only answers: told so only where each of them is of the one line and the names do
+    not say otherwise. transfers: (transfer, lsb) pairs, each with its bit order. As the Rust core's spi::sender."""
     from ._engine.declarative import binomial_tail
     w = DIRECTION_WORD
-    votes, total = [0, 0], 0
+    votes, answered, total = [0, 0], [False, False], 0
     for t, lsb in transfers:
         hexs = [t.get(ln) for ln in lines]
         if not all(isinstance(h, str) for h in hexs) or 4 * min(len(h) for h in hexs) < w:
             continue
         total += 1
-        still = []
-        for h in hexs:
-            k = _first_change(h, lsb)
-            still.append(k is None or k >= w)
-        if still == [False, True]:
-            votes[0] += 1
-        elif still == [True, False]:
-            votes[1] += 1
+        first = [_first_change(h, lsb) for h in hexs]
+        still = [k is None or k >= w for k in first]
+        if still[0] != still[1]:
+            i = still.index(False)
+            votes[i] += 1
+            answered[i] |= first[1 - i] is not None
+    says = [_named_direction(ln) for ln in lines]
+
+    def otherwise(i: int) -> bool:
+        return votes[1 - i] > 0 or says[i] == "miso" or says[1 - i] == "mosi"
     chance = 0.5 ** (w - 2)
     return next((lines[i] for i in (0, 1)
-                 if 2 * votes[i] > total and binomial_tail(total, votes[i], chance) <= DIRECTION_CHANCE), None)
+                 if 2 * votes[i] > total and binomial_tail(total, votes[i], chance) <= DIRECTION_CHANCE
+                 and (answered[i] or not otherwise(i))), None)
 
 
 DC_COMMANDS = 2     # commands with what goes with them, seen on the line that tells them apart, for it to be named so
@@ -345,9 +351,9 @@ def name_directions(claims) -> None:
             mosi = sender(transfers, lines)
         if mosi is None and told and len(lines) == 1:
             mosi = lines[0]                    # (what a display is sent)
-        # (a part that only answers: a thermocouple's converter)
-        answers = mosi is None and len(lines) == 1 and any(
-            m.evidence.get("answer_pin") == lines[0] for up in ups for m in getattr(up, "devices", None) or [])
+        # (a part that only answers: a thermocouple's converter, a shift register read in)
+        answers = mosi is None and len(lines) == 1 and (any(c.params.get("load") for c in members) or any(
+            m.evidence.get("answer_pin") == lines[0] for up in ups for m in getattr(up, "devices", None) or []))
         for c in members:
             if dc is not None:
                 c.roles = dict(sorted({**{r: ln for r, ln in c.roles.items() if ln != dc}, "dc": dc}.items()))

@@ -25,8 +25,8 @@ pub struct Finding {
     pub kind: String,
     /// `Note`, `Warn` or `Error`
     pub level: Status,
-    /// the claim it is on, an index of the analysis's
-    pub claim: usize,
+    /// the claim it is on, an index of the analysis's; None: it is of a line in no bus
+    pub claim: Option<usize>,
     pub lines: Vec<String>,
     /// from where to where, in ticks (its end inside it)
     pub s: Tick,
@@ -50,7 +50,7 @@ pub fn of_part(part: &Value) -> Vec<Finding> {
                     Some("warn") => Status::Warn,
                     _ => Status::Note,
                 },
-                claim: f["claim"].as_u64()? as usize,
+                claim: f["claim"].as_u64().map(|c| c as usize),
                 lines: f["lines"]
                     .as_array()?
                     .iter()
@@ -201,26 +201,31 @@ impl Finding {
     /// It is on its line's own waveform (a held clock, a thin pulse): framed there. The others are of what was read,
     /// framed on the bus's rows.
     fn on_line(&self) -> bool {
-        matches!(
-            self.kind.as_str(),
-            "clock_stretch"
-                | "sda_held"
-                | "scl_held"
-                | "clock_stopped"
-                | "cs_each_byte"
-                | "break"
-                | "odd_clocks"
-                | "id_no_answer"
-                | "spike"
-                | "bounce"
-                | "low_high"
-                | "high_low"
-                | "slow_rise"
-                | "short_setup"
-                | "ringing"
-                | "led_paused"
-                | "chip_off"
-        )
+        // (what a line in no bus tells has no rows to be on)
+        self.claim.is_none()
+            || matches!(
+                self.kind.as_str(),
+                "clock_stretch"
+                    | "sda_held"
+                    | "scl_held"
+                    | "clock_stopped"
+                    | "cs_each_byte"
+                    | "break"
+                    | "odd_clocks"
+                    | "id_no_answer"
+                    | "spike"
+                    | "bounce"
+                    | "low_high"
+                    | "high_low"
+                    | "slow_rise"
+                    | "short_setup"
+                    | "ringing"
+                    | "led_paused"
+                    | "chip_off"
+                    | "contact_bounce"
+                    | "no_echo"
+                    | "both_on"
+            )
     }
     /// It is of the whole recording (a speed, a line resting low): listed, not framed.
     pub fn of_all(&self) -> bool {
@@ -244,7 +249,7 @@ impl Analysis {
         let fs = std::mem::take(&mut self.findings);
         for (ci, c) in self.claims.iter_mut().enumerate() {
             c.layers.retain(|l| l.name != LAYER);
-            let of: Vec<&Finding> = fs.iter().filter(|f| f.claim == ci).collect();
+            let of: Vec<&Finding> = fs.iter().filter(|f| f.claim == Some(ci)).collect();
             // (a claim with nothing read has no list to have them in)
             if of.is_empty() || c.layers.is_empty() {
                 continue;
@@ -293,7 +298,7 @@ impl Analysis {
         let fs: Vec<&Finding> = self
             .findings
             .iter()
-            .filter(|f| f.claim == ci)
+            .filter(|f| f.claim == Some(ci))
             .filter(|f| match f.kind.as_str() {
                 "speed_off" => false,
                 "no_answer" | "no_ack" => !silent,
@@ -333,8 +338,8 @@ fn times(title: &str, n: usize) -> String {
 /// A finding in view (or several of a kind that would touch): the frame around its lanes and its words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FindingShape {
-    /// the claim, and the row in its findings' layer (of several: the first's)
-    pub claim: usize,
+    /// the claim, and the row in its findings' layer (of several: the first's); None: a line's in no bus
+    pub claim: Option<usize>,
     pub row: usize,
     pub count: usize,
     pub level: Status,
@@ -377,9 +382,12 @@ pub fn shapes_in(
     let mut out: Vec<(&Finding, FindingShape)> = vec![];
     let mut rows = vec![0usize; a.claims.len()];
     for f in &a.findings {
-        let Some(row) = rows.get_mut(f.claim) else { continue };
-        let row = std::mem::replace(row, *row + 1);
-        if f.of_all() || layout.hidden_claims.contains(&f.claim) {
+        let row = match f.claim.map(|c| rows.get_mut(c)) {
+            Some(Some(row)) => std::mem::replace(row, *row + 1),
+            Some(None) => continue,
+            None => 0,
+        };
+        if f.of_all() || f.claim.is_some_and(|c| layout.hidden_claims.contains(&c)) {
             continue;
         }
         let (mut x0, mut x1) = (vp.x_of(f.s as f64), vp.x_of((f.e + 1) as f64));
@@ -400,7 +408,7 @@ pub fn shapes_in(
             continue;
         }
         let current = item.is_some_and(|it| {
-            it.claim == f.claim && it.row == row && a.layer(it.claim, it.layer).is_some_and(|l| l.name == LAYER)
+            Some(it.claim) == f.claim && it.row == row && a.layer(it.claim, it.layer).is_some_and(|l| l.name == LAYER)
         });
         // one of the kind before it on the same lanes that it would touch: one frame for both
         if let Some((_, p)) = out
@@ -449,7 +457,7 @@ pub fn shapes_in(
     let mut taken: Vec<[f32; 4]> = vec![];
     for i in order {
         let (f, s) = &mut out[i];
-        let beside = matches!(f.key(), "ringing" | "spike" | "bounce");
+        let beside = matches!(f.key(), "ringing" | "spike" | "bounce" | "contact_bounce");
         let title = f.title(lang);
         let words = f.words(doc.tick_hz, layout, lang);
         let texts = if s.count > 1 {
@@ -512,7 +520,10 @@ pub fn line_spans(line: &str, doc: &Document, layout: &Layout, lanes: &[LaneScen
 /// rows.
 fn spans_of(f: &Finding, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -> Vec<(f32, f32)> {
     let on_line = joined(lanes, |k| is_of(k, &f.lines, doc, layout));
-    let on_rows = joined(lanes, |k| matches!(k, LaneKind::Ann { claim, .. } if *claim == f.claim));
+    let on_rows = joined(
+        lanes,
+        |k| matches!(k, LaneKind::Ann { claim, .. } if Some(*claim) == f.claim),
+    );
     match f.on_line() {
         true if !on_line.is_empty() => on_line,
         false if on_rows.is_empty() => on_line,

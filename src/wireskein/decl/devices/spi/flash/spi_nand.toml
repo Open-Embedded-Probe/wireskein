@@ -1,0 +1,130 @@
+# Flash memories of the NAND kind on SPI (W25N01, GD5F1G, MT29F1G01): pages fetched and written through a cache. Written by hand from the data sheets.
+format = "wireskein-device/1"
+
+[device]
+name = "SPI NAND flash"
+bus = "spi"
+kind = "command_table"
+command_bytes = 1
+
+[[command]]
+code = 0xFF
+name = "RESET"
+says = "reset"
+length = 1
+
+[[command]]
+code = 0x9F
+name = "RDID"
+says = "read ID"
+dummy_bytes = 1
+response = 2
+
+[[command]]
+code = 0x0F
+name = "GET_FEATURE"
+says = "read"
+address_bytes = 1
+address_names = "feature"
+response = 1
+bits = { 0x01 = "busy", 0x02 = "writing enabled", 0x04 = "erase failed", 0x08 = "write failed" }
+
+[[command]]
+code = 0x05
+name = "GET_FEATURE_05"
+says = "read"
+address_bytes = 1
+address_names = "feature"
+response = 1
+bits = { 0x01 = "busy", 0x02 = "writing enabled", 0x04 = "erase failed", 0x08 = "write failed" }
+
+[[command]]
+code = 0x1F
+name = "SET_FEATURE"
+says = "write"
+address_bytes = 1
+address_names = "feature"
+length = 3
+
+[[command]]
+code = 0x01
+name = "SET_FEATURE_01"
+says = "write"
+address_bytes = 1
+address_names = "feature"
+length = 3
+
+[[command]]
+code = 0x13
+name = "PAGE_READ"
+says = "fetch page"
+address_bytes = 3
+length = 4
+own = true
+
+[[command]]
+code = 0x03
+name = "READ"
+says = "read at"
+address_bytes = 2
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x0B
+name = "FAST_READ"
+says = "read at"
+address_bytes = 2
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x02
+name = "LOAD"
+says = "load at"
+address_bytes = 2
+
+[[command]]
+code = 0x84
+name = "LOAD_RANDOM"
+says = "load at"
+address_bytes = 2
+
+[[command]]
+code = 0x10
+name = "PROGRAM_EXECUTE"
+says = "write page"
+address_bytes = 3
+length = 4
+own = true
+
+[[command]]
+code = 0xD8
+name = "BLOCK_ERASE"
+says = "erase the block of page"
+address_bytes = 3
+length = 4
+
+[[command]]
+code = 0x06
+name = "WREN"
+says = "enable writing"
+length = 1
+
+[[command]]
+code = 0x04
+name = "WRDI"
+says = "disable writing"
+length = 1
+
+[[feature]]
+address = 0xA0
+name = "protection"
+
+[[feature]]
+address = 0xB0
+name = "configuration"
+
+[[feature]]
+address = 0xC0
+name = "status"

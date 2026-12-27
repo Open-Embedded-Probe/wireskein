@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a camera for heat of 8 x 8 points, told by the bits that are never set.
+format = "wireskein-device/1"
+
+[device]
+name = "AMG8833"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68, 0x69]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "POWER"
+
+[[register]]
+address = 0x01
+name = "RESET"
+usual = "3f"
+
+[[register]]
+address = 0x02
+name = "FRAME_RATE"
+clear = "fe"
+
+[[register]]
+address = 0x03
+name = "INTERRUPT"
+
+[[register]]
+address = 0x04
+name = "STATUS"
+
+[[register]]
+address = 0x05
+name = "CLEAR"
+
+[[register]]
+address = 0x07
+name = "AVERAGE"
+
+[[register]]
+address = 0x0E
+name = "THERMISTOR"
+bytes = 2
+clear = "00f0"
+
+[[register]]
+address = 0x80
+name = "POINT"
+every = 2
+count = 64
+bytes = 2
+clear = "00f0"
+
+[[value]]
+name = "board"
+of = [0x0E]
+type = "u16le"
+scale = 0.0625
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "first point"
+of = [0x80]
+type = "u16le"
+scale = 0.25
+digits = 2
+unit = "°C"

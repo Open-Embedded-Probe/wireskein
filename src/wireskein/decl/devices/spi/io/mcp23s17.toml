@@ -1,0 +1,9 @@
+# Microchip MCP23S17: sixteen more pins, the registers of the MCP23017 on I2C. Written by hand from the data sheet; read
+# by code of its own (crates/wireskein-core/src/spiframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP23S17"
+bus = "spi"
+kind = "spi_ports"
+like = "i2c/microchip/mcp23017.toml"

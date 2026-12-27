@@ -1,0 +1,61 @@
+# Written by hand from the data sheet: a power bank's controller (nothing in it tells it from others at its address: a candidate).
+format = "wireskein-device/1"
+
+[device]
+name = "IP5306"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x75]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "SYS_CTL0"
+
+[[register]]
+address = 0x01
+name = "SYS_CTL1"
+
+[[register]]
+address = 0x02
+name = "SYS_CTL2"
+
+[[register]]
+address = 0x20
+name = "CHARGER_CTL0"
+
+[[register]]
+address = 0x21
+name = "CHARGER_CTL1"
+
+[[register]]
+address = 0x22
+name = "CHARGER_CTL2"
+
+[[register]]
+address = 0x23
+name = "CHARGER_CTL3"
+
+[[register]]
+address = 0x24
+name = "CHARGER_CTL4"
+
+[[register]]
+address = 0x70
+name = "READ0"
+
+[[register]]
+address = 0x71
+name = "READ1"
+
+[[register]]
+address = 0x72
+name = "READ2"
+
+[[register]]
+address = 0x77
+name = "READ3"
+
+[[register]]
+address = 0x78
+name = "READ4"

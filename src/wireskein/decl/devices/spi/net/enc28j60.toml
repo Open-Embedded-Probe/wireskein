@@ -1,0 +1,8 @@
+# Microchip ENC28J60: an Ethernet controller, its registers in four banks. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ENC28J60"
+bus = "spi"
+kind = "ethernet_banks"

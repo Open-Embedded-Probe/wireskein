@@ -1,0 +1,80 @@
+# Written by hand from the data sheet: a sensor of a difference of pressures (what a step of it is depends on the model: the last word says).
+format = "wireskein-device/1"
+
+[device]
+name = "SDP8xx"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x25, 0x26]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x3603
+name = "measure on and on, mass flow, averaged"
+response = 9
+again = true
+
+[[command]]
+code = 0x3608
+name = "measure on and on, mass flow"
+response = 9
+again = true
+
+[[command]]
+code = 0x3615
+name = "measure on and on, pressure, averaged"
+response = 9
+again = true
+
+[[command]]
+code = 0x361E
+name = "measure on and on, pressure"
+response = 9
+again = true
+
+[[command]]
+code = 0x3624
+name = "measure, mass flow"
+response = 9
+
+[[command]]
+code = 0x3726
+name = "measure, mass flow, clock stretched"
+response = 9
+
+[[command]]
+code = 0x362F
+name = "measure, pressure"
+response = 9
+
+[[command]]
+code = 0x372D
+name = "measure, pressure, clock stretched"
+response = 9
+
+[[command]]
+code = 0x3FF9
+name = "stop"
+
+[[command]]
+code = 0x3677
+name = "sleep"
+
+[[command]]
+code = 0x367C
+name = "read ID, first half"
+
+[[command]]
+code = 0xE102
+name = "read ID"
+response = 18
+
+[[value]]
+name = "temperature"
+of = [0x3603, 0x3608, 0x3615, 0x361E, 0x3624, 0x3726, 0x362F, 0x372D]
+at = 3
+type = "s16"
+per = 200
+digits = 2
+unit = "°C"

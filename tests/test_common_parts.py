@@ -287,10 +287,11 @@ def test_two_of_a_part_are_two():
     named = [(d["evidence"]["address"], d["evidence"]["chips"])
              for d in found([*txs, W(0x76, 0xF7), R(0x76, 1)], every=True) if d["level"] == "address_only"]
     # (what has the register read first)
-    assert named == [(0x76, ["BME280", "BMP280", "BME680 / BME688", "BMP388", "BMP390", "DPS310"])]
+    assert named == [(0x76, ["BME280", "BMP280", "BME680 / BME688", "BMP388", "BMP390", "DPS310",
+                             "IS31FL3731", "SRF02 / SRF08"])]
     # none whose identity was read and is another
     named = [d["evidence"]["chips"] for d in found([W(0x76, 0xD0), R(0x76, 0x99)], every=True)]
-    assert named == [["BMP388", "BMP390", "DPS310"]]
+    assert named == [["BMP388", "BMP390", "DPS310", "IS31FL3731", "SRF02 / SRF08"]]
 
 
 def test_a_clock_by_the_time_it_tells():

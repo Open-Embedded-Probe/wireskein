@@ -1,0 +1,8 @@
+# The controller of a resistive touch panel, beside many a small display (XPT2046, ADS7846). Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "XPT2046 / ADS7846"
+bus = "spi"
+kind = "touch"

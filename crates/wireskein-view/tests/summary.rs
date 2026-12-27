@@ -418,5 +418,5 @@ fn with_no_bus_read_what_the_lines_do_stands_there() {
     s.open(Document::from_capture(cap, "pwm", kept, 0, &[], &[]).unwrap());
     run_jobs(&mut s);
     let said = wireskein_view::summary::nothing_read(&s);
-    assert_eq!(said, "No bus read\nPWM: a steady square wave of 1 kHz, high 25 %");
+    assert_eq!(said, "PWM: a steady square wave of 1 kHz, high 25 %");
 }

@@ -3,7 +3,9 @@
 //! than it was sampled).
 
 use crate::analog::LEAST_SWING_V;
+use crate::{counter, drives, matrix};
 use serde_json::{Value, json};
+use wireskein_core::pdm;
 use wireskein_io::pyfmt::g;
 use wireskein_io::{Analog, Line};
 
@@ -11,6 +13,10 @@ use wireskein_io::{Analog, Line};
 const MOST: usize = 100_000;
 /// A clock: this many periods at least, and all but one in ODD of them alike.
 const PERIODS: usize = 5;
+/// ... or, where each is as the others this nearly, this many (its rises' and its falls').
+const FEW: (usize, f64) = (6, 0.02);
+/// Of so many changes at most it is told how long it is high and low.
+const HELD: usize = 40;
 const ODD: usize = 50;
 /// Of so many changes and more, three in five within three samples of the one before: too fast for the rate (half are
 /// of a line of thin pulses).
@@ -27,6 +33,16 @@ const PULSES: f64 = 0.1;
 /// Two lines a quarter of a period apart: so many changes, this share of them one line's and the other's in turn, and
 /// this share so near the middle of the two around it.
 const QUARTER: (usize, f64, f64, f64) = (8, 0.85, 0.75, 0.2);
+/// ... or, of so many changes where they take turns this surely, this share near the middle: one turned by hand rests at
+/// each click.
+const CLICKS: (usize, f64, f64) = (24, 0.9, 0.4);
+/// A rotary encoder's contacts bounce: changes this near are one; then so many of each line and more, so many times as
+/// far apart (the middle one).
+const SETTLE_S: [f64; 4] = [3e-3, 1e-3, 0.3e-3, 0.1e-3];
+const SETTLED: (usize, f64) = (8, 3.0);
+/// A line at rest high, told low alone: a DHT's start or a 1-Wire reset (that long, so far apart and more) nobody
+/// answers.
+const ASKED: [(&str, f64, f64, f64); 2] = [("dht", 17.5e-3, 26e-3, 0.25), ("onewire", 470e-6, 520e-6, 2e-3)];
 /// Two steady waves are so only where each is high about half the time, and nearer the middle.
 const EVEN: (f64, f64, f64) = (0.4, 0.6, 0.6);
 /// An I2S's clocks with no data beside them: so many bits a slot, two slots to one of WS; WS this near an audio's sample
@@ -39,6 +55,8 @@ const SAMPLE_OFF: f64 = 0.02;
 const IN_STEP: (f64, f64) = (0.15, 0.9);
 /// A clock's high told as one share: its least and its most this near.
 const STEADY: f64 = 0.02;
+/// A fan tells its turns so often at most.
+const TACHO_HZ: f64 = 1000.0;
 /// Pulses so often, each so long: a servo's.
 const SERVO_HZ: (f64, f64) = (40.0, 60.0);
 const SERVO_S: (f64, f64) = (0.4e-3, 2.6e-3);
@@ -63,6 +81,13 @@ const CONTACT: (usize, usize) = (3, 2);
 /// The four phases of a stepper motor: so many lines alike in how often they change at most, so many steps, this share
 /// of them as they must be; changes this near, of a step, are of one step.
 const PHASES: (usize, usize, f64, f64) = (8, 8, 0.95, 0.2);
+/// A square wave whose frequency changes (a buzzer, a fan's tacho): so many changes, each as long as the one before it
+/// this near, this share of them; its highest over its lowest, at least.
+const TONES: (usize, f64, f64, f64) = (24, 0.15, 0.9, 1.05);
+/// A note: a frequency kept so long (a fiftieth either way); so many of them, those told at most, this near the scale's.
+const NOTE_S: f64 = 0.04;
+const NOTES: (usize, usize, f64) = (3, 32, 0.012);
+const SCALE: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 /// A character now and then (`as_uart`): the rates tried, how far a change may be off its bit's end (in bits, and more
 /// each bit), and a character of so many changes among them (fewer fit a rate by chance).
 const BAUDS: [u32; 13] = [
@@ -73,9 +98,11 @@ const TELLING: usize = 6;
 /// The rows told in words at most (the rest counted).
 pub const MOST_SAID: usize = 16;
 
-/// A time in s, to 0.1 us.
-fn secs(ticks: f64, rate: f64) -> f64 {
-    (ticks / rate * 1e7 + 0.5).floor() / 1e7
+/// A time in s, to 0.1 us; a shorter one than 1 us to 1 ns.
+pub(crate) fn secs(ticks: f64, rate: f64) -> f64 {
+    let s = ticks / rate;
+    let part = if s < 1e-6 { 1e9 } else { 1e7 };
+    (s * part + 0.5).floor() / part
 }
 
 fn middle(v: &[i64]) -> f64 {
@@ -223,9 +250,12 @@ fn logic(l: &Line, rate: f64) -> Value {
         d["line"] = json!(l.name);
         return d;
     }
+    if let Some(d) = asked(l, rate) {
+        return d;
+    }
     let rises: Vec<i64> = seen.iter().skip(l.initial as usize).step_by(2).copied().collect();
     let mut per: Vec<i64> = rises.windows(2).map(|w| w[1] - w[0]).collect();
-    if per.len() >= PERIODS {
+    if per.len() >= PERIODS || few_alike(l, step, rate) {
         per.sort_unstable();
         let m = per[per.len() / 2];
         let odd = per.iter().filter(|&&p| 10 * (p - m).abs() > m.max(10 * step)).count();
@@ -259,6 +289,8 @@ fn logic(l: &Line, rate: f64) -> Value {
                 let (least, most) = lows.fold((i64::MAX, 0), |r, x| (r.0.min(x), r.1.max(x)));
                 d["does"] = json!("pulses");
                 d["low_s"] = json!([secs(least as f64, rate), secs(most as f64, rate)]);
+            } else if crate::drives::a_tacho(&l.name) && hz < TACHO_HZ {
+                d["rpm"] = json!((hz * 30.0).round());
             } else if (most - least) as f64 > (STEADY * m as f64).max(2.0 * step as f64) {
                 let share = |x: i64| ((x as f64 / m as f64).min(1.0) * 1e4 + 0.5).floor() / 1e4;
                 d["duty_range"] = json!([share(least), share(most)]);
@@ -285,8 +317,32 @@ fn logic(l: &Line, rate: f64) -> Value {
         d["as_uart"] = u;
     } else if !fast && let Some(mut p) = alike_pulses(seen, l.initial, step, rate) {
         d.as_object_mut().into_iter().for_each(|d| d.append(&mut p));
+    } else if !fast && e.len() <= HELD {
+        for (k, v) in ["high_s", "low_s"].into_iter().zip(held(e, l.initial, rate)) {
+            if let Some(v) = v {
+                d[k] = json!(v);
+            }
+        }
     }
     d
+}
+
+/// Whether a line changes a few times only, each period as the others: a light that blinks, once a second.
+fn few_alike(l: &Line, step: i64, rate: f64) -> bool {
+    let of: Vec<i64> = l.edges.windows(3).take(MOST).map(|w| w[2] - w[0]).collect();
+    let (least, most) = of.iter().fold((i64::MAX, 0), |r, &x| (r.0.min(x), r.1.max(x)));
+    of.len() >= FEW.0
+        && (most - least) as f64 <= (FEW.1 * least as f64).max(2.0 * step as f64)
+        && !(l.initial == 1 && as_uart(&l.edges, step, rate).is_some())
+}
+
+/// The shortest and the longest time a line is high and low, between its changes.
+fn held(e: &[i64], initial: u8, rate: f64) -> [Option<[f64; 2]>; 2] {
+    [1, 0].map(|level: usize| {
+        let from = usize::from(initial as usize == level);
+        let of = || (from..e.len().saturating_sub(1)).step_by(2).map(|k| e[k + 1] - e[k]);
+        Some([of().min()?, of().max()?].map(|x| secs(x as f64, rate)))
+    })
 }
 
 /// Pulses of one length that come as they please: a flow meter's, a wheel's, the steps told a motor's driver. How many,
@@ -361,9 +417,7 @@ fn ultrasonic(trigger: &Line, echo: &Line, rate: f64) -> Option<Value> {
     {
         return None;
     }
-    let cm: Vec<f64> = (got.iter().filter(|s| **s < ECHO_S.1))
-        .map(|s| (s * CM_A_S * 10.0 + 0.5).floor() / 10.0)
-        .collect();
+    let cm: Vec<f64> = got.iter().filter_map(|s| echo_cm(*s)).collect();
     let mut d = json!({"does": "ultrasonic", "count": got.len(), "out_of_reach": got.len() - cm.len()});
     if let Some(last) = cm.last() {
         let (least, most) = cm
@@ -398,6 +452,68 @@ fn contact(l: &Line, rate: f64) -> Option<Value> {
         json!({"does": "contact", "changes": e.len(), "presses": all.len().div_ceil(2),
                 "bounce_s": secs(bounce as f64, rate), "held_s": [secs(least as f64, rate), secs(most as f64, rate)]}),
     )
+}
+
+/// A square wave whose frequency changes: a buzzer's tune or siren, a fan's tacho as it speeds up. The lowest and the
+/// highest, and the notes where they are the scale's (A4 at 440 Hz).
+fn tones(l: &Line, rate: f64) -> Option<Value> {
+    let (e, step) = (&l.edges[..l.edges.len().min(MOST)], l.step.max(1));
+    let g: Vec<i64> = e.windows(2).map(|w| w[1] - w[0]).collect();
+    if g.len() < TONES.0 {
+        return None;
+    }
+    let near = |w: &[i64]| (w[1] - w[0]).abs() as f64 <= (TONES.1 * w[0].max(w[1]) as f64).max(2.0 * step as f64);
+    let like: Vec<bool> = g.windows(2).map(near).collect();
+    let mut sorted = g.clone();
+    sorted.sort_unstable();
+    if (like.iter().filter(|x| **x).count() as f64) < TONES.2 * like.len() as f64 || sorted[g.len() / 2] < 3 * step {
+        return None;
+    }
+    let twice = like
+        .windows(3)
+        .enumerate()
+        .filter(|(_, w)| w.iter().all(|x| *x))
+        .map(|(k, _)| e[k + 4] - e[k]);
+    let (least, most) = twice.fold((i64::MAX, 0), |r, x| (r.0.min(x), r.1.max(x)));
+    if most == 0 || (most as f64) < TONES.3 * least as f64 {
+        return None;
+    }
+    let mut d = json!({"does": "tones", "changes": l.edges.len(),
+                       "freq_hz": [2.0 * rate / most as f64, 2.0 * rate / least as f64]});
+    let (mut kept, mut k) = (vec![], 0);
+    while k + 2 < e.len() {
+        let (first, mut j) = (e[k + 2] - e[k], k + 1);
+        let same = (first as f64 / 50.0).max(2.0 * step as f64);
+        while j + 2 < e.len() && (e[j + 2] - e[j] - first).abs() as f64 <= same {
+            j += 1;
+        }
+        // (the edges from k to j + 1 are its own)
+        let long = (e[j + 1] - e[k]) as f64;
+        if long >= NOTE_S * rate {
+            kept.push((j + 1 - k) as f64 / 2.0 * rate / long);
+        }
+        k = j + 1;
+    }
+    let names: Option<Vec<String>> = kept.iter().map(|f| note(*f)).collect();
+    if let Some(mut names) = names.filter(|n| n.len() >= NOTES.0 && n.iter().any(|x| *x != n[0])) {
+        names.truncate(NOTES.1);
+        d["notes"] = json!(names);
+    }
+    Some(d)
+}
+
+/// The note of the scale a frequency is: "C4", "F#5".
+fn note(f: f64) -> Option<String> {
+    let n = (12.0 * (f / 440.0).log2() + 0.5).floor();
+    let near = (f / (440.0 * 2f64.powf(n / 12.0)) - 1.0).abs() <= NOTES.2;
+    let n = n as i64 + 9;
+    near.then(|| format!("{}{}", SCALE[n.rem_euclid(12) as usize], 4 + n.div_euclid(12)))
+}
+
+/// The bits of a microphone (`pdm`) on the clock beside.
+fn microphone(clock: &Line, data: &Line, rate: f64) -> Option<Value> {
+    let m = pdm::read(&clock.edges, (&data.edges, data.initial), rate)?;
+    Some(json!({"does": "pdm", "freq_hz": m.freq_hz, "channels": m.level_db.len(), "level_db": m.level_db}))
 }
 
 /// Where in a turn four lines are, a bit each: one of them, or two beside each other.
@@ -507,9 +623,15 @@ fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
         .filter(|&k| turn[k] && turn[k - 1])
         .map(|k| (t[k].0 - t[k - 1].0, t[k + 1].0 - t[k].0))
         .collect();
+    let sure = turn.iter().filter(|x| **x).count() as f64 >= CLICKS.1 * turn.len() as f64;
+    let share = if sure && !steady && t.len() >= CLICKS.0 {
+        CLICKS.2
+    } else {
+        QUARTER.2
+    };
     let middle = if steady { EVEN.2 } else { QUARTER.3 };
     let near = |x: &&(i64, i64)| x.0.min(x.1) as f64 >= middle * x.0.max(x.1) as f64;
-    if (amid.iter().filter(near).count() as f64) < QUARTER.2 * amid.len() as f64 {
+    if (amid.iter().filter(near).count() as f64) < share * amid.len() as f64 {
         return None;
     }
     let (mut at, mut ahead) = ([a.initial & 1, b.initial & 1], 0);
@@ -519,6 +641,56 @@ fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
         ahead += ((at[0] == at[1]) == of_b) as usize;
     }
     Some((ahead, t.len() - ahead))
+}
+
+/// A line whose changes nearer than so much are one, or none where they end at the level they began at; and the longest
+/// such bounce.
+fn settled(l: &Line, near: f64) -> (Line, i64) {
+    let e = &l.edges[..l.edges.len().min(MOST)];
+    let mut long = 0;
+    let mut edges = vec![];
+    for c in e.chunk_by(|a, b| ((b - a) as f64) < near) {
+        long = long.max(c[c.len() - 1] - c[0]);
+        edges.extend((c.len() % 2 == 1).then_some(c[0]));
+    }
+    (Line { edges, ..l.clone() }, long)
+}
+
+/// A rotary encoder whose contacts bounce, read as its changes settle: its steps, the longest bounce, and how near the
+/// changes of one are (ticks).
+fn bouncing_encoder(a: &Line, b: &Line, rate: f64) -> Option<((usize, usize), f64, f64)> {
+    for s in SETTLE_S {
+        let ((x, long), (y, long_y)) = (settled(a, s * rate), settled(b, s * rate));
+        if x.edges.len().min(y.edges.len()) < SETTLED.0 {
+            continue;
+        }
+        let mut t = [&x.edges[..], &y.edges[..]].concat();
+        t.sort_unstable();
+        let gaps: Vec<i64> = t.windows(2).map(|w| w[1] - w[0]).collect();
+        if middle(&gaps) >= SETTLED.1 * s * rate
+            && let Some(n) = encoder(&x, &y, false)
+        {
+            return Some((n, secs(long.max(long_y) as f64, rate), s * rate));
+        }
+    }
+    None
+}
+
+/// A sensor asked again and again, and no answer on the line: a DHT's start, a 1-Wire reset.
+fn asked(l: &Line, rate: f64) -> Option<Value> {
+    let e = &l.edges[..l.edges.len().min(MOST)];
+    if l.initial == 0 || e.len() < 4 || !e.len().is_multiple_of(2) {
+        return None;
+    }
+    let low = e.as_chunks::<2>().0.iter().map(|p| p[1] - p[0]);
+    let (least, most) = low.fold((i64::MAX, 0), |r, x| (r.0.min(x), r.1.max(x)));
+    let apart = e[1..].as_chunks::<2>().0.iter().map(|p| p[1] - p[0]).min()?;
+    let step = l.step.max(1) as f64;
+    let (to, ..) = ASKED.iter().find(|(_, a, b, far)| {
+        a * rate - step <= least as f64 && most as f64 <= b * rate + step && apart as f64 >= far * rate
+    })?;
+    Some(json!({"line": l.name, "does": "asked", "to": to, "count": e.len() / 2,
+                "low_s": [secs(least as f64, rate), secs(most as f64, rate)]}))
 }
 
 /// The bits a slot of an I2S whose bit clock (of the frequency `f`) and WS (`fs`) two steady lines are, or None.
@@ -587,14 +759,7 @@ fn same(line: &Line, lines: &[Line], used: &[&str], rate: f64) -> Option<Value> 
 /// A time to three digits, down to ns, and whether it is after (`late_s` of a `same`): "41.7 ns".
 pub fn late(d: &Value) -> Option<(String, bool)> {
     let s = d["late_s"].as_f64().filter(|s| *s != 0.0)?;
-    let a = s.abs();
-    let (v, u) = match a {
-        a if a < 1e-6 => (a * 1e9, "ns"),
-        a if a < 1e-3 => (a * 1e6, "us"),
-        a if a < 1.0 => (a * 1e3, "ms"),
-        a => (a, "s"),
-    };
-    Some((format!("{} {u}", g(v, 3)), s > 0.0))
+    Some((time(s.abs()), s > 0.0))
 }
 
 /// What the lines of a part that no claim has (`used`: those the claims have) do, one entry a line; `analog`: its voltages (those a line of
@@ -605,6 +770,26 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
         .filter(|l| !used.contains(&l.name.as_str()))
         .map(|l| same(l, lines, used, rate).unwrap_or_else(|| logic(l, rate)))
         .collect();
+    let own = |out: &[Value], kinds: &[&str]| -> Vec<&Line> {
+        (out.iter().filter(|d| kinds.iter().any(|k| d["does"] == *k)))
+            .filter_map(|d| lines.iter().find(|l| d["line"] == l.name.as_str()))
+            .collect()
+    };
+    let put = |out: &mut Vec<Value>, d: Value| {
+        if let Some(x) = out.iter_mut().find(|x| x["line"] == d["line"]) {
+            *x = d;
+        }
+    };
+    let moving = ["pulses", "moves", "clock", "servo", "fast"];
+    for d in matrix::find(&own(&out, &[&moving[..], &["still"]].concat()), rate) {
+        put(&mut out, d);
+    }
+    for d in drives::find(&own(&out, &moving), rate) {
+        put(&mut out, d);
+    }
+    for d in counter::find(&own(&out, &moving), rate) {
+        put(&mut out, d);
+    }
     for i in 0..out.len() {
         for j in i + 1..out.len() {
             let free = |k: usize| {
@@ -666,11 +851,47 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
             }
         }
     }
+    for i in 0..out.len() {
+        let clock = line_of(&out[i]).filter(|_| out[i]["does"] == "clock");
+        let Some(clock) = clock.filter(|c| pdm::clock(&c.edges, rate).is_some()) else {
+            continue;
+        };
+        let read = |d: &Value| line_of(d).and_then(|l| Some((l, microphone(clock, l, rate)?)));
+        let found = (0..out.len())
+            .filter(|&j| out[j]["does"] == "moves")
+            .find_map(|j| read(&out[j]).map(|r| (j, r)));
+        if let Some((j, (data, d))) = found {
+            for (k, part, me, other) in [(i, "clock", clock, data), (j, "data", data, clock)] {
+                out[k] = d.clone();
+                out[k]["line"] = json!(me.name);
+                out[k]["part"] = json!(part);
+                out[k]["with"] = json!(other.name);
+            }
+        }
+    }
+    let yet = |d: &Value| d["does"] == "moves" && d["as_uart"].is_null();
+    for i in 0..out.len() {
+        for j in i + 1..out.len() {
+            if yet(&out[i])
+                && yet(&out[j])
+                && let (Some(a), Some(b)) = (line_of(&out[i]), line_of(&out[j]))
+                && let Some(((n, back), bounce, _)) = bouncing_encoder(a, b, rate)
+            {
+                let told = |me: &Line, other: &Line, steps: [usize; 2]| {
+                    json!({"line": me.name, "does": "encoder", "changes": me.edges.len(), "with": other.name,
+                           "steps": steps, "bounce_s": bounce})
+                };
+                (out[i], out[j]) = (told(a, b, [n, back]), told(b, a, [back, n]));
+            }
+        }
+    }
     for d in out
         .iter_mut()
         .filter(|d| d["does"] == "moves" && d["as_uart"].is_null())
     {
-        if let Some(mut c) = line_of(d).and_then(|l| contact(l, rate)) {
+        let alike = d["pulses"].is_u64();
+        let what = |l| contact(l, rate).or_else(|| if alike { None } else { tones(l, rate) });
+        if let Some(mut c) = line_of(d).and_then(what) {
             c["line"] = d["line"].clone();
             *d = c;
         }
@@ -699,6 +920,10 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
                 }
             }
         }
+    }
+    let buses: Vec<&Line> = lines.iter().filter(|l| used.contains(&l.name.as_str())).collect();
+    for d in crate::beside::find(&own(&out, &[&moving[..], &["contact", "tones"]].concat()), &buses, rate) {
+        put(&mut out, d);
     }
     let asked = |a: &&Analog| pins.is_none_or(|p| p.is_empty() || p.contains(&a.name));
     for a in analog
@@ -746,11 +971,12 @@ pub fn alike(does: &[Value], what: impl Fn(&Value) -> String) -> Vec<(Vec<&str>,
 }
 
 /// A time to three digits: "10 us", "1.5 ms".
-fn time(s: f64) -> String {
+pub fn time(s: f64) -> String {
     let (v, u) = match s {
         s if s >= 1.0 => (s, "s"),
         s if s >= 1e-3 => (s * 1e3, "ms"),
-        s => (s * 1e6, "us"),
+        s if s >= 1e-6 || s <= 0.0 => (s * 1e6, "us"),
+        s => (s * 1e9, "ns"),
     };
     format!("{} {u}", g(v, 3))
 }
@@ -768,6 +994,22 @@ pub fn long(d: &Value, to: &str) -> (bool, String) {
     (low, t.join(to))
 }
 
+/// Two times, the least and the most, once where they are alike.
+pub fn spread(v: &Value, to: &str) -> String {
+    let mut t: Vec<String> = [0, 1].iter().map(|&k| time(v[k].as_f64().unwrap_or(0.0))).collect();
+    t.dedup();
+    t.join(to)
+}
+
+/// How long a line of a few changes is high and low.
+pub fn levels<'a>(d: &'a Value, to: &str) -> Vec<(&'a str, String)> {
+    let few = d["does"] == "moves" && !d["pulses"].is_u64();
+    ([("high", "high_s"), ("low", "low_s")].into_iter())
+        .filter(|(_, k)| few && d[*k].is_array())
+        .map(|(n, k)| (n, spread(&d[k], to)))
+        .collect()
+}
+
 /// How far apart its pulses are, the least and the most.
 pub fn apart(d: &Value, to: &str) -> String {
     let mut t: Vec<String> = [0, 1].map(|k| time(d["apart_s"][k].as_f64().unwrap_or(0.0))).to_vec();
@@ -778,6 +1020,90 @@ pub fn apart(d: &Value, to: &str) -> String {
 /// How far an ultrasonic sensor measured, the least and the most, in cm.
 pub fn distances(d: &Value, to: &str) -> String {
     let mut t = list(&d["distance_cm"], 1.0);
+    t.dedup();
+    t.join(to)
+}
+
+/// What an ultrasonic sensor's echo of so many seconds measured, to a tenth of a cm; None: nothing came back.
+pub fn echo_cm(seconds: f64) -> Option<f64> {
+    (seconds < ECHO_S.1).then(|| (seconds * CM_A_S * 10.0 + 0.5).floor() / 10.0)
+}
+
+/// The presses and releases of a contact that bounces (`contact`): from the first change of each to its last, and how
+/// many; those clean are left out. `with`: the other line of a rotary encoder that bounces.
+pub(crate) fn bounces(l: &Line, with: Option<&Line>, rate: f64) -> impl Iterator<Item = (i64, i64, usize)> {
+    let settles = with.and_then(|o| bouncing_encoder(l, o, rate)).map(|x| x.2);
+    let near = settles.unwrap_or(BOUNCE_S.0 * rate);
+    (l.edges.chunk_by(move |a, b| ((b - a) as f64) < near))
+        .filter(|c| c.len() > 1)
+        .map(|c| (c[0], c[c.len() - 1], c.len()))
+}
+
+/// The echoes of an ultrasonic sensor that say that nothing came back: from where to where.
+pub(crate) fn silent_echoes(l: &Line, rate: f64) -> impl Iterator<Item = (i64, i64)> {
+    (l.edges
+        .get((l.initial & 1) as usize..)
+        .unwrap_or(&[])
+        .as_chunks::<2>()
+        .0
+        .iter())
+    .map(|p| (p[0], p[1]))
+    .filter(move |p| echo_cm((p.1 - p.0) as f64 / rate).is_none())
+}
+
+/// The lowest and the highest frequency of a wave that changes (`tones`), in Hz.
+pub fn lowest_highest(d: &Value) -> (f64, f64) {
+    let f = |k: usize| d["freq_hz"][k].as_f64().unwrap_or(0.0);
+    (f(0), f(1))
+}
+
+/// The notes of a tune, one after another; empty: none are told.
+pub fn notes(d: &Value) -> String {
+    let all = d["notes"].as_array().into_iter().flatten();
+    all.filter_map(|n| n.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// How loud a microphone's channels are, in dB: "-8.1", "-8.1, -20.4" of two.
+pub fn loud(d: &Value) -> String {
+    list(&d["level_db"], 1.0).join(", ")
+}
+
+/// The keys of a column (`keys`): the row of each, how often it was pressed and for how long.
+pub fn pressed<'a>(d: &'a Value, to: &'a str) -> impl Iterator<Item = (&'a str, u64, String)> {
+    d["keys"].as_array().into_iter().flatten().map(move |k| {
+        let mut held = [0, 1].map(|i| time(k["held_s"][i].as_f64().unwrap_or(0.0))).to_vec();
+        held.dedup();
+        (
+            k["row"].as_str().unwrap_or(""),
+            k["presses"].as_u64().unwrap_or(0),
+            held.join(to),
+        )
+    })
+}
+
+/// What a display shows, one text after another: "'12.34', '12.35'"; empty: not read.
+pub fn shows(d: &Value) -> String {
+    let all = d["shows"].as_array().into_iter().flatten();
+    let all = all.filter_map(|x| Some(format!("'{}'", x.as_str()?)));
+    all.collect::<Vec<_>>().join(", ")
+}
+
+/// The dead time of a bridge, the least and the most.
+pub fn dead(d: &Value, to: &str) -> String {
+    let mut t = [0, 1].map(|k| time(d["dead_s"][k].as_f64().unwrap_or(0.0))).to_vec();
+    t.dedup();
+    t.join(to)
+}
+
+/// The Hall sensors in the order they turn, and the electrical turns a second, the slowest and the fastest.
+pub fn order(d: &Value) -> String {
+    let all = d["order"].as_array().into_iter().flatten();
+    all.filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+pub fn turns(d: &Value, to: &str) -> String {
+    let (a, b) = lowest_highest(d);
+    let mut t = vec![g(a, 4), g(b, 4)];
     t.dedup();
     t.join(to)
 }
@@ -837,10 +1163,42 @@ fn what(d: &Value) -> String {
                 0 => "all one way".into(),
                 _ => format!("{most} one way, {least} the other"),
             };
+            if d["bounce_s"].is_number() {
+                let long = time(f("bounce_s"));
+                return format!("a rotary encoder: {all} steps, {ways}, its contacts bouncing up to {long}");
+            }
             format!(
                 "two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {all} steps, {ways}"
             )
         }
+        ("asked", _) => {
+            let who = match d["to"].as_str() {
+                Some("dht") => "a DHT sensor is asked",
+                _ => "1-Wire devices are asked who is there",
+            };
+            let low = long(d, " to ").1;
+            format!("{who} {} times (low for {low}), and nothing answers", d["count"])
+        }
+        ("latch", _) => format!(
+            "a {} pulse of {} {} each transfer on {}, as a shift register's latch or load: {} of them",
+            if d["low"] == true { "low" } else { "high" },
+            time(f("width_s")),
+            d["when"].as_str().unwrap_or(""),
+            d["with"].as_str().unwrap_or(""),
+            d["pulses"]
+        ),
+        ("enable", _) => format!(
+            "{} while {} is busy and only then, {} times: an enable (an RS-485 driver's, a select)",
+            if d["low"] == true { "low" } else { "high" },
+            d["with"].as_str().unwrap_or(""),
+            d["count"]
+        ),
+        ("flow", _) => format!(
+            "{} waits while it is {}, {} times: flow control (RTS / CTS) or a busy line",
+            d["with"].as_str().unwrap_or(""),
+            if d["low"] == true { "low" } else { "high" },
+            d["count"]
+        ),
         ("phases", _) => {
             let (all, most, least) = steps(d);
             let ways = match least {
@@ -877,6 +1235,100 @@ fn what(d: &Value) -> String {
             let n = d["presses"].as_u64().unwrap_or(0);
             format!("a button's or a switch's contact, {n} times for {held}, bouncing up to {long}")
         }
+        ("counter", _) => {
+            let (from, to) = if d["down"] == true {
+                (&d["top"], &json!(0))
+            } else {
+                (&json!(0), &d["top"])
+            };
+            format!(
+                "bit {} of a number counted from {from} to {to} ({}), a step every {}",
+                d["bit"],
+                counted(d),
+                time(1.0 / f("freq_hz").max(1e-9))
+            )
+        }
+        ("keys", _) if d["part"] == "row" => {
+            format!("the rows of a key matrix, read {} times a second", g(f("freq_hz"), 4))
+        }
+        ("keys", _) => {
+            let each = |(row, n, held): (&str, u64, String)| {
+                format!("the key at {row} {n} time{} for {held}", if n == 1 { "" } else { "s" })
+            };
+            let all: Vec<String> = pressed(d, " to ").map(each).collect();
+            format!("a column of a key matrix: {}", all.join(", "))
+        }
+        ("digits", _) if d["part"] == "segment" => "the segments of a display".into(),
+        ("digits", _) => {
+            let shows = match shows(d) {
+                s if s.is_empty() => s,
+                s => format!("; it shows {s}"),
+            };
+            format!(
+                "the digits of a display, lit in turn {} times a second{shows}",
+                g(f("freq_hz"), 4)
+            )
+        }
+        ("bridge", _) => {
+            let both = match d["both_on"].as_u64().unwrap_or(0) {
+                0 => String::new(),
+                1 => ", both on 1 time".into(),
+                n => format!(", both on {n} times"),
+            };
+            format!(
+                "the two halves of a bridge, {}, both off for {} between{}{both}",
+                hz(f("freq_hz")),
+                dead(d, " to "),
+                if d["on"] == 1 {
+                    ""
+                } else {
+                    " if on is low (if it is high, both on for that long)"
+                }
+            )
+        }
+        ("halls", _) => {
+            let (all, most, least) = steps(d);
+            let ways = match least {
+                0 => "all one way".into(),
+                _ => format!("{most} one way, {least} the other"),
+            };
+            format!(
+                "the Hall sensors of a brushless motor ({} in turn): {all} steps, {ways}, {} electrical turns a second",
+                order(d),
+                turns(d, " to ")
+            )
+        }
+        ("steps", _) if d["part"] == "dir" => format!(
+            "which way a stepper motor's driver is told to step (its steps: {})",
+            d["with"].as_str().unwrap_or("")
+        ),
+        ("steps", _) => format!(
+            "a stepper motor's steps: {} with {} high, {} with it low, {} at the fastest",
+            d["steps"][0],
+            d["with"].as_str().unwrap_or(""),
+            d["steps"][1],
+            hz(f("most_hz"))
+        ),
+        ("tones", _) => {
+            let (a, b) = lowest_highest(d);
+            let notes = match notes(d) {
+                n if n.is_empty() => n,
+                n => format!(", the notes {n}"),
+            };
+            format!("a square wave whose frequency changes, {} to {}{notes}", hz(a), hz(b))
+        }
+        ("pdm", _) => {
+            let (two, at) = (d["channels"] == 2, hz(f("freq_hz")));
+            let of = if two { "two microphones" } else { "a microphone" };
+            match d["part"].as_str() {
+                Some("clock") => format!(
+                    "the clock of {of} (PDM), {at} (their bits: {})",
+                    d["with"].as_str().unwrap_or("")
+                )
+                .replace("their", if two { "their" } else { "its" }),
+                _ => format!("the bits of {of} (PDM), {at}; the sound at {} dB", loud(d)),
+            }
+        }
         ("i2s_clocks", _) => format!(
             "an I2S's clocks, {} with {} bits a slot, and no data: its data line silent, or not captured",
             hz(f("freq_hz")),
@@ -906,6 +1358,23 @@ fn what(d: &Value) -> String {
             let with = d["with"].as_str().unwrap_or("");
             format!("the same as {with}{}", when.unwrap_or_default())
         }
+        ("dimmer", _) if d["part"] == "zero" => format!(
+            "the zero crossings of the mains, {} Hz, a dimmer's gate {} fired after each",
+            d["mains_hz"],
+            d["with"].as_str().unwrap_or("")
+        ),
+        ("dimmer", _) => format!(
+            "a dimmer's gate, fired {} after each zero crossing on {}: {} % of the power",
+            spread(&d["delay_s"], " to "),
+            d["with"].as_str().unwrap_or(""),
+            list(&d["power"], 1e2).join(" to ")
+        ),
+        ("clock", _) if d["rpm"].is_number() => format!(
+            "a steady square wave of {}, high {} %: {} rpm of a fan of two pulses a turn",
+            hz(f("freq_hz")),
+            g(f("duty") * 1e2, 3),
+            g(f("rpm"), 4)
+        ),
         ("clock", _) => format!(
             "a steady square wave of {}, high {} %",
             hz(f("freq_hz")),
@@ -941,8 +1410,18 @@ fn what(d: &Value) -> String {
             )
         }
         (_, Some(1)) => "1 change".into(),
+        (_, Some(n)) if !levels(d, " to ").is_empty() => {
+            let of = levels(d, " to ").into_iter().map(|(k, t)| format!("{k} for {t}"));
+            format!("{n} changes, {}", of.collect::<Vec<_>>().join(", "))
+        }
         (_, n) => format!("{} changes", n.unwrap_or(0)),
     }
+}
+
+/// The lines of a counter, the lowest bit first.
+pub fn counted(d: &Value) -> String {
+    let all = d["of"].as_array().into_iter().flatten();
+    all.filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 /// So many seconds of a radio clock have a whole minute among them.
@@ -1022,8 +1501,7 @@ mod tests {
                 "  ECHO: the echo of an ultrasonic distance sensor: 8.6 to 17.2 cm, the last 17.2 cm",
                 "  CS: low pulses of 10 us, at 100 Hz",
                 "  A, B: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: 60 steps, 40 one way, 20 the other",
-                "  H: a steady square wave of 1 kHz, high 50 %",
-                "  L: a steady square wave of 1 kHz, high 51 %",
+                "  H, L: the two halves of a bridge, 1 kHz, both off for 5 us between if on is low (if it is high, both on for that long)",
             ]
         );
     }
@@ -1046,7 +1524,10 @@ mod tests {
         );
         // one that comes back to its level each time is told something, not pressed
         let data = [&e[..5], &[100_400], &e[5..6], &[400_050], &e[6..9], &[902_000]].concat();
-        assert_eq!(of_one(data), "  KEY: 12 changes");
+        assert_eq!(
+            of_one(data),
+            "  KEY: 12 changes, high for 20 us to 500 ms, low for 40 us to 1.2 ms"
+        );
         // a sensor out of whose reach all is
         let t: Vec<i64> = (0..5).flat_map(|k| [1000 + 60_000 * k, 1010 + 60_000 * k]).collect();
         let far: Vec<i64> = (0..5).flat_map(|k| [1470 + 60_000 * k, 39_470 + 60_000 * k]).collect();
@@ -1055,6 +1536,200 @@ mod tests {
             text(&of(&lines, &[], None, &[], 1e6), false)[2],
             "  E: the echo of an ultrasonic distance sensor: no distance, 5 times nothing came back"
         );
+    }
+
+    #[test]
+    fn a_wave_whose_frequency_changes() {
+        let square = |steps: &[(f64, usize)]| {
+            let (mut e, mut at) = (vec![], 5000.0f64);
+            for (hz, _) in steps.iter().flat_map(|s| std::iter::repeat_n(s, s.1)) {
+                e.extend([at.round() as i64, (at + 5e5 / hz).round() as i64]);
+                at += 1e6 / hz;
+            }
+            e
+        };
+        let fan: Vec<(f64, usize)> = (0..60).map(|k| (30.0 + k as f64, 1)).collect();
+        let lines = [
+            line("BUZ", 0, square(&[(262.0, 52), (294.0, 59), (330.0, 66), (262.0, 52)])),
+            line("TACH", 0, square(&fan)),
+            line("W", 0, square(&[(262.0, 200)])),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            [
+                "  BUZ: a square wave whose frequency changes, 262 Hz to 330 Hz, the notes C4 D4 E4 C4",
+                "  TACH: a square wave whose frequency changes, 30.49 Hz to 87.99 Hz",
+                "  W: a steady square wave of 262 Hz, high 50 %",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_key_matrix() {
+        // (four rows told low 100 us each, 5 ms apart; the key at R2 and C1 held from the 60th round to the 119th)
+        let at = |k: i64, row: i64| 1000 + 5_440 * k + 110 * row;
+        let row = |r: i64| (0..200).flat_map(|k| [at(k, r), at(k, r) + 100]).collect();
+        let column = (60..120).flat_map(|k| [at(k, 2) + 1, at(k, 2) + 101]).collect();
+        let lines = [
+            line("R0", 1, row(0)),
+            line("R1", 1, row(1)),
+            line("R2", 1, row(2)),
+            line("R3", 1, row(3)),
+            line("C0", 1, vec![]),
+            line("C1", 1, column),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            [
+                "  R0, R1, R2, R3: the rows of a key matrix, read 183.8 times a second",
+                "  C0: stays high",
+                "  C1: a column of a key matrix: the key at R2 1 time for 326 ms",
+            ]
+        );
+        // (no key: pulses, one line after another)
+        assert!(of(&lines[..5], &[], None, &[], 1e6).iter().all(|d| d["does"] != "keys"));
+    }
+
+    #[test]
+    fn a_display_whose_digits_are_lit_in_turn() {
+        let seg = [0x3Fu8, 0x06, 0x5B, 0x4F, 0x66, 0x6D];
+        let mut now = [0u8; 12];
+        let mut e: Vec<Vec<i64>> = vec![vec![]; 12];
+        let mut put = |t: i64, l: usize, x: u8| {
+            if now[l] != x {
+                e[l].push(t);
+                now[l] = x;
+            }
+        };
+        // (a digit is lit low)
+        (0..4).for_each(|k| put(100, k, 1));
+        for s in 0..60 {
+            for (k, x) in [1, 2, 3, if s < 30 { 4 } else { 5 }].into_iter().enumerate() {
+                let t = 1000 + 2050 * (4 * s + k as i64);
+                (0..7).for_each(|i| put(t, 4 + i, seg[x] >> i & 1));
+                put(t, 11, (k == 1) as u8);
+                put(t + 2, k, 0);
+                put(t + 2000, k, 1);
+            }
+        }
+        let named = ["DIG1", "DIG2", "DIG3", "DIG4", "A", "B", "C", "D", "E", "F", "G", "DP"];
+        let lines: Vec<Line> = named.iter().zip(&e).map(|(n, e)| line(n, 0, e.clone())).collect();
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            [
+                "  DIG1, DIG2, DIG3, DIG4: the digits of a display, lit in turn 122 times a second; it shows '12.34', '12.35'",
+                "  A, B, C, D, E, F, G, DP: the segments of a display",
+            ]
+        );
+        let lines: Vec<Line> = e
+            .iter()
+            .enumerate()
+            .map(|(k, e)| line(&format!("D{k}"), 0, e.clone()))
+            .collect();
+        assert_eq!(of(&lines, &[], None, &[], 1e6)[0]["shows"], json!(["12.34", "12.35"]));
+    }
+
+    #[test]
+    fn motors_by_their_lines() {
+        let high: Vec<i64> = (0..60).flat_map(|k| [50 * k + 101, 50 * k + 110 + k / 3]).collect();
+        let mut low: Vec<i64> = (0..60).flat_map(|k| [50 * k + 100, 50 * k + 112 + k / 3]).collect();
+        let told = |low: &[i64]| {
+            of(
+                &[line("HO", 0, high.clone()), line("LO", 1, low.to_vec())],
+                &[],
+                None,
+                &[],
+                1e6,
+            )
+        };
+        let d = &told(&low)[0];
+        assert_eq!(
+            (&d["does"], &d["on"], &d["both_on"]),
+            (&json!("bridge"), &json!(1), &json!(0))
+        );
+        assert_eq!((&d["with"], &d["dead_s"]), (&json!("LO"), &json!([1e-6, 2e-6])));
+        // (once the one comes on before the other is off)
+        low[1] = high[1] - 3;
+        let d = told(&low);
+        assert_eq!(d[0]["both_on"], 1);
+        let mut found = vec![];
+        let lines = [line("HO", 0, high.clone()), line("LO", 1, low.clone())];
+        crate::findings::of_other_lines(&d, &lines, 1e6, &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!((&found[0]["kind"], &found[0]["s"]), (&json!("both_on"), &json!(low[1])));
+        assert_eq!(found[0]["lines"], json!(["HO", "LO"]));
+        let turn = [0b101u8, 0b100, 0b110, 0b010, 0b011, 0b001];
+        let hall = |i: usize| {
+            let e = (1..61usize).filter(|k| (turn[k % 6] ^ turn[(k + 5) % 6]) >> i & 1 == 1);
+            line(&format!("H{i}"), turn[0] >> i & 1, e.map(|k| 1000 * k as i64).collect())
+        };
+        let step = (0..30).flat_map(|k| [1000 * k + 500, 1000 * k + 505]).collect();
+        let said = |l: &[Line]| text(&of(l, &[], None, &[], 1e6), false)[1..].to_vec();
+        assert_eq!(
+            said(&[hall(0), hall(1), hall(2)]),
+            [
+                "  H0, H1, H2: the Hall sensors of a brushless motor (H0, H2, H1 in turn): 60 steps, all one way, 166.7 electrical turns a second"
+            ]
+        );
+        assert_eq!(
+            said(&[line("X_STEP", 0, step), line("X_DIR", 0, vec![10_000])]),
+            [
+                "  X_STEP: a stepper motor's steps: 20 with X_DIR high, 10 with it low, 1 kHz at the fastest",
+                "  X_DIR: which way a stepper motor's driver is told to step (its steps: X_STEP)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rotary_encoder_that_bounces() {
+        let mut e = [vec![], vec![]];
+        // (40 steps one way, then 20 back; it rests at each click, every fourth step)
+        let order = [0, 1].repeat(20).into_iter().chain([1, 0].repeat(10));
+        for (k, l) in order.enumerate() {
+            let (at, bounces) = (k as i64, [0, 60, 150, 200, 260]);
+            let n = if k % 3 == 0 { 1 } else { 5 };
+            let at = 5000 * (at + 1) + 50_000 * (at / 4);
+            e[l].extend(bounces[..n].iter().map(|b| at + b));
+        }
+        let [a, b] = e;
+        let lines = [line("CLK", 1, a), line("DT", 1, b)];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            ["  CLK, DT: a rotary encoder: 60 steps, 40 one way, 20 the other, its contacts bouncing up to 260 us"]
+        );
+        let mut found = vec![];
+        crate::findings::of_other_lines(&of(&lines, &[], None, &[], 1e6), &lines, 1e6, &mut found);
+        assert_eq!(
+            (found.len(), &found[0]["kind"], &found[0]["changes"]),
+            (40, &json!("contact_bounce"), &json!(5))
+        );
+        assert_eq!(found[0]["e"].as_i64().unwrap() - found[0]["s"].as_i64().unwrap(), 260);
+    }
+
+    #[test]
+    fn a_sensor_that_does_not_answer() {
+        let lows = |s: i64, n: i64| {
+            (0..n)
+                .flat_map(|k| [1_000_000 * k + 5000, 1_000_000 * k + 5000 + s])
+                .collect()
+        };
+        let lines = [
+            line("DHT", 1, lows(20_000, 4)),
+            line("DQ", 1, lows(480, 8)),
+            line("X", 1, lows(100_000, 4)),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            [
+                "  DHT: a DHT sensor is asked 4 times (low for 20 ms), and nothing answers",
+                "  DQ: 1-Wire devices are asked who is there 8 times (low for 480 us), and nothing answers",
+                "  X: low pulses of 100 ms, at 1 Hz",
+            ]
+        );
+        let mut found = vec![];
+        crate::findings::of_other_lines(&of(&lines, &[], None, &[], 1e6), &lines, 1e6, &mut found);
+        let kinds = |k: &str| found.iter().filter(|f| f["kind"] == k).count();
+        assert_eq!((kinds("no_answer"), kinds("no_device"), found.len()), (4, 8, 12));
     }
 
     #[test]
@@ -1205,7 +1880,8 @@ mod tests {
                 "  A: 24 changes; read as a UART at 9600 baud: 'A' x4",
                 "  B: 6 changes; read as a UART at 115200 baud: '.'",
                 "  C: 20 changes; read as a UART at 1200 baud: 'O' 'K' 0x0a",
-                "  D, E: 6 changes"
+                "  D: 6 changes, high for 19.9 ms, low for 104 us",
+                "  E: 6 changes, high for 470 us to 710 us, low for 90 us to 130 us"
             ]
         );
     }
@@ -1239,7 +1915,7 @@ mod tests {
                 "  PWM, HI: a steady square wave of 10 kHz, high 75 %",
                 "  CLK: 400 changes, most within 3 samples of the last: capture faster",
                 "  RST: 1 change",
-                "  X: 4 changes",
+                "  X: 4 changes, high for 300 us to 400 us, low for 600 us",
             ]
         );
         assert_eq!(

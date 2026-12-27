@@ -196,6 +196,23 @@ fn a_uart_off_the_usual_speed() {
     assert_eq!((&f[0]["usual"], &f[0]["percent"]), (&json!(115200), &json!(-6.0)));
 }
 
+/// An infrared link's zeros are pulses of 1.6 us on a line at rest low: nothing of it is inverted, thin or late.
+#[test]
+fn an_infrared_link_has_nothing_to_say() {
+    let (mut e, mut t) = (vec![], 20_000.0);
+    let unit = HZ / 9600.0;
+    for c in b"Hello from here, 0123456789\r\n".repeat(3) {
+        for b in std::iter::once(0).chain((0..8).map(|k| c >> k & 1)).chain([1]) {
+            if b == 0 {
+                e.extend([t as i64, t as i64 + 16]);
+            }
+            t += unit;
+        }
+    }
+    let f = found(vec![line("IR", 0, e)], t as i64 + 20_000);
+    assert!(f.is_empty(), "{f:?}");
+}
+
 #[test]
 fn a_line_whose_changes_come_late_one_way() {
     let sent = |rise: f64, fall: f64| {

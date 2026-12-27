@@ -1,0 +1,8 @@
+# Written by hand from the data sheet: an FM radio. It has a reader of its own (crates/wireskein-core/src/i2cmore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "TEA5767"
+bus = "i2c"
+kind = "radio"
+addresses = [0x60]

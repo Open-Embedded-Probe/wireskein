@@ -20,7 +20,7 @@ const REGISTERS: [&str; 4] = ["conversion", "config", "low threshold", "high thr
 const NO_ALERT: u16 = 3; // the configuration's lowest bits, as nearly every program leaves them; other chips' are not
 
 /// The input and the full scale that a configuration chooses.
-fn chosen(conf: u16) -> (&'static str, f64) {
+pub(crate) fn chosen(conf: u16) -> (&'static str, f64) {
     (INPUTS[conf as usize >> 12 & 7], RANGES[conf as usize >> 9 & 7])
 }
 

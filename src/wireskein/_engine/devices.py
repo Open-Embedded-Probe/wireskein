@@ -401,7 +401,9 @@ def _fit(m: Match) -> float | None:
     return sum(not n.startswith("0x") for n in asked) / max(1, len(asked))
 
 
-FRAMED = ("pn532", "key_chip", "satellites", "onewire_bridge")       # (read by the Rust core alone, i2cframes.rs)
+# (read by the Rust core alone: i2cframes.rs, i2cmore.rs)
+FRAMED = ("pn532", "key_chip", "satellites", "onewire_bridge", "thermometer_modbus", "adc_settings", "adc_dac",
+          "adc_commands", "dac_four", "barometer", "radio", "radio_ring", "heat_camera", "audio_nine_bits", "plain_port")
 
 
 def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> list[Match]:
@@ -509,20 +511,38 @@ def _merge_indistinguishable(ms: list[Match]) -> list[Match]:
 
 # ---------------- SPI ----------------
 
+# (read by the Rust core alone: max7219.rs, spiframes.rs, spichips.rs, spimore.rs)
+SPI_FRAMED = ("max7219", "led_strip", "touch", "spi_ports", "digits_keys", "nfc_spi", "motor_driver", "rtd",
+              "ethernet_banks", "game_pad", "clock_3wire", "spi_memory", "adc_ranges", "dac", "adjustable", "angle",
+              "wave_generator", "thermocouple", "adc_registers", "adc_inputs", "clock_spi", "sound_decoder",
+              "synthesizer", "avr_programming")
+
+
 def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:
     """lines: {pin: [each transfer's bytes]} of one SPI bus, spans: where each transfer is (its start and end). The
     parts whose packs fit what is sent (spiparts.py)."""
     out = []
     for p in packs.bus("spi"):
-        if p["device"].get("kind") in ("display", "max7219"):       # (the latter: by the Rust core alone)
+        if p["device"].get("kind") in ("display", *SPI_FRAMED):
             continue
         if (got := spiparts.read(p, lines, spans)) is not None:
             level, ev, msgs = got
             out.append(Match(p["device"]["name"], level, ev, msgs, {"mosi": ev.get("command_pin")}))
+    # (what the only line answers are no commands)
+    if len(lines) == 1:
+        from .._engines import _named_direction
+        out = [m for m in out if _named_direction(m.evidence.get("command_pin") or "") != "miso"]
     # (a part told surely, or by all that it is sent: no other whose commands fit as well)
     first = [m for m in out if m.level == "identified" or "readings" in m.evidence]
     sure = {m.evidence.get("command_pin") for m in first}
-    return [m for m in out if any(m is x for x in first) or m.evidence["command_pin"] not in sure]
+    out = [m for m in out if any(m is x for x in first) or m.evidence["command_pin"] not in sure]
+    # (of tables of commands that fit, those that know the most of what is sent)
+    least: dict = {}
+    for m in out:
+        if (n := m.evidence.get("unknown_commands")) is not None:
+            least[m.evidence.get("command_pin")] = min(n, least.get(m.evidence.get("command_pin"), n))
+    return [m for m in out if m.level == "identified" or "unknown_commands" not in m.evidence
+            or m.evidence["unknown_commands"] == least[m.evidence.get("command_pin")]]
 
 
 def displays(layers: dict, params: dict, packs: PackSet) -> list[Match]:

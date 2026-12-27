@@ -1,0 +1,8 @@
+# Written by hand from the data sheet: four outputs of twelve bits. It has a reader of its own (crates/wireskein-core/src/i2cmore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP4728"
+bus = "i2c"
+kind = "dac_four"
+addresses = [0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67]

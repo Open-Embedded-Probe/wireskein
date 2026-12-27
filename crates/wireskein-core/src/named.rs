@@ -238,6 +238,11 @@ fn spi_of(view: &View, h: &Hints, bus: &BTreeMap<&'static str, String>) -> Optio
     Some(c)
 }
 
+/// "mosi" or "miso" where a line's name says it is.
+pub(crate) fn direction(line: &str) -> Option<&'static str> {
+    role(line).map(|r| r.0).filter(|r| matches!(*r, "mosi" | "miso"))
+}
+
 /// The data lines of the SPI claims whose signal does not tell which is which (`params.direction` "unknown"), by their
 /// names: MOSI, MISO and the like (`params.direction` "names").
 pub fn directions(claims: &mut [Claim]) {
@@ -249,7 +254,7 @@ pub fn directions(claims: &mut [Claim]) {
             .filter(|(r, _)| r.starts_with("data"))
             .map(|(r, l)| (r.clone(), l.clone()))
             .collect();
-        let says = |l: &str| role(l).map(|r| r.0).filter(|r| matches!(*r, "mosi" | "miso"));
+        let says = direction;
         let other = |r: &str| if r == "mosi" { "miso" } else { "mosi" };
         let of: Vec<Option<&str>> = data.iter().map(|(_, l)| says(l)).collect();
         // (one named tells the other)

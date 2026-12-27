@@ -64,3 +64,89 @@ def test_a_bridge_to_1_wire():
     assert got == ("DS2482 / DS2484", "consistent",
                    ["reset", "set up: 0x1", "1-Wire: reset", "somebody is there", "1-Wire: skip ROM",
                     "1-Wire: write 0xbe", "1-Wire: read a byte", "read from there", "0x91"])
+
+
+def modbus(*data):
+    c = 0xFFFF
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = c >> 1 ^ 0xA001 if c & 1 else c >> 1
+    return [*data, c & 255, c >> 8]
+
+
+def test_a_thermometer_that_speaks_modbus():
+    (got,) = found([W(0x5C, 3, 0, 4), R(0x5C, *modbus(3, 4, 0x01, 0xF4, 0x80, 0x65)), W(0x5C, 3, 8, 2),
+                    R(0x5C, *modbus(3, 2, 9, 0x20))])
+    assert got == ("AM2320", "identified", ["read 4 registers from 0x00", "humidity 50.0 %, temperature -10.1 °C",
+                                            "read 2 registers from 0x08", "registers: 09 20"])
+
+
+def test_converters_told_by_their_settings():
+    (got,) = found([W(0x68, 0x9C), *[R(0x68, 1, 0, 9 * k, 0x1C) for k in range(3)], R(0x68, 0xFE, 0, 0, 0x9C)])
+    assert got[:2] == ("MCP3421 / MCP3424", "consistent")
+    assert got[2][:2] == ["channel 1, 18 bits, gain 1, on and on", "channel 1: 1.024000 V"]
+    assert got[2][-1] == "channel 1: -2.048000 V (no new one)"
+    (got,) = found([x for k in range(4) for x in (W(0x48, 0x40 | k), R(0x48, 128, 64 + k))])
+    assert got[:2] == ("PCF8591", "consistent") and got[2][6:] == ["channel 3", "channel 3: 26.2 %"]
+    (got,) = found([x for k in range(4) for x in (W(0x48, 0x84 | (k & 1) << 6 | k >> 1 << 4), R(0x48, 64 * k))])
+    assert got[0] == "ADS7830" and got[2][6:] == ["measure channel 3", "channel 3: 75.0 %"]
+
+
+def test_four_outputs():
+    (got,) = found([W(0x60, 0x40, 0x88, 0, 0x42, 0x94, 0, 0x44, 0x08, 0, 0x46, 0x60, 0), W(0x60, 0x58, 0x88, 0)])
+    assert got == ("MCP4728", "consistent", [
+        "output A: 1.0240 V, output B: 1.0240 V, output C: 50.0 %, output D: off", "output A: 1.0240 V (kept)"])
+
+
+def test_a_barometer_by_its_calibration():
+    """The numbers of the data sheet's example: 2007 and 100009 there, cut off."""
+    words = [0, 40127, 36924, 23317, 23282, 33464, 28312, 0]
+    c = 0
+    for w in words:
+        for b in (w >> 8, w & 255):
+            c ^= b
+            for _ in range(8):
+                c = (c << 1 ^ (0x3000 if c & 0x8000 else 0)) & 0xFFFF
+    words[7] |= c >> 12
+    txs = [W(0x77, 0x1E)] + [x for k, w in enumerate(words) for x in (W(0x77, 0xA0 + 2 * k), R(0x77, w >> 8, w & 255))]
+    for ask, raw in ((0x58, 8569150), (0x48, 9085466)):
+        txs += [W(0x77, ask), W(0x77, 0), R(0x77, *raw.to_bytes(3, "big"))]
+    (got,) = found(txs)
+    assert got[:2] == ("MS5611", "identified")
+    assert got[2][-4] == "temperature 20.08 °C" and got[2][-1] == "pressure 1000.09 hPa"
+
+
+def test_radios():
+    pll = round((99.9e6 + 225e3) / 8192)
+    (got,) = found([W(0x60, pll >> 8, pll & 255, 0xB0, 0x10, 0), R(0x60, 0x80 | pll >> 8, pll & 255, 0xB1, 0xA0, 0)])
+    assert got == ("TEA5767", "consistent", ["tune to 99.90 MHz", "99.90 MHz, stereo, level 10 of 15"])
+    regs = {0: 0x1242, 1: 0x1253, 5: 0x0015, 0xA: 0x0123, 0xB: 62}
+    ring = [regs.get(k % 16, 0) for k in range(10, 26)]
+    (got,) = found([R(0x10, *b"".join(v.to_bytes(2, "big") for v in ring)), W(0x10, 0x40, 1, 0x80, 70)])
+    assert got == ("Si4702 / Si4703", "identified", ["93.70 MHz, stereo, signal 35 dBµV", "tune to 94.50 MHz"])
+
+
+def test_a_camera_for_heat():
+    (got,) = found([W(0x33, 0x24, 0), R(0x33, *bytes(16)), W(0x33, 0x80, 0x0D, 0x19, 0x01), W(0x33, 0x80, 0),
+                    R(0x33, 0, 9), W(0x33, 4, 0), R(0x33, *range(32))])
+    assert got == ("MLX90640 / MLX90641", "consistent", [
+        "read from 0x2400", "calibration from 0x2400: 8 words", "2 half pictures a second, 18 bits, chess pattern",
+        "read from 0x8000", "half picture 1 is new", "read from 0x0400", "picture from 0x0400: 16 words"])
+
+
+def test_audio_converters_and_plain_lines():
+    said = [(15, 0), (25, 0x0C0), (26, 0x1E0), (7, 2), (4, 0), (10, 0x1FF), (11, 0x1FF), (2, 0x179)]
+    (got,) = found([W(0x1A, r << 1 | v >> 8, v & 255) for r, v in said])
+    assert got[:2] == ("WM8960", "consistent")
+    assert got[2][:3] == ["reset", "power 1: 0x0c0", "power 2: 0x1e0"]
+    (got,) = found([W(0x21, 1 << k) for k in range(8)] + [R(0x21, 0xF0)])
+    assert got == ("PCF8574", "consistent", [f"set to {1 << k:08b}" for k in range(8)] + ["reads 11110000"])
+
+
+def test_parts_by_what_they_are_told():
+    (got,) = found([W(0x69, 0, 0), W(0x69, 1, 0x3F), W(0x69, 2, 0), W(0x69, 0x0E), R(0x69, 0x90, 1), W(0x69, 0x80),
+                    R(0x69, *[x for k in range(16) for x in (90 + k, 0)])])
+    assert got[0] == "AMG8833" and "board 25.00 °C" in got[2][3]
+    (got,) = found([W(0x70, 0, 0x51), W(0x70, 2), R(0x70, 0, 123), W(0x70, 0, 0x51), W(0x70, 2), R(0x70, 0, 125)])
+    assert got[0] == "SRF02 / SRF08" and "range 123 cm" in got[2][1]

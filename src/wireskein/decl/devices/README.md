@@ -17,7 +17,59 @@ The chips' knowledge is kept in EmbedBenchDeviceData (`knowledge/<chip>.yaml`, t
 - Definitions that only match an address, without evidence, are gathered into one candidate list per address. Those that have the registers or commands used come first; one whose identity was read and is another is left out.
 - A `register_map` names its chip by `[[identify]]`: `register` and the `value` read from it, compared over the whole register (`register_bytes`). Take the part's own number, not its maker's, which other parts give too.
 
-There are five types, and thirteen kinds of chip read by code of their own (`kind = "hd44780"`: a character display behind an I²C port expander, `_engine/lcd.py`; `kind = "oled"`: a small OLED display on I²C, `_engine/oled.py`; `kind = "display"`: a display on SPI, a colour one, an OLED, a one-colour liquid crystal or an e-paper, `_engine/display.py`; `kind = "ads1115"`: a converter whose range is set before its result, `_engine/ads1115.py`; `kind = "eeprom"`: a memory of the 24Cxx kind, and a monitor's, `_engine/eeprom.py`; `kind = "switch"`: a switch between channels of a bus, and `kind = "ht16k33"`: a driver of LED digits, `_engine/i2cparts.py`; `kind = "tm1637"`: framed as I²C is, but with no address and each byte its lowest bit first, `_engine/tm1637.py`; `kind = "pn532"`, `"key_chip"`, `"satellites"` and `"onewire_bridge"`: an NFC reader, chips that keep keys, a satellite receiver and a bridge to 1-Wire, told in frames or commands of their own, in the Rust core alone, `crates/wireskein-core/src/i2cframes.rs`; `kind = "max7219"`: a driver of LED digits and matrices on SPI, alone or in a chain, in the Rust core alone too, `crates/wireskein-core/src/max7219.rs`; their definitions here let them be chosen or left out). `register_map`, `command_table`, `blocks` and `reading` (both below) live in this folder; message frames (NMEA, Modbus, SCPI, ...) are in `_engine/analyzers/`. A match has one of three strengths: `identified` (an identifier value or a check such as a CRC matches), `consistent` (fits the table, nothing to check), `address_only` (no claim, only the candidate list). Why: [design decisions](../../../../docs/design.md) §3.4.
+There are five types, and forty-seven kinds of chip read by code of their own (below). `register_map`, `command_table`, `blocks` and `reading` (both below) live in this folder; message frames (NMEA, Modbus, SCPI, ...) are in `_engine/analyzers/`. A match has one of three strengths: `identified` (an identifier value or a check such as a CRC matches), `consistent` (fits the table, nothing to check), `address_only` (no claim, only the candidate list). Why: [design decisions](../../../../docs/design.md) §3.4.
+
+| `kind` | on | what | read by |
+|---|---|---|---|
+| `hd44780` | I²C | a character display behind a port expander | `_engine/lcd.py` |
+| `oled` | I²C | a small OLED display | `_engine/oled.py` |
+| `ads1115` | I²C | a converter whose range is set before its result | `_engine/ads1115.py` |
+| `eeprom` | I²C | a memory of the 24Cxx kind, and a monitor's | `_engine/eeprom.py` |
+| `switch` | I²C | a switch between channels of a bus | `_engine/i2cparts.py` |
+| `ht16k33` | I²C | a driver of LED digits | `_engine/i2cparts.py` |
+| `tm1637` | I²C | framed as I²C is, but with no address and each byte its lowest bit first | `_engine/tm1637.py` |
+| `pn532` | I²C | an NFC reader | `i2cframes.rs` |
+| `key_chip` | I²C | chips that keep keys | `i2cframes.rs` |
+| `satellites` | I²C | a satellite receiver | `i2cframes.rs` |
+| `onewire_bridge` | I²C | a bridge to 1-Wire | `i2cframes.rs` |
+| `thermometer_modbus` | I²C | a thermometer that speaks as Modbus does (AM2320) | `i2cmore.rs` |
+| `adc_settings` | I²C | converters whose answers end with their settings (MCP3421 to MCP3428) | `i2cmore.rs` |
+| `adc_dac` | I²C | four inputs and an output of eight bits (PCF8591) | `i2cmore.rs` |
+| `adc_commands` | I²C | eight inputs, each asked for by a command (ADS7830, ADS7828) | `i2cmore.rs` |
+| `dac_four` | I²C | four outputs (MCP4728) | `i2cmore.rs` |
+| `barometer` | I²C | a barometer and its calibration (MS5611, MS5607) | `i2cmore.rs` |
+| `radio` | I²C | an FM radio (TEA5767) | `i2cmore.rs` |
+| `radio_ring` | I²C | an FM radio whose registers go round (Si4703) | `i2cmore.rs` |
+| `heat_camera` | I²C | a camera for heat (MLX90640) | `i2cmore.rs` |
+| `audio_nine_bits` | I²C | audio converters with settings of nine bits (WM8960, WM8978, WM8731) | `i2cmore.rs` |
+| `plain_port` | I²C | eight plain lines, with no register (PCF8574) | `i2cmore.rs` |
+| `display` | SPI | a display: a colour one, an OLED, a one-colour liquid crystal, an e-paper | `_engine/display.py` |
+| `max7219` | SPI | a driver of LED digits and matrices, alone or in a chain | `max7219.rs` |
+| `led_strip` | SPI | LEDs with a clock line (APA102) | `spiframes.rs` |
+| `touch` | SPI | a touch panel's controller (XPT2046) | `spiframes.rs` |
+| `spi_ports` | SPI | a port expander (MCP23S17) | `spiframes.rs` |
+| `digits_keys` | SPI | LED digits and keys on three wires (TM1638) | `spiframes.rs` |
+| `nfc_spi` | SPI | an NFC reader (PN532) | `spiframes.rs` |
+| `motor_driver` | SPI | stepper motor drivers (TMC2130, TMC5160) | `spiframes.rs` |
+| `rtd` | SPI | a platinum thermometer's converter (MAX31865) | `spiframes.rs` |
+| `ethernet_banks` | SPI | an Ethernet controller with banks of registers (ENC28J60) | `spiframes.rs` |
+| `game_pad` | SPI | a PlayStation's controller | `spiframes.rs` |
+| `clock_3wire` | SPI | a clock with memory on three wires (DS1302) | `spichips.rs` |
+| `spi_memory` | SPI | an EEPROM, an FRAM or a RAM: by what is read back, its addresses are not a flash's (25LC256, 23LC1024) | `spichips.rs` |
+| `adc_ranges` | SPI | a converter whose range is set with each result (ADS1118) | `spichips.rs` |
+| `dac` | SPI | a converter to a voltage (MCP4921, MCP4922) | `spichips.rs` |
+| `adjustable` | SPI | an adjustable resistor (MCP41010) | `spichips.rs` |
+| `angle` | SPI | a magnet's angle (AS5047, AS5048) | `spichips.rs` |
+| `wave_generator` | SPI | a wave made to order (AD9833) | `spichips.rs` |
+| `thermocouple` | SPI | a thermocouple's converter with registers (MAX31856) | `spimore.rs` |
+| `adc_registers` | SPI | a converter of 24 bits with four registers (ADS1220) | `spimore.rs` |
+| `adc_inputs` | SPI | a converter of 24 bits with eight inputs (ADS1256) | `spimore.rs` |
+| `clock_spi` | SPI | a clock (DS3234, DS1306) | `spimore.rs` |
+| `synthesizer` | SPI | a synthesizer of radio frequencies (ADF4351) | `spimore.rs` |
+| `avr_programming` | SPI | an AVR as a programmer writes it (ISP) | `spimore.rs` |
+| `sound_decoder` | SPI | a decoder of sound (VS1053) | `spimore.rs` |
+
+Those read by a `.rs` file are read by the Rust core alone (`crates/wireskein-core/src/`). Their definitions here hold no table: they let the part be chosen or left out.
 
 ### On SPI
 

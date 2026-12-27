@@ -201,7 +201,7 @@ A click on a bus takes the waveform and the results list there, chooses its row 
 
 A bus whose two ends must be set to one speed has it beside its name: `UART 115200`, `CAN 500k` (`CAN 500k/2M` with CAN FD's faster data); an I2S bus has its sample rate, `I2S 48k`, and its format where it is another than I2S's own (`I2S 48k left-justified`, `I2S 48k TDM8`), as a UART has its characters' where they are not 8N1 (`UART 9600 7E1`: 7 bits, even parity). It is the speed measured on the line; a UART's that is off a usual one says so, `108300 (115200 −6 %)`: its sender's clock is probably not what it should be. An SPI's or an I2C's clock is on the bus's line of results and in the tip: its own line tells the other end.
 
-A channel keeps the name it was captured by, with the role found beside it: `D3 (SPI CLK)`. To change the name itself, choose a bus and press *Name the channels so* for the names of its roles (`SCL`, `SDA`, ...), or type one on the card that the name on its lane's label opens, or in *Channel settings* below.
+A channel keeps the name it was captured by, with the role found beside it: `D3 (SPI CLK)`. A line that is in no bus says what it does there, where that can be told: `D5 (servo)`, `D6 (echo)`, `D7 (button)`, `D8 (PWM)`. To change the name itself, choose a bus and press *Name the channels so* for the names of its roles (`SCL`, `SDA`, ...), or type one on the card that the name on its lane's label opens, or in *Channel settings* below.
 
 ### 6.3 When it does not read well
 

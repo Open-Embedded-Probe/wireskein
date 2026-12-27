@@ -1,0 +1,8 @@
+# TI ADS1220: a converter of 24 bits, four registers. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spimore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ADS1220"
+bus = "spi"
+kind = "adc_registers"

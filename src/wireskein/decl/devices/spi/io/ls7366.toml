@@ -1,0 +1,91 @@
+# LSI/CSI LS7366R (a counter of a quadrature encoder's steps). Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "LS7366R"
+bus = "spi"
+kind = "command_table"
+command_bytes = 1
+
+[[command]]
+code = 0x08
+name = "CLR_MDR0"
+says = "clear MDR0"
+length = 1
+
+[[command]]
+code = 0x10
+name = "CLR_MDR1"
+says = "clear MDR1"
+length = 1
+
+[[command]]
+code = 0x20
+name = "CLR_CNTR"
+says = "count from zero"
+length = 1
+own = true
+
+[[command]]
+code = 0x30
+name = "CLR_STR"
+says = "clear STR"
+length = 1
+
+[[command]]
+code = 0x48
+name = "RD_MDR0"
+says = "read MDR0"
+response = 1
+
+[[command]]
+code = 0x50
+name = "RD_MDR1"
+says = "read MDR1"
+response = 1
+
+[[command]]
+code = 0x60
+name = "RD_CNTR"
+says = "count"
+response = 1
+own = true
+
+[[command]]
+code = 0x68
+name = "RD_OTR"
+says = "read OTR"
+response = 1
+
+[[command]]
+code = 0x70
+name = "RD_STR"
+says = "read STR"
+response = 1
+
+[[command]]
+code = 0x88
+name = "WR_MDR0"
+says = "write MDR0"
+
+[[command]]
+code = 0x90
+name = "WR_MDR1"
+says = "write MDR1"
+
+[[command]]
+code = 0x98
+name = "WR_DTR"
+says = "write DTR"
+
+[[command]]
+code = 0xE0
+name = "LOAD_CNTR"
+says = "count from DTR"
+length = 1
+
+[[command]]
+code = 0xE4
+name = "LOAD_OTR"
+says = "keep the count"
+length = 1

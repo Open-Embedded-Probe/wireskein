@@ -1,0 +1,8 @@
+# A synthesizer of radio frequencies. Written by hand from the data sheet: its registers go around in one order, each word
+# with its number, so it has a reader of its own (crates/wireskein-core/src/spimore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ADF4351 / ADF4350"
+bus = "spi"
+kind = "synthesizer"

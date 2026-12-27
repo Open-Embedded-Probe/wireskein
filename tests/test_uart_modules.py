@@ -1,5 +1,6 @@
 """The frames of the modules makers join by a UART (`modules`): each made here by its maker's document, its check
 worked out here again."""
+import functools
 import struct
 
 import numpy as np
@@ -137,8 +138,68 @@ def s_port(ident, what, value):
     return b"\x7e" + bytes([ident]) + sent
 
 
+def ccitt(b):
+    c = 0
+    for x in b:
+        c ^= x << 8
+        for _ in range(8):
+            c = (c << 1 ^ (0x1021 if c & 0x8000 else 0)) & 0xFFFF
+    return be(c)
+
+
+def hdlc(b):
+    c = 0xFFFF
+    for x in b:
+        c ^= x
+        for _ in range(8):
+            c = c >> 1 ^ 0x8408 if c & 1 else c >> 1
+    return le(~c & 0xFFFF)
+
+
+def sml(*entries):
+    b = b"\x1b\x1b\x1b\x1b\1\1\1\1" + b"".join(entries)
+    b += bytes(-len(b) % 4) + b"\x1b\x1b\x1b\x1b\x1a\0"
+    return b + hdlc(b)
+
+
+def esp3(kind, data, more=b""):
+    def crc(b):
+        c = 0
+        for x in b:
+            c ^= x
+            for _ in range(8):
+                c = (c << 1 ^ (7 if c & 0x80 else 0)) & 0xFF
+        return bytes([c])
+    head = be(len(data)) + bytes([len(more), kind])
+    return b"\x55" + head + crc(head) + data + more + crc(data + more)
+
+
+def znp(*b):
+    b = bytes([len(b) - 2, *b])
+    return b"\xfe" + b + bytes([np.bitwise_xor.reduce(list(b))])
+
+
+def zwave(*b):
+    b = bytes([len(b) + 1, *b])
+    return b"\1" + b + bytes([0xFF ^ np.bitwise_xor.reduce(list(b))])
+
+
+def ppp(*b):
+    b = bytes([0xFF, 3, *b])
+    b += hdlc(b)
+    return b"\x7e" + b"".join(bytes([0x7D, x ^ 0x20]) if x < 32 or x in (0x7D, 0x7E) else bytes([x]) for x in b) + b"\x7e"
+
+
+def xored(*b):
+    return bytes([*b, np.bitwise_xor.reduce(list(b))])
+
+
 PVT = struct.pack("<IHBBBBBBIiBBBBiiiiII", 0, 2026, 12, 28, 9, 30, 5, 7, 0, 0, 3, 1, 0, 11, 1397671200, 356812300,
                   80000, 40100, 0, 0) + bytes(36)
+def knx(*b):
+    return bytes([*b, 0xFF ^ functools.reduce(int.__xor__, b)])
+
+
 CASES = {
     "RDM6300": (9600, [rdm6300("01092ADE55")] * 2, ["tag 01092ADE55 (0153804373)"] * 2),
     "PMS5003": (9600, [b"\x42\x4d\xe2\x00\x00\x01\x71", pms(5, 12, 14)], ["read", "PM1.0 5, PM2.5 12, PM10 14 ug/m3"]),
@@ -233,11 +294,45 @@ CASES = {
     "LD2450": (256000, [b"\xaa\xff\x03\x00" + le(782) + le(0x8000 | 1713) + le(16) + le(320)
                          + bytes(16) + b"\x55\xcc"] * 3,
                ["at -782 1713 mm, -16 cm/s"] * 3),
+    "RTCM 3": (115200, [bytes.fromhex("d300133ed7d30202980edeef34b4bd62ac0941986f33360b98")] * 2,
+               ["1005: where the station stands"] * 2),
+    "SML": (9600, [sml(bytes.fromhex("77070100010800ff0101621e52ff6500bc614e01"),
+                       bytes.fromhex("77070100100700ff0101621b520053fea701"))] * 2,
+            ["energy in 1234.5678 kWh, power -345 W"] * 2),
+    "EnOcean": (57600, [esp3(1, bytes.fromhex("f63001a2b3c420"), bytes.fromhex("01ffffffff3700")), esp3(2, b"\0")],
+                ["switch 01a2b3c4: 30", "ok"]),
+    "Zigbee (TI)": (115200, [znp(0x21, 1), znp(0x61, 1, 0x79, 5), znp(0x44, 0x80, 0, 1, 7)],
+                    ["SYS PING", "SYS PING answered: 79 05", "AF DATA_CONFIRM: 00 01 07"]),
+    "Z-Wave": (115200, [zwave(0, 0x15), zwave(0, 0x13, 5, 3, 0x20, 1, 0xFF, 0x25, 9), b"\6", zwave(0, 0x20)],
+               ["version", "send to node 5: 20 01 ff", "ACK", "ID"]),
+    "Bluetooth HCI": (115200, [b"\1\3\x0c\0", b"\4\x0e\4\1\3\x0c\0", b"\1\x0a\x20\1\1"],
+                      ["reset", "reset: ok", "LE: advertise: 01"]),
+    "STM32 bootloader": (115200, [b"\x7f", b"\x02\xfd", b"\x31\xce", xored(8, 0, 0, 0), xored(7, *range(1, 9)),
+                                  b"\x21\xde", xored(8, 0, 0, 0)],
+                         ["hello", "which chip", "write memory", "at 0x08000000", "8 bytes: 01 02 03 04 05 06 07 08",
+                          "go", "at 0x08000000"]),
+    "SUMD": (115200, [(b := bytes([0xA8, 1, 4]) + b"".join(be(8 * x) for x in (1500, 1100, 1900, 1512))) + ccitt(b)] * 3,
+             ["1500 1100 1900 1512 us"] * 3),
+    "SRXL2": (115200, [(b := b"\xa6\xcd\x12\0\0\x64\0\0\5\0\0\0" + le(32768) + le(32768 + 21856) + b"\0\0")[:16]
+                       + ccitt(b[:16])] * 3, ["channels 1: 1500, 3: 1900 us"] * 3),
+    "SWO (ITM)": (2_000_000, [bytes(5) + b"\x80", b"".join(b"\1" + bytes([c]) for c in b"tick 41\n"),
+                              b"".join(b"\1" + bytes([c]) + b"\xc0\x85\x02" for c in b"ok\n")[:-3],
+                              b"\x0e\x0f\x10", b"\x0e\x0f\x20", b"\x0e\x00\x30", b"\x17\x34\x12\x00\x08",
+                              b"\x0b\x78\x56\x34\x12", b"\x70", b"\1!"],
+                  ["start", '"tick 41\\n"', '"ok\\n"', "SysTick begins", "SysTick ends", "back to the program",
+                   "runs at 0x08001234", "port 1: 0x12345678", "some was lost: too much for the line's rate", '"!"']),
+    "KNX": (9600, [knx(0xBC, 0x11, 5, 8, 1, 0xE1, 0, 0x81) + b"\xcc", knx(0xBC, 0x11, 7, 8, 1, 0xE1, 0, 0),
+                   knx(0xB0, 0x11, 9, 9, 2, 0xE3, 0, 0x80, 0x0C, 0x1A) + b"\xcc", knx(0xB0, 0x11, 1, 0x11, 9, 0x60, 0x80)],
+            ["1.1.5 writes 1/0/1: 1, taken", "1.1.7 asks 1/0/1", "1.1.9 writes 1/1/2: 0c 1a (21 as a number), taken",
+             "1.1.1 to 1.1.9: connects"]),
+    "PPP": (115200, [ppp(0xC0, 0x21, 1, 1, 0, 4), ppp(0xC0, 0x21, 2, 1, 0, 4),
+                     ppp(0, 0x21, 0x45, *bytes(8), 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2, 1, 2, 3, 4)],
+            ["LCP asks #1", "LCP agrees #1", "UDP 10.0.0.1 to 10.0.0.2, 24 bytes"]),
     "CSE7766": (4800, [cse(230, 0.5, 100)] * 2, None),
 }
 
 
-EIGHT_E = ("CSE7766", "UPDI", "M-Bus", "DL/T 645")
+EIGHT_E = ("CSE7766", "UPDI", "M-Bus", "DL/T 645", "STM32 bootloader")
 
 
 def _read(frames, baud, **how):
@@ -281,6 +376,6 @@ def test_what_is_no_module():
         assert "modules" not in _read([rng.bytes(24) for _ in range(20)], 115200)["result"]
     for module, (baud, frames, _) in CASES.items():
         if module not in ("STK500", "LD2410", "DFPlayer", "ESP bootloader", "CSE7766", "Nextion", "UPDI", "VISCA",
-                          "LD2450"):          # (no check, or left out)
+                          "LD2450", "Bluetooth HCI", "STM32 bootloader", "Z-Wave", "SWO (ITM)"):          # (no check, or left out)
             bad = [f[:-2] + bytes([f[-2] ^ 0x10, f[-1] ^ 0x21]) for f in frames]
             assert "modules" not in _read(bad, baud)["result"], module

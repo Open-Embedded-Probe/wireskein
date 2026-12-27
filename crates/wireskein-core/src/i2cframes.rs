@@ -10,15 +10,15 @@ use crate::pulse::hex;
 
 /// What a part says and is told, as its reader finds it.
 #[derive(Default)]
-struct Told {
-    messages: Vec<Value>,
-    passed: usize,
-    failed: usize,
+pub(crate) struct Told {
+    pub(crate) messages: Vec<Value>,
+    pub(crate) passed: usize,
+    pub(crate) failed: usize,
 }
 
 impl Told {
     /// A message of a transaction, `what` it carries ("frame", "command"), its values where it gives any.
-    fn say(&mut self, t: &Tx, what: &str, text: String, values: Vec<Value>) {
+    pub(crate) fn say(&mut self, t: &Tx, what: &str, text: String, values: Vec<Value>) {
         let does = if t.read == Some(true) { "read" } else { "write" };
         let mut m = json!({"s": t.s, "e": t.e, does: what, "value": hex(&t.bytes), "text": text});
         if !values.is_empty() {
@@ -28,7 +28,7 @@ impl Told {
     }
 
     /// The part, where a check held and next to none failed.
-    fn checked(self, device: &str, addr: i64) -> Option<Match> {
+    pub(crate) fn checked(self, device: &str, addr: i64) -> Option<Match> {
         if self.passed == 0 || self.failed * 4 > self.passed {
             return None;
         }
@@ -38,7 +38,7 @@ impl Told {
         Some(self.of(device, "identified", addr, evidence))
     }
 
-    fn of(self, device: &str, level: &'static str, addr: i64, mut evidence: Map<String, Value>) -> Match {
+    pub(crate) fn of(self, device: &str, level: &'static str, addr: i64, mut evidence: Map<String, Value>) -> Match {
         evidence.insert("address".into(), json!(addr));
         Match {
             device: device.into(),
@@ -49,7 +49,7 @@ impl Told {
     }
 }
 
-fn own(addr: i64, txs: &[Tx]) -> impl Iterator<Item = &Tx> {
+pub(crate) fn own(addr: i64, txs: &[Tx]) -> impl Iterator<Item = &Tx> {
     txs.iter()
         .filter(move |t| t.addr == addr && t.ack && !t.bytes.is_empty())
 }

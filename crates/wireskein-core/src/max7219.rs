@@ -97,7 +97,7 @@ fn on(device: &str, pin: &str, transfers: &[Vec<u8>], spans: &[(i64, i64)]) -> O
             _ => said.join(", "),
         };
         let value: String = b.iter().map(|x| format!("{x:02x}")).collect();
-        messages.push(json!({"s": s, "e": e, "frame": i, "write": "registers", "value": value, "text": text}));
+        messages.push(json!({"s": s, "e": e, "frame": i, "value": value, "text": text}));
     }
     let set_up = [DECODE, BRIGHTNESS, SHOWN, POWER, TEST]
         .iter()

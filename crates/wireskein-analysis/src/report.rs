@@ -20,7 +20,7 @@ const OSCILLATING: usize = 1000;
 pub const NOISY: f64 = 0.01;
 
 /// The protocols a clock samples (their bits and frames are where they were cut, not what was read).
-pub const SYNC: [&str; 17] = [
+pub const SYNC: [&str; 18] = [
     "i2c",
     "spi",
     "rvswd",
@@ -38,6 +38,7 @@ pub const SYNC: [&str; 17] = [
     "hd44780",
     "lcd8080",
     "parallel",
+    "hub75",
 ];
 
 pub fn median(v: &mut [f64]) -> f64 {

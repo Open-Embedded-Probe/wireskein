@@ -218,7 +218,7 @@ fn unfold(runs: &[i64], mut unit: f64) -> f64 {
 }
 
 /// The bit time of a stretch (`typed.async_segments.unit_of`).
-fn unit_of(start: &[i64], length: &[i64], level: &[u8], idle: u8, s0: i64, s1: i64) -> Option<f64> {
+pub(crate) fn unit_of(start: &[i64], length: &[i64], level: &[u8], idle: u8, s0: i64, s1: i64) -> Option<f64> {
     let n = start.len();
     let sel: Vec<usize> = (0..n).filter(|&i| start[i] >= s0 && start[i] < s1).collect();
     let act: Vec<i64> = sel
@@ -531,7 +531,16 @@ fn first_start(lv: &[u8], l: usize) -> usize {
 
 /// Characters from the runs of a block, each run a whole number of bits (`typed.chars`).
 #[allow(clippy::too_many_arguments)]
-fn chars(start: &[i64], length: &[i64], level: &[u8], idle: u8, s0: i64, s1: i64, u: f64, l: usize) -> Chars {
+pub(crate) fn chars(
+    start: &[i64],
+    length: &[i64],
+    level: &[u8],
+    idle: u8,
+    s0: i64,
+    s1: i64,
+    u: f64,
+    l: usize,
+) -> Chars {
     let mut lv: Vec<u8> = Vec::new();
     let mut tb: Vec<i64> = Vec::new();
     let mut breaks = Vec::new();
@@ -969,7 +978,14 @@ fn read(
     } else if inner < 40 {
         vec![(0, n, f.units.first()?.samples)]
     } else {
-        segments(&start, &length, &level, f.idle, n, f.units.first().map(|x| x.samples))
+        let runs = crate::uartrates::Runs {
+            start: &start,
+            length: &length,
+            level: &level,
+            idle: f.idle,
+        };
+        let spans = segments(&start, &length, &level, f.idle, n, f.units.first().map(|x| x.samples));
+        crate::uartrates::joined(&runs, spans)
     };
     let mut blocks: Vec<(i64, i64, f64, Chars)> = vec![];
     for (s0, s1, u0) in spans {
@@ -1016,7 +1032,18 @@ fn read(
         if let Some(sb) = hint.stop_bits.filter(|&x| x > 1.0) {
             stop_held(&mut chs, u, sb);
         }
-        blocks.push((s0, s1, u, chs));
+        // (a rate given is the whole line's)
+        if given.is_some() {
+            blocks.push((s0, s1, u, chs));
+            continue;
+        }
+        let runs = crate::uartrates::Runs {
+            start: &start,
+            length: &length,
+            level: &level,
+            idle,
+        };
+        blocks.extend(crate::uartrates::settle(&runs, (s0, s1, u, chs)));
     }
     if blocks.is_empty() {
         return None;
@@ -1696,6 +1723,22 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
         if ch.edges.len() < 8 {
             continue;
         }
+        // (zeros that are short pulses, IrDA's and KNX's: read on the plain line they stand for)
+        if let Some(p) = crate::pulsed::plain(ch, view.rate)
+            && let Ok(line) = View::new(view.rate, n, vec![Channel::new(ch.name, 1, &p.edges)])
+        {
+            let mut read = candidates_with(&line, given);
+            read.retain(|c| c.protocol == "uart");
+            for c in &mut read {
+                c.params.insert("idle".into(), json!(p.idle));
+                c.params.insert("pulses".into(), json!(p.kind));
+                c.params.insert("pulse_s".into(), json!(p.pulse_s));
+            }
+            if !read.is_empty() {
+                out.extend(read);
+                continue;
+            }
+        }
         let f = feats[ci].clone();
         let hint = given.get(ch.name).cloned().unwrap_or_default();
         let idle = hint.idle.unwrap_or(f.idle);
@@ -2054,6 +2097,47 @@ mod tests {
         let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
         let hex: String = a.iter().chain(b.iter()).map(|x| format!("{x:02x}")).collect();
         assert_eq!(lay["bytes"]["hex"], json!(hex));
+    }
+
+    #[test]
+    fn a_rate_that_goes_up_and_back() {
+        // a loader told to go faster, and back (16 MS/s: 139, 35 and 139 samples a bit)
+        let a = b"load 0x4010f000, len 3584, room 16, tail 0, chksum 0xb0\r\n".repeat(2);
+        let b = b"the quick brown fox jumps over the lazy dog 0123456789\r\n".repeat(5);
+        let (mut e, t) = uart(&a, 139, 100, 1);
+        let (e2, t) = uart(&b, 35, t + 80_000, 1);
+        let (e3, n) = uart(&a, 139, t + 80_000, 1);
+        e.extend(e2);
+        e.extend(e3);
+        let v = View::new(16e6, n, vec![Channel::new("TX", 1, &e)]).unwrap();
+        let cs = crate::choose(candidates(&v));
+        let c = cs.iter().find(|c| c.protocol == "uart").expect("a UART");
+        assert_eq!(
+            (c.verdict.as_str(), &c.params["blocks"]),
+            ("confirmed", &json!(3)),
+            "{:?}",
+            c.params
+        );
+        let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
+        let hex: String = a.iter().chain(&b).chain(&a).map(|x| format!("{x:02x}")).collect();
+        assert_eq!(lay["bytes"]["hex"], json!(hex));
+    }
+
+    #[test]
+    fn a_byte_of_one_long_run_is_no_slower_rate() {
+        // text, a break, then acknowledgements far apart, each 0xF0: five bits low and nothing else
+        let (mut e, t) = uart(&b"display ready, version 2.1\r\n".repeat(4), 86, 100, 1);
+        e.extend([t + 3000, t + 6000]);
+        let mut t = t + 40_000;
+        for _ in 0..24 {
+            let (ack, end) = uart(&[0xF0], 86, t, 1);
+            e.extend(ack);
+            t = end + 100_000;
+        }
+        let v = View::new(10e6, t, vec![Channel::new("TX", 1, &e)]).unwrap();
+        let cs = crate::choose(candidates(&v));
+        let c = cs.iter().find(|c| c.protocol == "uart").expect("a UART");
+        assert_eq!(c.params["blocks"], json!(1), "{:?}", c.params);
     }
 
     #[test]

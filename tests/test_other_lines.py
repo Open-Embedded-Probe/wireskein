@@ -1,14 +1,17 @@
 """What the lines in no bus do, alike in both engines, and the words the command lines say."""
+import math
+
 import numpy as np
 import pytest
 
-from wireskein import decode, summary
+from wireskein import _engines, decode, summary
 from wireskein._engine import other_lines
 from wireskein._engine.model import AnalogTrace, Capture, Channel
 
 
-def _cap(channels, analog=()):
-    return Capture(1e6, 100_000, [Channel(n, i, np.array(e, np.int64)) for n, i, e in channels], {}, list(analog))
+def _cap(channels, analog=(), rate=1e6):
+    n = max([100_000, *(e[-1] + 1000 for _, _, e in channels if len(e))])
+    return Capture(rate, n, [Channel(n, i, np.array(e, np.int64)) for n, i, e in channels], {}, list(analog))
 
 
 def _volts(name, values, unit="V"):
@@ -40,7 +43,8 @@ def test_nothing_moves_and_a_long_list():
                               + [("L", 0, [])]))
     said = summary.other_lines_text(does, False)
     # (those that do the same told together)
-    assert said[:4] == ["no bus found", "  D0, L: stays low", "  D1: 1 change", "  D2: 2 changes"]
+    assert said[:4] == ["no bus found", "  D0, L: stays low", "  D1: 1 change",
+                        "  D2: 2 changes, high for 300 us"]
     assert said[-1] == "  ... 4 more lines" and len(said) == 18
     assert summary.other_lines_text([does[0], does[-1]], False) == ["no bus found: no line moves", "  D0, L: stays low"]
 
@@ -64,7 +68,8 @@ def test_a_character_now_and_then():
         {"baud": 1200, "hex": "4f4b0a", "count": 3}, None, None]
     assert summary.other_lines_text(does, False)[1:] == [
         "  A: 24 changes; read as a UART at 9600 baud: 'A' x4", "  B: 6 changes; read as a UART at 115200 baud: '.'",
-        "  C: 20 changes; read as a UART at 1200 baud: 'O' 'K' 0x0a", "  D, E: 6 changes"]
+        "  C: 20 changes; read as a UART at 1200 baud: 'O' 'K' 0x0a", "  D: 6 changes, high for 19.9 ms, low for 104 us",
+        "  E: 6 changes, high for 470 us to 710 us, low for 90 us to 130 us"]
 
 
 def test_pulses_and_an_encoder():
@@ -86,7 +91,8 @@ def test_pulses_and_an_encoder():
         "  CS: low pulses of 10 us, at 100 Hz",
         "  A, B: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: "
         "60 steps, 40 one way, 20 the other",
-        "  H: a steady square wave of 1 kHz, high 50 %", "  L: a steady square wave of 1 kHz, high 51 %"]
+        "  H, L: the two halves of a bridge, 1 kHz, both off for 5 us between if on is low (if it is high, both on "
+        "for that long)"]
     assert (does[3]["with"], does[4]["with"]) == ("B", "A")
 
 
@@ -106,6 +112,139 @@ def test_a_contact_that_bounces_and_a_sensor_out_of_reach():
     does = other_lines.of(_cap([("T", 0, trig), ("E", 0, echo)]))
     assert summary.other_lines_text(does, False)[2] == (
         "  E: the echo of an ultrasonic distance sensor: no distance, 5 times nothing came back")
+
+
+def test_a_wave_whose_frequency_changes():
+    """A tune by its notes, a fan as it speeds up by its lowest and highest; a steady wave is a clock."""
+    def square(steps, at=5000):
+        e = []
+        for hz, n in steps:
+            for _ in range(n):
+                e += [round(at), round(at + 5e5 / hz)]
+                at += 1e6 / hz
+        return e
+    tune = square([(262, 52), (294, 59), (330, 66), (262, 52)])
+    fan = square([(30 + k, 1) for k in range(60)])
+    d, f = other_lines.of(_cap([("BUZ", 0, tune), ("TACH", 0, fan)]))
+    assert (d["does"], d["notes"]) == ("tones", ["C4", "D4", "E4", "C4"])
+    assert summary.other_lines_text([d, f], False)[1:] == [
+        "  BUZ: a square wave whose frequency changes, 262 Hz to 330 Hz, the notes C4 D4 E4 C4",
+        "  TACH: a square wave whose frequency changes, 30.49 Hz to 87.99 Hz"]
+    (d,) = other_lines.of(_cap([("W", 0, square([(262, 200)]))]))
+    assert d["does"] == "clock"
+
+
+def test_a_key_matrix():
+    """Its rows are told one after another; a column says which key was held, and for how long."""
+    def at(k, row):
+        return 1000 + 5_440 * k + 110 * row
+    rows = [(f"R{r}", 1, [x for k in range(200) for x in (at(k, r), at(k, r) + 100)]) for r in range(4)]
+    held = [x for k in range(60, 120) for x in (at(k, 2) + 1, at(k, 2) + 101)]
+    does = other_lines.of(_cap([*rows, ("C0", 1, []), ("C1", 1, held)]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  R0, R1, R2, R3: the rows of a key matrix, read 183.8 times a second", "  C0: stays high",
+        "  C1: a column of a key matrix: the key at R2 1 time for 326 ms"]
+    assert does[5]["keys"] == [{"row": "R2", "presses": 1, "held_s": [0.3264, 0.3264]}]
+    assert all(d["does"] == "pulses" for d in other_lines.of(_cap(rows)))      # (no key)
+
+
+def test_a_display_whose_digits_are_lit_in_turn():
+    """What it shows is read from its segments, by their names or their order; one always on is one of them."""
+    seg = {"0": 0x3F, "1": 0x06, "2": 0x5B, "3": 0x4F, "4": 0x66, "5": 0x6D}
+    level, e = [0] * 12, [[] for _ in range(12)]
+
+    def put(t, line, x):
+        if level[line] != x:
+            e[line].append(t)
+            level[line] = x
+    for k in range(4):
+        put(100, k, 1)                                    # (a digit is lit low)
+    for s in range(60):
+        for k, x in enumerate("1234" if s < 30 else "1235"):
+            t = 1000 + 2050 * (4 * s + k)
+            for i in range(8):
+                put(t, 4 + i, seg[x] >> i & 1 if i < 7 else int(k == 1))
+            put(t + 2, k, 0)
+            put(t + 2000, k, 1)
+    names = [f"DIG{k + 1}" for k in range(4)] + ["A", "B", "C", "D", "E", "F", "G", "DP"]
+    does = other_lines.of(_cap([(n, 0, x) for n, x in zip(names, e)]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  DIG1, DIG2, DIG3, DIG4: the digits of a display, lit in turn 122 times a second; it shows '12.34', '12.35'",
+        "  A, B, C, D, E, F, G, DP: the segments of a display"]
+    does = other_lines.of(_cap([(f"D{k}", 0, x) for k, x in enumerate(e)]))
+    assert does[0]["shows"] == ["12.34", "12.35"]
+
+
+def test_motors_by_their_lines():
+    """A bridge's halves and its dead time, a brushless motor's Hall sensors, a stepper driver's STEP and DIR."""
+    high = [x for k in range(60) for x in (50 * k + 101, 50 * k + 110 + k // 3)]
+    low = [x for k in range(60) for x in (50 * k + 100, 50 * k + 112 + k // 3)]
+    a, b = other_lines.of(_cap([("HO", 0, high), ("LO", 1, low)]))
+    assert (a["does"], a["with"], a["on"], a["both_on"]) == ("bridge", "LO", 1, 0)
+    assert a["dead_s"] == [1e-06, 2e-06]
+    low[1] = high[1] - 3                                  # (once the one comes on before the other is off)
+    assert other_lines.of(_cap([("HO", 0, high), ("LO", 1, low)]))[0]["both_on"] == 1
+    turn = [0b101, 0b100, 0b110, 0b010, 0b011, 0b001]
+    e = [[1000 * k for k in range(1, 61) if (turn[k % 6] ^ turn[k % 6 - 1]) >> i & 1] for i in range(3)]
+    does = other_lines.of(_cap([(f"H{i}", turn[0] >> i & 1, e[i]) for i in range(3)]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  H0, H1, H2: the Hall sensors of a brushless motor (H0, H2, H1 in turn): 60 steps, all one way, "
+        "166.7 electrical turns a second"]
+    step = [x for k in range(30) for x in (1000 * k + 500, 1000 * k + 505)]
+    does = other_lines.of(_cap([("X_STEP", 0, step), ("X_DIR", 0, [10_000])]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  X_STEP: a stepper motor's steps: 20 with X_DIR high, 10 with it low, 1 kHz at the fastest",
+        "  X_DIR: which way a stepper motor's driver is told to step (its steps: X_STEP)"]
+
+
+def test_a_pdm_microphone():
+    """One on a clock's edges of one way, or two on both; no reading of its bits as a bus is left."""
+    def lines(two):
+        clock, data, e, now = [], [], [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]], 0
+        for k in range(16_000):
+            way = k % 2 if two else 0
+            if two or k % 2 == 0:
+                s = e[way]
+                s[0] += 0.01 + 0.4 * math.sin(k / (326 + 100 * way)) - s[2]
+                s[1] += s[0] - s[2]
+                s[2] = 1.0 if s[1] > 0 else -1.0
+                if (s[1] > 0) != now:
+                    data.append(1002 + 10 * k)
+                    now = int(s[1] > 0)
+            clock.append(1000 + 10 * k)
+        return _cap([("CLK", 0, clock), ("DAT", 0, data)], rate=20e6)
+    a = decode.analyze(lines(False))
+    assert not a.claims
+    does = other_lines.of(lines(False))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  CLK: the clock of a microphone (PDM), 1 MHz (its bits: DAT)",
+        f"  DAT: the bits of a microphone (PDM), 1 MHz; the sound at {does[1]['level_db'][0]:.3g} dB"]
+    assert abs(does[1]["level_db"][0] + 8) < 1
+    does = other_lines.of(lines(True))
+    assert (does[1]["does"], does[1]["channels"], len(does[1]["level_db"])) == ("pdm", 2, 2)
+    assert "their bits: DAT" in summary.other_lines_text(does, False)[1]
+
+
+def test_a_rotary_encoder_that_bounces():
+    """Its steps are told as its contacts settle, and how long they bounce."""
+    e, order = [[], []], [0, 1] * 20 + [1, 0] * 10             # (40 steps one way, then 20 back)
+    for k, line in enumerate(order):
+        e[line] += [5000 * (k + 1) + 50_000 * (k // 4) + b for b in ((0, 60, 150, 200, 260) if k % 3 else (0,))]
+    does = other_lines.of(_cap([("CLK", 1, e[0]), ("DT", 1, e[1])]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  CLK, DT: a rotary encoder: 60 steps, 40 one way, 20 the other, its contacts bouncing up to 260 us"]
+    assert (does[0]["steps"], does[1]["steps"]) == ([40, 20], [20, 40])
+
+
+def test_a_sensor_that_does_not_answer():
+    """A DHT's start and a 1-Wire reset, again and again, with nothing after them."""
+    def lows(s, n=4):
+        return [x for k in range(n) for x in (1_000_000 * k + 5000, 1_000_000 * k + 5000 + s)]
+    does = other_lines.of(_cap([("DHT", 1, lows(20_000)), ("DQ", 1, lows(480, 8)), ("X", 1, lows(100_000))]))
+    assert summary.other_lines_text(does, False)[1:3] == [
+        "  DHT: a DHT sensor is asked 4 times (low for 20 ms), and nothing answers",
+        "  DQ: 1-Wire devices are asked who is there 8 times (low for 480 us), and nothing answers"]
+    assert summary.other_lines_text(does, False)[3] == "  X: low pulses of 100 ms, at 1 Hz"
 
 
 def test_the_four_phases_of_a_stepper_motor():
@@ -173,8 +312,9 @@ def test_beside_a_bus():
     """The lines no claim has alone, after the buses."""
     cap = _cap([("TX", 1, [500]), ("RX", 1, []), ("INT", 1, [700, 900])], [_volts("TX", [0.0, 3.3])])
     does = other_lines.of(cap, [{"protocol": "uart", "roles": {"data": "TX"}}])
-    assert does == [{"line": "RX", "does": "still", "level": 1}, {"line": "INT", "does": "moves", "changes": 2}]
-    assert summary.other_lines_text(does, True) == ["in no bus:", "  RX: stays high", "  INT: 2 changes"]
+    assert does == [{"line": "RX", "does": "still", "level": 1}, {"line": "INT", "does": "moves", "changes": 2,
+                                                                         "low_s": [2e-4, 2e-4]}]
+    assert summary.other_lines_text(does, True) == ["in no bus:", "  RX: stays high", "  INT: 2 changes, low for 200 us"]
     assert summary.other_lines_text([], True) == []
 
 
@@ -226,7 +366,7 @@ def test_pulses_of_one_length_at_any_pace(tmp_path):
     assert summary.other_lines_text(does, False)[1:] == [
         "  STEP: 9 pulses of 10 us, 667 us to 40 ms apart",
         "  STEPN: 9 low pulses of 10 us, 667 us to 40 ms apart",
-        "  X: 18 changes",
+        "  X: 18 changes, high for 10 us to 90 us, low for 607 us to 40 ms",
     ]
     decode._save(tmp_path / "a.wireskein", cap)
     assert decode.analyze_file(tmp_path / "a.wireskein")["parts"][0]["other_lines"] == does
@@ -272,3 +412,127 @@ def test_a_blink_each_second_is_no_radio_clock():
         e = [1_000_000 * k + 100_000 * t for k in range(90) for t in (1, 1 + high(k))]
         (d,) = other_lines.of(Capture(1e6, 91_000_000, [Channel("T", 0, np.array(e, np.int64))], {}))
         assert d["does"] in ("clock", "pulses")
+
+
+def _clocked(words, load=None, latch=None, q=None):
+    """Words of eight bits on a clock at rest low, a pulse of `load` before each or `latch` after it."""
+    clk, line, pulses, level, t = [], [], [], 1, 1000
+    for v in words:
+        if load:
+            pulses += [t, t + load]
+            if q is not None and level != v >> 7:
+                line.append(t + 1)
+                level ^= 1
+            t += load + 12
+        for k in range(8):
+            if q is None and level != (v >> (7 - k) & 1):
+                line.append(t)
+                level ^= 1
+            clk += [t + 8, t + 16]
+            after = (v >> (6 - k) & 1) if k < 7 else 0
+            if q is not None and level != after:
+                line.append(t + 9)
+                level ^= 1
+            t += 16
+        if latch:
+            pulses += [t + 8, t + 8 + latch]
+        t += 4000
+    return clk, line, pulses
+
+
+def _read(cap):
+    """What the engine reads: its claims, and what the lines in none do."""
+    claims = decode.export(decode.analyze(cap), cap, "all")["claims"]
+    return claims, other_lines.of(cap, claims)
+
+
+def test_a_shift_register_s_latch_and_load():
+    """What says when a shift register's bits count: beside its bus, and in it where the first bit is its."""
+    words = [(k * 37 + 11) & 0xFF for k in range(40)]
+    clk, ds, st = _clocked(words, latch=6)
+    claims, does = _read(_cap([("SHCP", 0, clk), ("DS", 1, ds), ("STCP", 0, st)], rate=4e6))
+    assert [t["DS"] for t in claims[0]["layers"]["transfers"]] == [f"{v:02x}" for v in words]
+    assert summary.other_lines_text(does, True)[1:] == [
+        "  STCP: a high pulse of 1.5 us after each transfer on SHCP, as a shift register's latch or load: 40 of them"]
+
+
+@pytest.mark.skipif(_engines.engine() != "rust", reason="read by the Rust engine")
+def test_a_shift_register_read_in():
+    words = [0xFF] * 10 + [0xDF] * 10 + [0xF7] * 10
+    clk, q, pl = _clocked(words, load=20, q=True)
+    claims, does = _read(_cap([("PL", 1, pl), ("CP", 0, clk), ("Q7", 1, q)], rate=4e6))
+    (c,) = claims
+    assert (c["protocol"], c["verdict"], c["roles"]) == ("spi", "confirmed", {"clk": "CP", "miso": "Q7"})
+    assert [t["Q7"] for t in c["layers"]["transfers"]] == [f"{v:02x}" for v in words]
+    assert c["params"]["load"] == "PL"
+    assert [(d["line"], d["does"], d["when"], d["low"]) for d in does] == [("PL", "latch", "before", True)]
+
+
+def test_a_driver_s_enable():
+    tx, de, t = [], [], 5000
+    for k in range(6):
+        de.append(t)
+        t += 100
+        level = 1
+        for x in (0x11, 0x03, k, 0x20 + k, 0x55, 0xA7 ^ k):
+            for b in [0, *(x >> i & 1 for i in range(8)), 1]:
+                if b != level:
+                    tx.append(t)
+                    level = b
+                t += 104
+        de.append(t + 50)
+        t += 20_000
+    for first, low in ((0, False), (1, True)):
+        claims, does = _read(_cap([("DI", 1, tx), ("DE", first, de)]))
+        assert [c["protocol"] for c in claims] == ["uart"]
+        assert summary.other_lines_text(does, True)[1:] == [
+            f"  DE: {'low' if low else 'high'} while DI is busy and only then, 6 times: an enable (an RS-485 "
+            "driver's, a select)"]
+
+
+def test_a_line_that_makes_a_uart_wait():
+    tx, cts, t = [], [], 5000
+    for k in range(200):
+        level = 1
+        for b in [0, *(0x21 + 7 * k % 90 >> i & 1 for i in range(8)), 1]:
+            if b != level:
+                tx.append(t)
+                level = b
+            t += 104
+        if k % 40 == 38:                        # (told to wait in the middle of the next character)
+            cts.append(t + 300)
+        if k % 40 == 39:
+            t += 30_000
+            cts.append(t - 200)
+    for first, low in ((0, False), (1, True)):
+        claims, does = _read(_cap([("TX", 1, tx), ("CTS", first, cts)]))
+        assert [c["protocol"] for c in claims] == ["uart"]
+        assert summary.other_lines_text(does, True)[1:] == [
+            f"  CTS: TX waits while it is {'low' if low else 'high'}, 4 times: flow control (RTS / CTS) or a busy line"]
+
+
+def test_a_blink_a_fan_and_a_dimmer():
+    half = 10_000
+    zero = [x for k in range(60) for x in (1000 + half * k, 1400 + half * k)]
+    gate = [x for k in range(60) for x in (3000 + half * k + 60 * k, 3050 + half * k + 60 * k)]
+    does = other_lines.of(_cap([
+        ("LED", 0, [300_000 + 500_000 * k for k in range(8)]), ("TACH", 1, [7000 + 10_000 * k for k in range(60)]),
+        ("ZC", 0, zero), ("GATE", 0, gate), ("PIR", 0, [700_000, 3_200_000, 6_100_000, 8_400_000])]))
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  LED: a steady square wave of 1 Hz, high 50 %",
+        "  TACH: a steady square wave of 50 Hz, high 50 %: 1500 rpm of a fan of two pulses a turn",
+        "  ZC: the zero crossings of the mains, 50 Hz, a dimmer's gate GATE fired after each",
+        "  GATE: a dimmer's gate, fired 2 ms to 5.48 ms after each zero crossing on ZC: 40 to 95 % of the power",
+        "  PIR: 4 changes, high for 2.3 s to 2.5 s, low for 2.9 s"]
+
+
+def test_the_bits_of_a_counter():
+    def lines(number, n=60):
+        return [(f"S{b}", number(0) >> b & 1, [1000 * k + b for k in range(1, n)
+                                               if (number(k) ^ number(k - 1)) >> b & 1]) for b in range(4)]
+    for number, a, b in ((lambda k: k % 16, 0, 15), (lambda k: k % 10, 0, 9), (lambda k: 15 - k % 16, 15, 0)):
+        does = other_lines.of(_cap(lines(number)))
+        assert summary.other_lines_text(does, False)[1:] == [
+            f"  S{k}: bit {k} of a number counted from {a} to {b} (S0, S1, S2, S3), a step every 1 ms" for k in range(4)]
+    does = other_lines.of(_cap(lines(lambda k: (k % 16) ^ (k % 16) >> 1)))
+    assert all(d["does"] != "counter" for d in does)

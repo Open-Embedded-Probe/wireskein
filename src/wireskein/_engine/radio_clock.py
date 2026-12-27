@@ -6,7 +6,7 @@ import datetime
 
 LEAST, SHARE = 12, 0.8           # seconds at least; the share with an edge at the start, and keyed as a station's
 NEAR_S, FLASH_S = 0.06, 0.03     # an edge this near a second from the one before starts the next; shorter is noise
-CHANGES = 40                     # changes a second at most
+CHANGES, FEW = 40, 0.5           # changes a second at most, and at least (fewer: at rest, or the rate was not given)
 MARKS, STRAY = 2, 20             # a JJY's or a WWVB's marks seen; stray ones there may be, one in so many seconds
 LONG = 0.03                      # a second on so long is no DCF77's nor MSF's: this share of them at most
 # the digits' bits as sent, the least first or the greatest
@@ -174,7 +174,7 @@ def read(edges, initial: int, rate: float) -> dict | None:
     if len(edges) < LEAST:
         return None
     span = float(edges[-1] - edges[0]) / rate
-    if span < LEAST - 1 or len(edges) > CHANGES * span:
+    if span < LEAST - 1 or not FEW * span <= len(edges) <= CHANGES * span:
         return None
     edges = [int(e) for e in edges]
     for up in (True, False):

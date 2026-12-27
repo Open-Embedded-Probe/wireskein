@@ -1,0 +1,8 @@
+# Written by hand from the data sheet: eight inputs of eight bits. It has a reader of its own (crates/wireskein-core/src/i2cmore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ADS7830"
+bus = "i2c"
+kind = "adc_commands"
+addresses = [0x48, 0x49, 0x4A, 0x4B]

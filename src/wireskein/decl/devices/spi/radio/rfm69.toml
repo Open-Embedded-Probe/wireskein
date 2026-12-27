@@ -1,0 +1,277 @@
+# HopeRF RFM69 (Semtech SX1231): a radio of 315 to 915 MHz. Written by hand from the data sheet; the first bit is set
+# in a writing.
+format = "wireskein-device/1"
+
+[device]
+name = "RFM69"
+bus = "spi"
+kind = "register_map"
+write_bit = 0x80
+
+[[identify]]
+register = 0x10
+value = 0x24
+
+[[identify]]
+register = 0x10
+value = 0x23
+
+[[register]]
+address = 0x00
+name = "RegFifo"
+
+[[register]]
+address = 0x01
+name = "RegOpMode"
+
+[[register]]
+address = 0x02
+name = "RegDataModul"
+
+[[register]]
+address = 0x03
+name = "RegBitrateMsb"
+
+[[register]]
+address = 0x04
+name = "RegBitrateLsb"
+
+[[register]]
+address = 0x05
+name = "RegFdevMsb"
+
+[[register]]
+address = 0x06
+name = "RegFdevLsb"
+
+[[register]]
+address = 0x07
+name = "RegFrfMsb"
+
+[[register]]
+address = 0x08
+name = "RegFrfMid"
+
+[[register]]
+address = 0x09
+name = "RegFrfLsb"
+
+[[register]]
+address = 0x0A
+name = "RegOsc1"
+
+[[register]]
+address = 0x0B
+name = "RegAfcCtrl"
+
+[[register]]
+address = 0x0D
+name = "RegListen1"
+
+[[register]]
+address = 0x0E
+name = "RegListen2"
+
+[[register]]
+address = 0x0F
+name = "RegListen3"
+
+[[register]]
+address = 0x10
+name = "RegVersion"
+
+[[register]]
+address = 0x11
+name = "RegPaLevel"
+
+[[register]]
+address = 0x12
+name = "RegPaRamp"
+
+[[register]]
+address = 0x13
+name = "RegOcp"
+
+[[register]]
+address = 0x18
+name = "RegLna"
+
+[[register]]
+address = 0x19
+name = "RegRxBw"
+
+[[register]]
+address = 0x1A
+name = "RegAfcBw"
+
+[[register]]
+address = 0x1B
+name = "RegOokPeak"
+
+[[register]]
+address = 0x1C
+name = "RegOokAvg"
+
+[[register]]
+address = 0x1D
+name = "RegOokFix"
+
+[[register]]
+address = 0x1E
+name = "RegAfcFei"
+
+[[register]]
+address = 0x1F
+name = "RegAfcMsb"
+
+[[register]]
+address = 0x20
+name = "RegAfcLsb"
+
+[[register]]
+address = 0x21
+name = "RegFeiMsb"
+
+[[register]]
+address = 0x22
+name = "RegFeiLsb"
+
+[[register]]
+address = 0x23
+name = "RegRssiConfig"
+
+[[register]]
+address = 0x24
+name = "RegRssiValue"
+
+[[register]]
+address = 0x25
+name = "RegDioMapping1"
+
+[[register]]
+address = 0x26
+name = "RegDioMapping2"
+
+[[register]]
+address = 0x27
+name = "RegIrqFlags1"
+
+[[register]]
+address = 0x28
+name = "RegIrqFlags2"
+
+[[register]]
+address = 0x29
+name = "RegRssiThresh"
+
+[[register]]
+address = 0x2A
+name = "RegRxTimeout1"
+
+[[register]]
+address = 0x2B
+name = "RegRxTimeout2"
+
+[[register]]
+address = 0x2C
+name = "RegPreambleMsb"
+
+[[register]]
+address = 0x2D
+name = "RegPreambleLsb"
+
+[[register]]
+address = 0x2E
+name = "RegSyncConfig"
+
+[[register]]
+address = 0x2F
+name = "RegSyncValue1"
+
+[[register]]
+address = 0x30
+name = "RegSyncValue2"
+
+[[register]]
+address = 0x31
+name = "RegSyncValue3"
+
+[[register]]
+address = 0x32
+name = "RegSyncValue4"
+
+[[register]]
+address = 0x33
+name = "RegSyncValue5"
+
+[[register]]
+address = 0x34
+name = "RegSyncValue6"
+
+[[register]]
+address = 0x35
+name = "RegSyncValue7"
+
+[[register]]
+address = 0x36
+name = "RegSyncValue8"
+
+[[register]]
+address = 0x37
+name = "RegPacketConfig1"
+
+[[register]]
+address = 0x38
+name = "RegPayloadLength"
+
+[[register]]
+address = 0x39
+name = "RegNodeAdrs"
+
+[[register]]
+address = 0x3A
+name = "RegBroadcastAdrs"
+
+[[register]]
+address = 0x3B
+name = "RegAutoModes"
+
+[[register]]
+address = 0x3C
+name = "RegFifoThresh"
+
+[[register]]
+address = 0x3D
+name = "RegPacketConfig2"
+
+[[register]]
+address = 0x3E
+name = "RegAesKey1"
+
+[[register]]
+address = 0x4E
+name = "RegTemp1"
+
+[[register]]
+address = 0x4F
+name = "RegTemp2"
+
+[[register]]
+address = 0x58
+name = "RegTestLna"
+
+[[register]]
+address = 0x5A
+name = "RegTestPa1"
+
+[[register]]
+address = 0x5C
+name = "RegTestPa2"
+
+[[register]]
+address = 0x6F
+name = "RegTestDagc"
+
+[[register]]
+address = 0x71
+name = "RegTestAfc"

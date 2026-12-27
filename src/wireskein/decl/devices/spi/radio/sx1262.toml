@@ -1,0 +1,273 @@
+# Semtech SX1261, SX1262 and SX1268 (LoRa transceivers; LLCC68 alike): commands, each of a length of its own. Written by
+# hand from the data sheet. An answer begins with the chip's state.
+format = "wireskein-device/1"
+
+[device]
+name = "SX1262"
+bus = "spi"
+kind = "command_table"
+
+[[command]]
+code = 0xC0
+name = "GetStatus"
+says = "status"
+length = 2
+answers = true
+
+[[command]]
+code = 0x80
+name = "SetStandby"
+says = "standby"
+length = 2
+
+[[command]]
+code = 0x84
+name = "SetSleep"
+says = "sleep"
+length = 2
+
+[[command]]
+code = 0xC1
+name = "SetFs"
+says = "synthesizer on"
+length = 1
+
+[[command]]
+code = 0x83
+name = "SetTx"
+says = "send"
+length = 4
+
+[[command]]
+code = 0x82
+name = "SetRx"
+says = "receive"
+length = 4
+
+[[command]]
+code = 0x9F
+name = "StopTimerOnPreamble"
+says = "stop the timer on a preamble"
+length = 2
+
+[[command]]
+code = 0x94
+name = "SetRxDutyCycle"
+says = "receive now and then"
+length = 7
+
+[[command]]
+code = 0xC5
+name = "SetCad"
+says = "look for a transmission"
+length = 1
+
+[[command]]
+code = 0xD1
+name = "SetTxContinuousWave"
+says = "send a carrier"
+length = 1
+
+[[command]]
+code = 0xD2
+name = "SetTxInfinitePreamble"
+says = "send a preamble without end"
+length = 1
+
+[[command]]
+code = 0x96
+name = "SetRegulatorMode"
+says = "regulator"
+length = 2
+
+[[command]]
+code = 0x89
+name = "Calibrate"
+says = "calibrate"
+length = 2
+
+[[command]]
+code = 0x98
+name = "CalibrateImage"
+says = "calibrate for a band"
+length = 3
+
+[[command]]
+code = 0x95
+name = "SetPaConfig"
+says = "set up the amplifier"
+length = 5
+own = true
+
+[[command]]
+code = 0x93
+name = "SetRxTxFallbackMode"
+says = "mode after sending or receiving"
+length = 2
+
+[[command]]
+code = 0x08
+name = "SetDioIrqParams"
+says = "set up the interrupts"
+length = 9
+own = true
+
+[[command]]
+code = 0x02
+name = "ClearIrqStatus"
+says = "clear interrupts"
+length = 3
+
+[[command]]
+code = 0x9D
+name = "SetDio2AsRfSwitchCtrl"
+says = "DIO2 switches the antenna"
+length = 2
+
+[[command]]
+code = 0x97
+name = "SetDio3AsTcxoCtrl"
+says = "DIO3 feeds the oscillator"
+length = 5
+own = true
+
+[[command]]
+code = 0x86
+name = "SetRfFrequency"
+says = "set the frequency"
+length = 5
+own = true
+
+[[command]]
+code = 0x8A
+name = "SetPacketType"
+says = "packet type"
+length = 2
+
+[[command]]
+code = 0x8E
+name = "SetTxParams"
+says = "power and ramp"
+length = 3
+
+[[command]]
+code = 0x8B
+name = "SetModulationParams"
+says = "set the modulation"
+own = true
+most = 9
+
+[[command]]
+code = 0x8C
+name = "SetPacketParams"
+says = "set the packet"
+own = true
+most = 10
+
+[[command]]
+code = 0x88
+name = "SetCadParams"
+says = "set how to look for a transmission"
+length = 8
+
+[[command]]
+code = 0x8F
+name = "SetBufferBaseAddress"
+says = "where the buffers are"
+length = 3
+
+[[command]]
+code = 0xA0
+name = "SetLoRaSymbNumTimeout"
+says = "symbols to wait for"
+length = 2
+
+[[command]]
+code = 0x07
+name = "ClearDeviceErrors"
+says = "clear errors"
+length = 3
+
+[[command]]
+code = 0x12
+name = "GetIrqStatus"
+says = "interrupts"
+length = 4
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x11
+name = "GetPacketType"
+says = "packet type is"
+length = 3
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x15
+name = "GetRssiInst"
+says = "signal strength"
+length = 3
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x13
+name = "GetRxBufferStatus"
+says = "received: length and place"
+length = 4
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x14
+name = "GetPacketStatus"
+says = "the packet's signal"
+length = 5
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x17
+name = "GetDeviceErrors"
+says = "errors"
+length = 4
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x10
+name = "GetStats"
+says = "statistics"
+length = 8
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x0D
+name = "WriteRegister"
+says = "write register"
+address_bytes = 2
+
+[[command]]
+code = 0x1D
+name = "ReadRegister"
+says = "read register"
+address_bytes = 2
+dummy_bytes = 1
+answers = true
+
+[[command]]
+code = 0x0E
+name = "WriteBuffer"
+says = "write the buffer at"
+address_bytes = 1
+
+[[command]]
+code = 0x1E
+name = "ReadBuffer"
+says = "read the buffer at"
+address_bytes = 1
+dummy_bytes = 1
+answers = true

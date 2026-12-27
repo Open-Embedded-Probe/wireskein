@@ -6,7 +6,9 @@
 //! Made from the claims after their verdicts, by rules anyone can check on the waveform. A rule keeps silent where the
 //! recording cannot tell (too few samples in a bit); a claim that is only ambiguous is not looked at.
 
+use crate::drives;
 use crate::order;
+use crate::other_lines;
 use crate::volts::Volts;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -305,6 +307,54 @@ fn listed(mut out: Vec<Found>, window: Option<(i64, i64)>) -> Vec<Value> {
         .collect()
 }
 
+/// What the lines in no bus tell (`other_lines`, as `does` has them), put among the findings of a part in time order: a
+/// contact's bounces, an ultrasonic sensor's echoes with nothing in them. On no claim (`claim` null).
+pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec<Value>) {
+    let before = found.len();
+    for d in does {
+        let Some(l) = lines.iter().find(|l| d["line"] == l.name.as_str()) else {
+            continue;
+        };
+        let other = || lines.iter().find(|x| d["with"] == x.name.as_str());
+        if d["does"] == "contact" || d["bounce_s"].is_number() {
+            found.extend(other_lines::bounces(l, other(), rate).take(MOST).map(|(s, e, n)| {
+                json!({"kind": "contact_bounce", "level": NOTE, "claim": null, "lines": [l.name], "s": s, "e": e,
+                       "changes": n})
+            }));
+        } else if d["does"] == "bridge" && d["both_on"].as_u64() > Some(0) {
+            // (told once, by the first of its lines)
+            let place = |l: &Line| lines.iter().position(|x| x.name == l.name);
+            let on = d["on"].as_u64().unwrap_or(1) as u8;
+            let other = other().filter(|o| place(l) < place(o));
+            let both = other.map_or(vec![], |o| drives::both_on(l, o, on));
+            found.extend(both.into_iter().take(MOST).map(|(s, e)| {
+                json!({"kind": "both_on", "level": WARN, "claim": null, "lines": [l.name, d["with"]], "s": s, "e": e})
+            }));
+        } else if d["does"] == "asked" {
+            // (from the question to where the answer would have been)
+            let (kind, wait, more) = match d["to"].as_str() {
+                Some("dht") => ("no_answer", 5e-3, json!("DHT11 / DHT22")),
+                _ => ("no_device", 0.48e-3, Value::Null),
+            };
+            found.extend(l.edges.as_chunks::<2>().0.iter().take(MOST).map(|p| {
+                let e = p[1] + (wait * rate) as i64;
+                let mut f = json!({"kind": kind, "level": ERROR, "claim": null, "lines": [l.name], "s": p[0], "e": e});
+                if !more.is_null() {
+                    f["device"] = more.clone();
+                }
+                f
+            }));
+        } else if d["does"] == "ultrasonic" && d["part"] == "echo" {
+            found.extend(other_lines::silent_echoes(l, rate).take(MOST).map(
+                |(s, e)| json!({"kind": "no_echo", "level": WARN, "claim": null, "lines": [l.name], "s": s, "e": e}),
+            ));
+        }
+    }
+    if found.len() > before {
+        found.sort_by_key(|f| (tick(f, "s"), tick(f, "e")));
+    }
+}
+
 /// The command that asks a flash memory (and many a chip like it) who it is: 9F, then clocks for its answer. What
 /// follows it is known without a datasheet, so a fault shows by itself: nothing comes back, or the select is let go
 /// before anything could.
@@ -487,7 +537,11 @@ fn shortest(b: &Bus, rate: f64) -> Option<f64> {
                 .filter_map(|t| t["scl_low_ticks"].as_f64())
                 .collect(),
         ),
-        "uart" => b.params.get("baud").and_then(|x| x.as_f64()).map(|x| rate / x),
+        // (its zeros may be pulses shorter than a bit: IrDA, KNX)
+        "uart" => match b.params.get("pulse_s").and_then(|x| x.as_f64()) {
+            Some(s) => Some(s * rate),
+            None => b.params.get("baud").and_then(|x| x.as_f64()).map(|x| rate / x),
+        },
         "can" => b.params.get("bitrate").and_then(|x| x.as_f64()).map(|x| rate / x),
         _ => None,
     }
@@ -707,7 +761,7 @@ fn uart(b: &Bus, lines: &[Line], rate: f64, n: i64, out: &mut Vec<Found>) {
     }
     // (SBUS is sent so)
     let sbus = || items(b.lay, "rc").iter().any(|m| m["kind"] == "SBUS");
-    if b.params.get("idle").and_then(|x| x.as_i64()) == Some(0) && !sbus() {
+    if b.params.get("idle").and_then(|x| x.as_i64()) == Some(0) && !sbus() && !b.params.contains_key("pulses") {
         whole("inverted", NOTE, json!({}));
     }
     // the line away from its rest for longer than a character: no character can be that (one the recording starts in is
@@ -768,6 +822,9 @@ fn uneven(b: &Bus, lines: &[Line], speed: &str, rate: f64, out: &mut Vec<Found>)
     let (Some(bits), Some(l)) = (bits, line) else {
         return;
     };
+    if b.params.contains_key("pulses") {
+        return;
+    }
     let idle = b.params.get("idle").and_then(|x| x.as_i64()).unwrap_or(1) as u8;
     let ch = wireskein_core::Channel::new(&l.name, l.initial, &l.edges);
     let Some((unit, off)) = wireskein_core::uart::uneven(&ch, idle, Some(rate / bits)) else {
@@ -1256,7 +1313,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 42] = [
+pub const NAMES: [(&str, &str); 45] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1299,6 +1356,9 @@ pub const NAMES: [(&str, &str); 42] = [
     ("short_setup", "data late before the clock"),
     ("ringing", "ringing"),
     ("not_read", "read badly or not at all"),
+    ("contact_bounce", "bouncing contact"),
+    ("no_echo", "no echo came back"),
+    ("both_on", "both halves of a bridge on at once"),
 ];
 
 /// A kind of finding in words ("thin pulse"; one of a later version: as it is).

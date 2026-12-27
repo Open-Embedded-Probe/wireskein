@@ -24,14 +24,17 @@ mod eeprom;
 pub mod features;
 pub mod flash;
 mod glcd;
+pub mod hub75;
 pub mod hx711;
 pub mod i2c;
 mod i2cframes;
 pub mod i2cin;
+mod i2cmore;
 mod i2cparts;
 pub mod i2s;
 pub mod irnec;
 pub mod j1850;
+pub mod joybus;
 pub mod jtag;
 pub mod kernels;
 pub mod lcd;
@@ -41,13 +44,16 @@ mod max7219;
 pub mod mdio;
 pub mod microwire;
 pub mod modules;
+mod modules_links;
 mod modules_more;
 pub mod named;
 pub mod obd;
 mod oled;
 pub mod onewire;
 pub mod parallel;
+pub mod pdm;
 pub mod ps2;
+mod pulsed;
 pub mod pulse;
 pub mod pulsecode;
 pub mod pwmcode;
@@ -61,10 +67,14 @@ pub mod sdmmc;
 pub mod sdspi;
 pub mod sent;
 pub mod serial;
+mod shiftin;
 pub mod sht1x;
 pub mod slowat;
 pub mod spdif;
 pub mod spi;
+mod spichips;
+mod spiframes;
+mod spimore;
 mod spiparts;
 pub mod swd;
 pub mod swim;
@@ -74,6 +84,7 @@ pub mod syncunk;
 pub mod textup;
 pub mod tm1637;
 pub mod uart;
+mod uartrates;
 pub mod upper;
 pub mod usb;
 pub mod usbpd;
@@ -313,7 +324,7 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 32] = [
+pub const ALONE: [&str; 34] = [
     "mdio",
     "jtag",
     "sdmmc",
@@ -346,6 +357,8 @@ pub const ALONE: [&str; 32] = [
     "microwire",
     "caliper",
     "sht1x",
+    "joybus",
+    "hub75",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -364,7 +377,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 33] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 35] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -391,6 +404,8 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("hx711", &|| hx711::candidates(view, h)),
             ("microwire", &|| microwire::candidates(view)),
             ("caliper", &|| caliper::candidates(view)),
+            ("joybus", &|| joybus::candidates(view)),
+            ("hub75", &|| hub75::candidates(view)),
             ("sht1x", &|| sht1x::candidates(view)),
             ("dshot", &|| pwmcode::dshot(view)),
             ("ook", &|| pwmcode::ook(view)),
@@ -425,6 +440,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
                 .iter()
                 .any(|i| i.protocol == "i2c" && i.score >= SPECIFIC && i.roles.get("scl") == clk)
     });
+    shiftin::settle(view, &mut spis);
     cands.extend(spis);
     let groups = clocked::groups(view);
     let mut specific = mdio::candidates(view);
@@ -474,13 +490,17 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(hx711::candidates(view, h));
     own.extend(microwire::candidates(view));
     own.extend(caliper::candidates(view));
+    own.extend(joybus::candidates(view));
+    let panels = hub75::candidates(view);
     own.extend(sht1x::candidates(view));
     own.extend(pwmcode::dshot(view));
     own.extend(pwmcode::ook(view));
     let letters = lcdbus::candidates(view, h);
     let lcds = lcd8080::candidates(view, h);
     let strobe = |c: &Candidate| c.roles.get("wr").or(c.roles.get("e")).cloned();
-    let strobes: Vec<String> = lcds.iter().chain(&letters).filter_map(strobe).collect();
+    let mut strobes: Vec<String> = lcds.iter().chain(&letters).filter_map(strobe).collect();
+    strobes.extend(panels.iter().map(|c| c.roles["clk"].clone()));
+    own.extend(panels);
     own.extend(letters);
     own.extend(lcds);
     own.extend(parallel::candidates(view, h, &strobes));
@@ -1036,6 +1056,7 @@ fn read_once(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
     displays_without_select(view, hints, &mut claims);
     spi::command_lines_of_claims(view, &mut claims);
     three_lines_and_no_select(hints, &mut claims);
+    pdm::no_claims(view, hints, &mut claims);
     claims
 }
 

@@ -71,6 +71,8 @@ pub fn protocol_name(p: &str) -> String {
         "caliper" => "Caliper".into(),
         "microwire" => "Microwire".into(),
         "wiegand" => "Wiegand".into(),
+        "joybus" => "Joybus".into(),
+        "hub75" => "HUB75".into(),
         "spdif" => "S/PDIF".into(),
         x => x.replace('_', " ").to_uppercase(),
     }
@@ -227,8 +229,48 @@ pub fn label_lanes(
     }
 }
 
+/// What a line in no bus does (`other_lines`), short enough to stand where a bus's tag would: "(echo)", "(servo)".
+/// None: nothing that a word tells (it stays, it changes so often).
+pub fn does_tag(a: &Analysis, line: &str, lang: Lang) -> Option<String> {
+    let d = a.other_lines.iter().find(|d| d["line"] == line)?;
+    let key = match d["does"].as_str()? {
+        "clock" if d["duty_range"].is_array() => "does_tag.pwm",
+        "servo" => "does_tag.servo",
+        "ppm" => "does_tag.ppm",
+        "clock" => "does_tag.clock",
+        "ultrasonic" if d["part"] == "trigger" => "does_tag.trigger",
+        "ultrasonic" => "does_tag.echo",
+        "contact" => "does_tag.contact",
+        "asked" => "does_tag.asked",
+        "latch" => "does_tag.latch",
+        "dimmer" if d["part"] == "zero" => "does_tag.zero",
+        "dimmer" => "does_tag.gate",
+        "enable" => "does_tag.enable",
+        "flow" => "does_tag.flow",
+        "digits" if d["part"] == "digit" => "does_tag.digit",
+        "digits" => "does_tag.segment",
+        "bridge" => "does_tag.bridge",
+        "halls" => "does_tag.halls",
+        "steps" if d["part"] == "dir" => "does_tag.dir",
+        "steps" => "does_tag.step",
+        "counter" => return Some(format!("({} {})", tr("does_tag.bit", lang), d["bit"])),
+        "keys" if d["part"] == "row" => "does_tag.key_row",
+        "keys" => "does_tag.key_column",
+        "tones" if d["notes"].is_array() => "does_tag.notes",
+        "tones" => "does_tag.tones",
+        "pdm" if d["part"] == "clock" => "does_tag.pdm_clock",
+        "pdm" => "does_tag.pdm",
+        "phases" => "does_tag.phases",
+        "encoder" => "does_tag.encoder",
+        "radio_clock" => "does_tag.radio_clock",
+        "bursts" if wireskein_analysis::other_lines::as_a_remote(d) => "does_tag.remote",
+        _ => return None,
+    };
+    Some(format!("({})", tr(key, lang)))
+}
+
 /// The lanes of the digital lines made of voltages: right under the voltage as a part of it ("└ digital"), elsewhere
-/// with its name ("CS digital"); one given a name keeps it.
+/// with its name ("CS digital"); one given a name keeps it. A line in no bus is tagged with what it does (`does_tag`).
 pub fn label_made(lanes: &mut [Lane], doc: &crate::Document, layout: &crate::layout::Layout, lang: Lang) {
     label_made_by(lanes, false, doc, layout, &layout.derived, lang);
 }
@@ -267,6 +309,11 @@ fn label_made_by(
                     };
                 }
                 above = from;
+                if l.tag.is_empty()
+                    && let Some(t) = doc.analysis.as_ref().and_then(|a| does_tag(a, key, lang))
+                {
+                    l.tag = t;
+                }
             }
             // (a bus's rows are under the line it is read from)
             (LaneKind::Ann { .. } | LaneKind::RefAnn { .. }, _) => {}
@@ -383,7 +430,8 @@ pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     }
 }
 
-/// A UART's characters by its parameters, where they are not of 8 data bits without a parity: "7E1", "9N1".
+/// A UART's characters by its parameters, where they are not of 8 data bits without a parity: "7E1", "9N1"; and whose
+/// zeros are short pulses: "IrDA", "8E1 KNX".
 pub fn uart_format(params: &Value) -> Option<String> {
     let parity = match params["parity"].as_str() {
         Some("even") => 'E',
@@ -392,7 +440,14 @@ pub fn uart_format(params: &Value) -> Option<String> {
     };
     // a character: a start bit, the data, the parity, a stop bit
     let data = params["L"].as_u64()?.checked_sub(if parity == 'N' { 2 } else { 3 })?;
-    ((data, parity) != (8, 'N')).then(|| format!("{data}{parity}1"))
+    let bits = ((data, parity) != (8, 'N')).then(|| format!("{data}{parity}1"));
+    let pulses = match params["pulses"].as_str() {
+        Some("irda") => Some("IrDA".to_string()),
+        Some("knx") => Some("KNX".to_string()),
+        _ => None,
+    };
+    let all: Vec<String> = bits.into_iter().chain(pulses).collect();
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 /// How an I2S bus's samples lie in its frames, where it is not the I2S way (the first bit a clock after WS's change):
@@ -884,6 +939,41 @@ mod tests {
         assert_eq!(tag(&two, "D3"), "(SPI CLK +1)");
         assert_eq!(protocol_name("onewire"), "1-Wire");
         assert_eq!(protocol_name("usb_pd"), "USB PD");
+    }
+
+    #[test]
+    fn a_line_in_no_bus_is_tagged_with_what_it_does() {
+        let a = Analysis {
+            other_lines: vec![
+                serde_json::json!({"line": "D0", "does": "ultrasonic", "part": "echo", "with": "D1", "count": 3}),
+                serde_json::json!({"line": "D1", "does": "ultrasonic", "part": "trigger", "with": "D0", "count": 3}),
+                serde_json::json!({"line": "D2", "does": "contact", "presses": 3}),
+                serde_json::json!({"line": "D3", "does": "bursts", "freq_hz": 38_000.0}),
+                serde_json::json!({"line": "D4", "does": "bursts", "freq_hz": 1_000.0}),
+                serde_json::json!({"line": "D5", "does": "still", "level": 0}),
+                serde_json::json!({"line": "D7", "does": "clock", "duty_range": [0.1, 0.9]}),
+                serde_json::json!({"line": "D8", "does": "tones", "freq_hz": [262.0, 330.0], "notes": ["C4", "E4"]}),
+                serde_json::json!({"line": "D9", "does": "pdm", "part": "data", "with": "D10", "channels": 1}),
+            ],
+            claims: vec![],
+            origin: crate::analysis::Origin::Decode,
+            error: None,
+            relations: vec![],
+            findings: vec![],
+            tables: vec![],
+            segments: None,
+            segment: None,
+        };
+        assert_eq!(does_tag(&a, "D0", Lang::En).as_deref(), Some("(echo)"));
+        assert_eq!(does_tag(&a, "D1", Lang::Ja).as_deref(), Some("(トリガー)"));
+        assert_eq!(does_tag(&a, "D2", Lang::En).as_deref(), Some("(button)"));
+        assert_eq!(does_tag(&a, "D3", Lang::En).as_deref(), Some("(infrared?)"));
+        assert_eq!(does_tag(&a, "D7", Lang::En).as_deref(), Some("(PWM)"));
+        assert_eq!(does_tag(&a, "D8", Lang::Ja).as_deref(), Some("(メロディ)"));
+        assert_eq!(does_tag(&a, "D9", Lang::En).as_deref(), Some("(PDM microphone)"));
+        for none in ["D4", "D5", "D6"] {
+            assert_eq!(does_tag(&a, none, Lang::En), None);
+        }
     }
 
     #[test]

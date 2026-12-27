@@ -453,7 +453,7 @@ impl AnalysisWork {
                 wireskein_analysis::split::Split::Whole(ls) => lines_owned = Some(ls),
             }
         }
-        let (claims, relations, findings) = match claims {
+        let (claims, relations, mut findings) = match claims {
             Some((c, f)) => (c, vec![], f),
             None => {
                 // as `wireskein analyze --mode all` gives a part read whole: the claims shaped, the relations (a
@@ -479,6 +479,7 @@ impl AnalysisWork {
             &wireskein_analysis::other_lines::used(claims),
             p.tick_hz,
         );
+        wireskein_analysis::findings::of_other_lines(&does, lines, p.tick_hz, &mut findings);
         if !does.is_empty() {
             part["other_lines"] = Value::Array(does);
         }

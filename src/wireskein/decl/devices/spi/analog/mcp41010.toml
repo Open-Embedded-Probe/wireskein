@@ -1,0 +1,8 @@
+# Microchip MCP41010, MCP42010: adjustable resistors. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spichips.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP41010 / MCP42010"
+bus = "spi"
+kind = "adjustable"

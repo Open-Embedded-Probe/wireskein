@@ -1,0 +1,8 @@
+# Written by hand from the data sheet: a thermometer that speaks as Modbus does, its CRC with each answer. It has a reader of its own (crates/wireskein-core/src/i2cmore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "AM2320"
+bus = "i2c"
+kind = "thermometer_modbus"
+addresses = [0x5C]

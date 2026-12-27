@@ -231,6 +231,64 @@ fn what_the_pointer_is_on_is_measured_on_the_waveform() {
     assert_eq!(wireskein_view::pointed::at(&s, &sc, x, y), None);
 }
 
+/// An ultrasonic sensor's echo: the distance beside the pulse's width, and what its line is beside its name.
+#[test]
+fn an_echo_says_its_distance() {
+    // (a tick is a microsecond: 24 cm, 31.5, nothing, 47.2)
+    let (mut trigger, mut echo) = (vec![], vec![]);
+    for (k, long) in [1399, 1837, 38_000, 2752].into_iter().enumerate() {
+        let t = 5000 + 60_000 * k as Tick;
+        trigger.extend([t, t + 10]);
+        echo.extend([t + 460, t + 460 + long]);
+    }
+    let mut s = open(capture(245_000, vec![line("T", 0, trigger), line("E", 0, echo)]));
+    run_jobs(&mut s);
+    let mut at = |t: Tick, wide: f64| {
+        let (t0, t1) = (t as f64 - wide, t as f64 + wide);
+        s.apply(Command::ShowRange { t0, t1 }).unwrap();
+        let sc = s.scene(V, 7.0).unwrap();
+        let tags: Vec<String> = sc.lanes.iter().map(|l| l.lane.tag.clone()).collect();
+        assert_eq!(tags, ["(trigger)", "(echo)"]);
+        let y = sc.lanes[1].y + 3.0;
+        let hover = s.hover_at(t as f64, y);
+        s.apply(hover).unwrap();
+        let o = wireskein_view::pointed::at(&s, &sc, sc.viewport.x_of(t as f64), y).unwrap();
+        o.words[0].text.clone()
+    };
+    assert!(at(6000, 1500.0).ends_with(" = 24.0 cm"));
+    assert!(at(130_000, 30_000.0).ends_with(" = nothing came back"));
+}
+
+/// What the lines in no bus tell is framed on them too: a contact's bounces, an echo with nothing in it.
+#[test]
+fn what_lines_in_no_bus_tell_is_framed_on_them() {
+    // (a button: 3 ms of bouncing as it closes, 1 ms as it opens, twice)
+    let mut button = vec![];
+    for k in 0..3 {
+        let t = 20_000 + 200_000 * k as Tick;
+        button.extend([t, t + 400, t + 900, t + 1800, t + 3000]);
+        button.extend([t + 100_000, t + 100_300, t + 101_000]);
+    }
+    let (mut trigger, mut echo) = (vec![], vec![]);
+    for (k, long) in [1399, 1837, 38_000, 2752].into_iter().enumerate() {
+        let t = 5000 + 60_000 * k as Tick;
+        trigger.extend([t, t + 10]);
+        echo.extend([t + 460, t + 460 + long]);
+    }
+    let lines = vec![line("B", 1, button), line("T", 0, trigger), line("E", 0, echo)];
+    let mut s = open(capture(650_000, lines));
+    run_jobs(&mut s);
+    let mut framed = |t0: f64, t1: f64| -> Vec<(String, usize)> {
+        s.apply(Command::ShowRange { t0, t1 }).unwrap();
+        let sc = s.scene(V, 7.0).unwrap();
+        let lane = |y: f32| sc.lanes.iter().position(|l| (l.y - y).abs() < 1.0).unwrap();
+        let shapes = sc.findings.iter();
+        shapes.map(|f| (f.said.clone(), lane(f.spans[0].0))).collect()
+    };
+    assert_eq!(framed(18_000.0, 26_000.0), [("Bounces 3 ms".to_string(), 0)]);
+    assert_eq!(framed(124_000.0, 170_000.0), [("Nothing came back".to_string(), 2)]);
+}
+
 #[test]
 fn edges_and_glitches_found_from_the_view() {
     let mut s = open(clock_and_glitch());

@@ -234,7 +234,7 @@ pub struct Found {
 /// second.
 fn found_on(findings: &[crate::findings::Finding], i: usize, rate: f64) -> Vec<Found> {
     let mut out: Vec<(crate::ann::Status, Found)> = vec![];
-    for f in findings.iter().filter(|f| f.claim == i) {
+    for f in findings.iter().filter(|f| f.claim == Some(i)) {
         let at = out.iter().position(|(_, x)| x.kind == f.kind).unwrap_or_else(|| {
             out.push((
                 f.level,
@@ -650,6 +650,9 @@ fn other_lines_of(s: &Session) -> Vec<Value> {
     out
 }
 
+/// A wave that changes is a buzzer's or a motor's up to here.
+const AUDIBLE_HZ: f64 = 20e3;
+
 /// What a line does (an entry of `other_lines`), in words, `line` its name (or those that do the same).
 pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
     let f = |k: &str| d[k].as_f64().unwrap_or(0.0);
@@ -658,6 +661,7 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "still" if f("level") > 0.0 => "does.high",
         "still" => "does.low",
         "clock" if d["duty_range"].is_array() => "does.pwm",
+        "clock" if d["rpm"].is_number() => "does.clock_rpm",
         "clock" => "does.clock",
         "servo" if d["high_s"][0] == d["high_s"][1] => "does.servo",
         "servo" => "does.servo_moves",
@@ -671,6 +675,15 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
             Some(_) => "does.same_before",
             None => "does.same",
         },
+        "encoder" if d["bounce_s"].is_number() => "does.encoder_bounces",
+        "latch" if d["when"] == "before" => "does.latch_before",
+        "dimmer" if d["part"] == "zero" => "does.dimmer_zero",
+        "dimmer" => "does.dimmer",
+        "latch" => "does.latch_after",
+        "enable" => "does.enable",
+        "flow" => "does.flow",
+        "asked" if d["to"] == "dht" => "does.asked_dht",
+        "asked" => "does.asked_onewire",
         "encoder" if wireskein_analysis::other_lines::steps(d).2 == 0 => "does.encoder_one_way",
         "encoder" => "does.encoder",
         "phases" if d["mode"] == "wave" => "does.phases_wave",
@@ -680,6 +693,24 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "ultrasonic" if !d["last_cm"].is_number() => "does.echo_none",
         "ultrasonic" => "does.echo",
         "contact" => "does.contact",
+        "digits" if d["part"] == "segment" => "does.segments",
+        "digits" if d["shows"].is_array() => "does.digits_read",
+        "digits" => "does.digits",
+        "bridge" if d["on"] == 0 => "does.bridge_low",
+        "bridge" if d["both_on"].as_u64() > Some(0) => "does.bridge_both",
+        "bridge" => "does.bridge",
+        "halls" => "does.halls",
+        "steps" if d["part"] == "dir" => "does.steps_dir",
+        "steps" => "does.steps",
+        "counter" => "does.counter",
+        "keys" if d["part"] == "row" => "does.key_rows",
+        "keys" => "does.key_column",
+        "tones" if d["notes"].is_array() => "does.notes",
+        "tones" if d["freq_hz"][1].as_f64() > Some(AUDIBLE_HZ) => "does.tones_fast",
+        "tones" => "does.tones",
+        "pdm" if d["part"] == "clock" => "does.pdm_clock",
+        "pdm" if d["channels"] == 2 => "does.pdm_two",
+        "pdm" => "does.pdm",
         "ppm" => "does.ppm",
         "radio_clock" if d["time"].is_string() => "does.radio_clock",
         "radio_clock" if d["seconds"].as_u64().unwrap_or(0) < wireskein_analysis::other_lines::RADIO_S => {
@@ -693,12 +724,14 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         _ if d["pulses"].is_u64() && d["low_s"].is_array() => "does.low_pulses_moves",
         _ if d["pulses"].is_u64() => "does.pulses_moves",
         _ if d["changes"] == 1 => "does.once",
+        _ if d["high_s"].is_array() || d["low_s"].is_array() => "does.moves_held",
         _ => "does.moves",
     };
     let list = |k: &str, by: f64| wireskein_analysis::other_lines::list(&d[k], by);
     let ends = [list("duty_range", 1e2), list("high_s", 1e3)].concat();
     let ms = list("channels_s", 1e3);
     let steps = wireskein_analysis::other_lines::steps(d);
+    let (lowest, highest) = wireskein_analysis::other_lines::lowest_highest(d);
     fill(
         tr(k, lang),
         &[
@@ -732,11 +765,83 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
             ),
             ("last", trim(f("last_cm"), 1)),
             ("presses", d["presses"].to_string()),
+            (
+                "keys",
+                wireskein_analysis::other_lines::pressed(d, if lang == Lang::Ja { "〜" } else { " to " })
+                    .map(|(row, n, held)| {
+                        let of = [("row", row.to_string()), ("n", n.to_string()), ("held", held)];
+                        fill(tr("does.key", lang), &of)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if lang == Lang::Ja { "、" } else { ", " }),
+            ),
+            ("shows", wireskein_analysis::other_lines::shows(d)),
+            ("mains", d["mains_hz"].to_string()),
+            ("rpm", trim(f("rpm"), 0)),
+            (
+                "power",
+                list("power", 1e2).join(if lang == Lang::Ja { "〜" } else { " to " }),
+            ),
+            (
+                "delay",
+                wireskein_analysis::other_lines::spread(&d["delay_s"], if lang == Lang::Ja { "〜" } else { " to " }),
+            ),
+            (
+                "levels",
+                wireskein_analysis::other_lines::levels(d, if lang == Lang::Ja { "〜" } else { " to " })
+                    .into_iter()
+                    .map(|(level, t)| {
+                        fill(
+                            tr("does.level", lang),
+                            &[("level", if level == "high" { "High" } else { "Low" }.into()), ("t", t)],
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if lang == Lang::Ja { "、" } else { ", " }),
+            ),
+            ("width", wireskein_analysis::other_lines::time(f("width_s"))),
+            ("way", if d["low"] == true { "Low" } else { "High" }.into()),
+            (
+                "dead",
+                wireskein_analysis::other_lines::dead(d, if lang == Lang::Ja { "〜" } else { " to " }),
+            ),
+            ("both", d["both_on"].to_string()),
+            ("order", wireskein_analysis::other_lines::order(d)),
+            (
+                "turns",
+                wireskein_analysis::other_lines::turns(d, if lang == Lang::Ja { "〜" } else { " to " }),
+            ),
+            ("ways_high", d["steps"][0].to_string()),
+            ("ways_low", d["steps"][1].to_string()),
+            ("fastest", crate::time::fmt_speed(f("most_hz"))),
+            ("lowest", crate::time::fmt_speed(lowest)),
+            ("highest", crate::time::fmt_speed(highest)),
+            ("notes", wireskein_analysis::other_lines::notes(d)),
+            ("loud", wireskein_analysis::other_lines::loud(d)),
             ("bounce", wireskein_analysis::other_lines::bounce(d, "").0),
             (
                 "held",
                 wireskein_analysis::other_lines::bounce(d, if lang == Lang::Ja { "〜" } else { " to " }).1,
             ),
+            ("bit", d["bit"].to_string()),
+            ("step", wireskein_analysis::other_lines::time(1.0 / f("freq_hz").max(1e-9))),
+            (
+                "from",
+                if d["down"] == true {
+                    d["top"].to_string()
+                } else {
+                    "0".into()
+                },
+            ),
+            (
+                "to",
+                if d["down"] == true {
+                    "0".into()
+                } else {
+                    d["top"].to_string()
+                },
+            ),
+            ("of", wireskein_analysis::other_lines::counted(d)),
             ("bursts", d["bursts"].to_string()),
             ("bits", d["slot_bits"].to_string()),
             ("steps", steps.0.to_string()),
@@ -771,17 +876,16 @@ pub fn channel_does(s: &Session, key: &str) -> Option<String> {
     Some(does_text(d, "", s.lang).trim_start_matches(": ").to_string())
 }
 
-/// What stands where the results would, when no bus was read: that none was, and what the lines do (a radio clock's
-/// time, a servo's pulses, a PWM), a line of text each.
+/// What stands where the results would, when no bus was read (the result's line and the panel's own line say that none
+/// was): what the lines do (a radio clock's time, a servo's pulses, a PWM), a line of text each.
 pub fn nothing_read(s: &Session) -> String {
     let mut rows = vec![];
     Summary::of_session(s).other_rows(s.lang, &mut rows);
-    let said = rows.into_iter().map(|r| r.text);
-    let all: Vec<String> = [tr("msg.no_claims", s.lang).to_string()]
-        .into_iter()
-        .chain(said)
-        .collect();
-    all.join("\n")
+    if rows.is_empty() {
+        return tr("msg.no_claims", s.lang).to_string();
+    }
+    let said: Vec<String> = rows.into_iter().map(|r| r.text).collect();
+    said.join("\n")
 }
 
 /// How well the claims read: each one's `undersampled` and `reading`.

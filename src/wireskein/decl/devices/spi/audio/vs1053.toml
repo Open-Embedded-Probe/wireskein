@@ -1,0 +1,8 @@
+# VLSI VS1053, VS1003: decoders of sound. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spimore.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "VS1053"
+bus = "spi"
+kind = "sound_decoder"

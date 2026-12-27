@@ -240,6 +240,20 @@ layers = ["readings"]
 result = ["readings"]
 engines = ["main"]
 
+[protocols.joybus]
+kind = "bus"                     # a Nintendo 64's or a GameCube's controller, on one line
+roles = ["data"]
+layers = ["frames"]
+result = ["frames"]
+engines = ["main"]
+
+[protocols.hub75]
+kind = "bus"                     # a panel of LEDs: six lines of colours on a clock, a latch, the row's number
+roles = ["clk", "lat", "oe", "a", "b", "c", "d", "e", "r1", "g1", "b1", "r2", "g2", "b2"]
+layers = ["frames"]
+result = ["frames"]
+engines = ["main"]
+
 [protocols.sht1x]
 kind = "bus"                     # Sensirion's older humidity sensors (SHT10, 11, 15, 71, 75), on two lines of their own
 roles = ["clk", "data"]

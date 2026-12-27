@@ -1,0 +1,166 @@
+# Analog Devices ADXL362 (an accelerometer): a command, then a register's address. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "ADXL362"
+bus = "spi"
+kind = "command_table"
+command_bytes = 1
+
+[[command]]
+code = 0x0A
+name = "WRITE_REGISTER"
+says = "write"
+address_bytes = 1
+address_names = "register"
+own = true
+
+[[command]]
+code = 0x0B
+name = "READ_REGISTER"
+says = "read"
+address_bytes = 1
+address_names = "register"
+answers = true
+
+[[command]]
+code = 0x0D
+name = "READ_FIFO"
+says = "read the FIFO"
+answers = true
+
+[[register]]
+address = 0x00
+name = "DEVID_AD"
+
+[[register]]
+address = 0x01
+name = "DEVID_MST"
+
+[[register]]
+address = 0x02
+name = "PARTID"
+
+[[register]]
+address = 0x03
+name = "REVID"
+
+[[register]]
+address = 0x08
+name = "XDATA"
+
+[[register]]
+address = 0x09
+name = "YDATA"
+
+[[register]]
+address = 0x0A
+name = "ZDATA"
+
+[[register]]
+address = 0x0B
+name = "STATUS"
+
+[[register]]
+address = 0x0C
+name = "FIFO_ENTRIES_L"
+
+[[register]]
+address = 0x0D
+name = "FIFO_ENTRIES_H"
+
+[[register]]
+address = 0x0E
+name = "XDATA_L"
+
+[[register]]
+address = 0x0F
+name = "XDATA_H"
+
+[[register]]
+address = 0x10
+name = "YDATA_L"
+
+[[register]]
+address = 0x11
+name = "YDATA_H"
+
+[[register]]
+address = 0x12
+name = "ZDATA_L"
+
+[[register]]
+address = 0x13
+name = "ZDATA_H"
+
+[[register]]
+address = 0x14
+name = "TEMP_L"
+
+[[register]]
+address = 0x15
+name = "TEMP_H"
+
+[[register]]
+address = 0x1F
+name = "SOFT_RESET"
+
+[[register]]
+address = 0x20
+name = "THRESH_ACT_L"
+
+[[register]]
+address = 0x21
+name = "THRESH_ACT_H"
+
+[[register]]
+address = 0x22
+name = "TIME_ACT"
+
+[[register]]
+address = 0x23
+name = "THRESH_INACT_L"
+
+[[register]]
+address = 0x24
+name = "THRESH_INACT_H"
+
+[[register]]
+address = 0x25
+name = "TIME_INACT_L"
+
+[[register]]
+address = 0x26
+name = "TIME_INACT_H"
+
+[[register]]
+address = 0x27
+name = "ACT_INACT_CTL"
+
+[[register]]
+address = 0x28
+name = "FIFO_CONTROL"
+
+[[register]]
+address = 0x29
+name = "FIFO_SAMPLES"
+
+[[register]]
+address = 0x2A
+name = "INTMAP1"
+
+[[register]]
+address = 0x2B
+name = "INTMAP2"
+
+[[register]]
+address = 0x2C
+name = "FILTER_CTL"
+
+[[register]]
+address = 0x2D
+name = "POWER_CTL"
+
+[[register]]
+address = 0x2E
+name = "SELF_TEST"
