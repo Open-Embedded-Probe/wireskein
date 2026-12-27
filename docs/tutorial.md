@@ -209,6 +209,7 @@ WireSkein does not fill in with a guess: the line of results (in a colour that s
 
 - **No line moves**: what each line stays at is listed (`SDA: stays low`). A line that rests high (I2C, UART) and stays low has no pull-up, supply or ground, or a wire is off. If all of them are at the level they rest at, nothing was sent meanwhile: use a trigger, or capture longer.
 - **The other line of a bus is missing**: what each line in no bus did is listed under the buses found (`RX: stays high`, `INT: 2 changes`). A UART's RX that stays high means that nothing was answered.
+- **Only some lines of a bus were captured**: without its clock, a data line of an SPI or an I2S looks much like a UART, and may be read as one (likely or ambiguous, not confirmed). Capture the clock with it, and the chip select where there is one. An I2S whose clocks run with no data is told as that (`an I2S's clocks, 48 kHz with 32 bits a slot, and no data`): start the microphone or the player, or capture its data line.
 - **The rate fell short**: it gives the rate needed. *Capture again at this rate* puts that rate in the capture's settings.
 - **Much noise**: it names the channels with many glitches or much ringing. Shorten the wires, run GND close by.
 - **Data lost**: a capture that lost data on the way is a failure; what came is kept. Take fewer channels or a lower rate, or lighten the PC's load, and capture again.

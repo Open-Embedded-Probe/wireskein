@@ -86,6 +86,25 @@ def test_pulses_and_an_encoder():
     assert (does[3]["with"], does[4]["with"]) == ("B", "A")
 
 
+def test_an_i2s_with_no_data():
+    """Its bit clock and WS, in step, beside a data line that never moves or was not captured."""
+    def square(half, n, at):
+        return [at + k * half for k in range(n)]
+    clocks = [("BCLK", 0, square(4, 5120, 100)), ("WS", 0, square(256, 78, 104 + 256))]
+    cap = _cap([*clocks, ("SD", 0, [])])
+    cap.rate = 24.576e6
+    does = other_lines.of(cap)
+    assert does[1] == {"line": "WS", "does": "i2s_clocks", "freq_hz": 48000.0, "slot_bits": 32, "with": "BCLK"}
+    assert summary.other_lines_text(does, False)[1:] == [
+        "  BCLK, WS: an I2S's clocks, 48 kHz with 32 bits a slot, and no data: its data line silent, or not captured",
+        "  SD: stays low"]
+    # (WS off the bit clock's edges, or a line beside them that moves: no more than what each does)
+    for lines in ([clocks[0], ("WS", 0, square(256, 78, 102 + 256))], [*clocks, ("X", 0, [5, 90, 900])]):
+        cap = _cap(lines)
+        cap.rate = 24.576e6
+        assert all(d["does"] != "i2s_clocks" for d in other_lines.of(cap))
+
+
 def test_a_wave_in_bursts():
     """An infrared remote's carrier (Sony's marks of 2.4, 1.2 and 0.6 ms), of a format that is not read."""
     e, t = [], 1000

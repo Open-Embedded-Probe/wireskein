@@ -4,6 +4,8 @@ them, the window opening and closing inside characters."""
 import numpy as np
 import pytest
 
+from wireskein import decode
+from wireskein._engine import gen
 from wireskein._engine.model import Capture, Channel
 from wireskein.runlog import uart
 from wireskein.verify import check_uart
@@ -120,3 +122,18 @@ def test_measure_only():
     ok, got, why = check_uart(line(20e6, 921600 * 0.965), uart("TX", None))
     assert ok == "measured" and abs(got["baud"] / (921600 * 0.965) - 1) < 1e-4 and got["baud_error"] is None
     assert why.startswith("measured ")
+
+
+def test_pulses_of_several_lengths_are_no_characters():
+    """A chip select captured alone, each transfer of its own length: every "character" one low pulse (FE, F0, 80)."""
+    rng = np.random.default_rng(2)
+    for clock in (4e5, 4e6):
+        w, t = gen.Wave(1), 1e-3
+        for n in rng.integers(1, 7, 34):
+            w.set(t, 0)
+            t += (8 * n + 1) / clock
+            w.set(t, 1)
+            t += 1e-3
+        cap = gen.quantize({"CS": w}, 24e6, t, rng)
+        claims = decode.export(decode.analyze(cap), cap)["claims"]
+        assert not claims or claims[0]["verdict"] == "ambiguous"

@@ -167,7 +167,8 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.push(hex(it, "data", 2)?);
             if let Some(t) = word(it, "text") {
                 p.push(t.into());
-                short = Some(t.into());
+                // (a key let go of, in a box of a few letters)
+                short = Some(t.replace(" released", "\u{2191}"));
             }
         }
         "usb" => {
@@ -458,6 +459,13 @@ fn first_words(t: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_key_let_go_of_is_short() {
+        let it = json!({"data": 0x1C, "text": "A released", "ok": true});
+        let said = frame_text(&it, "ps2").unwrap();
+        assert_eq!((said.0.as_str(), said.1.as_str()), ("0x1c A released", "A\u{2191}"));
+    }
 
     #[test]
     fn a_short_text_is_whole_words() {

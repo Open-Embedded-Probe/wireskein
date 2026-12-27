@@ -48,7 +48,8 @@ from .cjtag import CjtagPlugin
 from .model import Capture
 from .pulsecode import pulses as code_pulses
 from . import survey as survey_mod
-from .scoring import DefaultScorer, degenerate, divided, pulse_coded, pulse_train, tones, two_values, value_bits
+from .scoring import (DefaultScorer, degenerate, divided, one_pulse, pulse_coded, pulse_train, tones, two_values,
+                      value_bits)
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
 from .declarative import SELECT_USED, load_all
@@ -346,6 +347,8 @@ UART_PACED = 0.5          # ... at a character length three divides: a line of p
 UART_OWN_RATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 UART_OWN_RATE = 0.01      # ... a line's rate this near one of them, by chance once in 30: ...
 UART_OWN_MOST = 0.8       # ... its characters say twice as much, up to this: a few words are likely, not confirmed
+UART_SHORT = 9            # characters this many bits or shorter (7N1), resting low, at none of those rates: ...
+UART_STRANGE = 0.7        # ... another bus's data line, its clock not captured, more often: this share of the score
 UART_FRAMED = 0.35        # LIN / DMX512 framing past this share of the break-framed blocks counts against a plain UART
 
 
@@ -608,11 +611,16 @@ class UartPlugin:
         away, rest = (code_pulses(pin, c.cap.n_samples, x)[1] for x in (1 - rb.idle, rb.idle))
         # (a line of 55 and AA alone is such a code too: at a rate UARTs run at, theirs)
         odd = all(abs(c.cap.rate / u_main / b - 1) >= UART_OWN_RATE for b in UART_OWN_RATES)
+        # (an SPI's MOSI by itself: its first bit always 1 taken for the start bit, seven more, its rest the stop; one a
+        # transfer, where a UART's characters mostly follow one another)
+        apart = len(at := np.concatenate(starts)) > 1 and np.median(np.diff(at)) > 2 * (m["L"] or 10) * u_main
+        strange = odd and rb.idle == 0 and (m["L"] or 10) <= UART_SHORT and apart
         score = (framing * coverage * uart_quantity(ok_n, c.cap.rate / u_main, whole) * degenerate(v & 0xFF)
                  * m["two_values"] * (1 - clock_off) * (1 - sync_off)
                  * (1 - float(np.clip((tight - 0.5) / 0.3, 0, 1))) * (1 - framed) * resolvable * gridded
                  * (UART_PACED if paced else 1.0) * dv * tones(pin.edges)
-                 * pulse_train(away, u_main, ok_n) * (pulse_coded(away, rest, u_main) if odd else 1.0))
+                 * pulse_train(away, u_main, ok_n) * (pulse_coded(away, rest, u_main) if odd else 1.0)
+                 * (UART_STRANGE if strange else 1.0) * one_pulse(v, parity[1] if parity else (m["L"] or 10) - 2))
         # one line of a USB pair (D+ / D-, low or full speed: NRZI bits, stuffed, read as characters of 12-13 bits) is
         # no UART: the pair ends each packet with both lines low (SE0) for two bits, which a UART on a differential
         # pair (RS-485's A and B, always opposite) never does

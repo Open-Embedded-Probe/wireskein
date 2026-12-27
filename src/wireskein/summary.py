@@ -480,6 +480,9 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
             remote = " (an infrared remote's carrier?)" if REMOTE_HZ[0] <= d["freq_hz"] <= REMOTE_HZ[1] else ""
             what = (f"{d['bursts']} bursts of a wave of {_hz(d['freq_hz'])}{remote}, each "
                     f"{a if a == b else f'{a} to {b}'} long")
+        elif d["does"] == "i2s_clocks":
+            what = (f"an I2S's clocks, {_hz(d['freq_hz'])} with {d['slot_bits']} bits a slot, and no data: "
+                    "its data line silent, or not captured")
         elif d["does"] == "encoder":
             a, b = max(d["steps"]), min(d["steps"])
             ways = f"{a} one way, {b} the other" if b else "all one way"

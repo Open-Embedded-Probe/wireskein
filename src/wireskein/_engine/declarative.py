@@ -38,7 +38,7 @@ from . import canbus
 from . import kernels as K
 from . import swd_connect
 from . import typed
-from .scoring import divided
+from .scoring import divided, selected
 from .stack import Node, Stream
 
 HERE = Path(__file__).resolve().parents[1] / "decl"
@@ -396,6 +396,8 @@ def data_held(e: dict) -> dict[str, float] | None:
     return held
 
 
+SWD_LOST = 0.5             # packets answered where no target answers (after_resets), over this share: down to 0.05
+SWD_SELECTED = 0.5         # SWD's packets framed by a chip select keep this share of their score
 STATIC_SHARE = 0.95        # ... one value this share of every data pin's words at least
 STATIC_DATA = 0.1          # a reading whose words are all one value keeps this share of its score
 SELECT_USED = 0.5          # a select's windows, the share of them holding a transfer at least, for a whole score
@@ -1422,7 +1424,23 @@ class DeclarativePlugin:
             nodes = self._run_layout(c, fr, g) if "layout" in self.spec else self._run_words(c, fr, g)
         adapt = ADAPTERS.get(self.name)
         nodes = [adapt(c, fr, n) for n in nodes] if adapt else nodes
-        return self._swd_tries(c, sb, fr.bounds.tolist(), nodes) if self.name == "swd" else nodes
+        if self.name != "swd":
+            return nodes
+        for n in nodes:
+            # packets a chip select frames are an SPI's bytes, read so by chance (an SD card's commands)
+            spans = [(x["start"], x["end"]) for x in n.output.items]
+            if len(spans) >= 3 and selected(c.cap, spans, (sb.clock, sb.data[0])):
+                n.metrics["selected"] = SWD_SELECTED
+                n.layer_score *= SWD_SELECTED
+                n.total *= SWD_SELECTED
+            # nor does a target answer anything but the DPIDR's read after a line reset
+            lost = swd_connect.after_resets(sb.bits[0], sb.t, n.output.items)
+            if lost > SWD_LOST:
+                n.metrics["after_resets"] = lost
+                kept = max(0.05, 1 - (lost - SWD_LOST) / 0.4)
+                n.layer_score *= kept
+                n.total *= kept
+        return self._swd_tries(c, sb, fr.bounds.tolist(), nodes)
 
     def _swd_tries(self, c, sb, bounds, nodes):
         """A debugger's tries to connect that no target answers (swd_connect): among the packets of those it does, or,

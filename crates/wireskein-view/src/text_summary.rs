@@ -100,6 +100,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {freq} の波のかたまりが {bursts} 個、それぞれ {long}（赤外線リモコンの信号?）",
     ),
     (
+        "does.i2s_clocks",
+        "{line}: an I2S's clocks, {freq} with {bits} bits a slot, and no data: its data line is silent, or not captured",
+        "{line}: I2S のクロック（{freq}、1 スロット {bits} ビット）。データはなし（データ線が無音か、取り込んでいない）",
+    ),
+    (
         "does.encoder",
         "{line}: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {steps} steps, {most} one way, {least} the other",
         "{line}: 4 分の 1 周期ずれた 2 本（ロータリーエンコーダーやステッピングモーターなど）。{steps} ステップ、片方へ {most}、逆へ {least}",

@@ -44,3 +44,20 @@ def alone(n: int, switches: int, active: int) -> float:
         return 0.0
     bits = TRY_BITS * n + SWITCH_BITS * switches
     return (1 - 0.5 ** (bits / EVIDENCE_BITS)) * min(1.0, bits / max(1, active))
+
+
+def after_resets(bits, t, packets: list[dict]) -> float:
+    """The share of the packets answered right behind a line reset (50 ones or more, then zeros or none) that are no
+    read of DPIDR, the only one a target answers there: another bus's bytes, FFs between them (an SD card on SPI)."""
+    b, t = np.asarray(bits, np.uint8), np.asarray(t, np.int64)
+    if not packets:
+        return 0.0
+    # (the ones up to each place, and those up to the last one before it)
+    n = np.arange(len(b) + 1)
+    run = n - np.maximum.accumulate(np.concatenate(([0], np.where(b == 0, n[1:], 0))))
+    one = np.maximum.accumulate(np.concatenate(([0], np.where(b == 1, n[1:], 0))))
+    lost = 0
+    for p in packets:
+        k = one[int(np.searchsorted(t, p["start"]))]
+        lost += bool(run[k] >= RESET_ONES and not (p["apndp"] == "DP" and p["rnw"] == "R" and p["a"] == 0))
+    return lost / len(packets)

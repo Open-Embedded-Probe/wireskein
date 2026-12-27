@@ -2,7 +2,7 @@
 //! changes inside the clock's periods gather at one phase of them (or two: a line both ends drive), and it changes
 //! about once a period. A UART line beside a clock changes at any phase.
 
-use crate::view::Channel;
+use crate::view::{Channel, View};
 
 pub const DATA_PER_PERIOD: usize = 4;
 pub const DATA_DENSE: f64 = 1.5;
@@ -208,6 +208,17 @@ pub fn half_period(clock: &[i64], run: f64) -> f64 {
     } else {
         half
     }
+}
+
+/// Another line (none of `pins`) changes between the frames (`spans`: their (start, end) in ticks) and in none of them:
+/// a chip select, the frames an SPI's.
+pub fn selected(view: &View, spans: &[(i64, i64)], pins: [&str; 2]) -> bool {
+    view.channels.iter().filter(|c| !pins.contains(&c.name)).any(|c| {
+        let at = |t: i64| c.edges.partition_point(|&x| x < t);
+        let n: Vec<(usize, usize)> = spans.iter().map(|&(s, e)| (at(s), at(e))).collect();
+        let between = n.windows(2).filter(|w| w[1].0 > w[0].1).count();
+        n.iter().all(|x| x.0 == x.1) && between * 2 + 1 >= n.len()
+    })
 }
 
 /// A clock's bursts: its edges split where a gap is over 4 times half its period; (first edge, last edge).

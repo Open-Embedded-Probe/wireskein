@@ -20,6 +20,17 @@ def degenerate(values: np.ndarray) -> float:
     return 1.0 if top <= 0.5 else max(0.05, 1 - (top - 0.5) / 0.5)
 
 
+def one_pulse(values: np.ndarray, bits: int) -> float:
+    """1, or down to 0.3 as over 0.9 up to all of a UART's characters (six and more, of three values and more) are one
+    pulse each: the start bit and zeros, then ones to the end (FE, F0, 80). Nine bytes of the 256 are so; a line whose
+    every character is has pulses of several lengths (a chip select captured alone, each transfer of its own length)."""
+    v = np.asarray(values, np.int64)
+    if len(v) < 6 or len(np.unique(v)) < 3:
+        return 1.0
+    low = ~v & ((1 << bits) - 1)
+    return 1.0 - 0.7 * float(np.clip((np.mean(low & (low + 1) == 0) - 0.9) / 0.1, 0, 1))
+
+
 DIVIDED_DEBOUNCE = 5    # ticks: a divided line is looked at with its bounces and crosstalk pulses merged, up to this
 
 
@@ -31,6 +42,19 @@ def _one_length(e: np.ndarray, unit: float) -> float:
         r = runs[level::2]
         at_one += int(np.count_nonzero(np.abs(r - np.median(r)) < 0.5))
     return at_one / len(runs)
+
+
+def selected(cap, spans, pins) -> bool:
+    """Another line changes between the frames (`spans`: their (start, end) in ticks) and in none of them: a chip
+    select, the frames an SPI's."""
+    for ch in cap.channels:
+        if ch.name in pins:
+            continue
+        e = np.asarray(ch.edges, np.int64)
+        s, z = (np.searchsorted(e, x) for x in zip(*spans))
+        if (s == z).all() and np.count_nonzero(s[1:] > z[:-1]) * 2 >= len(spans) - 1:
+            return True
+    return False
 
 
 def divided(edges, unit: float, raw=None) -> float:

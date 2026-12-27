@@ -35,6 +35,8 @@ pub const SYNC_MIN_PERIOD: f64 = 4.0;
 pub const CLOCKS_A_BUS: f64 = 0.8;
 pub const CLOCKS_A_BUS_ASYNC: f64 = 0.6;
 pub const UART_FRAMED: f64 = 0.35;
+pub const UART_SHORT: usize = 9; // characters this many bits or shorter (7N1), resting low, at no rate of UARTs' own: ...
+pub const UART_STRANGE: f64 = 0.7; // ... another bus's data line, its clock not captured: this share of the score
 pub const DMX_BAUD: f64 = 250000.0;
 pub const DMX_RATE_TOL: f64 = 0.03;
 pub const DMX_ONE_PACKET: usize = 24;
@@ -765,6 +767,21 @@ fn two_values(values: &[i64]) -> f64 {
     }
 }
 
+/// 1, or down to 0.3 as over 0.9 up to all of the characters (six and more, of three values and more) are one pulse
+/// each: the start bit and zeros, then ones to the end. Nine bytes of the 256 are so; a line whose every character is
+/// has pulses of several lengths, a chip select's captured alone (`scoring.one_pulse`).
+fn one_pulse(values: &[i64], bits: usize) -> f64 {
+    if values.len() < 6 || counts(values).len() < 3 {
+        return 1.0;
+    }
+    let one = values.iter().filter(|&&v| {
+        let low = !v & ((1 << bits) - 1);
+        low & (low + 1) == 0
+    });
+    let share = one.count() as f64 / values.len() as f64;
+    1.0 - 0.7 * ((share - 0.9) / 0.1).clamp(0.0, 1.0)
+}
+
 /// Of the changes inside the well-formed characters, the share on the bit grid (`staged._on_grid`).
 fn on_grid(edges: &[i64], blocks: &[(i64, i64, f64, Chars)]) -> Option<f64> {
     let (mut num, mut den) = (0usize, 0usize);
@@ -1114,7 +1131,13 @@ fn read(
     let [away, rest] = [1 - idle, idle].map(|x| crate::pulsecode::pulses(ch, x).1);
     // (a line of 55 and AA alone is such a code too: at a rate UARTs run at, theirs)
     let odd = |b: &f64| (view.rate / u / b - 1.0).abs() >= UART_OWN_RATE;
-    let coded = if UART_OWN_RATES.iter().all(odd) {
+    let odd = UART_OWN_RATES.iter().all(odd);
+    // (an SPI's MOSI by itself: its first bit always 1 taken for the start bit, seven more, its rest the stop; one a
+    // transfer, where a UART's characters mostly follow one another. Python's)
+    let after: Vec<f64> = starts.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let apart = !after.is_empty() && median(&after) > 2.0 * l as f64 * u;
+    let strange = odd && idle == 0 && l <= UART_SHORT && apart;
+    let coded = if odd {
         crate::kernels::coded(&away, &rest, u)
     } else {
         1.0
@@ -1134,7 +1157,9 @@ fn read(
         * divided
         * crate::kernels::tones(ch.edges)
         * crate::kernels::pulse_train(&away, u, ok_n)
-        * coded;
+        * coded
+        * if strange { UART_STRANGE } else { 1.0 }
+        * one_pulse(&v, par.as_ref().map_or(l - 2, |p| p.1));
     let baud = view.rate / u;
     // an HDMI CEC line reads as characters too (each of its bits a 6-bit character of about 2000 baud): where CEC's
     // messages hold the line's low pulses, those are no UART's (Python's cec.covered)

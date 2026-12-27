@@ -30,6 +30,11 @@ QUARTER = (8, 0.85, 0.75, 0.2)   # two lines a quarter of a period apart: so man
                                  # and the other's in turn, and this share so near the middle of the two around it
 EVEN = (0.4, 0.6, 0.6)           # two steady waves are so only where each is high about half the time, and nearer
 
+SLOTS = (16, 24, 32)             # an I2S's clocks with no data beside: so many bits a slot, two slots to one of WS, ...
+SAMPLE_HZ = (8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000)
+SAMPLE_OFF = 0.02                # ... WS this near an audio's sample rate, ...
+IN_STEP = (0.15, 0.9)            # ... and on the bit clock's edges of one way: this near, in bits, this share of them
+
 
 def _s(ticks, rate: float) -> float:
     """A time in s, to 0.1 us."""
@@ -171,6 +176,23 @@ def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
     return int(np.count_nonzero(ahead)), int(np.count_nonzero(~ahead))
 
 
+def _i2s_clocks(bit, ws, f: float, fs: float, rate: float) -> int | None:
+    """The bits a slot of an I2S whose bit clock (of the frequency `f`) and WS (`fs`) two steady lines are, or None."""
+    slot = next((n for n in SLOTS if abs(f / fs / (2 * n) - 1) < 0.5 / (2 * n)), None)
+    if slot is None or all(abs(fs / x - 1) > SAMPLE_OFF for x in SAMPLE_HZ):
+        return None
+    e = np.asarray(bit.edges[:MOST], np.int64)
+    w = np.asarray(ws.edges[:MOST], np.int64)
+    w = w[(w > e[1]) & (w < e[-2])]
+    near = max(IN_STEP[0] * rate / f, float(max(bit.step, 1)))
+    for way in (e[::2], e[1::2]):
+        k = np.clip(np.searchsorted(way, w), 1, len(way) - 1)
+        off = np.minimum(np.abs(way[k] - w), np.abs(w - way[k - 1]))
+        if len(w) and np.count_nonzero(off <= near) >= IN_STEP[1] * len(w):
+            return slot
+    return None
+
+
 def _voltage(name: str, unit: str, low: float, high: float) -> dict:
     """What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two."""
     def r(v):
@@ -195,6 +217,16 @@ def of(cap, claims: list = ()) -> list[dict]:
                     changes = len(free[me].edges)
                     told[me].clear()
                     told[me].update(line=me, does="encoder", changes=changes, steps=list(steps), **{"with": other})
+    if all(d["does"] in ("still", "clock") for d in out):
+        clocks = sorted((d for d in out if EVEN[0] <= d.get("duty", 0) <= EVEN[1]), key=lambda d: -d["freq_hz"])
+        for k, x in enumerate(clocks):
+            for y in clocks[k + 1:]:
+                if x["does"] == y["does"] == "clock" and (n := _i2s_clocks(
+                        free[x["line"]], free[y["line"]], x["freq_hz"], y["freq_hz"], float(cap.rate))):
+                    fs, both = y["freq_hz"], (x["line"], y["line"])
+                    for d, me, other in ((x, *both), (y, *both[::-1])):
+                        d.clear()
+                        d.update(line=me, does="i2s_clocks", freq_hz=fs, slot_bits=n, **{"with": other})
     names = {c.name for c in cap.channels}
     for a in cap.analog:
         if a.name not in names and (v := a.volts()) is not None and len(v):

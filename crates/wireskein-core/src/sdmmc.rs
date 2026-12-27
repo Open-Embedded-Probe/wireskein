@@ -14,6 +14,7 @@ pub const ANSWERED: f64 = 0.3; // commands answered, this share at least
 pub const RESPONSES_ANSWERING: f64 = 0.5; // responses following a command, this share for a whole score
 pub const EVIDENCE_BITS: f64 = 8.0;
 pub const ALONE_COMMANDS: usize = 3; // commands with no card to answer them, this many at least
+pub const ALONE_ASKS: [u64; 6] = [0, 1, 5, 8, 52, 55]; // and the only ones a host sends before a card has answered any
 pub const R2_AFTER: [u64; 3] = [2, 9, 10];
 pub const R3_AFTER: [u64; 1] = [41];
 
@@ -159,6 +160,10 @@ fn nobody(fr: &[Frame], bits: &[u8]) -> bool {
     if fr.len() < ALONE_COMMANDS || fr.iter().any(|f| f.dir != "CMD") {
         return false;
     }
+    // (it went on: a card on SPI, its answers on a line not captured)
+    if fr.iter().any(|f| f.index.is_none_or(|i| !ALONE_ASKS.contains(&i))) {
+        return false;
+    }
     let asks: std::collections::BTreeSet<_> = fr.iter().map(|f| (f.index, f.item["arg"].as_u64())).collect();
     if asks.len() < 2 || !asks.contains(&(Some(0), Some(0))) {
         return false;
@@ -171,16 +176,6 @@ fn nobody(fr: &[Frame], bits: &[u8]) -> bool {
         at = f.i + f.n;
     }
     !bits[at..].contains(&0)
-}
-
-/// Another line changes between the commands and in none of them: a chip select, the card on SPI.
-fn selected(view: &View, fr: &[Frame], pins: [&str; 2]) -> bool {
-    view.channels.iter().filter(|c| !pins.contains(&c.name)).any(|c| {
-        let at = |f: &Frame, k: &str| c.edges.partition_point(|&x| x < f.item[k].as_i64().unwrap());
-        let spans: Vec<(usize, usize)> = fr.iter().map(|f| (at(f, "s"), at(f, "e"))).collect();
-        let between = spans.windows(2).filter(|w| w[1].0 > w[0].1).count();
-        spans.iter().all(|x| x.0 == x.1) && between * 2 >= fr.len() - 1
-    })
 }
 
 fn read(
@@ -196,7 +191,11 @@ fn read(
             continue;
         }
         let (ans, ncmd) = answered(&f);
-        let alone = ans == 0 && nobody(&f, &bits) && !selected(view, &f, [g.clock, l.name]);
+        let alone = ans == 0 && nobody(&f, &bits) && {
+            let at = |x: &Frame, k: &str| x.item[k].as_i64().unwrap();
+            let spans: Vec<(i64, i64)> = f.iter().map(|x| (at(x, "s"), at(x, "e"))).collect();
+            !crate::sync::selected(view, &spans, [g.clock, l.name])
+        };
         if !alone && (ans < 1 || (ans as f64) < ANSWERED * ncmd as f64) {
             continue;
         }

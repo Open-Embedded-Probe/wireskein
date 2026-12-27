@@ -453,6 +453,20 @@ fn own_clock(view: &View, clock: &str, lines: &[&str]) -> f64 {
     f
 }
 
+/// 1, or where the bit clock stops (`stops`: the ticks it goes on at) inside over half the frames, the others' share.
+fn runs_through(stops: &[f64], frames: &[Value], unit: f64) -> f64 {
+    let cut = frames
+        .iter()
+        .filter(|f| {
+            let at = |k: &str| f[k].as_f64().unwrap_or(0.0);
+            let (s, e) = (at("s") + 2.5 * unit, at("e") - 2.5 * unit);
+            stops.partition_point(|&x| x < e) > stops.partition_point(|&x| x <= s)
+        })
+        .count();
+    let share = cut as f64 / frames.len().max(1) as f64;
+    if share > 0.5 { 1.0 - share } else { 1.0 }
+}
+
 /// The best I2S (or TDM) reading of a group: each data line as WS beside each other as SD.
 fn read(g: &Group, view: &View) -> Option<Candidate> {
     let lines = &g.lines[..g.lines.len().min(LINES_MAX)];
@@ -463,7 +477,8 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
     let t = &g.rises;
     let clock = Channel::new(g.clock, g.initial, &g.edges);
     let unit = crate::kernels::median(&t.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
-    let nb = crate::sync::bursts(t).len();
+    let stops: Vec<f64> = crate::sync::bursts(t).iter().map(|b| b.0 as f64).collect();
+    let nb = stops.len();
     let mut best: Option<Candidate> = None;
     for wi in 0..lines.len() {
         for si in 0..lines.len() {
@@ -498,6 +513,13 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
                 1.0
             } else {
                 r.frames.len() as f64 / nb as f64
+            };
+            // and a TDM's stops at its frame sync if anywhere: stopped inside most frames, it is an SPI's, its transfers
+            // all of one length, the "sync" a line of its data (an SD card's R1 on MISO; Python's `_runs_through`)
+            let runs_on = if r.params.get("format").is_some_and(|f| f == "tdm") {
+                runs_on * runs_through(&stops, &r.frames, unit)
+            } else {
+                runs_on
             };
             let usual = if r.usual { 1.0 } else { ODD_SLOT };
             let own = own_clock(view, g.clock, &[lines[wi].name, lines[si].name]);

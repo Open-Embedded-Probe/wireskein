@@ -9,6 +9,8 @@ use crate::view::{Channel, View};
 use serde_json::{Value, json};
 
 pub const EVIDENCE_BITS: f64 = 8.0;
+pub const LOST: f64 = 0.5; // packets answered where no target answers (`after_resets`), over this share: down to 0.05
+pub const SELECTED: f64 = 0.5; // packets a chip select frames keep this share of their score
 
 // A debugger's try to connect that no target answers (ADIv5 / ADIv6): a line reset (50 ones or more, then zeros), the
 // first read a target takes after it (DPIDR), and an ACK of three ones, the line's pull-up: no target drove it. Before
@@ -119,6 +121,22 @@ fn active(bits: &[u8]) -> usize {
     n
 }
 
+/// The share of the packets answered right behind a line reset (50 ones or more, then zeros or none) that are no read of
+/// DPIDR, the only one a target answers there: another bus's bytes, FFs between them (an SD card on SPI; Python's
+/// `swd_connect.after_resets`).
+fn after_resets(bits: &[u8], t: &[i64], packets: &[Value]) -> f64 {
+    let lost = packets
+        .iter()
+        .filter(|p| {
+            let i = t.partition_point(|&x| x < p["s"].as_i64().unwrap_or(0));
+            let ones = bits[..i].iter().rev().skip_while(|&&b| b == 0).take_while(|&&b| b == 1);
+            let id = p["apndp"] == "DP" && p["rnw"] == "R" && p["a"] == 0;
+            !id && ones.take(RESET_ONES).count() == RESET_ONES
+        })
+        .count();
+    lost as f64 / packets.len().max(1) as f64
+}
+
 fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     if clk.edges.len() < 24 {
         return None;
@@ -213,7 +231,17 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     // `divided`, rust plan notes §80)
     let unit = median(&rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
     let divided = crate::kernels::divided(&de, unit, view.channel(dio.name).map(|c| c.edges));
-    let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage * divided;
+    // and packets a chip select frames are an SPI's bytes, read so by chance (an SD card's commands)
+    let spans: Vec<(i64, i64)> = all
+        .iter()
+        .map(|p| (p["s"].as_i64().unwrap_or(0), p["e"].as_i64().unwrap_or(0)))
+        .collect();
+    let chosen = spans.len() >= 3 && crate::sync::selected(view, &spans, [clk.name, dio.name]);
+    let framed = if chosen { SELECTED } else { 1.0 };
+    // nor does a target answer anything but the DPIDR's read after a line reset
+    let lost = after_resets(&sampled, &rises, &all);
+    let framed = framed * (1.0 - (lost - LOST) / 0.4).clamp(0.05, 1.0);
+    let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage * divided * framed;
     if alone > score {
         // (a few packets read by chance in the switches and the tries)
         only_tries(&mut evidence);
@@ -223,6 +251,12 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     evidence.insert("clocks".into(), json!(clocked));
     evidence.insert("coverage".into(), json!(coverage));
     evidence.insert("degenerate".into(), json!(degenerate));
+    if chosen {
+        evidence.insert("selected".into(), json!(SELECTED));
+    }
+    if lost > LOST {
+        evidence.insert("after_resets".into(), json!(lost));
+    }
     if divided < 1.0 {
         evidence.insert("divided".into(), json!(divided));
     }

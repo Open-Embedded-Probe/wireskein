@@ -300,6 +300,16 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
     return frames, m, params
 
 
+def _runs_through(stops, frames: list[dict], unit: float) -> float:
+    """1, or where the bit clock stops (`stops`: the ticks it goes on at) inside over half the frames, the others'
+    share."""
+    s, e = (np.asarray([f[k] for f in frames], np.float64) for k in ("s", "e"))
+    stops = np.asarray(stops, np.float64)
+    cut = np.searchsorted(stops, e - 2.5 * unit) > np.searchsorted(stops, s + 2.5 * unit, "right")
+    share = float(cut.mean()) if len(cut) else 0.0
+    return 1.0 - share if share > 0.5 else 1.0
+
+
 class I2sPlugin:
     """I2S (or TDM) on a clocked group: WS (FS) one of its data lines, SD another."""
     name = "i2s"
@@ -340,6 +350,10 @@ class I2sPlugin:
                 # SCL, 97 bursts for 11 "frames" of a GPIO counter's outputs: sigrok-dumps' mcp23017 captures)
                 nb = len(sb.burst_start)
                 runs_on = 1.0 if nb <= max(I2S_BURSTS, len(frames)) else len(frames) / nb
+                if params.get("format") == "tdm":
+                    # and a TDM's stops at its frame sync if anywhere: stopped inside most frames, it is an SPI's, its
+                    # transfers all of one length, the "sync" a line of its data (an SD card's R1 on MISO)
+                    runs_on *= _runs_through(sb.t[np.asarray(sb.burst_start, np.int64)], frames, unit)
                 # and an I2S slot is a usual length (16, 18, 20, 24 or 32 bits): another is a bit clock that lost or
                 # gained periods (bounces rebuilt into a grid: 28-bit slots of 15-bit words where 32 / 16 were sent,
                 # 2026-11-22, synth-protocols-177 with bounces); a TDM frame sync a usual shape (read_tdm's usual_fs)

@@ -43,6 +43,10 @@
 - (JA) ときどき 1 文字だけ送る線（毎秒 `.` を出すなど）は、UART と言い切るには足りませんが、「変化 30 回」とだけ言うのをやめ、UART として読んだ結果を添えるようにしました（`115200 baud の UART として読むと '.' x5`）。
 - (EN) Of the lines in no bus, thin pulses are told by how long they are (`pulses of 1 ms to 1.5 ms, at 16.7 Hz`: a distance sensor's echo), two lines a quarter of a period apart as a rotary encoder's or a stepper motor's, with the steps each way, an infrared remote's carrier by its bursts, and a line sampled too slowly at three samples a bit too.
 - (JA) バスに入らない線の説明を増やしました。細いパルスは長さで伝えます（`1 ms〜1.5 ms のパルス、16.7 Hz`。距離センサーのエコーなど）。4 分の 1 周期ずれた 2 本は、ロータリーエンコーダーやステッピングモーターとして左右のステップ数を伝えます。赤外線リモコンの搬送波は、周波数とかたまりの数で伝えます。サンプリングが遅すぎる線も、1 ビット 3 サンプルのものまで知らせます。
+- (EN) And an I2S whose clocks run with no data beside them (a microphone not started, a data line silent or not captured) is told as that, with its sample rate and the bits a slot, not as two square waves. In the documents: `i2s_clocks` (docs/analysis-format.md §4.3).
+- (JA) クロックだけが動いていてデータのない I2S（マイクが始まっていない、データ線が無音か取り込んでいない）を、ただの矩形波 2 本ではなく、そのとおりに伝えます。サンプリング周波数と 1 スロットのビット数も出ます。文書では `i2s_clocks` です（docs/analysis-format.ja.md §4.3）。
+- (EN) Fixed: an SD card or a converter on SPI, its chip select not captured, was read as an I2S (its transfers all of one length, the clock stopped after each); an SD card's commands with a chip select beside them could be read as SWD; and one line of an SPI captured by itself as a UART (its data, its chip select), or as an RGB LED string all dark (a clock of 1 MHz, 24 bits a transfer).
+- (JA) 直した: チップセレクトを取り込んでいない SPI の SD カードや AD 変換器を、I2S と読んでいました（転送がどれも同じ長さで、そのたびにクロックが止まるもの）。チップセレクトがあっても、SD カードのコマンドを SWD と読むことがありました。SPI の線を 1 本だけ取り込んだときも、データ線やチップセレクトを UART、1 MHz で 24 ビットずつのクロックを RGB LED（全部消灯）と読むことがありました。
 - (EN) A CAN bus with one message on it, sent again and again (one node, a heartbeat), is confirmed, no longer only likely.
 - (JA) 同じメッセージだけが繰り返し流れる CAN（ノード 1 つ、ハートビートなど）を、「有力」止まりではなく「確定」と読みます。
 - (EN) On the waveform a box too narrow for even the short text shows what of it fits (`A rele…`) instead of nothing.

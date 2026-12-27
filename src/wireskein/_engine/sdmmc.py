@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .scoring import divided
+from .scoring import divided, selected
 from .stack import Node, Stream
 
 POLY = 0x09                 # x^7 + x^3 + 1 (the x^7 term implied)
@@ -19,6 +19,7 @@ SD_ANSWERED = 0.3           # commands answered, this share of them at least
 SD_RESPONSES_ANSWERING = 0.5   # responses following a command, this share of them for a whole score
 EVIDENCE_BITS = 8
 ALONE_COMMANDS = 3          # commands with no card to answer them, this many at least
+ALONE_ASKS = {0, 1, 5, 8, 52, 55}   # and the only ones a host sends before a card has answered any
 
 
 def _crc7_unit(nbits: int) -> np.ndarray:
@@ -146,24 +147,14 @@ def nobody(fr: list[dict], bits: np.ndarray, t: np.ndarray) -> bool:
     pull-up's 1 all the time between them (a chance CRC's frame leaves the line's other bits to nobody)."""
     if len(fr) < ALONE_COMMANDS or any(f["dir"] != "CMD" for f in fr):
         return False
+    if not {f["index"] for f in fr} <= ALONE_ASKS:
+        return False                      # (it went on: a card on SPI, its answers on a line not captured)
     if len({(f["index"], f["arg"]) for f in fr}) < 2 or not any(f["index"] == 0 and f["arg"] == 0 for f in fr):
         return False
     inside = np.zeros(len(bits), bool)
     for f in fr:
         inside[np.searchsorted(t, f["start"]):np.searchsorted(t, f["end"], "right")] = True
     return bool((bits[~inside] == 1).all())
-
-
-def selected(cap, fr: list[dict], pins: tuple) -> bool:
-    """Another line changes between the commands and in none of them: a chip select, the card on SPI."""
-    for ch in cap.channels:
-        if ch.name in pins:
-            continue
-        e = np.asarray(ch.edges, np.int64)
-        s, z = (np.searchsorted(e, [f[k] for f in fr]) for k in ("start", "end"))
-        if (s == z).all() and np.count_nonzero(s[1:] > z[:-1]) * 2 >= len(fr) - 1:
-            return True
-    return False
 
 
 class SdmmcPlugin:
@@ -183,7 +174,8 @@ class SdmmcPlugin:
             if len(f) < 2:
                 continue
             ans, ncmd = answered(f)
-            alone = ans == 0 and nobody(f, bits, np.asarray(sb.t, np.int64)) and not selected(c.cap, f, (sb.clock, d))
+            alone = ans == 0 and nobody(f, bits, np.asarray(sb.t, np.int64)) \
+                and not selected(c.cap, [(x["start"], x["end"]) for x in f], (sb.clock, d))
             if not alone and (ans < 1 or ans < SD_ANSWERED * ncmd):
                 continue
             # evidence in bits: each frame's CRC7 (7; R3's fixed 1s alike), an answered command again (its index: 6)

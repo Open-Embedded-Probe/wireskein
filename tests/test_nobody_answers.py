@@ -111,3 +111,40 @@ def test_a_1_wire_master_no_device_answers():
     (claim,) = _claims({"DQ": w}, t, 1e6)
     assert (claim["protocol"], claim["verdict"]) == ("onewire", "confirmed")
     assert [x["presence"] for x in claim["result"]["resets"]] == [False] * 4
+
+
+def _sd_on_spi(select, answers, block):
+    """An SD card brought up on SPI: each command's 6 bytes between fillers, the R1 on MISO, then a block's read."""
+    r = np.random.default_rng(3)
+    c, mo, mi, cs = gen.Wave(0), gen.Wave(1), gen.Wave(1), gen.Wave(1)
+    t = 1e-3
+    asks = ((0, 0), (8, 0x1AA), (55, 0), (41, 1 << 30), (55, 0), (41, 1 << 30), (58, 0), (16, 512), (17, 0))
+    for i, arg in asks:
+        ask = np.packbits(np.array(gen.sd_frame(1, i, arg), np.uint8)).tobytes()
+        out, back = b"\xff" + ask + b"\xff" * 6, b"\xff" * 8 + b"\x01" + b"\xff" * 4
+        if block and i == 17:
+            out += b"\xff" * 515
+            back += b"\xfe" + r.integers(0, 256, 512, dtype=np.uint8).tobytes() + b"\x12\x34"
+        t = gen.spi(c, mo, mi, cs, t, [(out, back)], 4e5, 0) + 20e-6
+    lines = {"SCK": c, "MOSI": mo, **({"MISO": mi} if answers else {}), **({"CS": cs} if select else {})}
+    return lines, t
+
+
+@pytest.mark.parametrize("select", [True, False])
+@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("block", [True, False])
+def test_a_card_on_spi_is_no_other_bus(select, answers, block):
+    """Whatever of its lines is captured: no empty SD slot (it goes on past what a host asks one), no SWD in its
+    commands, no TDM whose sync is the card's answers."""
+    lines, t = _sd_on_spi(select, answers, block)
+    claims = _claims(lines, t, 10e6)
+    assert [c["protocol"] for c in claims] == ["spi"]
+
+
+@pytest.mark.parametrize("length", [3, 6, 32])
+@pytest.mark.parametrize("mode", [0, 3])
+def test_a_bus_s_clock_alone_is_no_led_string(length, mode):
+    """A clock of 1 MHz, 24 bits a transfer (or as many times that): high for half of its period, no dark string's."""
+    c, d = gen.Wave(mode >> 1), gen.Wave(0)
+    t = gen.spi(c, d, None, None, 1e-3, [(bytes(length), bytes(length))] * 12, 1e6, mode, gap=50e-6)
+    assert _claims({"SCK": c}, t, 24e6) == []

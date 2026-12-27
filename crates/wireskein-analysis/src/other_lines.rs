@@ -25,6 +25,14 @@ const PULSES: f64 = 0.1;
 const QUARTER: (usize, f64, f64, f64) = (8, 0.85, 0.75, 0.2);
 /// Two steady waves are so only where each is high about half the time, and nearer the middle.
 const EVEN: (f64, f64, f64) = (0.4, 0.6, 0.6);
+/// An I2S's clocks with no data beside them: so many bits a slot, two slots to one of WS; WS this near an audio's sample
+/// rate, and on the bit clock's edges of one way: this near, in bits, this share of its own.
+const SLOTS: [u32; 3] = [16, 24, 32];
+const SAMPLE_HZ: [f64; 11] = [
+    8000.0, 11025.0, 16000.0, 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0,
+];
+const SAMPLE_OFF: f64 = 0.02;
+const IN_STEP: (f64, f64) = (0.15, 0.9);
 /// A clock's high told as one share: its least and its most this near.
 const STEADY: f64 = 0.02;
 /// Pulses so often, each so long: a servo's.
@@ -290,6 +298,30 @@ fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
     Some((ahead, t.len() - ahead))
 }
 
+/// The bits a slot of an I2S whose bit clock (of the frequency `f`) and WS (`fs`) two steady lines are, or None.
+fn i2s_clocks(bit: &Line, ws: &Line, f: f64, fs: f64, rate: f64) -> Option<u32> {
+    let slot = SLOTS.into_iter().find(|&n| {
+        let n = 2.0 * n as f64;
+        (f / fs / n - 1.0).abs() < 0.5 / n
+    })?;
+    if SAMPLE_HZ.iter().all(|x| (fs / x - 1.0).abs() > SAMPLE_OFF) {
+        return None;
+    }
+    let e = &bit.edges[..bit.edges.len().min(MOST)];
+    let w = &ws.edges[..ws.edges.len().min(MOST)];
+    let w: Vec<i64> = w.iter().copied().filter(|&x| x > e[1] && x < e[e.len() - 2]).collect();
+    let near = (IN_STEP.0 * rate / f).max(bit.step.max(1) as f64);
+    let in_step = |way: usize| {
+        let way: Vec<i64> = e.iter().skip(way).step_by(2).copied().collect();
+        let on = w.iter().filter(|&&x| {
+            let k = way.partition_point(|&y| y < x).clamp(1, way.len() - 1);
+            (way[k] - x).abs().min((x - way[k - 1]).abs()) as f64 <= near
+        });
+        !w.is_empty() && on.count() as f64 >= IN_STEP.1 * w.len() as f64
+    };
+    (in_step(0) || in_step(1)).then_some(slot)
+}
+
 /// What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two.
 pub fn voltage(name: &str, unit: &str, low: f64, high: f64) -> Value {
     let round = |v: f64| (v * 100.0 + 0.5).floor() / 100.0;
@@ -325,6 +357,31 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
                            "steps": steps})
                 };
                 (out[i], out[j]) = (told(a, b, [n, back]), told(b, a, [back, n]));
+            }
+        }
+    }
+    if out.iter().all(|d| d["does"] == "still" || d["does"] == "clock") {
+        let hz = |d: &Value| d["freq_hz"].as_f64().unwrap_or(0.0);
+        let even = |d: &Value| d["duty"].as_f64().is_some_and(|x| (EVEN.0..=EVEN.1).contains(&x));
+        let mut clocks: Vec<usize> = (0..out.len()).filter(|&k| even(&out[k])).collect();
+        clocks.sort_by(|&i, &j| hz(&out[j]).total_cmp(&hz(&out[i])));
+        for (k, &i) in clocks.iter().enumerate() {
+            for &j in &clocks[k + 1..] {
+                if out[i]["does"] != "clock" || out[j]["does"] != "clock" {
+                    continue;
+                }
+                let of = |k: usize| lines.iter().find(|l| out[k]["line"] == l.name.as_str());
+                let (Some(a), Some(b)) = (of(i), of(j)) else {
+                    continue;
+                };
+                let fs = hz(&out[j]);
+                if let Some(n) = i2s_clocks(a, b, hz(&out[i]), fs, rate) {
+                    let told = |me: &Line, other: &Line| {
+                        json!({"line": me.name, "does": "i2s_clocks", "freq_hz": fs, "slot_bits": n,
+                               "with": other.name})
+                    };
+                    (out[i], out[j]) = (told(a, b), told(b, a));
+                }
             }
         }
     }
@@ -448,6 +505,11 @@ fn what(d: &Value) -> String {
                 "two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {all} steps, {ways}"
             )
         }
+        ("i2s_clocks", _) => format!(
+            "an I2S's clocks, {} with {} bits a slot, and no data: its data line silent, or not captured",
+            hz(f("freq_hz")),
+            d["slot_bits"]
+        ),
         ("servo", _) => {
             let mut ms = list(&d["high_s"], 1e3);
             ms.dedup();
@@ -551,6 +613,38 @@ mod tests {
                 "  H: a steady square wave of 1 kHz, high 50 %",
                 "  L: a steady square wave of 1 kHz, high 51 %",
             ]
+        );
+    }
+
+    #[test]
+    fn an_i2s_with_no_data() {
+        let square = |half: i64, n: i64, at: i64| (0..n).map(|k| at + k * half).collect::<Vec<_>>();
+        // (48 kHz of 32 bits a slot at 24.576 MHz: 8 ticks a bit, WS on its falls; another clock beside it, of no part)
+        let lines = [
+            line("BCLK", 0, square(4, 5120, 100)),
+            line("WS", 0, square(256, 78, 104 + 256)),
+            line("SD", 0, vec![]),
+            line("PWM", 0, square(1000, 20, 50)),
+        ];
+        assert_eq!(
+            text(&of(&lines, &[], None, &[], 24.576e6), false)[1..],
+            [
+                "  BCLK, WS: an I2S's clocks, 48 kHz with 32 bits a slot, and no data: its data line silent, or not captured",
+                "  SD: stays low",
+                "  PWM: a steady square wave of 12.29 kHz, high 50 %",
+            ]
+        );
+        // (WS off the bit clock's edges, and beside a line that moves: no more is said than each does)
+        let off = [
+            line("A", 0, square(4, 5120, 100)),
+            line("B", 0, square(256, 78, 102 + 256)),
+        ];
+        assert!(of(&off, &[], None, &[], 24.576e6).iter().all(|d| d["does"] == "clock"));
+        let beside = [&lines[..2], &[line("X", 0, vec![5, 90, 900])]].concat();
+        assert!(
+            of(&beside, &[], None, &[], 24.576e6)
+                .iter()
+                .all(|d| d["does"] != "i2s_clocks")
         );
     }
 

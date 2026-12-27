@@ -390,6 +390,7 @@ In a part read whole (not in `--mode select`), what each line that no claim has 
 | `servo` | Pulses of 0.4 to 2.6 ms, 40 to 60 a second: what a servo is told its angle by | `freq_hz`, `duty`, `high_s` (the shortest and the longest) |
 | `pulses` | Pulses again and again, a tenth of the time or less (a trigger, an echo, a strobe) | `freq_hz`, `duty`, `high_s` (the shortest and the longest), or `low_s` of low ones |
 | `bursts` | A wave of one frequency in bursts, with rests between them: an infrared remote's carrier (30 to 60 kHz) in a format that is not read | `freq_hz`, `bursts` (how many), `burst_s` (the shortest and the longest) |
+| `i2s_clocks` | Two steady waves in step, one 32, 48 or 64 periods to the other's one, that one at an audio's sample rate, and no line in no bus that says anything: the bit clock and the WS of an I2S whose data line is silent, or not captured; an entry each | `freq_hz` (the sample rate), `slot_bits` (16, 24 or 32), `with` (the other line) |
 | `encoder` | Two lines a quarter of a period apart, as a rotary encoder's or two phases of a stepper motor: an entry each | `with` (the other line), `steps` (those with this line ahead, those with the other), `changes` |
 | `ppm` | A radio receiver's channels one after another on one line: 4 to 12 short pulses, then a rest | `freq_hz` (of the frames), `channels_s` (each channel's time, from its pulse to the next, the median) |
 | `fast` | Half its changes come within three samples of the last: capture faster | `changes` |

@@ -21,6 +21,7 @@ const CUT_HIGH_S: f64 = 2e-6; // a capture begun inside a bit: its first fall wi
 const BOOK_BIT_S: (f64, f64) = (1.1e-6, 1.4e-6); // the data sheets' times (WS2812B, SK6812, at 800 kHz): a bit's, ...
 const BOOK_T0H_S: (f64, f64) = (0.2e-6, 0.5e-6); // a 0's high, ...
 const BOOK_T1H_S: (f64, f64) = (0.55e-6, 1.0e-6); // and a 1's, their tolerances in them
+const SQUARE: (f64, f64) = (0.42, 0.58); // a clock's high, this share of its period
 const SAME_FRAMES: usize = 4; // frames of one length (a whole number of LEDs) for a dark string's evidence
 const WIDTH_SHARE: f64 = 0.02; // a high width taken for the split when this share of the pulses has it
 const PACE: f64 = 0.25; // a bit's period within this share of the bit: it keeps the string's pace
@@ -165,14 +166,20 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Can
         .iter()
         .map(|&x| (x, lens.iter().filter(|&&y| y == x).count()))
         .fold((0, 0), |a, b| if b.1 > a.1 { b } else { a });
-    if fr.len() >= SAME_FRAMES && (mode % 24 == 0 || mode % 32 == 0) {
-        mixed = mixed.max(0.3 + 0.7 * cnt as f64 / fr.len() as f64);
+    let within = |s: f64, span: (f64, f64)| (span.0..=span.1).contains(&s);
+    // (but a bus's clock, its line captured alone, is so as well, 24 bits a transfer: high for half of its period, where
+    // a 0 is a third and less. A 1 of the data sheets' times is near a half as well, an all white string's: not sure of
+    // either. Python's)
+    let high = median(&[&r.t0h[..], &r.t1h[..]].concat());
+    let clock = within(high / r.bit, SQUARE);
+    let white = within(bit_s, BOOK_BIT_S) && within(high / rate, BOOK_T1H_S);
+    if fr.len() >= SAME_FRAMES && (mode % 24 == 0 || mode % 32 == 0) && (white || !clock) {
+        mixed = mixed.max(0.3 + if clock { 0.25 } else { 0.7 } * cnt as f64 / fr.len() as f64);
     }
     // under 5 samples a bit, a spike's tick is as wide as T0H and T1H's difference
     let resolvable = (r.bit - 4.0).clamp(0.0, 1.0);
     // one LED alone (a board's own, lit once) is 24 bits: at the data sheets' times, every bit on the pace and every
     // frame whole LEDs, they say twice as much
-    let within = |s: f64, span: (f64, f64)| (span.0..=span.1).contains(&s);
     let booked = |at: &[f64], span| !at.is_empty() && within(median(at) / rate, span);
     let book = within(bit_s, BOOK_BIT_S)
         && booked(&r.t0h, BOOK_T0H_S)

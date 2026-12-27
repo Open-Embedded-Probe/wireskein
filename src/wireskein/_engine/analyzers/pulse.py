@@ -42,6 +42,7 @@ RGB_CUT_HIGH_S = 2e-6     # a capture begun inside a bit: its first fall within 
 RGB_BOOK_BIT_S = (1.1e-6, 1.4e-6)   # the data sheets' times (WS2812B, SK6812, at 800 kHz), tolerances in them: a bit's,
 RGB_BOOK_T0H_S = (0.2e-6, 0.5e-6)   # a 0's high, ...
 RGB_BOOK_T1H_S = (0.55e-6, 1.0e-6)  # and a 1's
+RGB_SQUARE = (0.42, 0.58)   # a clock's high, this share of its period
 RGB_SAME_FRAMES = 4     # frames of one length (a whole number of LEDs) for a dark string's evidence
 
 
@@ -128,8 +129,15 @@ class RgbLedPlugin:
         # number of LEDs (24 or 32 bits each) every time, which a clock's bursts are not by chance
         lens = [f["bits"] for f in fr]
         mode = max(set(lens), key=lens.count)
-        if len(fr) >= RGB_SAME_FRAMES and (mode % 24 == 0 or mode % 32 == 0):
-            mixed = max(mixed, 0.3 + 0.7 * lens.count(mode) / len(fr))
+        # (but a bus's clock, its line captured alone, is so as well, 24 bits a transfer: high for half of its period,
+        # where a 0 is a third and less. A 1 of the data sheets' times is near a half as well, an all white string's:
+        # not sure of either)
+        high = float(np.median([w for _, w in [*r["t0h"], *r["t1h"]]]))
+        clock = RGB_SQUARE[0] <= high / r["bit"] <= RGB_SQUARE[1]
+        white = (RGB_BOOK_BIT_S[0] <= bit_s <= RGB_BOOK_BIT_S[1]
+                 and RGB_BOOK_T1H_S[0] <= high / c.cap.rate <= RGB_BOOK_T1H_S[1])
+        if len(fr) >= RGB_SAME_FRAMES and (mode % 24 == 0 or mode % 32 == 0) and (white or not clock):
+            mixed = max(mixed, 0.3 + (0.25 if clock else 0.7) * lens.count(mode) / len(fr))
         # T0H and T1H differ by about a third of the bit: under 5 samples a bit, a spike's tick is as wide as that
         # difference (a clock at 2 MS/s with spikes read as varied bits)
         resolvable = float(np.clip(r["bit"] - 4, 0, 1))
