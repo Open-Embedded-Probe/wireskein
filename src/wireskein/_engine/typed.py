@@ -732,10 +732,24 @@ def clock_rate_segments(sb: SyncBits, change: float = 1.5) -> RateSegments:
     return RateSegments(sb.clock, segs)
 
 
+USUAL_LENGTH = 10      # a character's bits as nearly every UART sends them: the start, eight of data, one stop
+
+
+def _idles_out(ch: "Chars", shorter: int) -> bool:
+    """Whether characters read at a length are ones of a shorter length and the idle after each: their bits from the
+    shorter one's stop on are ones in every one."""
+    v = ch.values[ch.ok].astype(np.int64)
+    top = (1 << (ch.bits - 2)) - (1 << (shorter - 2))
+    return bool(np.all(v & top == top))
+
+
 def block_chars(cap, sv: Survey, rb: RateBlocks) -> list[tuple[tuple[int, int, float], list, "Chars | None"]]:
     """Common per-block processing: estimate the character length inside each
-    block, then build characters. The smallest length among the tied best is
-    used (a 2-stop-bit line decodes correctly with 1 stop bit)."""
+    block, then build characters. Of the lengths tied for the best the usual ten
+    bits (8N1) where one of them is shorter - a few characters fit a length of
+    fewer bits by chance ("AT\\r\\n" read as five of six bits) -, unless the ten
+    are the shorter character and its idle after it; else the smallest (a
+    2-stop-bit line decodes correctly with 1 stop bit)."""
     from .survey import char_length
     out = []
     given = rb.given or {}
@@ -751,8 +765,14 @@ def block_chars(cap, sv: Survey, rb: RateBlocks) -> list[tuple[tuple[int, int, f
             kept = [(l, r) for l, r in cands if l in lengths]
             cands = kept or [(min(lengths), 0.0)]
         best = cands[0][1]
-        L = min(l for l, r in cands if r >= best - 0.02)
-        ch = chars(cap, async_symbols_segment(cap, sv, rb.pin, s0, s1, u, rb.idle), L)
+        tied = [l for l, r in cands if r >= best - 0.02]
+        sym = async_symbols_segment(cap, sv, rb.pin, s0, s1, u, rb.idle)
+        L = min(tied)
+        ch = chars(cap, sym, L)
+        if L < USUAL_LENGTH in tied:
+            usual = chars(cap, sym, USUAL_LENGTH)
+            if not _idles_out(usual, L):
+                L, ch = USUAL_LENGTH, usual
         u2 = refit_unit(np.asarray(cap.channel(rb.pin).edges, np.int64), ch, u)
         if u2 and abs(u2 / u - 1) > REFIT_MIN:
             # the bit time fitted over the characters read: read again with it, kept when it reads as many

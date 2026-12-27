@@ -43,6 +43,40 @@ from .stack import Node, Stream
 HERE = Path(__file__).resolve().parents[1] / "decl"
 
 
+FRAMED_PART = 0.2       # a line left out this surely of the bus: the select's framing counts no words
+
+
+def _left_out(c, fr, sb) -> float:
+    """How surely a line that a reading under a select leaves out is its bus's, the most such line's: its changes, its
+    runs shorter than a clock period out, gathering in the reading's frames past chance, weighed by how many fall
+    inside and by how the line keeps to the clock (the Rust core's spi `unexplained`; staged._left_out asks it of one
+    line and a whole reading)."""
+    t = np.asarray(sb.t, np.int64)
+    b = np.asarray(fr.bounds, np.int64).reshape(-1, 2)
+    b = b[b[:, 1] > b[:, 0]]
+    ck = c.sv.clocks.get(sb.clock)
+    if not len(b) or ck is None:
+        return 0.0
+    period, n = max(2, int(round(ck.period))), int(c.cap.n_samples)
+    lo, hi = np.maximum(t[b[:, 0]] - period, 0), np.minimum(t[b[:, 1] - 1] + period, n)
+    chance = float(np.maximum(hi - lo, 0).sum()) / max(1, n)
+    if chance >= 1.0:
+        return 0.0
+    worst, taken = 0.0, {sb.clock, sb.select, *sb.data}
+    for ch in c.cap.channels:
+        rel = c.sv.pairs.get((sb.clock, ch.name))
+        if ch.name in taken or rel is None or rel.keeps <= 0.0:
+            continue
+        e = K.deglitch(np.asarray(ch.edges, np.int64), period)
+        if not len(e):
+            continue
+        i = np.searchsorted(lo, e, side="right") - 1
+        k = int(np.count_nonzero((i >= 0) & (e < hi[np.maximum(i, 0)])))
+        lift = max(0.0, (k / len(e) - chance) / (1.0 - chance))
+        worst = max(worst, lift * (1.0 - math.exp(-k / 5.0)) * min(1.0, rel.keeps / 0.5))
+    return worst
+
+
 def frame_score(e: dict) -> float:
     """A framed protocol's score before the core's terms (select_boundary, degenerate, single_frame_penalty, ...): the
     frames' fit to the length rule (as evidence) x the checked fields x the quantity of words x how clock-like the
@@ -884,10 +918,15 @@ class DeclarativePlugin:
         quiet = bool(sc.get("quiet_data")) and sb.select
         pair = float(np.min([r.keeps if quiet else r.data_score for r in rels]))
         clk, pair = view_clk_pair(c, sb, clk, pair)
+        # (a select's windows cutting the clock into whole words say as much as a data line of them: a register read is
+        # two or three bytes. Less so the more surely a line of the bus is left out, not at all from FRAMED_PART - the
+        # Rust core's spi quantity)
+        framed = len(vals0) * max(0.0, 1.0 - _left_out(c, fr, sb) / FRAMED_PART) if sc.get("count_frames") and sb.select \
+            else 0.0
         from . import methods
         evidence = {"protocol": self.name, "fit": fit, "fit_evidence": fit_evidence, "rule": rule,
                     "fits": int(fits.sum()), "frames": int(keep.sum()), "check_rate": check_rate,
-                    "check_hits": check_hits, "check_total": check_total, "check_weight": cw, "words": n_words,
+                    "check_hits": check_hits, "check_total": check_total, "check_weight": cw, "words": n_words + framed,
                     "evidence_scale": sc.get("evidence_scale", 8), "clk": clk, "pair": pair,
                     "delimiter": fr.delimiter,
                     # the material itself, for a swapped step that counts its evidence otherwise
@@ -1042,6 +1081,8 @@ class DeclarativePlugin:
                     Stream("records", records), m, layer_score=score, total=score)
         if held:
             node.held = held
+        # (what its quantity was counted of: staged._as_whole)
+        node.counted = (n_words, len(vals0), framed, float(evidence["evidence_scale"]))
         return [node]
 
     # ---------------- layout-based ----------------

@@ -17,6 +17,7 @@ use std::rc::Rc;
 pub const CLEAN: f64 = 0.3; // a run under this share of the clock's half period is noise
 pub const DATA_KEEPS: f64 = 0.5; // a data line keeps to the clock this well at least
 pub const SCALE: f64 = 5.0; // the words of whole-byte windows counted as 1 - exp(-n / SCALE)
+pub const FRAMED_PART: f64 = 0.2; // a line left out this surely of the bus: the select's framing counts no words
 pub const CS_FEWER: usize = 8; // a select changes this many times less than the clock at least
 pub const SELECT_USED: f64 = 0.5; // a select's windows holding the clock, this share for a whole score
 pub const SINGLE_WINDOW: f64 = 0.5; // a select of a single window, standing alone, weighs this much
@@ -324,6 +325,7 @@ pub const ROLE_INSIDE: f64 = 0.5; // a line's changes in the frames past chance 
 pub const ROLE_PHASE: f64 = 0.75; // ... of those, this share a quarter period or more from every sampling edge
 pub const ROLE_Z: f64 = 3.0; // ... and that many past chance (a half) by this many standard deviations
 pub const ROLE_MIN: usize = 8; // ... this many of them at least
+pub const ROLE_BITS: usize = 7; // the clock's periods in the frames at least: a byte's
 pub const ROLE_FEW: usize = 3; // ... or this many, every one at one place of the clock's period: this rarely by chance, ...
 pub const ROLE_CHANCE: f64 = 0.003;
 pub const ROLE_NEAR: f64 = 0.01; // ... a line of no part in the bus moving in its frames only this often at least
@@ -365,7 +367,7 @@ fn roles<'a>(
         .iter()
         .flat_map(|&(x, y)| t[x..y].windows(2).map(|w| (w[1] - w[0]) as f64))
         .collect();
-    if diffs.len() < ROLE_MIN {
+    if diffs.len() < ROLE_BITS {
         return (vec![], vec![], vec![]);
     }
     let period = median(&diffs);
@@ -921,6 +923,14 @@ struct Pending {
     active: Option<u8>,
     /// bits a word (8; the hints' `word_bits`)
     word: usize,
+    /// what its quantity was counted of: the words, the data lines, and how much the select's framing counted
+    counted: (usize, usize, f64),
+}
+
+/// How much was read, 0 to 1: `words` whole words on each of `lines` data lines, and as many more, `framed` of them, for
+/// the select whose windows cut the clock into them.
+fn quantity((words, lines, framed): (usize, usize, f64)) -> f64 {
+    1.0 - (-(words as f64) * (lines as f64 + framed) / SCALE).exp()
 }
 
 /// The modes a receiver could read the lines in (Python's `timing.spi_modes` and `modes_ok`, its `modes` and
@@ -1235,15 +1245,6 @@ fn read(
             *l.divided[rise as usize].get_or_init(|| crate::kernels::divided(&l.changes, unit, Some(d.edges)))
         })
         .fold(1.0, f64::min);
-    // as many words as the windows of whole bytes hold, on each data line (Python's q(words, 5), its words counted per
-    // data pin: two lines read together are twice the evidence)
-    let words: usize = counts
-        .iter()
-        .filter(|&&c| c.is_multiple_of(word))
-        .map(|&c| c / word)
-        .sum::<usize>()
-        * datas.len();
-    let quantity = 1.0 - (-(words as f64) / SCALE).exp();
     // a select frames every burst of the clock (one outside its windows is another target's, or it is no select),
     // its windows hold the clock (a window with none is another target's selection) snugly (the margins before and
     // after the clock's span no longer than the span)
@@ -1328,7 +1329,31 @@ fn read(
         1.0
     };
     let (unexplained, left_out) = unexplained(view, clk, ck, cs, datas, &ww, paced);
+    // as many words as the windows of whole bytes hold, on each data line (Python's q(words, 5), its words counted per
+    // data pin: two lines read together are twice the evidence), and once more for the select whose windows cut the
+    // clock into them: a register read is two or three bytes, the select round them says as much as a line does. Less
+    // so the more surely a line of the bus is left out, not at all from FRAMED_PART
+    let words: usize = counts
+        .iter()
+        .filter(|&&c| c.is_multiple_of(word))
+        .map(|&c| c / word)
+        .sum();
+    let framed_too = if cs.is_some() {
+        (1.0 - unexplained / FRAMED_PART).max(0.0)
+    } else {
+        0.0
+    };
+    let counted = (words, datas.len(), framed_too);
+    // (a transfer of whole words by chance 1 in a word's bits: under a select each is evidence of its own - one alone
+    // is no proof -, Python's count_frames; a burst alone, without one, weighs SINGLE_BURST)
+    let framing = if cs.is_some() {
+        let fitting = kept.iter().filter(|&&c| c.is_multiple_of(word)).count();
+        1.0 - (1.0 / word as f64).powi(fitting.min(64) as i32)
+    } else {
+        1.0
+    };
     let score = whole
+        * framing
         * (covered / 0.9).min(1.0)
         * framed
         * framed
@@ -1340,7 +1365,7 @@ fn read(
         * (0.75 + 0.25 * once)
         * (0.5 + 0.5 * degenerate)
         * divided
-        * quantity
+        * quantity(counted)
         * single;
     let mut roles: std::collections::BTreeMap<String, String> = Default::default();
     roles.insert("clk".into(), clk.name.into());
@@ -1415,6 +1440,7 @@ fn read(
             cpol,
             active,
             word,
+            counted,
         },
     ))
 }
@@ -1705,7 +1731,15 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                         // the lines its frames say are its bus's, read in their roles' views (`roles`): as sure as
                         // this reading, times the share of the time each data line added is as captured and the
                         // frames' fit against this reading's (Python's staged._spi_role_groups / _spi_role_scores)
-                        if c.score > crate::CLAIM_COST {
+                        // (its select's framing counted whole: what holds it back may be the line looked for)
+                        let as_whole = |framed: f64| {
+                            let (words, lines, own) = p.counted;
+                            if cs.is_none() || words == 0 || framed <= own {
+                                return c.score;
+                            }
+                            c.score * quantity((words, lines, framed)) / quantity(p.counted)
+                        };
+                        if as_whole(1.0) > crate::CLAIM_COST {
                             let take = if p.rise { &ck.rises } else { &ck.falls };
                             let taken: Vec<&str> = std::iter::once(clk.name)
                                 .chain(cs.map(|c| c.name))
@@ -1807,7 +1841,13 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                     (Some(o), _) => o,
                                 };
                                 let sure = sn.and_then(|s| rs.iter().find(|x| x.0 == s)).map_or(1.0, |x| x.2);
-                                c2.score = c.score * sure * kept2 * fit;
+                                // (the framing as this reading counts it, the lines found no longer left out)
+                                let base_score = if sn == cs.map(|c| c.name) {
+                                    as_whole(p2.counted.2)
+                                } else {
+                                    c.score
+                                };
+                                c2.score = base_score * sure * kept2 * fit;
                                 c2.params.insert("clean".into(), json!(CLEAN_NAMES[how]));
                                 c2.evidence.insert("data_kept".into(), json!(kept2));
                                 let mut found: Vec<&str> = added.clone();

@@ -178,16 +178,32 @@ pub fn busier_line(line: &[i64], clock: &Channel) -> bool {
     busier(&per, &per_len, med)
 }
 
+/// A clock of uneven halves: this share of each level's runs or more ...
+const UNEVEN_SHARE: f64 = 0.75;
+/// ... within this share of that level's middle one.
+const UNEVEN_OFF: f64 = 0.25;
+
 /// Half a clock's period, `run` the middle one of its runs: that, but for a clock high (or low) for a small part of its
-/// period, as a program that sets the pin makes it - its runs are of two lengths and the middle one is either - where it
-/// is half the middle time from one change to the next but one.
+/// period, as a program that sets the pin makes it - its highs of one length, its lows of another, the middle one of
+/// all either - where it is half the middle time from one change to the next but one. (A clock whose edges ring has
+/// short runs at both levels, between its long ones: no such clock, its ringing is for the views that take it out.)
 pub fn half_period(clock: &[i64], run: f64) -> f64 {
-    let two: Vec<f64> = clock.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
-    if two.is_empty() {
+    let runs: Vec<f64> = clock.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    if runs.len() < 2 {
         return run;
     }
+    let steady = |level: usize| {
+        let of: Vec<f64> = runs.iter().skip(level).step_by(2).copied().collect();
+        let m = crate::kernels::median(&of);
+        let near = of
+            .iter()
+            .filter(|&&x| (x - m).abs() <= (m * UNEVEN_OFF).max(1.0))
+            .count();
+        near as f64 >= UNEVEN_SHARE * of.len() as f64
+    };
+    let two: Vec<f64> = clock.windows(3).map(|w| (w[2] - w[0]) as f64).collect();
     let half = crate::kernels::median(&two) / 2.0;
-    if (0.5 * half..=1.5 * half).contains(&run) {
+    if (0.5 * half..=1.5 * half).contains(&run) || !(steady(0) && steady(1)) {
         run
     } else {
         half
@@ -402,6 +418,16 @@ pub fn pair_data_better(line: &[i64], clock: &Channel) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_a_period_of_uneven_halves_and_not_of_ringing() {
+        // high 10 of 100 samples; halves of 100 whose every edge goes back and forth once more, 4 samples each
+        let thin: Vec<i64> = (0..40).flat_map(|k| [k * 100, k * 100 + 10]).collect();
+        let rings: Vec<i64> = (0..40).flat_map(|k| [k * 100, k * 100 + 4, k * 100 + 8]).collect();
+        assert_eq!(half_period(&thin, 10.0), 50.0);
+        assert_eq!(half_period(&thin, 90.0), 50.0);
+        assert_eq!(half_period(&rings, 4.0), 4.0);
+    }
 
     #[test]
     fn data_keeps_and_a_uart_does_not() {

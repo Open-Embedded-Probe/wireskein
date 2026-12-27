@@ -103,3 +103,11 @@ def test_one_transfer_alone(sent, back, data):
     # (no line keeps to the clock for certain in so few changes: the select's one window says which are its data)
     got = _spi({_engines.ENGINE_ENV: "rust"}, _bus([(sent, back)]))
     assert got and got[0][1:] == (data, "CS"), got
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: "rust" if e else "python")
+def test_one_register_read_is_likely(env):
+    # (three bytes under a select, both lines moving: not only a guess, and one transfer alone is no proof)
+    got = _spi(env, _bus([(b"\xaa\x5c\x00", b"\xff\xff\x58")]))
+    assert [x[1:] for x in got] == [({"MOSI", "MISO"}, "CS")], got
+    assert got[0][0] in ("likely", "confirmed"), got

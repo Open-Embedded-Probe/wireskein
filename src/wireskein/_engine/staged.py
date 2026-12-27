@@ -1332,6 +1332,7 @@ ROLE_INSIDE = 0.5       # a line's changes inside the reading's frames past chan
 ROLE_PHASE = 0.75       # ... and of those, this share a quarter period or more from every sampling edge (chance: 1/2)
 ROLE_Z = 3.0            # ... and that many past chance (a half) by this many standard deviations
 ROLE_MIN = 8            # ... this many of them at least
+ROLE_BITS = 7           # the clock's periods in the frames at least: a byte's
 ROLE_FEW = 3            # ... or this many, every one at one place of the clock's period: this rarely by chance, ...
 ROLE_CHANCE = 0.003
 ROLE_NEAR = 0.01        # ... a line of no part in the bus moving in its frames only this often at least
@@ -1366,7 +1367,7 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
     if not len(b):
         return {}, {}, ()
     diffs = np.concatenate([np.diff(t[x:y]) for x, y in b])
-    if len(diffs) < ROLE_MIN:
+    if len(diffs) < ROLE_BITS:
         return {}, {}, ()
     period = float(np.median(diffs))
     k_data, k_sel = max(2, _half_up(ROLE_DATA * period)), max(2, _half_up(period))
@@ -1634,11 +1635,23 @@ def _role_select_set(held_by: dict) -> dict:
     return {name: got[name] for name in order if name in got}
 
 
+def _as_whole(n, framed: float | None = None) -> float:
+    """A reading's score had its select's framing counted `framed` words (all of them where None is given), where it
+    counted fewer, a line left out that may be its bus's (declarative.FRAMED_PART). The Rust core's spi as_whole."""
+    counted = getattr(n, "counted", None)
+    if counted is None or "cs" not in n.roles or not counted[0]:
+        return n.total
+    words, lines, own, scale = counted
+    framed = lines if framed is None else framed
+    return n.total * q(words + framed, scale) / q(words + own, scale) if framed > own else n.total
+
+
 def _spi_role_groups(nodes, g, view_cap, cap, groups: list) -> None:
     """The groups of an SPI reading's lines with the lines its frames say are its bus's (spi_roles) - every data line
     found, each alone, and each select found - read on the reading's view with those lines in their roles' views."""
     for n in nodes:
-        if n.total <= ROLE_FLOOR or getattr(g, "role_view", None) is not None:
+        # (its select's framing counted whole: what holds it back may be the line looked for)
+        if _as_whole(n) <= ROLE_FLOOR or getattr(g, "role_view", None) is not None:
             continue
         fr = n.layers.get("frames") if isinstance(getattr(n, "layers", None), dict) else None
         if fr is None:
@@ -1673,6 +1686,7 @@ def _spi_role_groups(nodes, g, view_cap, cap, groups: list) -> None:
             ng.role_cs_active = sel[s][2] if s in sel else None
             ng.role_base = (float(n.total) * (sel[s][1] if s in sel else 1.0), _fit(n.metrics),
                             tuple(x for x in d if x not in g.data), s if s != g.select else None)
+            ng.role_of = n
             groups.append(ng)
 
 
@@ -1698,7 +1712,11 @@ def _spi_role_scores(nodes, g, cap) -> None:
                     if view is not None), default=1.0)
         own = _fit(n.metrics)
         fit = 0.0 if own is None else min(1.0, own / base_fit) if base_fit else own
-        n.total = n.layer_score = base * kept * fit
+        # (the select's framing as this reading counts it, the lines found no longer left out)
+        whole = 1.0
+        if select is None and getattr(n, "counted", None) and g.role_of.total > 0:
+            whole = _as_whole(g.role_of, n.counted[2]) / g.role_of.total
+        n.total = n.layer_score = base * whole * kept * fit
         n.metrics["data_kept"] = kept
         n.metrics["roles_found"] = sorted([*added, *([select] if select else [])])
         n.role_added = tuple(added)

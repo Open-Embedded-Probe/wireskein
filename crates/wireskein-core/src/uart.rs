@@ -334,6 +334,16 @@ fn segments(start: &[i64], length: &[i64], level: &[u8], idle: u8, n: i64, unit0
     out
 }
 
+/// A character's bits as nearly every UART sends them: the start, eight of data, one stop.
+const USUAL_LENGTH: usize = 10;
+
+/// Whether characters read at a length are ones of a shorter length and the idle after each: their bits from the
+/// shorter one's stop on are ones in every one (Python's `typed._idles_out`).
+fn idles_out(c: &Chars, shorter: usize) -> bool {
+    let top = (1i64 << (c.bits - 2)) - (1i64 << (shorter - 2));
+    c.values.iter().zip(&c.ok).all(|(v, &ok)| !ok || v & top == top)
+}
+
 /// Character lengths by the stop-bit test (`survey.char_length`): [(L, pass rate)] best first, 4 at most.
 fn char_length(ch: &Channel, n: i64, idle: u8, unit: f64, s0: i64, s1: i64) -> Vec<(usize, f64)> {
     let e = ch.edges;
@@ -856,11 +866,20 @@ fn read(
             };
         }
         let best = cands[0].1;
-        let Some(l) = cands.iter().filter(|c| c.1 >= best - 0.02).map(|c| c.0).min() else {
+        let tied = |l: usize| cands.iter().any(|c| c.0 == l && c.1 >= best - 0.02);
+        let Some(mut l) = cands.iter().map(|c| c.0).filter(|&l| tied(l)).min() else {
             continue;
         };
         let mut u = u0;
         let mut chs = chars(&start, &length, &level, idle, s0, s1, u, l);
+        // (the usual ten bits where a shorter length ties with them: a few characters fit it by chance, "AT\r\n" read
+        // as five of six bits - unless the ten are the shorter character and its idle after it)
+        if l < USUAL_LENGTH && tied(USUAL_LENGTH) {
+            let usual = chars(&start, &length, &level, idle, s0, s1, u, USUAL_LENGTH);
+            if !idles_out(&usual, l) {
+                (l, chs) = (USUAL_LENGTH, usual);
+            }
+        }
         if let Some(u2) = refit_unit(ch.edges, &chs, u)
             && (u2 / u - 1.0).abs() > REFIT_MIN
         {
