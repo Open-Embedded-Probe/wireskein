@@ -31,6 +31,15 @@ def test_dht11_readings_and_one_alone():
     assert c["verdict"] == "confirmed"
 
 
+def test_which_of_the_two_it_is():
+    # a DHT11 that gives tenths, one below zero; a DHT22 at 51.2 % and 0.5 C, whose second byte is 0
+    (c,) = _read([bytes([40, 5, 23, 2]), bytes([41, 0, 3, 0x84])])
+    assert c["params"]["model"] == "dht11"
+    assert [(r["rh"], r["t"]) for r in c["result"]["readings"]] == [(40.5, 23.2), (41.0, -3.4)]
+    (c,) = _read([bytes([2, 0, 0, 5])] * 2)
+    assert (c["params"]["model"], c["result"]["readings"][0]["rh"]) == ("dht22", 51.2)
+
+
 def test_a_short_start_is_one_where_the_sensor_answers():
     (c,) = _read([bytes([0x02, 0x13, 0x00, 0xff])] * 2, start=0.2e-3)
     assert c["protocol"] == "dht" and [r["rh"] for r in c["result"]["readings"]] == [53.1] * 2

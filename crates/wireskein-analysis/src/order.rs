@@ -189,6 +189,16 @@ pub const OTHER_LINES: &[&str] = &[
     "duty_range",
     "high_s",
     "channels_s",
+    "phases",
+    "mode",
+    "part",
+    "count",
+    "distance_cm",
+    "last_cm",
+    "out_of_reach",
+    "presses",
+    "bounce_s",
+    "held_s",
     "changes",
     "low",
     "high",
@@ -256,7 +266,7 @@ const BUS_JOINED: &[&str] = &[
 const FINDING: &[&str] = &["kind", "level", "claim", "lines", "s", "e"];
 const FIT: &[&str] = &["score", "claimed", "verdict", "pieces"];
 /// a device pack's match beside a claim or bus at depth device (`export.devices_of`)
-const DEVICE: &[&str] = &["device", "level", "address", "values", "evidence", "messages"];
+const DEVICE: &[&str] = &["device", "level", "address", "behind", "values", "evidence", "messages"];
 /// its evidence (`devices._i2c_command_table`, `_i2c_register_map`, `match_spi`, the candidates of an address,
 /// `_merge_indistinguishable`'s packs)
 const DEVICE_EVIDENCE: &[&str] = &[
@@ -287,6 +297,7 @@ const DEVICE_EVIDENCE: &[&str] = &[
     "chips",
     "pack",
     "indistinguishable",
+    "behind",
 ];
 /// its messages (the same, a transaction's or an SPI frame's)
 const DEVICE_MESSAGE: &[&str] = &[

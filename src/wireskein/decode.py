@@ -81,7 +81,19 @@ def _load(path, part: int | None = None) -> Capture:
         if kind == "csv":
             from ._engine.csvio import read_csv
             return read_csv(path)
+        if kind in ("isf", "trc", "saleae", "bin"):
+            from . import _rust
+            return _rust.read_wave(path, part)
     raise ValueError(f"{path}: {fileformat.not_known(path)}")
+
+
+def _load_all(path: Path) -> list[Capture]:
+    """Every part of a file that is no WireSkein file: one, or an oscilloscope's segments."""
+    if fileformat.sniff(path) in ("isf", "trc", "saleae", "bin"):
+        from . import _rust
+        with fileformat.readable(path):
+            return _rust.wave_parts(path)
+    return [_load(path)]
 
 
 def _save(path: str | Path, cap: Capture, **meta) -> Path:
@@ -1115,12 +1127,14 @@ def _open(path: Path, part: int | None = None):
         runs = _runs(path, raw)
         return (raw, [fileformat.part_view(raw, k) for k, _, _ in runs], [cap for _, _, cap in runs],
                 [k for k, _, _ in runs], [span for _, span, _ in runs])
-    v = _load(path, part)
+    views = _load_all(path) if part is None else [_load(path, part)]
+    v = views[0]
     tick = Fraction(v.meta.get("tick_hz") or Fraction(v.rate).limit_denominator(10**9))
     raw = {"id": v.meta.get("capture_id"), "tick_hz": [tick.numerator, tick.denominator],
            "complete": v.meta.get("complete", True), "lost": v.meta.get("lost", []),
-           "layout": v.meta.get("layout", "timeline"), "parts": [{}]}
-    return raw, [{"meta": v.meta, "tick0": 0}], [v], [0], [None]
+           "layout": v.meta.get("layout", "timeline"), "parts": [{} for _ in views]}
+    return (raw, [{"meta": x.meta, "tick0": x.meta.get("tick0", 0) if len(views) > 1 else 0} for x in views], views,
+            [part or k for k in range(len(views))], [None] * len(views))
 
 
 def decode_file(path: str | Path, spec: dict, split=None, pins: list[str] | None = None, items=None) -> dict:

@@ -5,6 +5,7 @@
 use crate::csv::{field, is_logic};
 use crate::pyfmt::repr_f64;
 use crate::table::{Read, read};
+use crate::{Kind, waves};
 
 /// The part of a file's name before its last dot, without its folders.
 fn stem(name: &str) -> &str {
@@ -39,6 +40,104 @@ fn tails(names: &[&str]) -> (String, Vec<String>) {
     (all.first().map_or(String::new(), |x| x[..n].iter().collect()), each)
 }
 
+/// Each file's lines by names of their own (`names`: as the files have them), and the name of the shot they are of.
+fn named(files: &[&str], mut names: Vec<Vec<String>>, sure: bool) -> Result<(Vec<Vec<String>>, String), String> {
+    let (before, each) = tails(files);
+    let numbered = each
+        .iter()
+        .all(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()));
+    let channels = numbered && before.to_lowercase().ends_with("ch");
+    let mut seen = names.concat();
+    seen.sort();
+    if seen.windows(2).any(|w| w[0] == w[1]) {
+        if !sure && !channels {
+            return Err(format!("{}: a line of one name in two files", files[0]));
+        }
+        for ((own, tail), file) in names.iter_mut().zip(&each).zip(files) {
+            let by = match tail.as_str() {
+                "" => stem(file).to_string(),
+                t if numbered => format!("CH{t}"),
+                t => t.trim_matches(|c: char| !c.is_alphanumeric()).to_string(),
+            };
+            match own.as_mut_slice() {
+                [one] => *one = by,
+                more => more.iter_mut().for_each(|n| *n = format!("{by} {n}")),
+            }
+        }
+    }
+    let shot = if channels { &before[..before.len() - 2] } else { &before };
+    let shot = shot.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let shot = if shot.is_empty() { stem(files[0]) } else { shot };
+    Ok((names, shot.to_string()))
+}
+
+/// Files of one time as one CSV: tables (`csv`), or waves of an oscilloscope's own files or Logic 2's (`waves`).
+pub fn join(files: &[(&str, &[u8])], sure: bool) -> Result<(String, String), String> {
+    if files.iter().any(|f| waves::kind_of(f.1).is_some()) {
+        return of_waves(files, sure);
+    }
+    let texts: Vec<_> = files.iter().map(|f| (f.0, String::from_utf8_lossy(f.1))).collect();
+    let texts: Vec<(&str, &str)> = texts.iter().map(|(n, t)| (*n, t.as_ref())).collect();
+    csv(&texts, sure)
+}
+
+/// A name Logic 2 exports a channel by (`digital_3.bin`): its kind's letter, what stands before, its number.
+fn exported(name: &str) -> Option<(char, &str, &str)> {
+    let path = name.rsplit_once('.')?.0;
+    let words = path.trim_end_matches(|c: char| c.is_ascii_digit());
+    let n = Some(&path[words.len()..]).filter(|n| !n.is_empty())?;
+    let of = |k: char, w: &str| words.strip_suffix(w).map(|before| (k, before, n));
+    of('D', "digital_").or_else(|| of('A', "analog_"))
+}
+
+/// Waves of one time, a file a channel: an oscilloscope's as long as each other, Logic 2's over the same stretch.
+fn of_waves(files: &[(&str, &[u8])], sure: bool) -> Result<(String, String), String> {
+    let mut all = vec![];
+    let mut kind = None;
+    for (name, b) in files {
+        let k = waves::kind_of(b).ok_or_else(|| format!("{name}: not a wave as {} is", files[0].0))?;
+        if *kind.get_or_insert(k) != k {
+            return Err(format!("{name}: not of the kind of {}", files[0].0));
+        }
+        let mut of = waves::waves(b).map_err(|e| format!("{name}: {e}"))?;
+        match (of.pop(), of.is_empty()) {
+            (Some(one), true) => all.push(one),
+            _ => {
+                return Err(format!(
+                    "{name}: several stretches of time: only files of one are joined"
+                ));
+            }
+        }
+    }
+    let (Some(kind), true) = (kind, all.len() > 1) else {
+        return Err("one file: nothing to join".into());
+    };
+    let first = all[0].clone();
+    for (w, (name, _)) in all.iter().zip(files).skip(1) {
+        if w[0].apart(&first[0], kind == Kind::Saleae) {
+            return Err(format!("{name}: its times are not those of {}", files[0].0));
+        }
+    }
+    let of: Vec<&str> = files.iter().map(|f| f.0).collect();
+    let each: Vec<_> = of.iter().map(|n| exported(n)).collect();
+    let (names, shot) = if kind == Kind::Saleae && each.iter().all(Option::is_some) {
+        let names = each.iter().flatten().map(|(k, _, n)| vec![format!("{k}{n}")]).collect();
+        (names, "saleae".to_string())
+    } else {
+        named(
+            &of,
+            all.iter().map(|p| p.iter().map(|w| w.name.clone()).collect()).collect(),
+            sure,
+        )?
+    };
+    let mut one = vec![];
+    for (p, names) in all.into_iter().zip(names) {
+        one.extend(p.into_iter().zip(names).map(|(w, name)| waves::Wave { name, ..w }));
+    }
+    let cap = waves::capture(vec![one], kind)?;
+    Ok((format!("{shot}.csv"), crate::csv::capture_csv(&cap)?))
+}
+
 /// The files' lines in one CSV, and its name. `sure`: they were named to be joined, so lines of one name are told
 /// apart by their files; else only files that say they are a channel each are joined (their lines have names of their
 /// own, or the files' names end in CH1, CH2, ...): two captures of one channel are as long as each other too.
@@ -64,32 +163,9 @@ pub fn csv(files: &[(&str, &str)], sure: bool) -> Result<(String, String), Strin
             return Err(format!("{name}: its times are not those of {}", files[0].0));
         }
     }
-    let (before, each) = tails(&files.iter().map(|f| f.0).collect::<Vec<_>>());
-    let numbered = each
-        .iter()
-        .all(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()));
-    let channels = numbered && before.to_lowercase().ends_with("ch");
-    let mut names: Vec<Vec<String>> = (all.iter())
-        .map(|r| r.heads.iter().map(|h| h.0.clone()).collect())
-        .collect();
-    let mut seen = names.concat();
-    seen.sort();
-    if seen.windows(2).any(|w| w[0] == w[1]) {
-        if !sure && !channels {
-            return Err(format!("{}: a line of one name in two files", files[0].0));
-        }
-        for ((own, tail), (file, _)) in names.iter_mut().zip(&each).zip(files) {
-            let by = match tail.as_str() {
-                "" => stem(file).to_string(),
-                t if numbered => format!("CH{t}"),
-                t => t.trim_matches(|c: char| !c.is_alphanumeric()).to_string(),
-            };
-            match own.as_mut_slice() {
-                [one] => *one = by,
-                more => more.iter_mut().for_each(|n| *n = format!("{by} {n}")),
-            }
-        }
-    }
+    let own = |r: &Read| r.heads.iter().map(|h| h.0.clone()).collect();
+    let of: Vec<&str> = files.iter().map(|f| f.0).collect();
+    let (names, shot) = named(&of, all.iter().map(own).collect(), sure)?;
     let mut out = String::from("time_s,tick");
     for (r, own) in all.iter().zip(&names) {
         for ((name, col), (_, unit)) in own.iter().zip(&r.cols).zip(&r.heads) {
@@ -110,9 +186,6 @@ pub fn csv(files: &[(&str, &str)], sure: bool) -> Result<(String, String), Strin
         }
         out.push('\n');
     }
-    let shot = if channels { &before[..before.len() - 2] } else { &before };
-    let shot = shot.trim_end_matches(|c: char| !c.is_alphanumeric());
-    let shot = if shot.is_empty() { stem(files[0].0) } else { shot };
     Ok((format!("{shot}.csv"), out))
 }
 
@@ -124,7 +197,21 @@ pub type Together = (Vec<usize>, Option<(String, String)>);
 
 /// The shot a file is of, by its name (None: no such word).
 fn shot(name: &str) -> Option<Shot> {
+    if let Some((_, before, _)) = exported(name) {
+        return Some((before.to_string(), String::new()));
+    }
     let s = name.rsplit_once('.').map_or(name, |x| x.0).to_ascii_lowercase();
+    // (a LeCroy's: `C1--Trace--00000`)
+    let at = s.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    if let Some(after) = s[at..]
+        .strip_prefix('c')
+        .filter(|a| a.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return Some((
+            s[..at].to_string(),
+            after.trim_start_matches(|c: char| c.is_ascii_digit()).to_string(),
+        ));
+    }
     s.rmatch_indices("ch").find_map(|(i, _)| {
         let after = &s[i + 2..];
         let digits = after.bytes().take_while(u8::is_ascii_digit).count();
@@ -137,10 +224,12 @@ fn shot(name: &str) -> Option<Shot> {
 /// are one. In the order of their first files.
 pub fn together(files: &[(&str, &[u8])]) -> Vec<Together> {
     let table = |(n, b): &(&str, &[u8])| n.to_lowercase().ends_with(".csv") && crate::table::looks_like(b);
-    let mut groups: Vec<(Option<Option<Shot>>, Vec<usize>)> = vec![];
+    let kind = |f: &(&str, &[u8])| waves::kind_of(f.1).or_else(|| table(f).then_some(Kind::Csv));
+    type Key = Option<(Kind, Option<Shot>)>;
+    let mut groups: Vec<(Key, Vec<usize>)> = vec![];
     for (i, f) in files.iter().enumerate() {
-        // (None: no table, on its own)
-        let key = table(f).then(|| shot(f.0));
+        // (None: neither a table nor a wave, on its own)
+        let key = kind(f).map(|k| (k, shot(f.0)));
         match groups.iter_mut().find(|g| key.is_some() && g.0 == key) {
             Some(g) => g.1.push(i),
             None => groups.push((key, vec![i])),
@@ -149,12 +238,8 @@ pub fn together(files: &[(&str, &[u8])]) -> Vec<Together> {
     let mut out = vec![];
     for (_, mut of) in groups {
         of.sort_by_key(|&i| files[i].0);
-        let texts: Vec<_> = of
-            .iter()
-            .map(|&i| (files[i].0, String::from_utf8_lossy(files[i].1)))
-            .collect();
-        let texts: Vec<(&str, &str)> = texts.iter().map(|(n, t)| (*n, t.as_ref())).collect();
-        match csv(&texts, false) {
+        let group: Vec<(&str, &[u8])> = of.iter().map(|&i| files[i]).collect();
+        match join(&group, false) {
             Ok(one) => out.push((of, Some(one))),
             Err(_) => out.extend(of.into_iter().map(|i| (vec![i], None))),
         }

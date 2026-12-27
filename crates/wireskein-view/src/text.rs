@@ -471,8 +471,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.synth", "Made-up recording", "合成データ"),
     (
         "ui.open_hint",
-        "A recording (.wireskein, .sr, .vcd, .csv), a test run (its folder or run.json) or a folder of recordings; they can be dropped on the window too",
-        "記録（.wireskein・.sr・.vcd・.csv）、テスト実行（フォルダか run.json）、記録の入ったフォルダ。ウィンドウにドロップしても開けます",
+        "A recording (.wireskein, .sr, .vcd, .csv, .isf, .trc, .bin), a test run (its folder or run.json) or a folder of recordings; they can be dropped on the window too",
+        "記録（.wireskein・.sr・.vcd・.csv・.isf・.trc・.bin）、テスト実行（フォルダか run.json）、記録の入ったフォルダ。ウィンドウにドロップしても開けます",
     ),
     ("ui.open_run", "Open a test run…", "テスト実行を開く…"),
     ("ui.export", "Export", "エクスポート"),
@@ -1152,8 +1152,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // the web app (no disk: files come as bytes and leave as downloads)
     (
         "web.open_hint",
-        "A recording (.wireskein, .sr, .vcd, .csv): choose it, or drop it on the window",
-        "記録（.wireskein・.sr・.vcd・.csv）を選択するか、ウィンドウにドロップしてください",
+        "A recording (.wireskein, .sr, .vcd, .csv, .isf, .trc, .bin): choose it, or drop it on the window",
+        "記録（.wireskein・.sr・.vcd・.csv・.isf・.trc・.bin）を選択するか、ウィンドウにドロップしてください",
     ),
     ("web.drop", "Drop a recording to open it", "ドロップして記録を開く"),
     (

@@ -54,10 +54,10 @@ async function openText(name: string, text: string): Promise<string | null> {
   return o.ok ? null : (o.error ?? null);
 }
 
-/** The files to open, those of one shot that are a channel each (an oscilloscope's CSVs) made one: a bus on two of
- * them cannot be read apart. */
+/** The files to open, those of one shot that are a channel each (an oscilloscope's files, Logic 2's export) made one:
+ * a bus on two of them cannot be read apart. */
 async function joined(files: (Found | Folder)[]): Promise<(Found | Folder | { name: string; made: string })[]> {
-  const csv = files.filter((f): f is Found => !isFolder(f) && /\.csv$/i.test(f.name));
+  const csv = files.filter((f): f is Found => !isFolder(f) && /\.(csv|isf|trc|bin)$/i.test(f.name));
   if (csv.length < 2) return files;
   try {
     const all = await Promise.all(csv.map(async (f) => (await asFile(f)).arrayBuffer()));
@@ -101,7 +101,7 @@ export async function pickFile() {
   if (chosen !== undefined) return openFiles(chosen ?? []);
   const i = document.createElement('input');
   i.type = 'file';
-  i.accept = '.wireskein,.sr,.vcd,.csv,application/zip';
+  i.accept = '.wireskein,.sr,.vcd,.csv,.isf,.trc,.bin,application/zip';
   i.multiple = true;
   i.onchange = () => void openFiles(i.files ?? []);
   i.click();
@@ -111,7 +111,7 @@ export async function pickFile() {
 export function pickReference() {
   const i = document.createElement('input');
   i.type = 'file';
-  i.accept = '.wireskein,.sr,.vcd,.csv,application/zip';
+  i.accept = '.wireskein,.sr,.vcd,.csv,.isf,.trc,.bin,application/zip';
   i.onchange = async () => {
     const f = i.files?.[0];
     if (f) openReference(f.name, await f.arrayBuffer());

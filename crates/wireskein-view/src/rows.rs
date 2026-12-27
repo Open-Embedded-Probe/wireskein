@@ -1138,6 +1138,31 @@ mod tests {
     }
 
     #[test]
+    fn parts_of_a_kind_have_a_row_each_called_by_where_they_are() {
+        let part = |name: &str, at: serde_json::Value| {
+            json!({"device": name, "level": "identified", "evidence": at,
+                   "messages": [{"s": 0, "e": 9, "command": "measure"}]})
+        };
+        let doc = json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{
+            "protocol": "i2c", "verdict": "confirmed", "score": 1.0, "roles": {"scl": "SCL", "sda": "SDA"},
+            "layers": {
+                "devices": [
+                    part("SHT30", json!({"address": 0x44, "behind": {"channel": 0, "switch": 0x70}})),
+                    part("SHT30", json!({"address": 0x44, "behind": {"channel": 5, "switch": 0x70}})),
+                    part("BME280", json!({"address": 0x76}))],
+                "transactions": [{"s": 0, "e": 290, "addr": 0x44, "rw": "write", "addr_ack": true, "bytes": "2400"}]}
+        }]}]});
+        let c = crate::analysis::from_document(&doc, 0, &["SCL", "SDA"].map(String::from))
+            .claims
+            .remove(0);
+        let keys: Vec<String> = rows_of(&c).into_iter().map(|r| r.key).collect();
+        assert_eq!(
+            keys[..3],
+            ["SHT30 0x44 ch 0", "SHT30 0x44 ch 5", "BME280"].map(String::from)
+        );
+    }
+
+    #[test]
     fn a_text_with_no_room_is_cut_with_an_ellipsis() {
         assert_eq!(clip("Hello", 100.0, 7.0).as_deref(), Some("Hello"));
         assert_eq!(clip("Hello, world", 60.0, 7.0).as_deref(), Some("Hello, …"));

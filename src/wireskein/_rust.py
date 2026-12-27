@@ -448,6 +448,36 @@ def read_vcd(path):
     return Capture(float(tick), int(p["ticks"]), channels, meta=meta, analog=analog)
 
 
+def read_wave(path, part: int | None = None):
+    """A channel as an oscilloscope or Logic 2 saves it (.isf, .trc, .bin; wireskein-io's `waves`): one stretch."""
+    all = wave_parts(path)
+    if part is None and len(all) > 1:
+        raise ValueError(f"{path}: {len(all)} parts ({all[0].meta['layout']}): name one (--part K, part=K, from 0)")
+    if not 0 <= (part or 0) < len(all):
+        raise ValueError(f"{path}: part {part} of {len(all)}")
+    return all[part or 0]
+
+
+def wave_parts(path) -> list:
+    """Each stretch of time of such a file (an oscilloscope's segments, one a trigger)."""
+    got = core().read_file(str(path))
+    return [_wave_part(path, got, p) for p in got["parts"]]
+
+
+def _wave_part(path, got: dict, p: dict):
+    import numpy as np
+    from ._engine.model import AnalogTrace, Capture, Channel
+    n, tick = len(got["parts"]), Fraction(*got["tick_hz"])
+    channels = [Channel(x["name"], int(x["initial"]), x["edges"], int(x["step"]), int(x["phase"]), x["acquisition"])
+                for x in p["lines"]]
+    analog = [AnalogTrace(a["name"], a["values"].astype(np.float32), Fraction(*a["rate_hz"]), Fraction(*a["t0_ticks"]),
+                          "analog-f32", unit=a["unit"], acquisition=a["acquisition"]) for a in p["analog"]]
+    meta = {f"{got['kind']}_file": str(path), "tick_hz": tick, **got["meta"]}
+    if n > 1:
+        meta |= {"part": p["part"], "n_parts": n, "layout": got["layout"], "tick0": p["tick0"]}
+    return Capture(float(tick), int(p["ticks"]), channels, meta=meta, analog=analog)
+
+
 # ---------------- write ----------------
 
 def write(path, cap, meta: dict, form: str):

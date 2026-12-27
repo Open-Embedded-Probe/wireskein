@@ -154,6 +154,8 @@ pub struct Device {
     pub device: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<crate::analysis::Behind>,
 }
 
 fn devices_of(parts: &[crate::analysis::Part]) -> Vec<Device> {
@@ -162,6 +164,7 @@ fn devices_of(parts: &[crate::analysis::Part]) -> Vec<Device> {
         .map(|p| Device {
             device: p.names.join(", "),
             address: p.addr,
+            behind: p.behind,
         })
         .collect()
 }
@@ -174,8 +177,7 @@ impl Bus {
     /// where there are several.
     pub fn measured_text(&self) -> Option<String> {
         let of = |v: &Value| match (v["device"].as_str(), v["address"].as_i64(), v["rom"].as_str()) {
-            (Some(d), Some(a), _) => format!("{d} 0x{a:02x}"),
-            (Some(d), None, _) => d.to_string(),
+            (Some(d), a, _) => wireskein_analysis::part_text(d, a, v["behind"]["channel"].as_i64()),
             (_, _, rom) => rom.unwrap_or("").to_string(),
         };
         let several = self.measured.iter().any(|v| of(v) != of(&self.measured[0]));
@@ -191,7 +193,11 @@ impl Bus {
                 Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), |x| x.to_string()),
                 x => x.as_str().unwrap_or("").to_string(),
             });
-            words.push(v["unit"].as_str().unwrap_or("").to_string());
+            // (an angle's sign stands at its number)
+            match (v["unit"].as_str().unwrap_or(""), words.last_mut()) {
+                ("\u{b0}", Some(x)) => x.push('\u{b0}'),
+                (unit, _) => words.push(unit.to_string()),
+            }
             words.retain(|w| !w.is_empty());
             said.push(words.join(" "));
         }
@@ -206,10 +212,7 @@ impl Bus {
         let own = self.params["device"].as_str();
         let of = self.devices.iter().filter(|d| Some(d.device.as_str()) != own);
         let all: Vec<String> = of
-            .map(|d| match d.address {
-                Some(a) => format!("{} 0x{a:02x}", d.device),
-                None => d.device.clone(),
-            })
+            .map(|d| wireskein_analysis::part_text(&d.device, d.address, d.behind.map(|b| b.channel)))
             .collect();
         (!all.is_empty()).then(|| all.join(", "))
     }
@@ -670,6 +673,13 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         },
         "encoder" if wireskein_analysis::other_lines::steps(d).2 == 0 => "does.encoder_one_way",
         "encoder" => "does.encoder",
+        "phases" if d["mode"] == "wave" => "does.phases_wave",
+        "phases" if d["mode"] == "half" => "does.phases_half",
+        "phases" => "does.phases",
+        "ultrasonic" if d["part"] == "trigger" => "does.trigger",
+        "ultrasonic" if !d["last_cm"].is_number() => "does.echo_none",
+        "ultrasonic" => "does.echo",
+        "contact" => "does.contact",
         "ppm" => "does.ppm",
         "radio_clock" if d["time"].is_string() => "does.radio_clock",
         "radio_clock" if d["seconds"].as_u64().unwrap_or(0) < wireskein_analysis::other_lines::RADIO_S => {
@@ -715,9 +725,22 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
                 "apart",
                 wireskein_analysis::other_lines::apart(d, if lang == Lang::Ja { "〜" } else { " to " }),
             ),
+            ("count", d["count"].to_string()),
+            (
+                "far",
+                wireskein_analysis::other_lines::distances(d, if lang == Lang::Ja { "〜" } else { " to " }),
+            ),
+            ("last", trim(f("last_cm"), 1)),
+            ("presses", d["presses"].to_string()),
+            ("bounce", wireskein_analysis::other_lines::bounce(d, "").0),
+            (
+                "held",
+                wireskein_analysis::other_lines::bounce(d, if lang == Lang::Ja { "〜" } else { " to " }).1,
+            ),
             ("bursts", d["bursts"].to_string()),
             ("bits", d["slot_bits"].to_string()),
             ("steps", steps.0.to_string()),
+            ("speed", trim(f("freq_hz"), if f("freq_hz") < 100.0 { 1 } else { 0 })),
             ("most", steps.1.to_string()),
             ("least", steps.2.to_string()),
             ("baud", d["as_uart"]["baud"].to_string()),
@@ -746,6 +769,19 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
 pub fn channel_does(s: &Session, key: &str) -> Option<String> {
     let d = s.analysis()?.other_lines.iter().find(|d| d["line"] == key)?;
     Some(does_text(d, "", s.lang).trim_start_matches(": ").to_string())
+}
+
+/// What stands where the results would, when no bus was read: that none was, and what the lines do (a radio clock's
+/// time, a servo's pulses, a PWM), a line of text each.
+pub fn nothing_read(s: &Session) -> String {
+    let mut rows = vec![];
+    Summary::of_session(s).other_rows(s.lang, &mut rows);
+    let said = rows.into_iter().map(|r| r.text);
+    let all: Vec<String> = [tr("msg.no_claims", s.lang).to_string()]
+        .into_iter()
+        .chain(said)
+        .collect();
+    all.join("\n")
 }
 
 /// How well the claims read: each one's `undersampled` and `reading`.

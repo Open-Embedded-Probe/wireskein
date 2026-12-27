@@ -53,12 +53,15 @@ def rec_of(path: str | Path) -> dict:
                 "channels": [[c["name"] for c in p["channels"] if c.get("encoding", "bits") in ENCODINGS]
                              for p in raw["parts"]],
                 "lost": list(raw.get("lost") or [])}
-    from .decode import _load
-    cap = _load(path)
-    kept = {t.name for t in cap.events}
-    names = ([c.name for c in cap.channels if c.name not in kept] + [t.name for t in cap.events]
-             + [a.name for a in cap.analog])
-    return {"tick_hz": float(cap.rate), "ticks": [int(cap.n_samples)], "channels": [names],
+    from .decode import _load_all
+    caps = _load_all(path)
+
+    def names(cap):
+        kept = {t.name for t in cap.events}
+        return ([c.name for c in cap.channels if c.name not in kept] + [t.name for t in cap.events]
+                + [a.name for a in cap.analog])
+    cap = caps[0]
+    return {"tick_hz": float(cap.rate), "ticks": [int(c.n_samples) for c in caps], "channels": [names(c) for c in caps],
             "lost": [] if cap.meta.get("complete", True) else list(cap.meta.get("lost") or [])}
 
 
@@ -214,6 +217,7 @@ FOUND = {
     "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise",
     "short_setup": "data late before the clock", "ringing": "ringing",
     "not_read": "read badly or not at all",
+    "names_crossed": "lines read in other roles than their names say",
 }
 # (kinds the summary's text says by a key of the bus's, where it has it)
 FOUND_SAID = {"speed_off": "off_usual", "no_answer": "no_answer", "no_ack": "no_answer"}
@@ -239,9 +243,27 @@ def devices_of(devices) -> list[dict]:
     out = []
     for d in devices if isinstance(devices, list) else ():
         if isinstance(d, dict) and d.get("level") != "address_only" and isinstance(d.get("device"), str):
-            a = (d.get("evidence") or {}).get("address", d.get("address"))
-            out.append({"device": d["device"], **({"address": a} if isinstance(a, int) else {})})
-    return sorted(out, key=lambda d: d.get("address", -1))
+            out.append(_part(d))
+    return sorted(out, key=lambda d: (d.get("address", -1), *_behind(d)))
+
+
+def _part(d: dict) -> dict:
+    """What a part is called by (Device): its name, its address, the channel of a switch it is behind."""
+    e = d.get("evidence") or {}
+    a, b = e.get("address", d.get("address")), e.get("behind", d.get("behind"))
+    return {"device": d["device"], **({"address": a} if isinstance(a, int) else {}),
+            **({"behind": b} if isinstance(b, dict) else {})}
+
+
+def _behind(d: dict) -> tuple[int, int]:
+    b = d.get("behind") or {}
+    return b.get("switch", -1), b.get("channel", -1)
+
+
+def part_text(d: dict) -> str:
+    """"SHT30 0x44", "SHT30 0x44 ch 3" behind a switch (the Rust core's analysis `part_text`)."""
+    return (d["device"] + (f" 0x{d['address']:02x}" if "address" in d else "")
+            + (f" ch {d['behind'].get('channel')}" if "behind" in d else ""))
 
 
 MEASURED = 6      # the values said of a bus in its line at most
@@ -256,8 +278,7 @@ def measured(protocol: str, layers: dict, devices) -> list[dict]:
     for d in devices if isinstance(devices, list) else ():
         if not isinstance(d, dict) or d.get("level") == "address_only" or not isinstance(d.get("device"), str):
             continue
-        a = (d.get("evidence") or {}).get("address", d.get("address"))
-        of = {"device": d["device"], **({"address": a} if isinstance(a, int) else {})}
+        of = _part(d)
         got = d.get("values") or last_values(d.get("messages")) or last_values(layers.get("modules"))
         out += [{**v, **of} for v in got]
     if out:
@@ -278,7 +299,7 @@ def measured_text(values: list) -> str:
     def of(v):
         if "device" not in v:
             return v.get("rom") or ""
-        return v["device"] + (f" 0x{v['address']:02x}" if "address" in v else "")
+        return part_text(v)
 
     several = any(of(v) != of(values[0]) for v in values)
     said = []
@@ -288,6 +309,8 @@ def measured_text(values: list) -> str:
                  f"channel {v['channel']}" if isinstance(v.get("channel"), int) else "", v.get("name") or "",
                  format(Decimal(repr(x)).normalize(), "f") if isinstance(x, (int, float)) else x or "",
                  v.get("unit") or ""]
+        if words[-1] == "\u00b0":                       # (an angle's sign stands at its number)
+            words[-2:] = [words[-2] + words[-1]]
         said.append(" ".join(w for w in words if w))
     return ", ".join(said + ["..."] * (len(values) > MEASURED))
 
@@ -563,6 +586,27 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
             a, b = max(d["steps"]), min(d["steps"])
             ways = f"{a} one way, {b} the other" if b else "all one way"
             what = f"two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: {a + b} steps, {ways}"
+        elif d["does"] == "phases":
+            a, b = d["steps"]
+            what = {"wave": "one after another, as a stepper motor's four phases (one at a time) or the digits of a "
+                            "display",
+                    "half": "a stepper motor's four phases, half steps"}.get(
+                        d["mode"], "a stepper motor's four phases, full steps")
+            ways = f"{a} one way, {b} the other" if b else "all one way"
+            what += f": {a + b} steps, {ways}, {d['freq_hz']:.4g} a second"
+        elif d["does"] == "ultrasonic" and d["part"] == "trigger":
+            what = f"the trigger of an ultrasonic distance sensor, {d['count']} times (its echo: {d['with']})"
+        elif d["does"] == "ultrasonic":
+            far = "no distance"
+            if "last_cm" in d:
+                a, b = (f"{x:.3g}" for x in d["distance_cm"])
+                far = f"{a if a == b else f'{a} to {b}'} cm, the last {d['last_cm']:.3g} cm"
+            none = f", {d['out_of_reach']} times nothing came back" if d["out_of_reach"] else ""
+            what = f"the echo of an ultrasonic distance sensor: {far}{none}"
+        elif d["does"] == "contact":
+            a, b = (_time_text(x) for x in d["held_s"])
+            what = (f"a button's or a switch's contact, {d['presses']} times for {a if a == b else f'{a} to {b}'}, "
+                    f"bouncing up to {_time_text(d['bounce_s'])}")
         elif d["does"] == "servo":
             a, b = (f"{x * 1e3:.3g}" for x in d["high_s"])
             what = f"a servo's pulses of {a if a == b else f'{a} to {b}'} ms, at {_hz(d['freq_hz'])}"
@@ -650,8 +694,7 @@ def text(s: dict) -> list[str]:
                 what += f" mode {p['mode']}"
             if isinstance(p.get("device"), str):
                 what += f" {p['device']}"
-            parts = [d["device"] + (f" 0x{d['address']:02x}" if "address" in d else "")
-                     for d in b.get("devices") or [] if d["device"] != p.get("device")]
+            parts = [part_text(d) for d in b.get("devices") or [] if d["device"] != p.get("device")]
             if parts:
                 what += f" with {', '.join(parts)}"
             items = [_counted(n, ITEMS.get(k, k)) for k, n in b["items"].items()] or ["no items"]

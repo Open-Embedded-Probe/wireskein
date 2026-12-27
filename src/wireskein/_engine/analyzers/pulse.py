@@ -347,14 +347,16 @@ def dht_frames(ch, n: int, rate: float) -> list[dict]:
 
 
 def dht_values(frames: list[dict]) -> str:
-    """The model the readings fit: DHT11 (whole humidity and temperature: its second byte 0, a tenth of a degree at
-    most) or DHT22 / AM2302 (tenths), and each reading's `rh` (%) and `t` (C) by it."""
+    """The model the readings fit: DHT11 (the percent and the degrees, each with its tenths in a byte of their own) or
+    DHT22 / AM2302 (tenths, no more than 1000 of them: its first byte is 3 at most, a DHT11's never so dry), and each
+    reading's `rh` (%) and `t` (C) by it."""
     bs = [bytes.fromhex(f["bytes"]) for f in frames if f["checksum_ok"]]
-    dht11 = bool(bs) and all(b[1] == 0 and b[0] <= 100 and b[3] < 10 for b in bs)
+    dht11 = bool(bs) and all(4 <= b[0] <= 100 and b[1] < 10 and b[3] & 0x7F < 10 for b in bs)
     for f in frames:
         b = bytes.fromhex(f["bytes"])
         if dht11:
-            f["rh"], f["t"] = float(b[0]), b[2] + b[3] / 10 * (-1 if b[2] & 0x80 else 1)
+            t = ((b[2] & 0x7F) * 10 + (b[3] & 0x7F)) / 10
+            f["rh"], f["t"] = (b[0] * 10 + b[1]) / 10, -t if (b[2] | b[3]) & 0x80 else t
         else:
             raw = ((b[2] & 0x7F) << 8) | b[3]
             f["rh"], f["t"] = ((b[0] << 8) | b[1]) / 10, (-raw if b[2] & 0x80 else raw) / 10

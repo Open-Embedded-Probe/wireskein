@@ -124,6 +124,19 @@ impl Finding {
             let t = tr(&k, lang);
             if t == k { int("error") } else { t.to_string() }
         };
+        // ("SDA is read as SCL, SCL as SDA")
+        let crossed = || {
+            let each = |r: &Value| {
+                let role = r["role"].as_str().unwrap_or("").to_uppercase();
+                let line = layout.shown_name(r["line"].as_str().unwrap_or(""));
+                fill(
+                    tr("finding.names_crossed.one", lang),
+                    &[("line", line.to_string()), ("role", role)],
+                )
+            };
+            let all: Vec<String> = m["roles"].as_array().into_iter().flatten().map(each).collect();
+            all.join(tr("finding.names_crossed.and", lang))
+        };
         let hue = |k: &str| m[k].as_str().unwrap_or("").to_uppercase();
         fill(
             t,
@@ -152,6 +165,7 @@ impl Finding {
                 ("unit", int("unit")),
                 ("frames", int("frames")),
                 ("refusal", refusal()),
+                ("crossed", crossed()),
                 ("line", self.lines_shown(layout)),
                 (
                     "off",
@@ -212,7 +226,13 @@ impl Finding {
     pub fn of_all(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "speed_off" | "inverted" | "uneven_bits" | "led_timing" | "address_scan" | "nobody_answers"
+            "speed_off"
+                | "inverted"
+                | "uneven_bits"
+                | "led_timing"
+                | "address_scan"
+                | "nobody_answers"
+                | "names_crossed"
         )
     }
 }

@@ -73,18 +73,20 @@ fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
     if ok == 0 {
         return None;
     }
-    // the model the readings fit: DHT11 (whole humidity and temperature) or DHT22 (tenths)
+    // the model the readings fit: DHT11 (the percent and the degrees, each with its tenths in a byte of their own) or
+    // DHT22 (tenths, no more than 1000 of them: its first byte is 3 at most, a DHT11's never so dry)
     let dht11 = rd
         .iter()
         .filter(|r| r.ok)
-        .all(|r| r.b[1] == 0 && r.b[0] <= 100 && r.b[3] < 10);
+        .all(|r| (4..=100).contains(&r.b[0]) && r.b[1] < 10 && r.b[3] & 0x7F < 10);
     let rows: Vec<Map<String, Value>> = rd
         .iter()
         .map(|r| {
             let b = r.b;
             let (rh, t) = if dht11 {
-                let sign = if b[2] & 0x80 != 0 { -1.0 } else { 1.0 };
-                (b[0] as f64, b[2] as f64 + b[3] as f64 / 10.0 * sign)
+                let of = |whole: u8, tenth: u8| (whole as f64 * 10.0 + tenth as f64) / 10.0;
+                let t = of(b[2] & 0x7F, b[3] & 0x7F);
+                (of(b[0], b[1]), if (b[2] | b[3]) & 0x80 != 0 { -t } else { t })
             } else {
                 let raw = (((b[2] & 0x7F) as u32) << 8 | b[3] as u32) as f64;
                 (

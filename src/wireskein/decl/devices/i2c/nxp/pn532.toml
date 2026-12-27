@@ -1,0 +1,9 @@
+# An NFC reader. Written by hand from the user manual: it is told in frames of its own, as on its UART, so it
+# has a reader of its own (crates/wireskein-core/src/i2cframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "PN532"
+bus = "i2c"
+kind = "pn532"
+addresses = [0x24]

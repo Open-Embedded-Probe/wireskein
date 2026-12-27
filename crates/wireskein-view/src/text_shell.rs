@@ -57,8 +57,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "file.other",
-        "it is not a recording WireSkein reads (.wireskein, .sr, .vcd, .csv)",
-        "WireSkein で開ける記録（.wireskein、.sr、.vcd、.csv）ではありません",
+        "it is not a recording WireSkein reads (.wireskein, .sr, .vcd, .csv, .isf, .trc, .bin)",
+        "WireSkein で開ける記録（.wireskein、.sr、.vcd、.csv、.isf、.trc、.bin）ではありません",
     ),
     ("results.nobody", "nobody acknowledges", "応答する相手がいません"),
     (

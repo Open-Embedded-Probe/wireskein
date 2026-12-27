@@ -101,6 +101,13 @@ def read_joined(paths: list) -> object:
     from .. import _fileformat as fileformat
     from .csvio import _read
     from .fileio import sound
+    if any(fileformat.sniff(p) in ("isf", "trc", "saleae", "bin") for p in paths):
+        from .._rust import core                       # (waves of an oscilloscope's own files, or Logic 2's)
+        try:
+            text = core().joined([str(p) for p in paths], [p.read_bytes() for p in paths], True)[1]
+        except ValueError as e:
+            raise ValueError(str(e)) from None
+        return sound(_read(text), paths[0])
     texts = []
     for p in paths:
         with fileformat.readable(p):

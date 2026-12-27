@@ -9,6 +9,6 @@ __all__ = ["kind"]
 
 
 def kind(path: str | Path) -> str | None:
-    """What a file is: "wireskein", "sr", "vcd", "csv", or None."""
+    """What a file is: "wireskein", "sr", "vcd", "csv", "isf", "trc", "saleae", "bin", or None."""
     from . import _fileformat as fileformat
     return fileformat.sniff(path)

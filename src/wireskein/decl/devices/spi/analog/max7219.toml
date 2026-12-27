@@ -1,0 +1,9 @@
+# Maxim MAX7219 and MAX7221: LED digits and 8 x 8 matrices, one or several in a chain. Written by hand from the data
+# sheet: 16 bits for each chip, a register and its value, so it has a reader of its own
+# (crates/wireskein-core/src/max7219.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MAX7219"
+bus = "spi"
+kind = "max7219"

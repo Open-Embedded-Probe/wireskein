@@ -139,6 +139,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("finding.lin_no_answer", "No slave answers", "応答なし"),
     ("finding.nobody_answers", "Nobody ever answers", "応答が一度もない"),
+    (
+        "finding.names_crossed",
+        "Not as the lines are named",
+        "線の名前と役割が違う",
+    ),
+    (
+        "finding.names_crossed.n",
+        "Not as named: {crossed}",
+        "名前と役割が違う: {crossed}",
+    ),
+    ("finding.names_crossed.one", "{line} is {role}", "{line} が {role}"),
+    ("finding.names_crossed.and", ", ", "、"),
     ("finding.bad_checksum", "Checksum wrong", "チェックサムが合わない"),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (

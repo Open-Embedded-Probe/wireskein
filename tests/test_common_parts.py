@@ -211,14 +211,44 @@ def test_a_bus_s_switch_and_what_is_behind_it():
     got = found([W(0x70, 0x01), *seen, W(0x70, 0x20), *seen, W(0x70, 0)])
     assert {(d["device"], d["level"]) for d in got} == {("SHT30", "identified"), ("TCA9548A / PCA9548A", "consistent")}
     d = next(d for d in got if d["level"] == "consistent")
-    assert [m["text"] for m in d["messages"]] == ["channel 0", "channel 5", "no channel"]
+    assert [m["text"] for m in d["messages"]] == ["ch 0", "ch 5", "no channel"]
     # one channel only: where it is read back
     assert len(found([W(0x71, 0x04), *seen])) == 1
     d = next(d for d in found([W(0x71, 0x04), R(0x71, 0x04), *seen]) if d["level"] == "consistent")
-    assert [m["text"] for m in d["messages"]] == ["channel 2", "read back: channel 2"]
+    assert [m["text"] for m in d["messages"]] == ["ch 2", "read back: ch 2"]
     # nothing goes on behind it; it does not say what it was told
     assert not found([W(0x70, 0x01), W(0x70, 0x02), W(0x70, 0)])
     assert len(found([W(0x70, 0x01), R(0x70, 0x03), *seen, W(0x70, 0x02), *seen])) == 1
+
+
+def test_parts_of_one_address_behind_a_switch_are_told_apart():
+    """Each on its channel, read by itself: its own values; what answers whichever is open is before the switch."""
+    from wireskein.summary import devices_of, measured, measured_text, part_text
+
+    def at(t):                                          # an SHT30's answer, at so many degrees
+        return [W(0x44, 0x24, 0), R(0x44, *words(round((t + 45) / 175 * 65535), 0x8abc))]
+    show = [W(0x3C, 0x80, 0xAE), W(0x3C, 0x00, 0x8D, 0x14), W(0x3C, 0x80, 0xAF), W(0x3C, 0x40, *[0x55] * 16)]
+    loop = [W(0x70, 0x01), *at(20), W(0x70, 0x20), *at(30), W(0x48, 0), R(0x48, 0x19, 0x00), W(0x70, 0), *show]
+    got = found(loop * 2, every=True)
+    parts = [part_text(d) for d in devices_of(got)]
+    assert [p for p in parts if p.startswith("SHT30")] == ["SHT30 0x44 ch 0", "SHT30 0x44 ch 5"]
+    assert all("behind" not in d["evidence"] for d in got if d["evidence"]["address"] in (0x3C, 0x70))
+    assert next(d for d in got if d["evidence"]["address"] == 0x48)["evidence"]["behind"] == {"channel": 5,
+                                                                                              "switch": 0x70}
+    vs = [v for v in measured("i2c", {}, [d for d in got if d["device"] == "SHT30"]) if v["name"] == "temperature"]
+    assert [round(v["value"]) for v in vs] == [20, 30]
+    assert measured_text(vs).startswith("SHT30 0x44 ch 0: temperature 20")
+    # taken up in the middle of the loop: what was open is what comes before the first chosen
+    ds = [d for d in found([*at(30), *loop, *loop]) if d["device"] == "SHT30"]
+    assert [len(d["messages"]) for d in ds] == [4, 4]
+    ds = [d for d in found([*at(30), W(0x70, 1), *at(20), W(0x70, 32), *at(30), W(0x70, 1), *at(20)])
+          if d["device"] == "SHT30"]
+    assert [(d["evidence"]["behind"]["channel"], len(d["messages"])) for d in ds] == [(0, 4), (5, 4)]
+    # one that said what it is once, and answers on every channel, is one: before the switch
+    chip = [W(0x76, 0xD0), R(0x76, 0x60)]
+    ask = [W(0x76, 0xF3), R(0x76, 0x00)]
+    ds = [d for d in found([W(0x70, 1), *chip, *at(20), *ask, W(0x70, 32), *at(30), *ask]) if "BME280" in d["device"]]
+    assert len(ds) == 1 and "behind" not in ds[0]["evidence"]
 
 
 def test_the_digits_of_a_led_driver():

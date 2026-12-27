@@ -225,14 +225,27 @@ fn from_json<'py>(py: Python<'py>, v: &serde_json::Value) -> PyResult<Bound<'py,
     py.import("json")?.getattr("loads")?.call1((v.to_string(),))
 }
 
+/// joined(names, contents, sure) -> (name, text): files saved at one time, a channel each, as one CSV of ours
+/// (wireskein-io's `joined`).
+#[pyfunction]
+fn joined(names: Vec<String>, contents: Vec<Vec<u8>>, sure: bool) -> PyResult<(String, String)> {
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(&contents)
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    wireskein_io::joined::join(&files, sure).map_err(PyValueError::new_err)
+}
+
 /// read_file(path, part=None, join=True) -> the capture as a dict.
 ///
-/// A WireSkein file, a sigrok session (.sr) or a VCD, told apart by content (wireskein-io). join: a WireSkein file's
+/// A WireSkein file, a sigrok session (.sr), a VCD, a CSV or an oscilloscope's wave, told apart by content (wireskein-io). join: a WireSkein file's
 /// runs of timeline parts that follow on without a gap joined into one (as Python's `fileio.load_runs`); False: each
 /// part on its own (`fileio.load_parts`); part: that part alone (`fileio.load`; the other parts' channels not read).
 /// The file is read with the GIL released; the changes come back as numpy arrays, moved (not copied).
 ///
-/// {"kind": "wireskein"|"sr"|"vcd", "tick_hz": (num, den), "id", "complete", "lost", "layout", "n_parts", "meta",
+/// {"kind": "wireskein"|"sr"|"vcd"|"csv"|"isf"|"trc"|"saleae"|"bin", "tick_hz": (num, den), "id", "complete",
+///  "lost", "layout", "n_parts", "meta",
 ///  "parts": [{"part", "parts": (first, last)|None, "ticks", "tick0", "meta", "skipped",
 ///             "lines": [{"name", "initial", "edges": int64[], "step", "phase", "reduction", "acquisition"}],
 ///             "events": [{"name", "step", "phase", "n", "start_level", "quanta": int64[], "levels": uint8[],
@@ -261,6 +274,10 @@ fn read_file<'py>(
         wireskein_io::Kind::Sr => "sr",
         wireskein_io::Kind::Vcd => "vcd",
         wireskein_io::Kind::Csv => "csv",
+        wireskein_io::Kind::Isf => "isf",
+        wireskein_io::Kind::Trc => "trc",
+        wireskein_io::Kind::Saleae => "saleae",
+        wireskein_io::Kind::Bin => "bin",
     };
     let d = PyDict::new(py);
     d.set_item("kind", kind)?;
@@ -1000,6 +1017,7 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(oep::source_list, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(read_file, m)?)?;
+    m.add_function(wrap_pyfunction!(joined, m)?)?;
     m.add_function(wrap_pyfunction!(verify, m)?)?;
     m.add_function(wrap_pyfunction!(analyze_file, m)?)?;
     m.add_function(wrap_pyfunction!(align_find, m)?)?;

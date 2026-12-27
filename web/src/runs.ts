@@ -137,6 +137,15 @@ export async function openRun(dir: string) {
 /** The recordings a folder may hold to be opened all at once, each in a tab. */
 const MANY = 16;
 
+/** Whether a `.bin` is an instrument's (Logic 2's, a Keysight's, a RIGOL's, a Siglent's), not a firmware, by how it
+ * begins; what reads it looks closer (wireskein-io's `waves::kind_of`). */
+async function instruments(f: Folder, name: string): Promise<boolean> {
+  const at = await f.file(name);
+  if (!at) return false;
+  const head = new TextDecoder('latin1').decode(await (await asFile(at)).slice(0, 8).arrayBuffer());
+  return /^(<SALEAE>|[AR]G\d\d|\x04\0\0\0)/.test(head);
+}
+
 /** A folder chosen or dropped: the test run in it (its run.json), else the recordings directly in it, each in a tab
  * of its own. Gives why nothing opened, or null. */
 export async function openFolder(f: Folder): Promise<string | null> {
@@ -148,7 +157,9 @@ export async function openFolder(f: Folder): Promise<string | null> {
   };
   const json = await f.file('run.json');
   if (json) return openRunIn(f, await (await asFile(json)).text());
-  const names = (await f.names()).filter((n) => /\.(wireskein|sr|vcd|csv)$/i.test(n));
+  const names: string[] = [];
+  for (const n of await f.names())
+    if (/\.(wireskein|sr|vcd|csv|isf|trc)$/i.test(n) || (/\.bin$/i.test(n) && (await instruments(f, n)))) names.push(n);
   if (!names.length) return no('folder.none');
   if (names.length > MANY) return no('folder.many', names.length);
   names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));

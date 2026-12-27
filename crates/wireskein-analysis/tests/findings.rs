@@ -691,6 +691,21 @@ fn a_lin_header_no_slave_answers() {
 }
 
 #[test]
+fn lines_named_the_other_way_about() {
+    let written = |scl: &str, sda: &str| {
+        let mut b = Bus::new();
+        (0..4).for_each(|k| b.write(0x40, &[0x12, k, 0x5a], 0));
+        found(vec![line(scl, 1, b.scl), line(sda, 1, b.sda)], b.t)
+    };
+    assert_eq!(written("I2C1_SCL", "I2C1_SDA"), Vec::<Value>::new());
+    assert_eq!(written("D0", "D1"), Vec::<Value>::new());
+    let f = written("SDA", "SCL");
+    assert_eq!(kinds(&f), ["names_crossed"], "{f:?}");
+    let roles = json!([{"line": "SDA", "role": "scl"}, {"line": "SCL", "role": "sda"}]);
+    assert_eq!((&f[0]["roles"], &f[0]["level"]), (&roles, &json!("note")));
+}
+
+#[test]
 fn a_receiver_that_lost_its_transmitter() {
     // SBUS: 100000 baud, 8E2, upside down, a frame each 7 ms
     let sent = |flags: &[u8]| {

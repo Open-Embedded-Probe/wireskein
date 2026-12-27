@@ -67,6 +67,11 @@ pub fn protocol_name(p: &str) -> String {
         "dshot" => "DShot".into(),
         "parallel" => "Parallel".into(),
         "lcd8080" => "LCD 8080".into(),
+        "sht1x" => "SHT1x".into(),
+        "caliper" => "Caliper".into(),
+        "microwire" => "Microwire".into(),
+        "wiegand" => "Wiegand".into(),
+        "spdif" => "S/PDIF".into(),
         x => x.replace('_', " ").to_uppercase(),
     }
 }
@@ -123,7 +128,12 @@ pub fn layer_about(layer: &str, lang: Lang) -> Option<&'static str> {
 pub fn ann_label(c: &Claim, layer: usize, lang: Lang) -> String {
     let l = c.layers.get(layer);
     let name = l.map(|l| l.name.as_str()).unwrap_or("");
-    let mut s = format!("{} {}", protocol_name(&c.protocol), layer_name(name, lang));
+    let (bus, name_said) = (protocol_name(&c.protocol), layer_name(name, lang));
+    // (a part whose name begins with its bus's: "SPI NOR flash")
+    let mut s = match name_said.strip_prefix(&bus) {
+        Some(rest) if rest.starts_with(' ') => name_said,
+        _ => format!("{bus} {name_said}"),
+    };
     let pin = l.and_then(|l| l.pin.as_deref());
     if let Some(p) = pin.filter(|_| c.layers.iter().any(|o| o.name == name && o.pin.as_deref() != pin)) {
         s += " ";

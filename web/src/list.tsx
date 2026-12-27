@@ -481,7 +481,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
         when={st()?.claims}
         fallback={<div class="note">{st()?.busy ? t('msg.analysing') : st()?.doc ? t('msg.no_analysis') : t('doc.none')}</div>}
       >
-        <Show when={layers().length} fallback={<div class="note">{t('msg.no_claims')}</div>}>
+        <Show when={layers().length} fallback={<div class="note">{st()?.claims?.none ?? t('msg.no_claims')}</div>}>
           <div class="lhead" ref={head} style={{ 'grid-template-columns': template() }}>
             <For each={model()?.columns ?? []}>
               {(c: string) => (

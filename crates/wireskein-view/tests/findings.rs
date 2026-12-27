@@ -326,3 +326,19 @@ fn a_marker_on_a_channel_is_framed_there_and_kept_in_the_file() {
     s.apply(on(None)).unwrap();
     assert!(scene(&mut s).markers[0].spans.is_empty());
 }
+
+#[test]
+fn lines_named_the_other_way_about_are_told_by_name() {
+    let mut b = Bus::default();
+    (0..4).for_each(|k| b.write(0x40, &[0x12, k, 0x5a], 0));
+    // (the clock's changes on the line named SDA)
+    std::mem::swap(&mut b.scl, &mut b.sda);
+    let s = open(b);
+    let doc = s.doc.as_ref().unwrap();
+    let found = &doc.analysis.as_ref().unwrap().findings;
+    let f = found.iter().find(|f| f.kind == "names_crossed").expect("told");
+    assert!(f.of_all());
+    let said = |lang| f.words(10e6, &s.layout, lang);
+    assert_eq!(said(Lang::En), "Not as named: SDA is SCL, SCL is SDA");
+    assert_eq!(said(Lang::Ja), "名前と役割が違う: SDA が SCL、SCL が SDA");
+}

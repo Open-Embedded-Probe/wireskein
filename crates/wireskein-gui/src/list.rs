@@ -256,7 +256,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
         ui.colored_label(pal.fail, e);
     }
     if a.claims.is_empty() {
-        ui.label(t("msg.no_claims"));
+        ui.label(wireskein_view::summary::nothing_read(cx.s));
         return;
     }
     let mut cmds: Vec<Command> = vec![];

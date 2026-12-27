@@ -2116,7 +2116,7 @@ fn head_of(cap: &wireskein_io::Capture, p: &wireskein_io::Part) -> Map<String, V
             head.insert("tick0".into(), json!(t0));
         }
     } else {
-        head.insert("tick0".into(), json!(0));
+        head.insert("tick0".into(), json!(p.tick0.filter(|_| cap.n_parts > 1).unwrap_or(0)));
     }
     head.extend(wireskein_io::wsk::part_keys(&p.meta));
     head

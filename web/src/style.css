@@ -743,6 +743,7 @@ table.mk-table td.mk-act button {
 }
 .list .note {
   padding: 10px;
+  white-space: pre-line;
   color: var(--dim);
 }
 .lhead,

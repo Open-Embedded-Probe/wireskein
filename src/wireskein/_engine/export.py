@@ -464,6 +464,7 @@ def known_devices(up, lay: dict) -> list[dict]:
             got = last_values(m.messages) or last_values(lay.get("modules"))
             out.append({"device": m.device, "level": m.level,
                         **({"address": m.evidence["address"]} if isinstance(m.evidence.get("address"), int) else {}),
+                        **({"behind": m.evidence["behind"]} if m.evidence.get("behind") else {}),
                         **({"values": got} if got else {})})
     return out
 

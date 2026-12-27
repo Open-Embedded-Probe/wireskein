@@ -59,11 +59,13 @@ fn the_results_say_how_it_went_and_the_verdict_only_where_there_is_one() {
         "{}",
         spi.lines
     );
-    assert!(spi.value.ends_with("transfers"), "{}", spi.value);
+    assert_eq!(spi.value, "SPI NOR flash ×20");
     s.apply(Command::SetLang(Lang::Ja)).unwrap();
     let r = Results::of(&s);
     let spi = r.buses.iter().find(|b| b.name == "SPI").unwrap();
-    assert!(spi.value.starts_with("転送 "), "{}", spi.value);
+    assert_eq!(spi.value, "SPI NOR flash ×20");
+    let i2c = r.buses.iter().find(|b| b.name == "I2C").unwrap();
+    assert!(i2c.value.starts_with("トランザクション "), "{}", i2c.value);
 
     // too slow a rate: that first
     let mut s = captured(|s| cap(s, K::SetRate(100_000)));

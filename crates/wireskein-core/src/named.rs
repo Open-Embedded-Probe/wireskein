@@ -41,6 +41,37 @@ fn role_of(name: &str, told: impl Fn(&str) -> Option<&'static str>, aside: &[&st
     Some((told(words[at])?, bus.join(" ")))
 }
 
+/// The role on a bus of `protocol` that a line's name says and nothing else could be meant by (None: it says none, or
+/// two): what a reading's roles are held against. A part's own names (SI, SO, SDI, SDO) are as often the controller's,
+/// the other way about: none.
+pub fn told(protocol: &str, name: &str) -> Option<&'static str> {
+    let of: &[(&str, &'static str)] = match protocol {
+        "i2c" => &[("SCL", "scl"), ("SDA", "sda")],
+        "spi" => &[
+            ("SCK", "clk"),
+            ("SCLK", "clk"),
+            ("CLK", "clk"),
+            ("CS", "cs"),
+            ("NCS", "cs"),
+            ("CSN", "cs"),
+            ("NSS", "cs"),
+            ("MOSI", "mosi"),
+            ("COPI", "mosi"),
+            ("MISO", "miso"),
+            ("CIPO", "miso"),
+        ],
+        "jtag" => &[("TCK", "tck"), ("TMS", "tms"), ("TDI", "tdi"), ("TDO", "tdo")],
+        "swd" => &[("SWCLK", "swclk"), ("SWDIO", "swdio")],
+        _ => return None,
+    };
+    let upper = name.to_uppercase();
+    let mut said = (upper.split(|c: char| !c.is_alphanumeric()))
+        .map(|w| w.trim_end_matches(|c: char| c.is_ascii_digit()))
+        .filter_map(|w| of.iter().find(|x| x.0 == w).map(|x| x.1));
+    let first = said.next()?;
+    said.all(|r| r == first).then_some(first)
+}
+
 /// A line of an SPI by its name.
 fn role(name: &str) -> Option<(&'static str, String)> {
     let told = |w: &str| {

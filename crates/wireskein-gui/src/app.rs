@@ -2213,7 +2213,10 @@ enum Opened {
 /// The files to open, those of one shot that are a channel each (an oscilloscope's CSVs) made one: a bus on two of
 /// them cannot be read apart.
 fn joined(files: Vec<String>) -> Vec<Opened> {
-    let is_csv = |f: &String| f.to_lowercase().ends_with(".csv");
+    let is_csv = |f: &String| {
+        let f = f.to_lowercase();
+        [".csv", ".isf", ".trc", ".bin"].iter().any(|x| f.ends_with(x))
+    };
     if files.iter().filter(|f| is_csv(f)).count() < 2 {
         return files.into_iter().map(Opened::Path).collect();
     }
@@ -2254,7 +2257,12 @@ fn recordings_in(p: &str, lang: Lang) -> Result<Vec<String>, String> {
     }
     let is_recording = |f: &PathBuf| {
         let ext = f.extension().map(|x| x.to_string_lossy().to_lowercase());
-        f.is_file() && ext.is_some_and(|x| ["wireskein", "sr", "vcd", "csv"].contains(&x.as_str()))
+        f.is_file()
+            && ext.is_some_and(|x| match x.as_str() {
+                // (an instrument's; not a firmware's)
+                "bin" => wireskein_io::sniff_path(f).is_some(),
+                x => ["wireskein", "sr", "vcd", "csv", "isf", "trc"].contains(&x),
+            })
     };
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
@@ -2311,7 +2319,10 @@ pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> 
                     if open {
                         // (several chosen: each in a tab of its own)
                         chosen = rfd::FileDialog::new()
-                            .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv", "json"])
+                            .add_filter(
+                                "WireSkein",
+                                &["wireskein", "sr", "vcd", "csv", "isf", "trc", "bin", "json"],
+                            )
                             .pick_files();
                     } else {
                         let pb = PathBuf::from(&path);

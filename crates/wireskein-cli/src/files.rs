@@ -253,6 +253,11 @@ pub fn info(args: &[String]) -> ExitCode {
         return usage_error("info", "give FILE (one)");
     };
     let path = Path::new(file);
+    if wireskein_io::sniff_path(path).is_some_and(|k| k != Kind::WireSkein) {
+        let e = "`info` shows a WireSkein file (.wireskein), and this is another format's: `wireskein FILE` says what \
+                 it holds";
+        return fail("info", &format!("{file}: {e}"));
+    }
     let raw = match read_header(path) {
         Ok(r) => r,
         Err(e) => return fail("info", &e),
@@ -444,15 +449,15 @@ pub fn convert(args: &[String]) -> ExitCode {
     }
 }
 
-/// CSVs of one time named to be made one recording.
+/// Files of one time, a channel each, named to be made one recording.
 fn read_joined(inputs: &[&Path]) -> Result<Capture, String> {
-    let mut texts = vec![];
+    let mut all = vec![];
     for p in inputs {
         let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        texts.push((p.display().to_string(), String::from_utf8_lossy(&b).into_owned()));
+        all.push((p.display().to_string(), b));
     }
-    let of: Vec<(&str, &str)> = texts.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
-    let (_, text) = wireskein_io::joined::csv(&of, true)?;
+    let of: Vec<(&str, &[u8])> = all.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let (_, text) = wireskein_io::joined::join(&of, true)?;
     wireskein_io::csv::read(&text).map_err(|e| format!("{}: {e}", inputs[0].display()))
 }
 
@@ -479,9 +484,10 @@ fn convert_file(
         use std::io::Read;
         let mut head = vec![];
         let read = std::fs::File::open(output).and_then(|f| f.take(table::HEAD as u64).read_to_end(&mut head));
-        if read.is_ok() && table::looks_like(&head) && !head.starts_with(b"time_s,tick,") {
+        let own = wireskein_io::waves::kind_of(&head).is_some() || table::looks_like(&head);
+        if read.is_ok() && own && !head.starts_with(b"time_s,tick,") {
             return Err(format!(
-                "{}: an instrument's CSV is not written over; name a new file last",
+                "{}: an instrument's file is not written over; name a new file last",
                 output.display()
             ));
         }
@@ -508,6 +514,14 @@ fn convert_file(
         None if inputs.len() > 1 => read_joined(inputs)?,
         None => wireskein_io::read(input)?,
     };
+    if cap.parts.len() > 1 && kind != Some(Kind::WireSkein) {
+        return Err(format!(
+            "{} has {} parts ({}): --part K writes one of them (from 0)",
+            input.display(),
+            cap.parts.len(),
+            cap.layout
+        ));
+    }
     let rate = cap.rate();
     let n_parts = cap.n_parts;
     let p = &mut cap.parts[0];
@@ -575,6 +589,10 @@ fn convert_file(
         "file",
         "sr_file",
         "vcd_file",
+        "isf_file",
+        "trc_file",
+        "saleae_file",
+        "bin_file",
         "tick_hz",
         "unitsize",
         "extras",

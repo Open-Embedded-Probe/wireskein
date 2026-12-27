@@ -81,12 +81,61 @@ def test_pulses_and_an_encoder():
     does = other_lines.of(_cap([("TRIG", 0, trig), ("ECHO", 0, echo), ("CS", 1, trig), ("A", 0, a), ("B", 0, b),
                                 ("H", 0, high), ("L", 1, low)]))
     assert summary.other_lines_text(does, False)[1:] == [
-        "  TRIG: pulses of 10 us, at 100 Hz", "  ECHO: pulses of 500 us to 1 ms, at 100 Hz",
+        "  TRIG: the trigger of an ultrasonic distance sensor, 6 times (its echo: ECHO)",
+        "  ECHO: the echo of an ultrasonic distance sensor: 8.6 to 17.2 cm, the last 17.2 cm",
         "  CS: low pulses of 10 us, at 100 Hz",
         "  A, B: two lines a quarter of a period apart, as a rotary encoder's or a stepper motor's: "
         "60 steps, 40 one way, 20 the other",
         "  H: a steady square wave of 1 kHz, high 50 %", "  L: a steady square wave of 1 kHz, high 51 %"]
     assert (does[3]["with"], does[4]["with"]) == ("B", "A")
+
+
+def test_a_contact_that_bounces_and_a_sensor_out_of_reach():
+    """A press or a release is several changes that end at the other level; data come back to theirs."""
+    bounces = [(100_000, [0, 40, 90, 300, 320]), (400_000, [0]), (900_000, [0, 1200, 1900]), (1_000_000, [0, 15, 60])]
+    key = [at + b for at, bs in bounces for b in bs]
+    (d,) = other_lines.of(_cap([("KEY", 1, key)]))
+    assert d == {"line": "KEY", "does": "contact", "changes": 12, "presses": 2, "bounce_s": 0.0019,
+                 "held_s": [0.1, 0.3]}
+    assert summary.other_lines_text([d], False)[1:] == [
+        "  KEY: a button's or a switch's contact, 2 times for 100 ms to 300 ms, bouncing up to 1.9 ms"]
+    (d,) = other_lines.of(_cap([("DATA", 1, sorted([*key[:-3], 100_400, 400_050, 902_000]))]))
+    assert d["does"] == "moves"
+    trig = [x for k in range(5) for x in (1000 + 60_000 * k, 1010 + 60_000 * k)]
+    echo = [x for k in range(5) for x in (1470 + 60_000 * k, 39_470 + 60_000 * k)]
+    does = other_lines.of(_cap([("T", 0, trig), ("E", 0, echo)]))
+    assert summary.other_lines_text(does, False)[2] == (
+        "  E: the echo of an ultrasonic distance sensor: no distance, 5 times nothing came back")
+
+
+def test_the_four_phases_of_a_stepper_motor():
+    """One after another in a ring, whatever the order of the wires; a counter's bits are none."""
+    def told(seq, back=0):
+        e, now = [[], [], [], []], seq[0]
+        for k in range(1, 60):
+            new = seq[(k if k < 60 - back else 2 * (59 - back) - k) % len(seq)]
+            for b in range(4):
+                if (now ^ new) >> b & 1:
+                    e[b].append(2000 * k + 3 * b)
+            now = new
+        does = other_lines.of(_cap([(f"IN{b + 1}", seq[0] >> b & 1, e[b]) for b in (0, 2, 1, 3)]))
+        assert does[0]["does"] != "phases" or does[0]["phases"] == ["IN1", "IN2", "IN3", "IN4"]
+        return summary.other_lines_text(does, False)[1]
+    assert told([1, 3, 2, 6, 4, 12, 8, 9]) == (
+        "  IN1, IN3, IN2, IN4: a stepper motor's four phases, half steps: 59 steps, all one way, 500.8 a second")
+    assert told([3, 6, 12, 9], 20) == ("  IN1, IN3, IN2, IN4: a stepper motor's four phases, full steps: 59 steps, "
+                                       "39 one way, 20 the other, 499.3 a second")
+    assert "or the digits of a display: 59 steps" in told([1, 2, 4, 8])
+    assert "phases" not in told(list(range(16)))
+
+
+def test_a_few_steps_late_are_steps_still():
+    """An interrupt makes one pulse in many longer: the others are of one length all the same."""
+    e = [x for k in range(200) for x in (1000 + 300 * k + k * k % 97, 1010 + 300 * k + k * k % 97 + 4 * (k == 77))]
+    (d,) = other_lines.of(_cap([("STEP", 0, e)]))
+    assert (d["pulses"], d["high_s"]) == (200, [1e-05, 1.4e-05])
+    e[2 * 80 + 1] += 40
+    assert "pulses" not in other_lines.of(_cap([("STEP", 0, e)]))[0]
 
 
 def test_an_i2s_with_no_data():

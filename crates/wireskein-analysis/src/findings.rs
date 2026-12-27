@@ -131,7 +131,14 @@ pub(crate) struct Pieces {
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 5] = ["speed_off", "inverted", "uneven_bits", "led_timing", "nobody_answers"];
+const OF_ALL: [&str; 6] = [
+    "speed_off",
+    "inverted",
+    "uneven_bits",
+    "led_timing",
+    "nobody_answers",
+    "names_crossed",
+];
 
 /// Somebody on the bus, whatever the address.
 const ANYBODY: i64 = -1;
@@ -170,6 +177,7 @@ impl Pieces {
             _ => {}
         }
         checksums(b, &mut self.out);
+        crossed(b, n, &mut self.out);
         if let Some(unit) = shortest(b, rate) {
             thin(b, lines, unit, &mut self.out);
         }
@@ -1056,6 +1064,32 @@ fn nobody(b: &Bus, layer: &str, p: &mut Pieces) {
     });
 }
 
+/// Lines whose names say another role of the bus than they were read in (`names_crossed`): SDA read as the clock. The
+/// probe's wires, or the names, are the other way about.
+fn crossed(b: &Bus, n: i64, out: &mut Vec<Found>) {
+    // (of two data lines whose direction is not known, neither is read as the other)
+    let data = |role: &str| role.starts_with("data") || role.starts_with("io");
+    let of: Vec<(&String, &String)> = (b.roles.iter())
+        .filter(|(role, line)| {
+            wireskein_core::named::told(b.protocol, line)
+                .is_some_and(|said| said != role.as_str() && !(data(role) && matches!(said, "mosi" | "miso")))
+        })
+        .collect();
+    if of.is_empty() {
+        return;
+    }
+    let roles: Vec<Value> = of.iter().map(|(r, l)| json!({"line": l, "role": r})).collect();
+    out.push(Found {
+        kind: "names_crossed",
+        level: NOTE,
+        claim: b.i,
+        lines: of.iter().map(|x| x.1.clone()).collect(),
+        s: 0,
+        e: (n - 1).max(0),
+        more: json!({"roles": roles}),
+    });
+}
+
 /// What came with a checksum that does not hold (`bad_checksum`), where a bus's frames have one each.
 fn checksums(b: &Bus, out: &mut Vec<Found>) {
     let (layer, field) = match b.protocol {
@@ -1222,7 +1256,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 41] = [
+pub const NAMES: [(&str, &str); 42] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1249,6 +1283,7 @@ pub const NAMES: [(&str, &str); 41] = [
     ("lin_no_answer", "LIN header not answered"),
     ("nobody_answers", "nobody ever answers"),
     ("bad_checksum", "checksum wrong"),
+    ("names_crossed", "lines read in other roles than their names say"),
     ("no_device", "no device answers the reset"),
     ("power_on_value", "85 degrees, the value at power-on"),
     ("rc_failsafe", "receiver in failsafe"),

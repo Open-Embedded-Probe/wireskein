@@ -1,0 +1,10 @@
+# A bridge from I2C to 1-Wire (the DS2484 and the DS2482 of eight channels too). Written by hand from the data sheet:
+# commands, not registers, so it
+# has a reader of its own (crates/wireskein-core/src/i2cframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "DS2482 / DS2484"
+bus = "i2c"
+kind = "onewire_bridge"
+addresses = [0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F]

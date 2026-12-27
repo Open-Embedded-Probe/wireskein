@@ -46,7 +46,7 @@ WireSkein は、ロジックアナライザの取り込みデータを**テス�
 
 ### 入力元: 既存の形式と OEP のプローブ
 
-- **既存の形式をそのまま使える。** sigrok / PulseView の `.sr` と VCD（GTKWave、Saleae、DSView、シミュレータなど）を、ファイル名ではなく内容で判別して読み込み、書き出すこともできます。sigrok 対応デバイスからは `wireskein capture --source sigrok:<driver>` で直接取り込めます。
+- **既存の形式をそのまま使える。** sigrok / PulseView の `.sr` と VCD（GTKWave、Saleae、DSView、シミュレータなど）を、ファイル名ではなく内容で判別して読み込み、書き出すこともできます。計測器が保存したファイル（オシロスコープの CSV、Tektronix の `.isf`、LeCroy の `.trc`、Keysight・RIGOL・Siglent の `.bin`、Logic 2 のバイナリ書き出し）も開けます。sigrok 対応デバイスからは `wireskein capture --source sigrok:<driver>` で直接取り込めます。
 - **[Open Embedded Probe（OEP）](https://github.com/Open-Embedded-Probe/oep-spec)** は、開発中のチップに配線した小さなボード（プローブ）と、PC 上のソフトウェアの間のオープンなプロトコルです。1 台のプローブが、デバッガ（WCH の CH32 向けの RVSWD / SWIO、ARM 向けの SWD）、ターゲットのコンソール、テスト治具（GPIO、UART、SPI / I2C デバイス、ロジックとアナログの取り込み）を兼ねます。ファームウェアは [oep-probe-arduino](https://github.com/Open-Embedded-Probe/oep-probe-arduino)、ホスト側は [oep-client-python](https://github.com/Open-Embedded-Probe/oep-client-python) です。
   - **ESP32-P4** をプローブにすると、ロジックを **16 チャンネルで 20 Msps から、2 チャンネルで 160 Msps まで**取り込めます（8 チャンネルなら 40 Msps）。取り込むピンはテストごとに選べ、配線やファームウェアを変える必要はありません。
   - 無印の ESP32 などのボードでも、速度は落ちますが使えます。プローブが自身の能力を宣言し、WireSkein はその範囲で使います。ADC チャンネルがあれば、アナログも同時に取り込めます。

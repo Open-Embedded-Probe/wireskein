@@ -2,7 +2,7 @@
 //! puts the bus through to one of its channels (TCA9548A), a driver of LED digits and matrices (HT16K33).
 
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::devices::{Match, Tx, spaced};
 use crate::pulse::{hex, obj};
@@ -38,7 +38,7 @@ pub(crate) fn switch(device: &str, addr: i64, txs: &[Tx]) -> Result<Match, bool>
         let on: Vec<String> = (0..8).filter(|k| b >> k & 1 != 0).map(|k| k.to_string()).collect();
         let text = match on.len() {
             0 => "no channel".into(),
-            n => format!("channel{} {}", if n > 1 { "s" } else { "" }, on.join(", ")),
+            _ => format!("ch {}", on.join(", ")),
         };
         let (does, text) = if read {
             if now.is_some_and(|n| n != b) {
@@ -63,6 +63,88 @@ pub(crate) fn switch(device: &str, addr: i64, txs: &[Tx]) -> Result<Match, bool>
     }
     let evidence = vec![("channels", json!(chosen.len())), ("read_back", json!(back))];
     found(device, addr, evidence, out)
+}
+
+/// A switch's address and one of its channels.
+type Channel = (i64, i64);
+
+/// The one channel open at each transaction (Some(None): no one channel; None: not known, before the first is chosen).
+fn chosen(switches: &BTreeSet<i64>, txs: &[Tx]) -> Vec<Option<Option<Channel>>> {
+    let mut now = BTreeMap::new();
+    let mut at: Vec<Option<Option<Channel>>> = vec![];
+    for t in txs {
+        if let (true, true, &[b]) = (switches.contains(&t.addr), t.ack && t.read != Some(true), &t.bytes[..]) {
+            now.insert(t.addr, b);
+        }
+        let mut on = now.iter().filter(|(_, b)| **b != 0);
+        let one = on.next().map(|(a, b)| (*a, 7 - b.leading_zeros() as i64));
+        at.push((!now.is_empty()).then_some(one.filter(|_| on.next().is_none())));
+    }
+    // (a loop's channels come in turn: what was open at first is what came before the first chosen comes again)
+    let mut runs: Vec<Option<Channel>> = at.iter().filter_map(|c| *c).collect();
+    runs.dedup();
+    if let Some(again) = runs.iter().skip(1).position(|c| *c == runs[0])
+        && runs[again].is_some()
+    {
+        at.iter_mut().for_each(|c| *c = c.or(Some(runs[again])));
+    }
+    at
+}
+
+/// The parts of a bus with switches on it, each with the channel it is behind (evidence `behind`): the one that is
+/// open whenever it is spoken to. An address spoken to on several is a part on each, read by itself, where each of them
+/// tells what it is as well as all together do (`read`: the packs on some transactions); else it is before the switch.
+pub(crate) fn behind(
+    found: Vec<Match>,
+    switches: &BTreeSet<i64>,
+    txs: &[Tx],
+    read: impl Fn(&[Tx]) -> Vec<Match>,
+) -> Vec<Match> {
+    let rank = |m: &Match| match m.level {
+        "identified" => 2,
+        "consistent" => 1,
+        _ => 0,
+    };
+    let mark = |ms: &mut [Match], (switch, channel): Channel| {
+        for m in ms {
+            let at = json!({"channel": channel, "switch": switch});
+            m.evidence.insert("behind".into(), at);
+        }
+    };
+    // (address: its transactions by the channel open)
+    let mut of: BTreeMap<i64, BTreeMap<Option<Option<Channel>>, Vec<Tx>>> = BTreeMap::new();
+    for (t, c) in txs.iter().zip(chosen(switches, txs)) {
+        if t.ack && !switches.contains(&t.addr) {
+            of.entry(t.addr).or_default().entry(c).or_default().push(t.clone());
+        }
+    }
+    let (mut own, mut out) = (BTreeMap::<i64, Vec<Match>>::new(), vec![]);
+    for m in found {
+        match m.evidence.get("address").and_then(|a| a.as_i64()) {
+            Some(a) if of.contains_key(&a) => own.entry(a).or_default().push(m),
+            _ => out.push(m),
+        }
+    }
+    for (a, by) in of {
+        let mut ms = own.remove(&a).unwrap_or_default();
+        let before = by.contains_key(&Some(None));
+        let on: Vec<(Channel, Vec<Tx>)> = by.into_iter().filter_map(|(c, t)| Some((c??, t))).collect();
+        match &on[..] {
+            _ if before => {}
+            [] => {}
+            [(c, _)] => mark(&mut ms, *c),
+            _ => {
+                let least = ms.iter().map(rank).max().unwrap_or(0).max(1);
+                let mut each: Vec<Vec<Match>> = on.iter().map(|(_, t)| read(t)).collect();
+                if each.iter().all(|e| !e.is_empty() && e.iter().all(|m| rank(m) >= least)) {
+                    each.iter_mut().zip(&on).for_each(|(e, (c, _))| mark(e, *c));
+                    ms = each.into_iter().flatten().collect();
+                }
+            }
+        }
+        out.extend(ms);
+    }
+    out
 }
 
 /// What a clock's four digits show (the common board: digits at 0, 2, 6 and 8, the colon at 4); None: no digits.

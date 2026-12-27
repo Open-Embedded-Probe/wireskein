@@ -56,10 +56,11 @@ fn layers_what_was_read_first_and_items_as_wide_as_they_are() {
     // the reading's framing in its order: START / STOP, the words, then the frames
     assert_eq!(names(i2c), ["transactions", "conditions", "words", "frames"]);
     let spi = claim(&s, "spi", "MOSI");
-    assert_eq!(names(spi), ["transfers", "words", "words", "frames"]);
+    // (what the flash on it was told, the demo's 9F, before what it was told in)
+    assert_eq!(names(spi), ["SPI NOR flash", "transfers", "words", "words", "frames"]);
     // an SPI bus's words a layer for each line (MOSI first), so they do not lie over each other
     let pins: Vec<Option<&str>> = a.claims[spi].layers.iter().map(|l| l.pin.as_deref()).collect();
-    assert_eq!(pins, [None, Some("MOSI"), Some("MISO"), None]);
+    assert_eq!(pins, [None, None, Some("MOSI"), Some("MISO"), None]);
 
     // a UART's byte: its frame (10 bits at 2 MS/s and 115200 baud: 174 ticks), not up to the next line's first
     let bytes = &a.claims[tx].layers[1];
@@ -102,13 +103,13 @@ fn layers_what_was_read_first_and_items_as_wide_as_they_are() {
         .find(|&i| words.track.text(i).ends_with("NACK"))
         .unwrap();
     assert!(words.track.short(nack).ends_with('!'));
-    assert_eq!(a.claims[spi].layers[1].track.text(0), "0x9f");
+    assert_eq!(a.claims[spi].layers[2].track.text(0), "0x9f");
     // the buses' clocks: an I2C SCL's from its frames' bits, an SPI clock's from its transfers' periods
     assert_eq!(a.claims[i2c].clock_rate(Some(2e6)), Some(100e3));
     assert!(a.claims[i2c].clock_hz.is_none());
     assert_eq!(a.claims[spi].clock_rate(None).map(|f| f.round()), Some(50e3));
     // an SPI transfer's text: its lines' values, not the clock's own measures
-    let tr = &a.claims[claim(&s, "spi", "MOSI")].layers[0];
+    let tr = &a.claims[claim(&s, "spi", "MOSI")].layers[1];
     assert!(!tr.track.text(0).contains("_ns"), "{}", tr.track.text(0));
 }
 
@@ -152,9 +153,9 @@ fn channel_names_with_roles_and_tips_in_both_languages() {
         .collect();
     assert_eq!(i2c_rows.len(), 1, "{i2c_rows:?}");
     assert_eq!((i2c_rows[0].1, i2c_rows[0].2), ("I2C", true));
-    // an SPI bus: a row for each data line, by its role
+    // an SPI bus: a row for each data line, by its role; the part on it by its name
     let spi: Vec<&&str> = ann.iter().filter(|a| a.starts_with("SPI")).collect();
-    assert_eq!(spi, [&"SPI MOSI", &"SPI MISO"], "{ann:?}");
+    assert_eq!(spi, [&"SPI MOSI", &"SPI NOR flash", &"SPI MISO"], "{ann:?}");
 
     let d = s.doc.as_ref().unwrap();
     let scl = d.line_index("SCL").unwrap();
@@ -522,24 +523,27 @@ fn a_results_list_is_chosen_by_its_bus_then_its_layer() {
     let p = pick(&s);
     assert!(bus(&p, spi).on && !bus(&p, uart).on);
     let names: Vec<&str> = p.layers.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names, ["transfers", "words MOSI", "words MISO", "frames"]);
+    assert_eq!(
+        names,
+        ["SPI NOR flash", "transfers", "words MOSI", "words MISO", "frames"]
+    );
     assert!(p.layers[0].on);
     // a layer pressed: the list shows it, with its rows' count on the button
-    s.apply(p.layers[1].cmd.clone()).unwrap();
+    s.apply(p.layers[2].cmd.clone()).unwrap();
     let p = pick(&s);
-    assert!(p.layers[1].on && !p.layers[0].on);
-    assert_eq!((s.list(list).unwrap().claim, s.list(list).unwrap().layer), (spi, 1));
-    assert_eq!(p.layers[1].count, s.list_len(list));
+    assert!(p.layers[2].on && !p.layers[0].on);
+    assert_eq!((s.list(list).unwrap().claim, s.list(list).unwrap().layer), (spi, 2));
+    assert_eq!(p.layers[2].count, s.list_len(list));
     assert!(p.said.ends_with("— words MOSI"), "{}", p.said);
     // "next layer" and "previous layer" go around
     s.apply(s.command_for("list.layer_next").unwrap()).unwrap();
-    assert_eq!(s.list(list).unwrap().layer, 2);
+    assert_eq!(s.list(list).unwrap().layer, 3);
     for _ in 0..2 {
         s.apply(s.command_for("list.layer_next").unwrap()).unwrap();
     }
     assert_eq!(s.list(list).unwrap().layer, 0);
     s.apply(s.command_for("list.layer_prev").unwrap()).unwrap();
-    assert_eq!(s.list(list).unwrap().layer, 3);
+    assert_eq!(s.list(list).unwrap().layer, 4);
     // another bus pressed while "frames" is shown: its layer of that name when it has one, else its first
     let i2c = claim(&s, "i2c", "SDA");
     let p = pick(&s);
@@ -693,8 +697,14 @@ fn what_was_read_of_a_line_is_right_under_it() {
     assert_eq!(above(&s, "SPI MISO").as_deref(), Some("MISO"));
     assert_eq!(above(&s, "I2C").as_deref(), Some("SDA"));
     assert_eq!(above(&s, "UART bytes").as_deref(), above(&s, "UART").as_deref());
-    // each stands by itself: marked as a bus's first row under its line
-    assert!(s.lanes().iter().filter(|l| l.label.starts_with("SPI ")).all(|l| l.head));
+    // each stands by itself: marked as a bus's first row under its line (the flash's, which stands above the MISO's)
+    let of_spi = |l: &&wireskein_view::layout::Lane| l.label.starts_with("SPI ");
+    assert!(
+        s.lanes()
+            .iter()
+            .filter(of_spi)
+            .all(|l| l.head != l.label.ends_with("MISO"))
+    );
     // MISO hidden: its row with it, the MOSI's stays
     let (key, hidden) = ("MISO".to_string(), true);
     s.apply(Command::HideChannel { key, hidden }).unwrap();
@@ -1273,12 +1283,16 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     }
     // another bus is as it was; a data line of an SPI bus hidden leaves the other's row
     let spi = claim(&s, "spi", "MOSI");
-    assert_eq!(rows_of(&s, spi).len(), 2);
+    assert_eq!(rows_of(&s, spi).len(), 3);
     let miso = s.lanes().into_iter().find(|l| l.label == "SPI MISO").unwrap();
     assert_eq!(s.row_eye(&miso).unwrap().0, "Hide SPI MISO");
     let of_spi = wireskein_view::rows::lines_of(&s.analysis().unwrap().claims[spi]);
     s.apply(hide(&miso.row, true, spi)).unwrap();
-    assert_eq!(rows_of(&s, spi), [("SPI MOSI".to_string(), true, 1)]);
+    let left = [
+        ("SPI MOSI".to_string(), true, 0),
+        ("SPI NOR flash".to_string(), true, 1),
+    ];
+    assert_eq!(rows_of(&s, spi), left);
     // the other UART (RX, another line) has its rows: hidden is by the bus's protocol and lines
     let rx = claim(&s, "uart", "RX");
     assert_eq!(rows_of(&s, rx).len(), 2);
@@ -1322,21 +1336,18 @@ fn a_bus_s_rows_can_be_hidden_and_stay_hidden_for_its_kind() {
     assert!(two.analysis().is_some_and(|a| a.error.is_none()));
     let uart2 = claim(&two, "uart", "TX");
     assert_eq!(rows_of(&two, uart2), [("UART".to_string(), true, 1)]);
-    assert_eq!(
-        rows_of(&two, claim(&two, "spi", "MOSI")),
-        [("SPI MOSI".to_string(), true, 1)]
-    );
+    assert_eq!(rows_of(&two, claim(&two, "spi", "MOSI")), left);
 
     // shown again: the bus's, then every bus's
     s.apply(Command::ShowRows { claim: Some(uart) }).unwrap();
     assert_eq!(rows_of(&s, uart).len(), 2);
-    assert_eq!(rows_of(&s, spi).len(), 1);
+    assert_eq!(rows_of(&s, spi).len(), 2);
     assert_eq!(
         s.command_for("lanes.rows_show"),
         Some(Command::ShowRows { claim: None })
     );
     s.apply(Command::ShowRows { claim: None }).unwrap();
-    assert_eq!(rows_of(&s, spi).len(), 2);
+    assert_eq!(rows_of(&s, spi).len(), 3);
     assert!(s.layout.hidden_rows.is_empty() && s.command_for("lanes.rows_show").is_none());
 
     // the menu over a bus's row hides it

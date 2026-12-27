@@ -70,6 +70,41 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: サーボのパルス {from}〜{to} ms（{freq}）",
     ),
     (
+        "does.phases",
+        "{line}: a stepper motor's four phases, full steps: {steps} steps ({most} one way, {least} the other), {speed} a second",
+        "{line}: ステッピングモーターの 4 相（フルステップ）。{steps} ステップ（片方へ {most}、逆へ {least}）、1 秒に {speed} ステップ",
+    ),
+    (
+        "does.phases_half",
+        "{line}: a stepper motor's four phases, half steps: {steps} steps ({most} one way, {least} the other), {speed} a second",
+        "{line}: ステッピングモーターの 4 相（ハーフステップ）。{steps} ステップ（片方へ {most}、逆へ {least}）、1 秒に {speed} ステップ",
+    ),
+    (
+        "does.phases_wave",
+        "{line}: one after another, as a stepper motor's four phases (one at a time) or the digits of a display: {steps} steps, {speed} a second",
+        "{line}: 1 本ずつ順番に High（ステッピングモーターの 4 相や、数字表示の切り替えなど）。{steps} ステップ、1 秒に {speed} ステップ",
+    ),
+    (
+        "does.trigger",
+        "{line}: the trigger of an ultrasonic distance sensor, {count} times (its echo: {with})",
+        "{line}: 超音波センサーのトリガー {count} 回（エコーは {with}）",
+    ),
+    (
+        "does.echo",
+        "{line}: the echo of an ultrasonic distance sensor: {far} cm, the last {last} cm ({count} times)",
+        "{line}: 超音波センサーのエコー: {far} cm、最後は {last} cm（{count} 回）",
+    ),
+    (
+        "does.echo_none",
+        "{line}: the echo of an ultrasonic distance sensor: nothing came back, {count} times",
+        "{line}: 超音波センサーのエコー: {count} 回とも何も戻らず",
+    ),
+    (
+        "does.contact",
+        "{line}: a button's or a switch's contact, {presses} times for {held}, bouncing up to {bounce}",
+        "{line}: ボタンやスイッチの接点 {presses} 回（{held}）。ばたつき（チャタリング）は最長 {bounce}",
+    ),
+    (
         "does.ppm",
         "{line}: a radio receiver's {channels} channels (PPM), at {freq}: {ms} ms",
         "{line}: ラジコン受信機の {channels} チャンネル（PPM、{freq}）: {ms} ms",

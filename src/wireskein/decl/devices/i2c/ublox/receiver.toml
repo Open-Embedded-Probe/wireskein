@@ -1,0 +1,10 @@
+# A satellite receiver on its I2C port (DDC). Written by hand from the protocol specification: NMEA and its own frames
+# come as one stream, so it
+# has a reader of its own (crates/wireskein-core/src/i2cframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "u-blox"
+bus = "i2c"
+kind = "satellites"
+addresses = [0x42]

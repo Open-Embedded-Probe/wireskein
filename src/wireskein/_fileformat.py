@@ -982,12 +982,16 @@ def _rewrite(path: str | Path, drop: str) -> None:
 
 def sniff(path: str | Path) -> str | None:
     """What a file is, by its content (wireskein-format §2.3): "wireskein",
-    "sr" (a sigrok session), "vcd" (a Value Change Dump), "csv" (the lines as CSV, as convert OUT.csv writes them), or None. A WireSkein file of a version this one
-    does not know is "wireskein" too; read_header() says why it cannot read it."""
+    "sr" (a sigrok session), "vcd" (a Value Change Dump), "csv" (the lines as CSV, as convert OUT.csv writes them),
+    "isf", "trc", "saleae" or "bin" (what Tektronix's, LeCroy's, Logic 2, Keysight's, RIGOL's or Siglent's save),
+    or None. A WireSkein file of a version this one does not know is "wireskein" too; read_header() says why it cannot
+    read it."""
     try:
         with open(path, "rb") as f:
             head = f.read(4096)
         if head[:4] != b"PK\x03\x04":                 # not a zip: a VCD or a CSV (text) or nothing we read
+            if (k := wave(head)) is not None:
+                return k
             from ._engine.csvio import looks_like
             if looks_like(head):
                 return "csv"
@@ -1003,6 +1007,22 @@ def sniff(path: str | Path) -> str | None:
             return "sr" if {"version", "metadata"} <= names else None
     except (OSError, zipfile.BadZipFile, ValueError, AttributeError):
         return None
+
+
+def wave(head: bytes) -> str | None:
+    """Which of the files a channel each the first bytes are of (wireskein-io's `waves::kind_of`)."""
+    if head.startswith(b"<SALEAE>"):
+        return "saleae"
+    if b"WAVEDESC" in head[:64]:
+        return "trc"
+    if head[:2] in (b"AG", b"RG") and all(c in b"0123456789 \0" for c in head[2:4]) and any(
+            128 <= int.from_bytes(head[at:at + 4], "little") <= 1024 for at in (12, 16)):
+        return "bin"
+    word = [int.from_bytes(head[at:at + 4], "little") for at in (0, 4, 8, 12, 16, 20, 0x20, 0x48, 0x70, 0x98)]
+    if word[0] == 4 and 0x400 <= word[1] <= 0x100000 and max(word[2:6]) <= 1 and max(word[6:]) <= 16:
+        return "bin"                             # (a Siglent's, format 4)
+    text = head[:512].lstrip().removeprefix(b":").upper()
+    return "isf" if text.startswith((b"WFMP", b"WFMO", b"BYT_N")) else None
 
 
 def not_known(path: str | Path) -> str:
@@ -1024,8 +1044,9 @@ def not_known(path: str | Path) -> str:
         return "not allowed to read it"
     except (OSError, zipfile.BadZipFile, ValueError, NotImplementedError):
         return "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
-    return ("not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of times and values (another format: convert "
-            "it to a WireSkein file with wireskein.capture)")
+    return ("not a WireSkein file, a sigrok session (.sr), a VCD, a CSV of times and values, nor a wave as an "
+            "oscilloscope or Logic 2 saves it (.isf, .trc, .bin) (another format: convert it to a WireSkein file with "
+            "wireskein.capture)")
 
 
 TICKS_MAX = 1 << 56           # the longest a part can be, and the largest tick a file may name (§3.4)

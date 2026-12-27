@@ -1,0 +1,9 @@
+# Chips that keep keys and sign with them. Written by hand from the data sheets: commands with a CRC-16, so it
+# has a reader of its own (crates/wireskein-core/src/i2cframes.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ATECC608 / ATSHA204"
+bus = "i2c"
+kind = "key_chip"
+addresses = [0x35, 0x36, 0x58, 0x60, 0x64, 0x6A, 0x6C]

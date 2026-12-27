@@ -516,13 +516,12 @@ pub fn measured(protocol: &str, layers: &Map<String, Value>, devices: Option<&Va
         if got.is_empty() {
             got = last_values(rows("modules"));
         }
-        let address = [&d["evidence"]["address"], &d["address"]]
-            .into_iter()
-            .find(|a| a.is_i64());
         for mut v in got {
             v["device"] = d["device"].clone();
-            if let Some(a) = address {
-                v["address"] = a.clone();
+            for k in ["address", "behind"] {
+                if let Some(x) = [&d["evidence"][k], &d[k]].into_iter().find(|x| !x.is_null()) {
+                    v[k] = x.clone();
+                }
             }
             out.push(v);
         }
@@ -541,6 +540,18 @@ pub fn measured(protocol: &str, layers: &Map<String, Value>, devices: Option<&Va
     out
 }
 
+/// "SHT30 0x44", "SHT30 0x44 ch 3" behind a switch (Python's `summary.part_text`).
+pub fn part_text(name: &str, address: Option<i64>, channel: Option<i64>) -> String {
+    let mut s = name.to_string();
+    if let Some(a) = address {
+        s += &format!(" 0x{a:02x}");
+    }
+    if let Some(c) = channel {
+        s += &format!(" ch {c}");
+    }
+    s
+}
+
 /// The parts on a bus known by what they said, a line each: the name, how sure, the address where it has one, the last
 /// of each value it gave (Python's `export.known_devices`).
 fn known_devices(lay: &Map<String, Value>) -> Option<Value> {
@@ -550,6 +561,9 @@ fn known_devices(lay: &Map<String, Value>) -> Option<Value> {
         let mut d = json!({"device": m["device"], "level": m["level"]});
         if let Some(a) = m["evidence"].get("address").filter(|a| a.is_i64()) {
             d["address"] = a.clone();
+        }
+        if let Some(b) = m["evidence"].get("behind") {
+            d["behind"] = b.clone();
         }
         let got = last_values(m["messages"].as_array().into_iter().flatten());
         let got = match lay.get("modules").and_then(|v| v.as_array()) {
@@ -1113,7 +1127,8 @@ pub fn analyze_file_asked(
                 head.insert("tick0".into(), json!(t0));
             }
         } else {
-            head.insert("tick0".into(), json!(0));
+            // (an oscilloscope's segments: where each is from the first)
+            head.insert("tick0".into(), json!(p.tick0.filter(|_| cap.n_parts > 1).unwrap_or(0)));
         }
         head.extend(wireskein_io::wsk::part_keys(&p.meta));
         // a long part read in pieces (a WireSkein file's part straight from the file, a block at a time)

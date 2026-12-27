@@ -401,7 +401,19 @@ def _fit(m: Match) -> float | None:
     return sum(not n.startswith("0x") for n in asked) / max(1, len(asked))
 
 
+FRAMED = ("pn532", "key_chip", "satellites", "onewire_bridge")       # (read by the Rust core alone, i2cframes.rs)
+
+
 def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> list[Match]:
+    """The packs on an I2C bus's transactions (`_on_one_bus`), those behind a switch each on its channel."""
+    out = _on_one_bus(txs, packs, addr_db)
+    switches = {m.evidence["address"] for m in out if "channels" in m.evidence}
+    if not switches:
+        return out
+    return i2cparts.behind(out, switches, txs, lambda ts: _on_one_bus(ts, packs, addr_db))
+
+
+def _on_one_bus(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> list[Match]:
     """Identified / consistent packs are claims; everything that only shares the bus
     address (packs without evidence, chip-DB names) is one candidate list per address."""
     # (a chip framed as I2C is, with no address: what it says is its own, whether the chip answers or not)
@@ -412,7 +424,7 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
     claims, cands = [], {a: {} for a in seen}
     for p in packs.i2c(seen):
         kind = p["device"]["kind"]
-        if kind == "tm1637":
+        if kind in ("tm1637", *FRAMED):
             continue
         if kind == "hd44780":
             for a in sorted(set(p["device"]["addresses"]) & set(seen)):
@@ -502,7 +514,7 @@ def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:
     parts whose packs fit what is sent (spiparts.py)."""
     out = []
     for p in packs.bus("spi"):
-        if p["device"].get("kind") == "display":
+        if p["device"].get("kind") in ("display", "max7219"):       # (the latter: by the Rust core alone)
             continue
         if (got := spiparts.read(p, lines, spans)) is not None:
             level, ev, msgs = got

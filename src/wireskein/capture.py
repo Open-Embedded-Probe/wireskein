@@ -75,7 +75,8 @@ class Part:
 
     @classmethod
     def _from_view(cls, v) -> Part:
-        p = cls(v.n_samples, None, {k: v.meta[k] for k in fileformat.PART_META if k in v.meta}, 0)
+        p = cls(v.n_samples, None, {k: v.meta[k] for k in fileformat.PART_META if k in v.meta},
+                v.meta.get("tick0", 0) if v.meta.get("n_parts", 1) > 1 else 0)
         p._view = v
         return p
 
@@ -156,11 +157,12 @@ def read(path: str | Path) -> Capture:
     path = Path(path)
     kind = fileformat.sniff(path)
     if kind != "wireskein":
-        from .decode import _load
-        v = _load(path)
+        from .decode import _load_all
+        views = _load_all(path)
+        v = views[0]
         meta = {k: x for k, x in v.meta.items() if k not in fileformat.PART_META and k not in _VIEW_ONLY}
         return Capture(fileformat._fraction(v.meta.get("tick_hz") or Fraction(v.rate).limit_denominator(10**9)),
-                       [Part._from_view(v)], meta=meta, path=path)
+                       [Part._from_view(x) for x in views], v.meta.get("layout", "timeline"), meta=meta, path=path)
     raw = fileformat.read_header(path)
     with fileformat.readable(path):
         parts = [Part._from_file(path, k, fileformat.part_view(raw, k)) for k in range(len(raw["parts"]))]

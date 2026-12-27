@@ -71,6 +71,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/liteon/ltr303.toml",
     "i2c/liteon/ltr390.toml",
     "i2c/liteon/ltr553.toml",
+    "i2c/maxim/ds2482.toml",
     "i2c/maxim/ds3231.toml",
     "i2c/maxim/max17048.toml",
     "i2c/maxim/max30100.toml",
@@ -78,6 +79,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/melexis/mlx90614.toml",
     "i2c/memsic/mmc5603.toml",
     "i2c/memsic/mmc5983.toml",
+    "i2c/microchip/atecc608.toml",
     "i2c/microchip/cap1188.toml",
     "i2c/microchip/cap1203.toml",
     "i2c/microchip/eeprom.toml",
@@ -99,6 +101,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/nxp/pcf85063.toml",
     "i2c/nxp/pcf8523.toml",
     "i2c/nxp/pcf8563.toml",
+    "i2c/nxp/pn532.toml",
     "i2c/omnivision/ov2640.toml",
     "i2c/omnivision/ov5640.toml",
     "i2c/omnivision/ov7670.toml",
@@ -162,6 +165,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/tmp116.toml",
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
+    "i2c/ublox/receiver.toml",
     "i2c/vishay/vcnl4040.toml",
     "i2c/vishay/veml6075.toml",
     "i2c/vishay/veml7700.toml",
@@ -170,6 +174,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "spi/analog/adxl345.toml",
     "spi/analog/max31855.toml",
     "spi/analog/max6675.toml",
+    "spi/analog/max7219.toml",
     "spi/analog/mcp3008.toml",
     "spi/analog/mcp3208.toml",
     "spi/bosch/bme280.toml",
@@ -512,6 +517,7 @@ fn crc8(data: &[u8], poly: u8, init: u8) -> u8 {
 }
 
 /// An I2C transaction as the packs read it.
+#[derive(Clone)]
 pub struct Tx {
     pub s: Value,
     pub e: Value,
@@ -1041,9 +1047,21 @@ fn fit(m: &Match) -> Option<f64> {
     Some(has as f64 / asked.len().max(1) as f64)
 }
 
+/// The packs on an I2C bus's transactions (`on_one_bus`), those behind a switch each on its channel.
+pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
+    let out = on_one_bus(txs, packs);
+    let switches: BTreeSet<i64> = (out.iter().filter(|m| m.evidence.contains_key("channels")))
+        .filter_map(|m| m.evidence["address"].as_i64())
+        .collect();
+    if switches.is_empty() {
+        return out;
+    }
+    crate::i2cparts::behind(out, &switches, txs, |ts| on_one_bus(ts, packs))
+}
+
 /// The packs on an I2C bus's transactions: identified / consistent ones are claims; packs that only share an address
 /// one candidate list per address.
-pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
+fn on_one_bus(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     // (a chip framed as I2C is, with no address: what it says is its own, whether the chip answers or not)
     for p in packs.i2c(&txs.iter().map(|t| t.addr).collect()) {
         if kind(&p) == TM1637
@@ -1059,6 +1077,15 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     for p in packs.i2c(&seen) {
         let d = device(&p);
         let (kind, addrs) = (kind(&p), addresses(d));
+        if let Some(&(_, read)) = FRAMED.iter().find(|x| x.0 == kind) {
+            for &a in seen.iter().filter(|a| addrs.contains(a)) {
+                if let Some(mut m) = read(&name(d), a, txs) {
+                    m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
+                    claims.push(m);
+                }
+            }
+            continue;
+        }
         if [HD44780, OLED, ADS1115, EEPROM, SWITCH, HT16K33].contains(&kind) {
             for &a in seen.iter().filter(|a| addrs.contains(a)) {
                 let maybe = kind == ADS1115 || kind == EEPROM;
@@ -1151,6 +1178,17 @@ const EEPROM: &str = "eeprom";
 const SWITCH: &str = "switch";
 const HT16K33: &str = "ht16k33";
 const DISPLAY: &str = "display";
+const MAX7219: &str = "max7219";
+
+type Framed = fn(&str, i64, &[Tx]) -> Option<Match>;
+
+/// Those told by frames or commands of their own (`i2cframes`).
+const FRAMED: [(&str, Framed); 4] = [
+    ("pn532", crate::i2cframes::pn532),
+    ("key_chip", crate::i2cframes::key_chip),
+    ("satellites", crate::i2cframes::satellites),
+    ("onewire_bridge", crate::i2cframes::onewire_bridge),
+];
 
 pub(crate) fn kind(p: &toml::Table) -> &str {
     device(p).get("kind").and_then(|v| v.as_str()).unwrap_or("")
@@ -1174,7 +1212,13 @@ pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &P
     let packs = packs.bus("spi");
     let packs = packs.iter().filter(|p| kind(p) != DISPLAY);
     let mut out: Vec<Match> = packs
-        .filter_map(|p| crate::spiparts::read(p, lines, spans, flash))
+        .filter_map(|p| match kind(p) {
+            MAX7219 => crate::max7219::read(&name(device(p)), lines, spans).map(|mut m| {
+                m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
+                m
+            }),
+            _ => crate::spiparts::read(p, lines, spans, flash),
+        })
         .collect();
     // (a part told surely, or by all that it is sent: no other whose commands fit as well)
     let pin = |m: &Match| m.evidence.get("command_pin").cloned();

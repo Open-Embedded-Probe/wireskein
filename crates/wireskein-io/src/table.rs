@@ -307,7 +307,7 @@ pub fn looks_like(bytes: &[u8]) -> bool {
 
 /// The worth of the last digit each time is written with: of those with an exponent each its own, of the others the
 /// finest (zeros at the end may be left out).
-fn quanta(texts: &[&str]) -> Vec<f64> {
+pub(crate) fn quanta(texts: &[&str]) -> Vec<f64> {
     let each: Vec<(bool, i32)> = texts
         .iter()
         .map(|s| {
@@ -323,7 +323,7 @@ fn quanta(texts: &[&str]) -> Vec<f64> {
 }
 
 /// The roundest rate within `off` of `rate` (a share of it): of the fewest digits, itself or its period.
-fn round_rate(rate: f64, off: f64) -> (i64, i64) {
+pub(crate) fn round_rate(rate: f64, off: f64) -> (i64, i64) {
     for k in 0..12usize {
         for (x, up) in [(rate, false), (1.0 / rate, true)] {
             let s = format!("{x:.k$e}");

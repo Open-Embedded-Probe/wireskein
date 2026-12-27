@@ -102,7 +102,7 @@ function inHandle(h: Handle): Place {
   };
 }
 
-const TYPES = [{ accept: { 'application/octet-stream': ['.wireskein', '.sr', '.vcd', '.csv'] } }];
+const TYPES = [{ accept: { 'application/octet-stream': ['.wireskein', '.sr', '.vcd', '.csv', '.isf', '.trc', '.bin'] } }];
 
 /** The browser's own dialog that gives files with their places: those chosen, null when it was closed, undefined
  * where there is none (or it may not be opened here: a page inside another). */

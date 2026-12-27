@@ -176,40 +176,57 @@ pub struct Claim {
     pub measured: Vec<Value>,
 }
 
+/// Where a part is on a bus with a switch on it (docs/analysis-format.md §3 `behind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct Behind {
+    pub channel: i64,
+    pub switch: i64,
+}
+
 /// A part on a bus: what it is, or what it may be by its address alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub addr: Option<i64>,
+    /// the switch it is behind, and on which of its channels
+    pub behind: Option<Behind>,
     pub names: Vec<String>,
     pub known: bool,
 }
 
 impl Part {
-    /// "BME280 0x76".
+    /// "BME280 0x76", "BME280 0x76 ch 3".
     pub fn text(&self) -> String {
-        let names = self.names.join(", ");
-        self.addr.map_or(names.clone(), |a| format!("{names} 0x{a:02x}"))
+        wireskein_analysis::part_text(&self.names.join(", "), self.addr, self.behind.map(|b| b.channel))
     }
 }
 
 /// The parts of a bus's `devices` (its layer, or beside a final reading: the known ones), in their addresses' order.
 pub fn parts_of(devices: Option<&Value>) -> Vec<Part> {
     let all = devices.and_then(|d| d.as_array()).into_iter().flatten();
-    let mut out: Vec<Part> = all
-        .filter_map(|d| {
-            let known = d["level"] != "address_only";
-            let names = if known {
-                vec![d["device"].as_str()?.to_string()]
-            } else {
-                let chips = d["evidence"]["chips"].as_array()?;
-                chips.iter().filter_map(|c| c.as_str().map(String::from)).collect()
-            };
-            let addr = d["evidence"]["address"].as_i64().or(d["address"].as_i64());
-            Some(Part { addr, names, known })
-        })
-        .collect();
-    out.sort_by_key(|p| (p.addr, !p.known));
+    let mut out: Vec<Part> = all.filter_map(part_of).collect();
+    out.sort_by_key(|p| (p.addr, !p.known, p.behind.map(|b| (b.switch, b.channel))));
     out
+}
+
+fn part_of(d: &Value) -> Option<Part> {
+    let known = d["level"] != "address_only";
+    let names = if known {
+        vec![d["device"].as_str()?.to_string()]
+    } else {
+        let chips = d["evidence"]["chips"].as_array()?;
+        chips.iter().filter_map(|c| c.as_str().map(String::from)).collect()
+    };
+    let addr = d["evidence"]["address"].as_i64().or(d["address"].as_i64());
+    let behind = [&d["evidence"]["behind"], &d["behind"]]
+        .into_iter()
+        .find(|b| b.is_object());
+    let behind = behind.and_then(|b| serde_json::from_value(b.clone()).ok());
+    Some(Part {
+        addr,
+        behind,
+        names,
+        known,
+    })
 }
 
 /// Who does not answer on a bus, where its reading tells.
@@ -468,7 +485,14 @@ fn short_of(it: &Value, text: &str) -> String {
             .trim_end()
             .into();
     }
+    // (a module's: without its name, the same in every message; the message's own, whole)
+    if let Some(said) = word("module").and_then(|m| text.strip_prefix(m)?.strip_prefix(": ")) {
+        let end = said.find([' ', ',', ':', ';']).unwrap_or(said.len());
+        return said[..end].into();
+    }
     match word("read").or(word("write")) {
+        // (as short as a register's name: itself)
+        Some(_) if text.chars().count() <= 8 => text.into(),
         Some(register) => register.into(),
         // (cut, not at a comma; without whom it is of, the same in every message: "unit 1: ", "ch 1 ")
         None => {
@@ -703,6 +727,12 @@ pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>,
             }
         }
     }
+    // (what it says first, how its clock was last)
+    columns.sort_by_key(|k| match k.as_str() {
+        "text" => 0,
+        "high_ns" | "period_ns" => 2,
+        _ => 1,
+    });
     let starts: Vec<Tick> = items.iter().map(|x| tick_of(x.get("s")).unwrap_or(0)).collect();
     let (mut restored, mut repaired, mut incomplete) = (0, 0, 0);
     let mut tr = Vec::with_capacity(items.len());
@@ -959,6 +989,8 @@ fn claim_of(
     let anchor = roles
         .iter()
         .find(|(r, _)| DATA_ROLES.contains(&r.as_str()))
+        // (a JTAG's scans: under the last of its data)
+        .or(roles.iter().rfind(|(r, _)| r == "tdo" || r == "tdi"))
         .or(roles.last())
         .map(|(_, n)| n.clone())
         .filter(|n| line_names.contains(n));
@@ -1034,11 +1066,14 @@ fn claim_of(
                 } else if k == "devices"
                     && let Some(a) = v.as_array()
                 {
-                    // each device a pack identified on the bus, its messages
-                    for d in a {
+                    // each device a pack identified on the bus, its messages; several of a kind by where they are
+                    let said = |d: &Value| d["messages"].as_array().is_some_and(|m| !m.is_empty());
+                    for d in a.iter().filter(|d| said(d)) {
                         let name = d["device"].as_str().unwrap_or("device");
+                        let alike = a.iter().filter(|o| said(o) && o["device"] == d["device"]).count();
+                        let called = part_of(d).filter(|_| alike > 1).map_or(name.into(), |p| p.text());
                         if let Some(rows) = d.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
-                            layers.push((0, layer_of(name, rows)));
+                            layers.push((0, layer_of(&called, rows)));
                         }
                     }
                 }
@@ -1371,6 +1406,12 @@ mod tests {
         // (beside a final reading)
         let short = json!([{"device": "SHT30", "level": "identified", "address": 0x44}]);
         assert_eq!(parts_of(Some(&short))[0].text(), "SHT30 0x44");
+        // behind a switch: its channel too
+        let at = |c: i64| json!({"channel": c, "switch": 0x70});
+        let two = json!([{"device": "SHT30", "level": "identified", "address": 0x44, "behind": at(5)},
+                         {"device": "SHT30", "level": "identified", "evidence": {"address": 0x44, "behind": at(0)}}]);
+        let two: Vec<String> = parts_of(Some(&two)).iter().map(Part::text).collect();
+        assert_eq!(two, ["SHT30 0x44 ch 0", "SHT30 0x44 ch 5"]);
         assert!(parts_of(None).is_empty());
     }
 

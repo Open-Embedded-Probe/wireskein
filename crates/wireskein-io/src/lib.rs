@@ -26,6 +26,7 @@ pub mod sr;
 pub mod stream;
 pub mod table;
 pub mod vcd;
+pub mod waves;
 pub mod write;
 pub mod wsk;
 
@@ -140,6 +141,12 @@ pub enum Kind {
     Vcd,
     /// the lines as CSV (`csv::lines_csv`'s form)
     Csv,
+    /// a channel as an oscilloscope or Logic 2 saves it (`waves`): Tektronix's `.isf`, LeCroy's `.trc`, `.bin`
+    Isf,
+    Trc,
+    Saleae,
+    /// a Keysight's, a RIGOL's or a Siglent's `.bin`: every channel of the oscilloscope
+    Bin,
 }
 
 /// A capture: its tick (exact, numerator and denominator), whether it is complete, its parts.
@@ -178,6 +185,9 @@ pub fn sniff(bytes: &[u8]) -> Option<Kind> {
         }
         return (names.iter().any(|n| n == "version") && names.iter().any(|n| n == "metadata")).then_some(Kind::Sr);
     }
+    if let Some(k) = waves::kind_of(bytes) {
+        return Some(k);
+    }
     if csv::looks_like(bytes) {
         return Some(Kind::Csv);
     }
@@ -196,6 +206,7 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Capture, String> {
         Some(Kind::Sr) => sr::read(bytes),
         Some(Kind::Vcd) => vcd::read(&String::from_utf8_lossy(bytes)),
         Some(Kind::Csv) => csv::read(&String::from_utf8_lossy(bytes)),
+        Some(Kind::Isf | Kind::Trc | Kind::Saleae | Kind::Bin) => waves::read(bytes),
         None => Err(not_read(bytes).unwrap_or(NotRead::Other).to_string()),
     }
 }
@@ -226,7 +237,10 @@ impl std::fmt::Display for NotRead {
             NotRead::Cut => {
                 "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
             }
-            NotRead::Other => "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of times and values",
+            NotRead::Other => {
+                "not a WireSkein file, a sigrok session (.sr), a VCD, a CSV of times and values, nor a wave as an \
+                 oscilloscope or Logic 2 saves it (.isf, .trc, .bin)"
+            }
             NotRead::Disk(e) => e,
         })
     }
@@ -302,6 +316,10 @@ pub fn read(path: &Path) -> Result<Capture, String> {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
             csv::read(&String::from_utf8_lossy(&t)).map_err(at)
         }
+        Some(Kind::Isf | Kind::Trc | Kind::Saleae | Kind::Bin) => {
+            let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
+            waves::read(&t).map_err(at)
+        }
         None => Err(at(match not_read_at(path).unwrap_or(NotRead::Other) {
             NotRead::Other => format!(
                 "{} (another format: convert it to a WireSkein file with wireskein.capture)",
@@ -316,7 +334,9 @@ pub fn read(path: &Path) -> Result<Capture, String> {
 /// only part `only` of it; a .sr or a VCD (one part) as `read` reads it.
 pub fn read_parts(path: &Path, only: Option<usize>) -> Result<Capture, String> {
     if sniff_path(path) != Some(Kind::WireSkein) {
-        return read(path);
+        let mut cap = read(path)?;
+        cap.parts.retain(|p| only.is_none_or(|k| p.part == k));
+        return Ok(cap);
     }
     let at = |e: String| format!("{}: {e}", path.display());
     let f = std::fs::File::open(path).map_err(|e| at(e.to_string()))?;

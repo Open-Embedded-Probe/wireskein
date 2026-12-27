@@ -436,7 +436,7 @@ fn ublox_name(class: u8, id: u8) -> String {
 }
 
 /// u-blox's own frames (UBX), beside its GPS's NMEA.
-fn ublox(b: &[u8]) -> Option<Said> {
+pub(crate) fn ublox(b: &[u8]) -> Option<Said> {
     if b.len() < 8 || b[..2] != [0xB5, 0x62] {
         return None;
     }
@@ -615,7 +615,7 @@ fn r30x(b: &[u8]) -> Option<Said> {
 }
 
 /// NXP's NFC reader on its high speed UART.
-fn pn532(b: &[u8]) -> Option<Said> {
+pub(crate) fn pn532(b: &[u8]) -> Option<Said> {
     if b.len() < 6 || b[..3] != [0, 0, 0xFF] {
         return None;
     }

@@ -75,7 +75,7 @@ Readers decide the format by content, not by extension.
 
 1. A zip that has `wireskein.json` whose `format` starts with `"wireskein/"`: a WireSkein file. If `format` is not a version the reader supports, refuse, showing that version.
 2. A zip that has `version` and `metadata`: a sigrok `.sr` (§6).
-3. Neither: refuse as an unreadable file.
+3. Neither: not a file of this document. A reader may know other formats by their own contents (a VCD, a CSV of times and values, an instrument's own file: `convert` in interface.md); what it does not know it refuses as an unreadable file.
 
 Writers choose the output format by extension (`.sr` for sigrok, anything else for WireSkein).
 

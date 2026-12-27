@@ -6,7 +6,7 @@
     wireskein verify RUN_DIR [--junit FILE] [--json FILE] [--quiet] [--suite NAME]
     wireskein verify CAPTURE --checks JSON|@FILE [...]   one capture against a list of checks
     wireskein summary FILE|RUN_DIR [--json] [--part K] [--hint JSON|@FILE|saved]
-    wireskein convert IN OUT            (WireSkein / .sr / VCD -> WireSkein, or .sr / VCD by the name)
+    wireskein convert IN OUT            (any file read here -> WireSkein, or .sr / VCD / CSV by the name)
     wireskein capture --source oep:PORT|sigrok:DRIVER --channels NAME=ID,... --rate 20M --samples 1M
                       [--trigger NAME:rise|fall|both|high|low | NAME:rise|fall|high|low:VOLTS] [--pretrigger N]
                       [--note TEXT] -o OUT.wireskein
@@ -29,7 +29,8 @@
     wireskein align B.wireskein --to A.wireskein --reference A_LOGIC --via B_CHANNEL [--save]
                                                                another probe's capture onto A's ticks
 
-CAPTURE is a WireSkein file (.wireskein), a sigrok .sr file or a VCD.
+CAPTURE is a WireSkein file (.wireskein), a sigrok .sr file, a VCD, a CSV of times and values, or a
+wave as an oscilloscope or Logic 2 saves it (.isf, .trc, .bin).
 Files are told apart by their content, not their name; an output is a .sr when its name ends in .sr.
 Paths for --select: "<protocol>.<layer>" with wildcards, e.g. i2c.transactions,
 uart.lines, spi.transfers, rvswd.dm, *.final, i2c.* .
@@ -143,6 +144,9 @@ def image_cmd(args) -> None:
 
 def info(args) -> None:
     from . import _fileformat as fileformat
+    if fileformat.sniff(args.file) not in ("wireskein", None):
+        raise ValueError(f"{args.file}: `info` shows a WireSkein file (.wireskein), and this is another format's: "
+                         "`wireskein FILE` says what it holds")
     raw = fileformat.read_header(args.file)
     parts = fileformat.read_parts(args.file)
     tick = fileformat.tick_hz(raw)
@@ -1135,8 +1139,9 @@ def convert(args) -> None:
         from ._engine import csvtable
         with open(args.output, "rb") as f:
             head = f.read(csvtable.HEAD)
-            if csvtable.looks_like(head) and not head.startswith(b"time_s,tick,"):
-                raise ValueError(f"{args.output}: an instrument's CSV is not written over; name a new file last")
+            own = fileformat.wave(head) or csvtable.looks_like(head)
+            if own and not head.startswith(b"time_s,tick,"):
+                raise ValueError(f"{args.output}: an instrument's file is not written over; name a new file last")
     if part is None and fileformat.sniff(args.input) == "wireskein":
         head = fileformat.read_header(args.input)
         if len(head["parts"]) > 1:
@@ -1187,8 +1192,8 @@ def convert(args) -> None:
         names = {c.name for c in cap.channels} | {a.name for a in cap.analog} | {t.name for t in cap.events}
         cap.meta["extras"] = fileformat.cut_extras(cap.meta["extras"], part or 0, s0, s1, names)
     meta = {k: v for k, v in cap.meta.items()
-            if k not in ("file", "sr_file", "vcd_file", "tick_hz", "unitsize", "extras", "skipped_channels",
-                         "vcd_not_read")}
+            if k not in ("file", "sr_file", "vcd_file", "isf_file", "trc_file", "saleae_file", "bin_file", "tick_hz",
+                         "unitsize", "extras", "skipped_channels", "vcd_not_read")}
     if part is not None and cap.meta.get("n_parts", 1) > 1:   # one part, asked for: the others are left on purpose
         n = cap.meta["n_parts"]
         meta["from_part"] = {"part": part, "of": n, "layout": cap.meta.get("layout"),

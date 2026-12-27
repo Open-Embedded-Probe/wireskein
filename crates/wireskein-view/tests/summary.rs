@@ -378,3 +378,45 @@ fn who_does_not_answer_is_in_the_document_and_on_the_bus_s_row() {
         assert!(sum(b).text().iter().any(|l| l.ends_with(en)), "{:?}", sum(b).text());
     }
 }
+
+#[test]
+fn with_no_bus_read_what_the_lines_do_stands_there() {
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: 1_000_000,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![wireskein_io::Line {
+            name: "PWM".into(),
+            initial: 0,
+            // (1 kHz, high for a quarter)
+            edges: (1..990).flat_map(|k| [1000 * k, 1000 * k + 250]).collect(),
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        }],
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    use wireskein_view::document::{Document, Source};
+    let kept = Source::Memory(std::sync::Arc::new(cap.clone()));
+    let mut s = session();
+    s.open(Document::from_capture(cap, "pwm", kept, 0, &[], &[]).unwrap());
+    run_jobs(&mut s);
+    let said = wireskein_view::summary::nothing_read(&s);
+    assert_eq!(said, "No bus read\nPWM: a steady square wave of 1 kHz, high 25 %");
+}

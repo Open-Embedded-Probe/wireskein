@@ -318,8 +318,11 @@ impl Session {
     }
 }
 
-/// "20 transfers", "転送 20".
+/// "20 transfers", "転送 20"; of what a part was told, by its name: "SHT30 ×20".
 pub fn count_text(n: usize, layer: &str, lang: Lang) -> String {
+    if layer.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()) {
+        return format!("{} ×{n}", layer_name(layer, lang));
+    }
     fill(
         tr("results.count", lang),
         &[("n", n.to_string()), ("what", layer_name(layer, lang))],

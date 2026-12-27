@@ -161,10 +161,11 @@ fn read(clk: &Channel, dat: &Channel, rate: f64, k: i64) -> Option<Candidate> {
         rows.push(row);
     }
     let share = held as f64 / (begins.len() - cut).max(1) as f64;
-    if rows.is_empty() || share < SHARE || stray as f64 > STRAY * rises.len() as f64 {
+    // (none answered as a sensor does: another bus's, or no sensor there)
+    let good = rows.iter().filter(|r| r["ok"] == true).count();
+    if good == 0 || share < SHARE || stray as f64 > STRAY * rises.len() as f64 {
         return None;
     }
-    let good = rows.iter().filter(|r| r["ok"] == true).count();
     Some(candidate(
         "sht1x",
         &[("clk", clk.name), ("data", dat.name)],

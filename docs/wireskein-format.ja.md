@@ -75,7 +75,7 @@ UTF-8 の JSON オブジェクトです。
 
 1. `wireskein.json` があり、その `format` が `"wireskein/"` で始まる zip: WireSkein のファイルです。`format` が読み込み側の対応する版でなければ、その版を示して拒否します。
 2. `version` と `metadata` がある zip: sigrok の `.sr` です（§6）。
-3. どちらでもない: 読めないファイルとして拒否します。
+3. どちらでもない: この文書のファイルではありません。ほかの形式（VCD、時刻と値の CSV、測定器の保存ファイル。interface.ja.md の `convert`）を中身で見分けて読んでもかまいません。見分けられないものは、読めないファイルとして拒否します。
 
 書き込み側は、出力の形式を拡張子で選びます（`.sr` なら sigrok、それ以外は WireSkein）。
 

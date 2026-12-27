@@ -25,7 +25,7 @@ def switch(addr: int, txs: list[dict]) -> tuple[dict, list[dict]] | bool:
         if len(b) != 1 or t["rw"] == "read" and now is not None and b[0] != now:
             return False
         on = [str(k) for k in range(8) if b[0] >> k & 1]
-        text = f"channel{'s' * (len(on) > 1)} {', '.join(on)}" if on else "no channel"
+        text = f"ch {', '.join(on)}" if on else "no channel"
         if t["rw"] == "read":
             back += now is not None and bool(on)
             out.append({**_span(t), "read": "channels", "value": b.hex(), "text": f"read back: {text}"})
@@ -38,6 +38,54 @@ def switch(addr: int, txs: list[dict]) -> tuple[dict, list[dict]] | bool:
     if not used or len(chosen) < 2 and not back:
         return bool(out)
     return {"channels": len(chosen), "read_back": back}, out
+
+
+def _chosen(switches: set[int], txs: list[dict]) -> list[tuple[int, int] | None | bool]:
+    """The one channel open at each transaction, (switch, channel); None: no one channel; False: not known, before the
+    first is chosen."""
+    at, now = [], {}
+    for t in txs:
+        b = bytes(t["bytes"])
+        if t["addr"] in switches and t.get("addr_ack", True) and t["rw"] != "read" and len(b) == 1:
+            now[t["addr"]] = b[0]
+        on = [(a, v.bit_length() - 1) for a, v in now.items() if v]
+        at.append(False if not now else on[0] if len(on) == 1 else None)
+    # (a loop's channels come in turn: what was open at first is what came before the first chosen comes again)
+    runs = [c for k, c in enumerate(at) if c is not False and (not k or at[k - 1] != c)]
+    again = next((k for k in range(1, len(runs)) if runs[k] == runs[0]), None)
+    if again and runs[again - 1]:
+        at = [runs[again - 1] if c is False else c for c in at]
+    return at
+
+
+def behind(found: list, switches: set[int], txs: list[dict], read) -> list:
+    """The parts of a bus with switches on it, each with the channel it is behind (evidence `behind`): the one that is
+    open whenever it is spoken to. An address spoken to on several is a part on each, read by itself, where each of them
+    tells what it is as well as all together do (`read`: the packs on some transactions); else it is before the
+    switch."""
+    rank = {"address_only": 0, "consistent": 1, "identified": 2}
+    at = _chosen(switches, txs)
+    of = {}                                             # (address: its transactions by the channel open)
+    for t, c in zip(txs, at):
+        if t["addr"] not in switches and t.get("addr_ack", True):
+            of.setdefault(t["addr"], {}).setdefault(c, []).append(t)
+    out = [m for m in found if m.evidence.get("address") not in of]
+    for a, by in sorted(of.items()):
+        ms = [m for m in found if m.evidence.get("address") == a]
+        on = sorted(c for c in by if c)
+        if None not in by and len(on) == 1:
+            for m in ms:
+                m.evidence["behind"] = {"channel": on[0][1], "switch": on[0][0]}
+        elif None not in by and len(on) > 1:
+            each = [read(by[c]) for c in on]
+            least = max([1, *(rank[m.level] for m in ms)])
+            if all(e and min(rank[m.level] for m in e) >= least for e in each):
+                for c, e in zip(on, each):
+                    for m in e:
+                        m.evidence["behind"] = {"channel": c[1], "switch": c[0]}
+                ms = [m for e in each for m in e]
+        out += ms
+    return out
 
 
 def _digits(b: bytes) -> str | None:

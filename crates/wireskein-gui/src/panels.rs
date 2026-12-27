@@ -542,7 +542,7 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         if cx.u.dialogs
             && ui.button(t("ui.browse")).clicked()
             && let Some(p) = rfd::FileDialog::new()
-                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv"])
+                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv", "isf", "trc", "bin"])
                 .pick_file()
         {
             cx.t.compare.path = p.to_string_lossy().into();

@@ -190,6 +190,7 @@ fn claims_of(s: &Session, a: &wireskein_view::analysis::Analysis, hidden: &[usiz
     let rows = |i: usize| if main { s.bus_rows(i) } else { vec![] };
     json!({
         "error": a.error,
+        "none": (main && a.claims.is_empty()).then(|| wireskein_view::summary::nothing_read(s)),
         "origin": format!("{:?}", a.origin),
         "claims": a.claims.iter().enumerate().map(|(i, c)| {
             let conf = c.confidence();
