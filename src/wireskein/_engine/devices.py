@@ -286,6 +286,9 @@ def _i2c_command_table(pack, txs) -> Match | None:
     ev = {"known_commands": known, "unknown_commands": unknown, "crc_passed": passed, "crc_failed": failed}
     if passed >= 2 and failed == 0:
         level = "identified"
+    # (answers whose checks fail, every one: another chip's, its command the same)
+    elif not passed and failed >= 3:
+        level = "address_only"
     elif (known + again >= 3 or passed and not failed) and known / (known + unknown) >= 0.8:
         level = "consistent"
     else:

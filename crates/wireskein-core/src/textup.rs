@@ -266,6 +266,17 @@ fn midi(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
     })
 }
 
+/// A radio receiver's frames: SBUS, iBUS, CRSF.
+fn rc(v: &[i64], st: &[i64], cs: f64, baud: f64) -> Option<Child> {
+    let vb: Vec<u8> = v.iter().map(|&x| u8::try_from(x).ok()).collect::<Option<_>>()?;
+    let msgs = crate::rc::frames(&vb, st, cs, baud);
+    (!msgs.is_empty()).then(|| Child {
+        name: "rc",
+        total: combine(checked(msgs.len(), 0), 0.0),
+        items: msgs.into(),
+    })
+}
+
 /// The upper readings of a UART's bytes (values, their start ticks, a character's ticks, the line's baud).
 pub fn children(v: &[i64], st: &[i64], char_samples: f64, baud: f64) -> Vec<Child> {
     let mut out = vec![];
@@ -275,6 +286,7 @@ pub fn children(v: &[i64], st: &[i64], char_samples: f64, baud: f64) -> Vec<Chil
     if crate::serial::is_midi(baud) {
         out.extend(midi(v, st, char_samples));
     }
+    out.extend(rc(v, st, char_samples, baud));
     out
 }
 

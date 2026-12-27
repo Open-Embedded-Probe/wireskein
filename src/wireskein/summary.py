@@ -447,7 +447,14 @@ def other_lines_text(does: list, buses: bool) -> list[str]:
         if d["does"] == "still":
             what = ("stays high" if d["level"] else "stays low") if "level" in d else f"stays at {d['volts']:.4g} V"
         elif d["does"] == "clock":
-            what = f"a steady square wave of {_hz(d['freq_hz'])}, high {d['duty'] * 1e2:.3g} %"
+            high = " to ".join(f"{x * 1e2:.3g}" for x in d.get("duty_range", [d["duty"]]))
+            what = f"{'a PWM' if 'duty_range' in d else 'a steady square wave'} of {_hz(d['freq_hz'])}, high {high} %"
+        elif d["does"] == "servo":
+            a, b = (f"{x * 1e3:.3g}" for x in d["high_s"])
+            what = f"a servo's pulses of {a if a == b else f'{a} to {b}'} ms, at {_hz(d['freq_hz'])}"
+        elif d["does"] == "ppm":
+            what = (f"a radio receiver's {len(d['channels_s'])} channels (PPM), at {_hz(d['freq_hz'])}: "
+                    + ", ".join(f"{x * 1e3:.3g}" for x in d["channels_s"]) + " ms")
         elif d["does"] == "fast":
             what = f"{d['changes']} changes, most within 2 samples of the last: capture faster"
         elif d["does"] == "voltage":

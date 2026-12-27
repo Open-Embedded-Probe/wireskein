@@ -230,6 +230,9 @@ class OneWirePlugin:
             told = 2 if n_pres and all(z["data"] and int(z["data"][:2], 16) in ONEWIRE_ROM for z in rs) else 1
             score = ((0.6 + 0.4 * pres) * whole * q(told * bits / 8, 2) * q(told * len(rs), 1)
                      * float(np.clip((paced - 0.5) / 0.3, 0, 1)) * degenerate(data))
+            # (a motor's PWM: lows of every length, not of a code's few: a 1's, a 0's of the master, of the device)
+            few = pc.few([x for _, x in r["low_0"] + r["low_1"]], 3, 1.4, max(1e-6 * float(c.cap.rate), 2))
+            score *= float(np.clip((few - 0.7) / 0.15, 0, 1))
             if score >= 0.2 and (best is None or score > best[0]):
                 best = (score, speed, r, dg)
         if best is None:

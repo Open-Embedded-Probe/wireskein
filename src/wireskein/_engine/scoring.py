@@ -69,6 +69,30 @@ def divided(edges, unit: float, raw=None) -> float:
     return 1.0 if share <= 0.9 else max(0.05, 1 - (share - 0.9) / 0.1)
 
 
+def tones(edges) -> float:
+    """1 unless nearly every run of a line is as long as the one before it, within a tick or 3 %, whatever its level:
+    then down to 0.05 as that share goes from 0.75 to 0.9. Such a line is square waves one after another, a buzzer's
+    tones (each `divided`, the line as a whole not); a UART's text has two runs in five so."""
+    d = np.diff(np.asarray(edges, np.int64)).astype(np.float64)
+    if len(d) < 16:
+        return 1.0
+    share = float(np.mean(np.abs(np.diff(d)) <= np.maximum(0.03 * d[:-1], 1)))
+    return float(np.clip(1 - (share - 0.75) / 0.15, 0.05, 1))
+
+
+def pulse_train(widths, unit: float, chars: int) -> float:
+    """1 but for a line of single pulses read as characters, by its pulses from rest (`widths`; a character of any
+    value has its start and most often more of them): every one of one width, a bit (`unit`) or so, 0.3 (a radio
+    receiver's channels, told by the time between pulses); hardly more pulses than the few characters they are read as
+    (`chars`), 0.5 (an interrupt's line, low for any time)."""
+    w = np.asarray(widths, np.float64)
+    if len(w) >= 16:
+        m = float(np.median(w))
+        if m < 1.5 * unit and np.mean(np.abs(w - m) <= max(0.1 * m, 1)) >= 0.95:
+            return 0.3
+    return 0.5 if 4 <= chars < 30 and len(w) <= 1.2 * chars else 1.0
+
+
 TWO_VALUES = 0.6    # characters this share or less in their two commonest values: no penalty
 
 
@@ -125,6 +149,7 @@ class DefaultScorer:
     _nmea = _checked
     _modbus_rtu = _checked
     _midi = _checked
+    _rc = _checked
 
     def _markers(self, m):
         return m["match_rate"] * (0.5 + 0.5 * m["balanced"]) if m.get("matched") else 0.0

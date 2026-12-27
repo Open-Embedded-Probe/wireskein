@@ -1047,7 +1047,9 @@ fn read(
         * gridded
         * (1.0 - framed)
         * if paced { UART_PACED } else { 1.0 }
-        * divided;
+        * divided
+        * crate::kernels::tones(ch.edges)
+        * crate::kernels::pulse_train(&crate::pulsecode::pulses(ch, 1 - idle).1, u, ok_n);
     let baud = view.rate / u;
     // an HDMI CEC line reads as characters too (each of its bits a 6-bit character of about 2000 baud): where CEC's
     // messages hold the line's low pulses, those are no UART's (Python's cec.covered)

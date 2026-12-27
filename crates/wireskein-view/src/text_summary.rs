@@ -55,6 +55,26 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {freq} の一定の繰り返し（High {duty} %）",
     ),
     (
+        "does.pwm",
+        "{line}: a PWM of {freq}, high {from} to {to} %",
+        "{line}: {freq} の PWM（High {from}〜{to} %）",
+    ),
+    (
+        "does.servo",
+        "{line}: a servo's pulses of {from} ms, at {freq}",
+        "{line}: サーボのパルス {from} ms（{freq}）",
+    ),
+    (
+        "does.servo_moves",
+        "{line}: a servo's pulses of {from} to {to} ms, at {freq}",
+        "{line}: サーボのパルス {from}〜{to} ms（{freq}）",
+    ),
+    (
+        "does.ppm",
+        "{line}: a radio receiver's {channels} channels (PPM), at {freq}: {ms} ms",
+        "{line}: ラジコン受信機の {channels} チャンネル（PPM、{freq}）: {ms} ms",
+    ),
+    (
         "does.fast",
         "{line}: {n} changes, too fast for the sampling rate",
         "{line}: 変化 {n} 回。サンプリングレートに対して速すぎます",

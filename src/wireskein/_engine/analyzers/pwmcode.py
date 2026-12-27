@@ -18,6 +18,8 @@ DSHOT_SAME = 20           # frames of one value count as so many at most
 
 OOK_BIT_S = (0.25e-3, 6e-3)
 OOK_BITS = (12, 66)       # a code's bits
+OOK_REGULAR = 4           # so many bits over and over are none
+OOK_ALIKE = (0.16, 0.9)    # the 0s' highs alike and the 1s', within this share of the bit: so many of them at least
 OOK_REST = 2.5            # the low after a code, this many bits at least
 CODED_PULSES = 24         # this many pulses at one pace, their widths of two kinds: bits of a pulse's width
 
@@ -85,6 +87,11 @@ class DshotPlugin:
                      {"frames": len(rows), "checksum_ok": ok, "bit_s": bit / rate}, layer_score=score, total=score)]
 
 
+def _regular(bits: str) -> bool:
+    """A few bits over and over: something turning, no code."""
+    return any(bits[k:] == bits[:-k] for k in range(1, OOK_REGULAR + 1))
+
+
 class OokPlugin:
     """A radio remote's code (a 433 MHz receiver's output, a transmitter's input): bits at one pace, a high of a quarter
     or a third of the bit a 0 and one of three quarters or two thirds a 1, then a short pulse and a long low, the whole
@@ -110,12 +117,17 @@ class OokPlugin:
             if "0" not in bits or "1" not in bits:
                 continue
             rows.append({"s": int(st[a]), "e": int(st[last - 1]) + int(p + 0.5), "bits": last - a, "data": bits,
-                         "value": format(int(bits, 2), f"0{(last - a + 3) // 4}x"), "bit_ticks": p, "rests": rests})
+                         "value": format(int(bits, 2), f"0{(last - a + 3) // 4}x"), "bit_ticks": p, "rests": rests,
+                         "highs": x})
         sent = {r["data"] for r in rows if r["rests"]}
         rows = [r for r in rows if r.pop("rests") or r["data"] in sent]
         # (a code the recording cuts is no other code)
         full = max((r["bits"] for r in rows), default=0)
         rows = [r for k, r in enumerate(rows) if r["bits"] == full or 0 < k < len(rows) - 1]
+        # (a motor's PWM goes through every width: a few of its periods may look like a code, and again a turn later)
+        if not rows or pc.few(np.concatenate([r.pop("highs") for r in rows]), 2, 1.0, OOK_ALIKE[0]) < OOK_ALIKE[1]:
+            return []
+        rows = [r for r in rows if not _regular(r["data"])]
         count: dict = {}
         for r in rows:
             count[r["data"]] = count.get(r["data"], 0) + 1

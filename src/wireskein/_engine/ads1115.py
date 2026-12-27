@@ -49,6 +49,7 @@ def read(txs: list[dict]) -> tuple[dict, list[dict]] | None:
             if conf is not None:
                 n, of = v - ((v & 0x8000) << 1), INPUTS[conf >> 12 & 7]
                 shown = f"{n * RANGES[conf >> 9 & 7] / 32768:.5f}"
+                del m["text"]
                 m |= {"values": [{"name": of, "value": float(shown), "unit": "V"}], "text": f"{of} {shown} V"}
         out.append(m)
     if not set_up or not results:

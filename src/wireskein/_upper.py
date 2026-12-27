@@ -16,11 +16,11 @@ from functools import lru_cache
 
 import numpy as np
 
-from ._engine.analyzers.upper import Lines, MarkerGrammar, Midi, ModbusRtu, Nmea
+from ._engine.analyzers.upper import Lines, MarkerGrammar, Midi, ModbusRtu, Nmea, Rc
 from ._engine.scoring import DefaultScorer
 from ._engine.stack import Node, Stream
 
-UPPER = [Lines(), Nmea(), ModbusRtu(), Midi(), MarkerGrammar()]
+UPPER = [Lines(), Nmea(), ModbusRtu(), Midi(), Rc(), MarkerGrammar()]
 SHOWN = 0.3            # an upper reading at this score or more is shown (and a protocol of others' is the final one)
 
 
@@ -116,7 +116,7 @@ def finish(up: Upper) -> Upper:
 
 
 def _bytes_upper(node: Node, up: Upper) -> None:
-    """Upper layers on a byte stream: lines, NMEA, Modbus RTU, MIDI, and markers on the lines."""
+    """Upper layers on a byte stream: lines, NMEA, Modbus RTU, MIDI, a radio receiver's frames, and markers on the lines."""
     scorer = DefaultScorer()
 
     def expand(parent: Node):
@@ -146,7 +146,7 @@ def _bytes_upper(node: Node, up: Upper) -> None:
             continue
         if ch.analyzer == "lines":
             up.layers["lines"] = list(ch.output.items)
-        elif ch.analyzer in ("nmea", "modbus_rtu", "midi"):
+        elif ch.analyzer in ("nmea", "modbus_rtu", "midi", "rc"):
             up.layers[ch.analyzer] = list(ch.output.items)
 
 

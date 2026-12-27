@@ -180,7 +180,19 @@ const PART: &[&str] = &[
 ];
 /// Of what a line in no bus does (`other_lines`).
 pub const OTHER_LINES: &[&str] = &[
-    "line", "does", "level", "volts", "freq_hz", "duty", "changes", "low", "high", "unit",
+    "line",
+    "does",
+    "level",
+    "volts",
+    "freq_hz",
+    "duty",
+    "duty_range",
+    "high_s",
+    "channels_s",
+    "changes",
+    "low",
+    "high",
+    "unit",
 ];
 const CLAIM: &[&str] = &[
     "protocol",
@@ -250,6 +262,7 @@ const DEVICE: &[&str] = &["device", "level", "evidence", "messages"];
 const DEVICE_EVIDENCE: &[&str] = &[
     "known_commands",
     "unknown_commands",
+    "pixel_bytes",
     "crc_passed",
     "crc_failed",
     "length_consistent",
@@ -258,6 +271,10 @@ const DEVICE_EVIDENCE: &[&str] = &[
     "identity_hits",
     "identity_misses",
     "accesses",
+    "times",
+    "not_times",
+    "set_up",
+    "results",
     "address",
     "chips",
     "pack",
@@ -270,6 +287,7 @@ const DEVICE_MESSAGE: &[&str] = &[
     "frame",
     "command",
     "known",
+    "count",
     "digit",
     "brightness",
     "response_to",
@@ -282,8 +300,12 @@ const DEVICE_MESSAGE: &[&str] = &[
     "address",
     "jedec_id",
     "identity",
+    "values",
     "text",
+    "time",
 ];
+/// one of its values, in its unit
+const DEVICE_VALUE: &[&str] = &["name", "value", "unit"];
 /// `decode.reading` (with `noise`, `_shares`, `line_faults`)
 const READING: &[&str] = &[
     "frames",
@@ -492,6 +514,7 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         (_, "devices") if parent == CLAIM || parent == BUS || parent == BUS_JOINED => K::Own(DEVICE),
         (_, "evidence") if parent == DEVICE => K::Own(DEVICE_EVIDENCE),
         (_, "messages") if parent == DEVICE => K::Own(DEVICE_MESSAGE),
+        (_, "values") if parent == DEVICE_MESSAGE => K::Own(DEVICE_VALUE),
         (_, "fit") => K::Own(FIT),
         (_, "reading") => K::Own(if cx.joined { READING_JOINED } else { READING }),
         (_, "clock_speeds") => K::Own(SPEED),

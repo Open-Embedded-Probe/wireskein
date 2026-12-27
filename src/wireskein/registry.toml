@@ -269,6 +269,11 @@ kind = "upper"
 over = ["uart"]
 layers = ["midi"]
 
+[protocols.rc]
+kind = "upper"
+over = ["uart"]
+layers = ["rc"]
+
 [protocols.markers]
 kind = "upper"
 over = ["uart"]

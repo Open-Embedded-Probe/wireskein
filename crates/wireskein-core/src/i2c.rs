@@ -229,8 +229,16 @@ fn one_transfer(scl: &Channel, sda: &Channel) -> bool {
             .all(|&x| c.partition_point(|&e| e <= x) % 2 == 1)
 }
 
+const FEW_FRAMES: usize = 3; // of so many frames ended ...
+const STOPPED: f64 = 8.0; // ... a clock this many times its period away inside a byte ...
+const STOPPED_CLOCKS: f64 = 18.0; // ... more often than once in so many ...
+const STOPPED_KEEPS: f64 = 0.6; // ... leaves this share of the score, each
+const EVEN_LOWS: (usize, usize) = (8, 150); // so many clocks: their lows of one length ...
+const EVEN: (f64, f64) = (0.35, 0.6); // ... this share of them near their median: none a master's, all one's
+
 pub const STATIC_SHARE: f64 = 0.95; // one value this share of the words at least ...
 pub const STATIC_DATA: f64 = 0.1; // ... a line held: the reading keeps this share of its score
+const STATIC_FEW: f64 = 0.6; // ... and this, of fewer words, every one so
 pub const REST: f64 = 8.0; // half periods: a high run this long is a rest (a bounced clock's runs merge to a few)
 
 /// Whether a clock has a high run of REST times its half period or more (the capture's ends included).
@@ -501,7 +509,7 @@ fn read_frames(
         ((k as f64 / n as f64 - ABOVE) / (1.0 - ABOVE)).max(0.0) * (1.0 - tail(n, k, CHANCE))
     };
     // SCL's rate inside the frames
-    let mut per: Vec<f64> = vec![];
+    let (mut per, mut lows_of): (Vec<f64>, Vec<Vec<f64>>) = (vec![], vec![]);
     for f in &used {
         let a = scl.edges.partition_point(|&x| x < f.s);
         let b = scl.edges.partition_point(|&x| x <= f.e);
@@ -512,6 +520,8 @@ fn read_frames(
             .map(|(_, &x)| x)
             .collect();
         per.extend(rises.windows(2).map(|w| (w[1] - w[0]) as f64));
+        let low = (a + 1..b).filter(|&q| scl.initial ^ (((q + 1) & 1) as u8) == 1);
+        lows_of.push(low.map(|q| (scl.edges[q] - scl.edges[q - 1]) as f64).collect());
     }
     let hz = if per.is_empty() { 0.0 } else { view.rate / median(&per) };
     // (no I2C runs this fast: no weight, the reading kept as above)
@@ -646,6 +656,8 @@ fn read_frames(
             {
                 STATIC_DATA
             }
+            // (a word or two of a line held: little told)
+            Some((&v, &n)) if n == words.len() && (v == 0 || v == 0x1FF) => STATIC_FEW,
             _ => 1.0,
         }
     };
@@ -666,7 +678,35 @@ fn read_frames(
     } else {
         crate::kernels::divided(sda.edges, median(&per), view.channel(sda.name).map(|c| c.edges))
     };
-    let mut score = fit * clear_term * soft(once) * stat * rests * free * divided;
+    // a master's lows are of one length in a frame but where someone waits: a few clocks whose lows are of any length
+    // (two buttons' bounces) are no master's (many clocks have the count of their frames for them)
+    let clocks: usize = lows_of.iter().map(|l| l.len()).sum();
+    let even = if (EVEN_LOWS.0..EVEN_LOWS.1).contains(&clocks) {
+        let near = |l: &Vec<f64>| {
+            let m = if l.is_empty() { 0.0 } else { median(l) };
+            l.iter().filter(|&&x| x <= 1.5 * m + 1.0 && x >= m / 1.5 - 1.0).count()
+        };
+        let share = lows_of.iter().map(near).sum::<usize>() as f64 / clocks as f64;
+        ((share - EVEN.0) / (EVEN.1 - EVEN.0)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    // a clock stopped for long inside a byte, where neither a target nor a master's next byte is waited for: of a
+    // frame or two, the more often the less a bus's
+    let stopped = if n <= FEW_FRAMES {
+        let inside = |f: &&Frame| {
+            let gaps: Vec<f64> = f.rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+            let long = if gaps.is_empty() { 0.0 } else { STOPPED * median(&gaps) };
+            (gaps.iter().enumerate())
+                .filter(|&(k, &g)| k % 9 < 7 && g > long)
+                .count()
+        };
+        used.iter().map(inside).sum::<usize>()
+    } else {
+        0
+    };
+    let mut score = fit * clear_term * soft(once) * stat * rests * free * divided * even;
+    score *= STOPPED_KEEPS.powf((stopped as f64 - clocks as f64 / STOPPED_CLOCKS).max(0.0));
     // few addresses, repeatedly, acknowledged at least sometimes: a real bus's (Python's staged.i2c_addresses), its
     // support raising the score. A bus the hints say addresses with 10 bits counts its targets so (`ten_bit`: a
     // target's two address bytes one address, not the 11110xx0 every 10-bit target shares; Python's the same)
@@ -700,6 +740,12 @@ fn read_frames(
         ("static_data", stat),
     ] {
         evidence.insert(k_.into(), json!(x));
+    }
+    if stopped > 0 {
+        evidence.insert("stopped_in_bytes".into(), json!(stopped));
+    }
+    if even < 1.0 {
+        evidence.insert("even_lows".into(), json!(even));
     }
     if divided < 1.0 {
         evidence.insert("divided".into(), json!(divided));

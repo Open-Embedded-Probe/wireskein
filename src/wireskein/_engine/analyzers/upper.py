@@ -12,7 +12,7 @@ import re
 import numpy as np
 
 from ..stack import Stream
-from . import serial
+from . import rc, serial
 
 PRINTABLE = set(range(0x20, 0x7F)) | {0x09, 0x0A, 0x0D}
 
@@ -71,6 +71,24 @@ class Midi:
         ok, bad, msgs = serial.midi((v & 0xFF).astype(np.uint8).tobytes(), st, cs)
         whole = ok >= serial.MIDI_LEAST * (ok + bad) and (v < 0x100).all()
         return parent.roles, Stream("messages", msgs), {"checks_passed": ok if whole else 0, "checks_failed": bad}
+
+
+class Rc:
+    """A radio receiver's frames: SBUS, iBUS, CRSF."""
+    name = "rc"
+    consumes = "bytes"
+    produces = "messages"
+
+    def propose(self, ctx, parent):
+        yield {}
+
+    def run(self, ctx, parent, p):
+        st, cs = _ticks(parent)
+        v = _bytes(parent)
+        msgs = []
+        if (v < 0x100).all():
+            msgs, _ = rc.frames(v.astype(np.uint8).tobytes(), st, cs, float(parent.params.get("baud") or 0))
+        return parent.roles, Stream("messages", msgs), {"checks_passed": len(msgs), "checks_failed": 0}
 
 
 class Nmea:

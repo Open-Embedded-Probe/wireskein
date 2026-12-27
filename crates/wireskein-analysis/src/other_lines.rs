@@ -14,10 +14,66 @@ const PERIODS: usize = 5;
 const ODD: usize = 50;
 /// Of so many changes and more, half of them within two samples of the one before: too fast for the rate.
 const FAST: usize = 16;
+/// A clock's high told as one share: its least and its most this near.
+const STEADY: f64 = 0.02;
+/// Pulses so often, each so long: a servo's.
+const SERVO_HZ: (f64, f64) = (40.0, 60.0);
+const SERVO_S: (f64, f64) = (0.4e-3, 2.6e-3);
+/// A radio receiver's channels, one after another on a line: so many, each told by the time from its pulse to the next,
+/// then a rest; the pulses of one length.
+const PPM_CHANNELS: (usize, usize) = (4, 12);
+const PPM_S: (f64, f64) = (0.7e-3, 2.3e-3);
+const PPM_REST_S: f64 = 2.7e-3;
+const PPM_PULSE_S: (f64, f64) = (0.1e-3, 0.6e-3);
 /// The rows told in words at most (the rest counted).
 pub const MOST_SAID: usize = 16;
 
-/// A logic line: `still` at a level, a `clock`, `fast` for its rate, or `moves` (so many times).
+/// A time in s, to 0.1 us.
+fn secs(ticks: f64, rate: f64) -> f64 {
+    (ticks / rate * 1e7 + 0.5).floor() / 1e7
+}
+
+fn middle(v: &[i64]) -> f64 {
+    let mut v = v.to_vec();
+    v.sort_unstable();
+    let n = v.len();
+    if n == 0 {
+        0.0
+    } else {
+        (v[(n - 1) / 2] + v[n / 2]) as f64 / 2.0
+    }
+}
+
+/// The channels of a radio receiver's line (PPM), its pulses those from every other change of `seen`: frames of as many
+/// of one length each, a rest between them; the frames a second and each channel's median time.
+fn ppm(seen: &[i64], rate: f64) -> Option<(f64, Vec<f64>)> {
+    let w: Vec<i64> = seen.as_chunks::<2>().0.iter().map(|p| p[1] - p[0]).collect();
+    let m = middle(&w);
+    let long = PPM_PULSE_S.0 * rate <= m && m <= PPM_PULSE_S.1 * rate;
+    if !long || w.iter().any(|&x| 10.0 * (x as f64 - m).abs() > m.max(20.0)) {
+        return None;
+    }
+    let lead: Vec<i64> = seen.iter().step_by(2).copied().collect();
+    let per: Vec<i64> = lead.windows(2).map(|w| w[1] - w[0]).collect();
+    let rests: Vec<usize> = (0..per.len()).filter(|&k| per[k] as f64 > PPM_REST_S * rate).collect();
+    let frames: Vec<&[i64]> = rests.windows(2).map(|r| &per[r[0] + 1..r[1]]).collect();
+    let n = frames.first()?.len();
+    let told = |&&x: &&i64| (PPM_S.0 * rate..=PPM_S.1 * rate).contains(&(x as f64));
+    if frames.len() < 2
+        || !(PPM_CHANNELS.0..=PPM_CHANNELS.1).contains(&n)
+        || frames.iter().any(|f| f.len() != n || f.iter().filter(told).count() < n)
+    {
+        return None;
+    }
+    let span = (lead[rests[rests.len() - 1]] - lead[rests[0]]) as f64;
+    let channels = (0..n)
+        .map(|k| secs(middle(&frames.iter().map(|f| f[k]).collect::<Vec<_>>()), rate))
+        .collect();
+    Some((rate * (rests.len() - 1) as f64 / span, channels))
+}
+
+/// A logic line: `still` at a level, a `clock` or a `servo`'s pulses, a radio receiver's channels (`ppm`), `fast` for its
+/// rate, or `moves` (so many times).
 fn logic(l: &Line, rate: f64) -> Value {
     let e = &l.edges;
     if e.is_empty() {
@@ -34,12 +90,34 @@ fn logic(l: &Line, rate: f64) -> Value {
         if m >= 4 * step && odd * ODD <= per.len() {
             let span = (rises[rises.len() - 1] - rises[0]) as f64;
             // (each rise's fall is the change after it)
-            let high: i64 = (0..rises.len() - 1)
-                .map(|k| seen[l.initial as usize + 2 * k + 1] - rises[k])
-                .sum();
-            return json!({"line": l.name, "does": "clock", "freq_hz": rate * per.len() as f64 / span,
-                          "duty": (high as f64 / span * 1e6 + 0.5).floor() / 1e6});
+            let highs: Vec<i64> = seen[l.initial as usize..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| p[1] - p[0])
+                .collect();
+            let high: i64 = highs[..per.len()].iter().sum();
+            let (least, most) = highs.iter().fold((i64::MAX, 0), |r, &x| (r.0.min(x), r.1.max(x)));
+            let hz = rate * per.len() as f64 / span;
+            let mut d = json!({"line": l.name, "does": "clock", "freq_hz": hz,
+                               "duty": (high as f64 / span * 1e6 + 0.5).floor() / 1e6});
+            let servo = SERVO_S.0 * rate <= least as f64 && most as f64 <= SERVO_S.1 * rate;
+            if servo && (SERVO_HZ.0..=SERVO_HZ.1).contains(&hz) {
+                d["does"] = json!("servo");
+                d["high_s"] = json!([secs(least as f64, rate), secs(most as f64, rate)]);
+            } else if (most - least) as f64 > (STEADY * m as f64).max(2.0 * step as f64) {
+                let share = |x: i64| ((x as f64 / m as f64).min(1.0) * 1e4 + 0.5).floor() / 1e4;
+                d["duty_range"] = json!([share(least), share(most)]);
+            }
+            return d;
         }
+    }
+    // (its pulses high, or low)
+    if let Some((hz, channels)) = [l.initial as usize, 1 - l.initial as usize]
+        .iter()
+        .find_map(|&k| ppm(&seen[k.min(seen.len())..], rate))
+    {
+        return json!({"line": l.name, "does": "ppm", "freq_hz": hz, "channels_s": channels});
     }
     let mut gaps: Vec<i64> = seen.windows(2).map(|w| w[1] - w[0]).collect();
     gaps.sort_unstable();
@@ -110,12 +188,33 @@ pub fn alike(does: &[Value], what: impl Fn(&Value) -> String) -> Vec<(Vec<&str>,
     told.into_iter().map(|(_, names, d)| (names, d)).collect()
 }
 
+/// The figures of a list, `by` times each, to three digits.
+pub fn list(v: &Value, by: f64) -> Vec<String> {
+    let v = v.as_array().map_or(&[][..], |v| v);
+    v.iter().map(|x| g(x.as_f64().unwrap_or(0.0) * by, 3)).collect()
+}
+
 /// What a line does, in words.
 fn what(d: &Value) -> String {
     let f = |k: &str| d[k].as_f64().unwrap_or(0.0);
     match (d["does"].as_str().unwrap_or(""), d["changes"].as_u64()) {
         ("still", _) if d["level"].is_u64() => ["stays low", "stays high"][(f("level") > 0.0) as usize].into(),
         ("still", _) => format!("stays at {} V", g(f("volts"), 4)),
+        ("clock", _) if d["duty_range"].is_array() => format!(
+            "a PWM of {}, high {} %",
+            hz(f("freq_hz")),
+            list(&d["duty_range"], 1e2).join(" to ")
+        ),
+        ("servo", _) => {
+            let mut ms = list(&d["high_s"], 1e3);
+            ms.dedup();
+            format!("a servo's pulses of {} ms, at {}", ms.join(" to "), hz(f("freq_hz")))
+        }
+        ("ppm", _) => {
+            let ms = list(&d["channels_s"], 1e3);
+            let (n, at) = (ms.len(), hz(f("freq_hz")));
+            format!("a radio receiver's {n} channels (PPM), at {at}: {} ms", ms.join(", "))
+        }
         ("clock", _) => format!(
             "a steady square wave of {}, high {} %",
             hz(f("freq_hz")),
@@ -222,6 +321,34 @@ mod tests {
             ]
         );
         assert!(text(&[], true).is_empty());
+        // a servo's, a motor's, a radio receiver's (its pulses low as well)
+        let ups = |n: i64, per: i64, high: &dyn Fn(i64) -> i64| -> Vec<i64> {
+            (0..n).flat_map(|k| [per * k + 100, per * k + 100 + high(k)]).collect()
+        };
+        let mut rx = vec![];
+        for k in 0..5 {
+            let mut t = 5000 + 22_000 * k;
+            for c in [1500, 1200, 1000, 1500, 1800, 2000, 0] {
+                rx.extend([t, t + 300]);
+                t += c;
+            }
+        }
+        let got = [
+            line("S1", 0, ups(20, 20_000, &|k| 1200 + 30 * k)),
+            line("S2", 0, ups(20, 20_000, &|_| 1500)),
+            line("P", 0, ups(40, 1000, &|k| 100 + 20 * k)),
+            line("RX", 0, rx.clone()),
+            line("RXN", 1, rx),
+        ];
+        assert_eq!(
+            text(&of(&got, &[], None, &[], 1e6), true)[1..],
+            [
+                "  S1: a servo's pulses of 1.2 to 1.77 ms, at 50 Hz",
+                "  S2: a servo's pulses of 1.5 ms, at 50 Hz",
+                "  P: a PWM of 1 kHz, high 10 to 88 %",
+                "  RX, RXN: a radio receiver's 6 channels (PPM), at 45.45 Hz: 1.5, 1.2, 1, 1.5, 1.8, 2 ms",
+            ]
+        );
         assert_eq!(
             voltage("A", "V", 3.28, 3.31),
             json!({"line": "A", "does": "still", "volts": 3.3})

@@ -33,7 +33,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
     match protocol {
         "i2c" => &["transactions"],
         "spi" => &["sd", "commands", "transfers"],
-        "uart" => &["nmea", "modbus_rtu", "midi", "lines", "bytes"],
+        "uart" => &["nmea", "modbus_rtu", "midi", "rc", "lines", "bytes"],
         "lin" => &["frames"],
         "dmx512" => &["packets"],
         "rvswd" | "swio" => &["dm", "dmi"],
@@ -1061,7 +1061,7 @@ pub fn analyze_file_asked(
                     let mut d = head;
                     d.insert("claims".into(), Value::Array(claims));
                     d.insert("split".into(), sp);
-                    if !worth.is_empty() && mode != "select" {
+                    if !worth.is_empty() && shape.mode != "select" {
                         d.insert("findings".into(), Value::Array(worth));
                     }
                     if !found.is_empty() {
@@ -1119,7 +1119,7 @@ pub fn analyze_file_asked(
         }
         d.insert("claims".into(), Value::Array(shaped));
         // (select mode gives the layers asked for, and nothing beside them)
-        if mode != "select" {
+        if shape.mode != "select" {
             let volts = volts::of_lines(lines, &p.analog, cap.tick_hz);
             let found = findings::of(&claims, lines, &volts, rate, p.ticks, window);
             if !found.is_empty() {

@@ -48,7 +48,7 @@ from .cjtag import CjtagPlugin
 from .model import Capture
 from .pulsecode import pulses as code_pulses
 from . import survey as survey_mod
-from .scoring import DefaultScorer, degenerate, divided, two_values, value_bits
+from .scoring import DefaultScorer, degenerate, divided, pulse_train, tones, two_values, value_bits
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
 from .declarative import SELECT_USED, load_all
@@ -608,7 +608,8 @@ class UartPlugin:
         score = (framing * coverage * uart_quantity(ok_n, c.cap.rate / u_main, whole) * degenerate(v & 0xFF)
                  * m["two_values"] * (1 - clock_off) * (1 - sync_off)
                  * (1 - float(np.clip((tight - 0.5) / 0.3, 0, 1))) * (1 - framed) * resolvable * gridded
-                 * (UART_PACED if paced else 1.0) * dv)
+                 * (UART_PACED if paced else 1.0) * dv * tones(pin.edges)
+                 * pulse_train(code_pulses(pin, c.cap.n_samples, 1 - rb.idle)[1], u_main, ok_n))
         # one line of a USB pair (D+ / D-, low or full speed: NRZI bits, stuffed, read as characters of 12-13 bits) is
         # no UART: the pair ends each packet with both lines low (SE0) for two bits, which a UART on a differential
         # pair (RS-485's A and B, always opposite) never does

@@ -4,7 +4,7 @@
 use crate::pulse::hex;
 use serde_json::{Value, json};
 
-fn spaced(b: &[u8]) -> String {
+pub fn spaced(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
 }
 

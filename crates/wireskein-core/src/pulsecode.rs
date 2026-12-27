@@ -5,6 +5,30 @@
 use crate::kernels::{debounce, deglitch};
 use crate::view::Channel;
 
+/// The share of `widths` that are of `kinds` lengths, each from some width up to `ratio` times that and `more`: a
+/// code's pulses have a few lengths, a motor's PWM any between two.
+pub fn few(mut widths: Vec<f64>, kinds: usize, ratio: f64, more: f64) -> f64 {
+    let n = widths.len();
+    widths.sort_by(f64::total_cmp);
+    for _ in 0..kinds {
+        let (mut best, mut z) = (0..0, 0);
+        for a in 0..widths.len() {
+            while z < widths.len() && widths[z] <= widths[a] * ratio + more {
+                z += 1;
+            }
+            if z - a > best.len() {
+                best = a..z;
+            }
+        }
+        widths.drain(best);
+    }
+    if n == 0 {
+        0.0
+    } else {
+        1.0 - widths.len() as f64 / n as f64
+    }
+}
+
 /// (start, width) of every whole pulse at `active` (one cut by the window's ends left out).
 pub fn pulses(ch: &Channel, active: u8) -> (Vec<i64>, Vec<i64>) {
     let e = ch.edges;

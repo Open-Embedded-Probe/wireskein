@@ -42,7 +42,7 @@
     "does": {
       "required": {"line": "str", "does": "str"},
       "optional": {"level": "int", "volts": "num", "freq_hz": "num", "duty": "num", "changes": "int", "low": "num",
-                   "high": "num", "unit": "str"}
+                   "high": "num", "unit": "str", "duty_range": "[num]", "high_s": "[num]", "channels_s": "[num]"}
     },
     "line": {
       "required": {"pin": "str", "initial": "int", "edges": "[int]"}

@@ -68,6 +68,14 @@ def test_a_sensirion_part_by_its_checks(name, addr, txs, said):
     assert said is None or said in [m.get("response_to") for m in d["messages"]]
 
 
+def test_answers_whose_checks_all_fail_are_another_chip_s():
+    """An SHT30's command and its address, its answers no words with their checks (the bus itself read well)."""
+    asked = [W(0x44, 0x2C, 0x06), R(0x44, 0x61, 0x5A, 0x33)]
+    assert not found(asked * 4)
+    (d,) = found([*asked * 4, W(0x44, 0x2C, 0x06), R(0x44, *words(0x6123))])
+    assert d["level"] == "consistent"
+
+
 def test_what_an_answer_is_worth():
     """In its unit, as the data sheet converts it; a register's inside a longer read; none of an answer whose check
     fails."""

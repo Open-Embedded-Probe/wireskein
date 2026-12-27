@@ -65,3 +65,25 @@ def test_the_document_and_the_summary_tell(tmp_path, text, first):
     lines = summary.text(_summary_of_file(f, None, None, None))
     assert lines[1] == "no bus found" + (f": {first}" if first else "")
     assert not any("quality" in x for x in lines)
+
+
+def test_a_servo_a_receivers_channels_and_a_pwm_that_changes():
+    servo = [t for k in range(20) for t in (20000 * k + 100, 20000 * k + 1300 + 30 * k)]
+    still = [t for k in range(20) for t in (20000 * k + 100, 20000 * k + 1600)]
+    pwm = [t for k in range(40) for t in (1000 * k + 100, 1000 * k + 200 + 20 * k)]
+    at, ppm = [1500, 1200, 1000, 1500, 1800, 2000], []
+    for k in range(5):
+        t = 5000 + 22000 * k
+        for c in [*at, 0]:
+            ppm += [t, t + 300]
+            t += c
+    cap = _cap([("S1", 0, servo), ("S2", 0, still), ("P", 0, pwm), ("RX", 0, ppm), ("RXN", 1, ppm)])
+    does = other_lines.of(cap)
+    assert summary.other_lines_text(does, False) == [
+        "no bus found",
+        "  S1: a servo's pulses of 1.2 to 1.77 ms, at 50 Hz",
+        "  S2: a servo's pulses of 1.5 ms, at 50 Hz",
+        "  P: a PWM of 1 kHz, high 10 to 88 %",
+        "  RX, RXN: a radio receiver's 6 channels (PPM), at 45.45 Hz: 1.5, 1.2, 1, 1.5, 1.8, 2 ms",
+    ]
+    assert does[3]["channels_s"] == [x / 1e6 for x in at]

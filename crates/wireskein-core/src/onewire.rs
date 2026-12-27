@@ -7,7 +7,7 @@
 use crate::Candidate;
 use crate::kernels::{median, runs};
 use crate::pulse::{best_of_line_views, candidate, hex, obj};
-use crate::pulsecode::{degenerate, pulses, q, ticks_k, to_bytes, views};
+use crate::pulsecode::{degenerate, few, pulses, q, ticks_k, to_bytes, views};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
@@ -58,8 +58,8 @@ struct Reset {
 
 struct Read {
     resets: Vec<Reset>,
-    low_0: usize,
-    low_1: usize,
+    low_0: Vec<f64>,
+    low_1: Vec<f64>,
     slot: Vec<f64>,
 }
 
@@ -71,8 +71,8 @@ fn decode(ch: &Channel, rate: f64, speed_over: bool) -> Read {
     let (st, w) = pulses(ch, 0);
     let mut r = Read {
         resets: vec![],
-        low_0: 0,
-        low_1: 0,
+        low_0: vec![],
+        low_1: vec![],
         slot: vec![],
     };
     let std_reset = STANDARD.reset_detect * rate;
@@ -133,9 +133,9 @@ fn decode(ch: &Channel, rate: f64, speed_over: bool) -> Read {
         cur.bits.push(one as u8);
         if mode == speed_over {
             if one {
-                r.low_1 += 1;
+                r.low_1.push(x as f64);
             } else {
-                r.low_0 += 1;
+                r.low_0.push(x as f64);
             }
             if let Some((ls, _)) = last
                 && ((s - ls) as f64) < 4.0 * p.slot_min * rate
@@ -155,10 +155,10 @@ fn decode(ch: &Channel, rate: f64, speed_over: bool) -> Read {
 }
 
 /// A view's reading at one speed: (score, its reading), or None.
-fn score_of(r: &Read) -> Option<f64> {
+fn score_of(r: &Read, rate: f64) -> Option<f64> {
     let rs = &r.resets;
     // slots of both kinds (a clock's lows are all alike), whole bytes after most resets
-    if rs.is_empty() || r.low_0 == 0 || r.low_1 == 0 {
+    if rs.is_empty() || r.low_0.is_empty() || r.low_1.is_empty() {
         return None;
     }
     let n_pres = rs.iter().filter(|z| z.presence).count() as f64;
@@ -186,6 +186,9 @@ fn score_of(r: &Read) -> Option<f64> {
     // every reset followed by one of the commands a master opens with (9 of 256), a device there: a conversion started,
     // a scratchpad read, are twice as much
     let opens = |z: &Reset| z.bits.len() >= 8 && ROM.contains(&to_bytes(&z.bits, true).0[0]);
+    // (a motor's PWM: lows of every length, not of a code's few: a 1's, a 0's of the master, of the device)
+    let lows = [r.low_0.as_slice(), &r.low_1].concat();
+    let alike = few(lows, 3, 1.4, (1e-6 * rate).max(2.0));
     let told = if n_pres > 0.0 && rs.iter().all(opens) { 2.0 } else { 1.0 };
     Some(
         (0.6 + 0.4 * pres)
@@ -193,7 +196,8 @@ fn score_of(r: &Read) -> Option<f64> {
             * q(told * bits as f64 / 8.0, 2.0)
             * q(told * rs.len() as f64, 1.0)
             * ((paced - 0.5) / 0.3).clamp(0.0, 1.0)
-            * degenerate(&data),
+            * degenerate(&data)
+            * ((alike - 0.7) / 0.15).clamp(0.0, 1.0),
     )
 }
 
@@ -252,7 +256,7 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
         }
         for over in [false, true] {
             let r = decode(&c, rate, over);
-            if let Some(s) = score_of(&r)
+            if let Some(s) = score_of(&r, rate)
                 && s >= 0.2
                 && best.as_ref().is_none_or(|b| s > b.0)
             {

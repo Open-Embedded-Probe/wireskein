@@ -5,7 +5,7 @@
 use crate::Candidate;
 use crate::kernels::median;
 use crate::pulse::{best_of_line_views, candidate, evidence, obj};
-use crate::pulsecode::pulses;
+use crate::pulsecode::{few, pulses};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
@@ -21,6 +21,8 @@ const DSHOT_SAME: usize = 20; // frames of one value count as so many at most
 
 const OOK_BIT_S: (f64, f64) = (0.25e-3, 6e-3);
 const OOK_BITS: (usize, usize) = (12, 66); // a code's bits
+const OOK_REGULAR: usize = 4; // so many bits over and over are none
+const OOK_ALIKE: (f64, f64) = (0.16, 0.9); // the 0s' highs alike and the 1s', within this share of the bit: so many
 const OOK_REST: f64 = 2.5; // the low after a code, this many bits at least
 const CODED_PULSES: usize = 24; // this many pulses at one pace, their widths of two kinds: a code of widths
 
@@ -145,9 +147,14 @@ struct Code {
     rests: bool,
 }
 
+/// A few bits over and over: something turning, no code.
+fn regular(bits: &str) -> bool {
+    (1..=OOK_REGULAR).any(|k| bits[k..] == bits[..bits.len() - k])
+}
+
 fn read_ook(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
     let (st, w) = pulses(ch, 1);
-    let mut rows: Vec<Code> = vec![];
+    let (mut rows, mut highs): (Vec<Code>, Vec<Vec<f64>>) = (vec![], vec![]);
     for (a, z, p) in paced(&st, OOK_BITS.0) {
         if !(OOK_BIT_S.0 * rate..=OOK_BIT_S.1 * rate).contains(&p) {
             continue;
@@ -171,17 +178,36 @@ fn read_ook(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
             bit: p,
             rests,
         });
+        highs.push(x);
     }
     let sent: Vec<String> = rows.iter().filter(|r| r.rests).map(|r| r.bits.clone()).collect();
-    rows.retain(|r| r.rests || sent.contains(&r.bits));
+    let mut x = highs.iter();
+    let mut kept = vec![];
+    rows.retain(|r| {
+        let x = x.next().map_or(&[][..], |x| x);
+        let keep = r.rests || sent.contains(&r.bits);
+        if keep {
+            kept.push(x);
+        }
+        keep
+    });
     // (a code the recording cuts is no other code)
     let full = rows.iter().map(|r| r.bits.len()).max()?;
     let n = rows.len();
     let mut i = 0;
     rows.retain(|r| {
         i += 1;
-        r.bits.len() == full || (1 < i && i < n)
+        let keep = r.bits.len() == full || (1 < i && i < n);
+        if !keep {
+            kept[i - 1] = &[];
+        }
+        keep
     });
+    // (a motor's PWM goes through every width: a few of its periods may look like a code, and again a turn later)
+    if few(kept.concat(), 2, 1.0, OOK_ALIKE.0) < OOK_ALIKE.1 {
+        return None;
+    }
+    rows.retain(|r| !regular(&r.bits));
     let again: Vec<&Code> = (rows.iter().enumerate())
         .filter(|&(i, r)| rows.iter().enumerate().any(|(j, o)| i != j && o.bits == r.bits))
         .map(|x| x.1)
@@ -294,6 +320,34 @@ mod tests {
         let c = c.iter().find(|c| c.protocol == "ook").unwrap();
         assert!(c.score > 0.85 && c.params["bits"] == 24);
         assert!(rows(c).iter().all(|r| r["value"] == "a5c3f1"));
+    }
+
+    /// A motor's PWM, a sine at `f` periods a turn: a few of its periods look like a code's bits, again each turn.
+    #[test]
+    fn a_motors_pwm_is_no_code() {
+        for (rate, period, turn) in [
+            (1e6, 1000, 16.0),
+            (1e6, 1000, 20.0),
+            (8e6, 1000, 40.0),
+            (8e6, 1000, 53.0),
+        ] {
+            let p: Vec<(i64, i64)> = (0..400)
+                .map(|k| {
+                    let d = 0.5 + 0.45 * (k as f64 / turn * std::f64::consts::TAU).sin();
+                    (period, (period as f64 * d) as i64)
+                })
+                .collect();
+            let (e, n) = line(&p);
+            let v = View::new(rate, n, vec![Channel::new("U", 0, &e)]).unwrap();
+            for c in crate::candidates(&v) {
+                assert!(
+                    c.score < 0.5 || !["ook", "onewire"].contains(&c.protocol.as_ref()),
+                    "{} {} at {rate} {turn}",
+                    c.protocol,
+                    c.score
+                );
+            }
+        }
     }
 
     #[test]

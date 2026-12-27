@@ -89,7 +89,7 @@ def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
             if data and run:
                 part, pixels = None, pixels + len(run)
                 if not out or out[-1]["command"] != "PIXELS":
-                    out.append({"s": of(done), "command": "PIXELS", "count": 0})
+                    out.append({"s": of(done), "e": 0, "command": "PIXELS", "count": 0})
                 last = out[-1]
                 done = k
                 last.update(e=to(k), count=last["count"] + len(run))

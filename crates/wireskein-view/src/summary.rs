@@ -566,16 +566,27 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "still" if d["volts"].is_number() => "does.volts",
         "still" if f("level") > 0.0 => "does.high",
         "still" => "does.low",
+        "clock" if d["duty_range"].is_array() => "does.pwm",
         "clock" => "does.clock",
+        "servo" if d["high_s"][0] == d["high_s"][1] => "does.servo",
+        "servo" => "does.servo_moves",
+        "ppm" => "does.ppm",
         "fast" => "does.fast",
         "voltage" => "does.voltage",
         _ if d["changes"] == 1 => "does.once",
         _ => "does.moves",
     };
+    let list = |k: &str, by: f64| wireskein_analysis::other_lines::list(&d[k], by);
+    let ends = [list("duty_range", 1e2), list("high_s", 1e3)].concat();
+    let ms = list("channels_s", 1e3);
     fill(
         tr(k, lang),
         &[
             ("line", line.into()),
+            ("from", ends.first().cloned().unwrap_or_default()),
+            ("to", ends.last().cloned().unwrap_or_default()),
+            ("channels", ms.len().to_string()),
+            ("ms", ms.join(", ")),
             ("volts", trim(f("volts"), 2)),
             ("freq", crate::time::fmt_speed(f("freq_hz"))),
             ("duty", trim(f("duty") * 100.0, if f("duty") < 0.01 { 4 } else { 1 })),

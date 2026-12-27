@@ -11,6 +11,20 @@ import numpy as np
 from .model import Channel
 
 
+def few(widths, kinds: int, ratio: float, more: float) -> float:
+    """The share of widths that are of `kinds` lengths, each from some width up to `ratio` times that and `more`: a
+    code's pulses have a few lengths, a motor's PWM any between two."""
+    w = np.sort(np.asarray(widths, np.float64))
+    n = len(w)
+    for _ in range(kinds):
+        if not len(w):
+            break
+        upto = np.searchsorted(w, w * ratio + more, side="right")
+        a = int(np.argmax(upto - np.arange(len(w))))
+        w = np.delete(w, slice(a, int(upto[a])))
+    return 1 - len(w) / n if n else 0.0
+
+
 def pulses(ch: Channel, n: int, active: int) -> tuple[np.ndarray, np.ndarray]:
     """(start, width) of every whole pulse at `active` (one cut by the window's ends is left out)."""
     e = np.asarray(ch.edges, np.int64)

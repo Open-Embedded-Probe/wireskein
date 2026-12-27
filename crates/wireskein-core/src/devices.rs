@@ -594,6 +594,9 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     }
     let level = if passed >= 2 && failed == 0 {
         "identified"
+    } else if passed == 0 && failed >= 3 {
+        // (answers whose checks fail, every one: another chip's, its command the same)
+        "address_only"
     } else if (known + again >= 3 || passed > 0 && failed == 0) && known as f64 / (known + unknown) as f64 >= 0.8 {
         "consistent"
     } else {

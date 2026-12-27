@@ -294,6 +294,39 @@ fn one_length(edges: &[i64], unit: f64) -> f64 {
     at_one as f64 / runs.len() as f64
 }
 
+/// 1 unless nearly every run of a line is as long as the one before it, within a tick or 3 %, whatever its level: then
+/// down to 0.05 as that share goes from 0.75 to 0.9. Such a line is square waves one after another, a buzzer's tones
+/// (each `divided`, the line as a whole not); a UART's text has two runs in five so (Python's `scoring.tones`).
+pub fn tones(edges: &[i64]) -> f64 {
+    if edges.len() < 17 {
+        return 1.0;
+    }
+    let d: Vec<f64> = edges.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let same = |w: &&[f64]| (w[1] - w[0]).abs() <= (0.03 * w[0]).max(1.0);
+    let share = d.windows(2).filter(same).count() as f64 / (d.len() - 1) as f64;
+    (1.0 - (share - 0.75) / 0.15).clamp(0.05, 1.0)
+}
+
+/// 1 but for a line of single pulses read as characters, by its pulses from rest (`widths`; a character of any value has
+/// its start and most often more of them): every one of one width, a bit (`unit`) or so, 0.3 (a radio receiver's
+/// channels, told by the time between pulses); hardly more pulses than the few characters they are read as (`chars`),
+/// 0.5 (an interrupt's line, low for any time). Python's `scoring.pulse_train`.
+pub fn pulse_train(widths: &[i64], unit: f64, chars: usize) -> f64 {
+    if widths.len() >= 16 {
+        let w: Vec<f64> = widths.iter().map(|&x| x as f64).collect();
+        let m = median(&w);
+        let alike = w.iter().filter(|&&x| (x - m).abs() <= (0.1 * m).max(1.0)).count();
+        if m < 1.5 * unit && alike as f64 >= 0.95 * w.len() as f64 {
+            return 0.3;
+        }
+    }
+    if (4..30).contains(&chars) && widths.len() as f64 <= 1.2 * chars as f64 {
+        0.5
+    } else {
+        1.0
+    }
+}
+
 /// 1 unless a line's runs (between its changes, `edges` as the reading sees the line) are nearly all of one length
 /// for each level, within half a bit (`unit`, the reading's bit time in ticks) of that level's median: then down to
 /// 0.05 as that share goes from 0.9 to 1 (the form of I2S's `square_words`). Such a line is a square wave or a pulse

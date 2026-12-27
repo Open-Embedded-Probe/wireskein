@@ -36,6 +36,7 @@ pub mod ps2;
 pub mod pulse;
 pub mod pulsecode;
 pub mod pwmcode;
+mod rc;
 pub mod rebuild;
 pub mod rgbled;
 pub mod riscv_dm;

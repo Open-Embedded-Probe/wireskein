@@ -643,6 +643,12 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     if reading.matched < 2 {
         return None;
     }
+    // (every bit of every frame alike: parities that hold of nothing)
+    let mut read = framed.iter().flat_map(|&(a, b)| &bits[a..b]);
+    let one = read.next();
+    if read.all(|x| Some(x) == one) {
+        return None;
+    }
     let par = if reading.checked > 0 {
         reading.passed as f64 / reading.checked as f64
     } else {
