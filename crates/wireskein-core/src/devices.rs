@@ -60,9 +60,28 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/ina226.toml",
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
+    "spi/analog/adxl345.toml",
+    "spi/bosch/bme280.toml",
+    "spi/bosch/bmi160.toml",
+    "spi/bosch/bmi270.toml",
+    "spi/bosch/bmp280.toml",
+    "spi/bosch/bmp388.toml",
+    "spi/bosch/bmp390.toml",
+    "spi/can/mcp2515.toml",
     "spi/display/displays.toml",
     "spi/flash/spi_nor.toml",
+    "spi/invensense/icm42688.toml",
+    "spi/invensense/mpu6500.toml",
+    "spi/invensense/mpu9250.toml",
     "spi/radio/cc1101.toml",
+    "spi/radio/nrf24l01.toml",
+    "spi/radio/sx1276.toml",
+    "spi/rfid/mfrc522.toml",
+    "spi/st/lis3dh.toml",
+    "spi/st/lps22hb.toml",
+    "spi/st/lsm6ds3.toml",
+    "spi/st/lsm6dsl.toml",
+    "spi/st/lsm6dso.toml",
 ];
 
 const FORMAT: &str = "wireskein-device/1";
@@ -93,7 +112,7 @@ pub struct PackSet {
     full: RefCell<BTreeMap<usize, toml::Table>>,
 }
 
-fn int(v: &toml::Value) -> Option<i64> {
+pub(crate) fn int(v: &toml::Value) -> Option<i64> {
     v.as_integer()
 }
 
@@ -308,6 +327,14 @@ impl PackSet {
         };
         let mut t: toml::Table = toml::from_str(&text).ok()?;
         t.insert("_file".into(), toml::Value::String(e.rel.clone()));
+        // (`like`: one of WireSkein's own packs, its tables taken where this one has none: a part on another bus)
+        let like = device(&t).get("like").and_then(|v| v.as_str());
+        let like = like.and_then(|l| BUILTIN.iter().find(|(rel, _)| *rel == l));
+        if let Some(more) = like.and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok()) {
+            for (k, v) in more {
+                t.entry(k).or_insert(v);
+            }
+        }
         self.full.borrow_mut().insert(k, t.clone());
         Some(t)
     }
@@ -382,22 +409,22 @@ pub struct Tx {
     pub bytes: Vec<u8>,
 }
 
-fn device(p: &toml::Table) -> &toml::Table {
+pub(crate) fn device(p: &toml::Table) -> &toml::Table {
     p.get("device").and_then(|v| v.as_table()).expect("a pack's [device]")
 }
 
-fn list<'a>(p: &'a toml::Table, k: &str) -> Vec<&'a toml::Table> {
+pub(crate) fn list<'a>(p: &'a toml::Table, k: &str) -> Vec<&'a toml::Table> {
     p.get(k)
         .and_then(|v| v.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_table()).collect())
         .unwrap_or_default()
 }
 
-fn get_i(t: &toml::Table, k: &str, d: i64) -> i64 {
+pub(crate) fn get_i(t: &toml::Table, k: &str, d: i64) -> i64 {
     t.get(k).and_then(int).unwrap_or(d)
 }
 
-fn be(b: &[u8]) -> i64 {
+pub(crate) fn be(b: &[u8]) -> i64 {
     b.iter().fold(0i64, |a, &x| (a << 8) | x as i64)
 }
 
@@ -408,7 +435,7 @@ fn addresses(d: &toml::Table) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-fn name(d: &toml::Table) -> String {
+pub(crate) fn name(d: &toml::Table) -> String {
     d.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
@@ -439,7 +466,7 @@ fn raw(kind: &str, b: &[u8]) -> Option<i64> {
 
 /// What an answer's bytes are worth ([[value]]: raw * scale / per + offset, in its unit), and in words; of: the command
 /// answered, or the register read from, `step` bytes each (a read goes on into the next ones).
-fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>) -> (Vec<Value>, String) {
+pub(crate) fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>) -> (Vec<Value>, String) {
     let (mut out, mut said) = (vec![], vec![]);
     for v in list(p, "value") {
         let text = |k: &str, d: &'static str| v.get(k).and_then(|x| x.as_str()).unwrap_or(d).to_string();
@@ -848,8 +875,6 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     out
 }
 
-const SPI_TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance at most this for "consistent"
-
 /// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`, `oled`, `ads1115`, `display`).
 const TM1637: &str = "tm1637";
 const HD44780: &str = "hd44780";
@@ -857,7 +882,7 @@ const OLED: &str = "oled";
 const ADS1115: &str = "ads1115";
 const DISPLAY: &str = "display";
 
-fn kind(p: &toml::Table) -> &str {
+pub(crate) fn kind(p: &toml::Table) -> &str {
     device(p).get("kind").and_then(|v| v.as_str()).unwrap_or("")
 }
 
@@ -867,139 +892,18 @@ pub fn displays(layers: &Map<String, Value>, params: &Map<String, Value>, packs:
     crate::display::read(layers, params).filter(|_| wanted)
 }
 
-/// The packs on an SPI bus's transfers ({pin: bytes of each transfer}), each pin tried as the command line.
+/// The parts on an SPI bus whose packs fit what is sent (`spiparts`); lines: each one's transfers, spans: where each is.
 /// `flash`: a bus read as a serial flash's (`flash`), whose commands that a pack does not name are known all the same.
-pub fn match_spi(lines: &BTreeMap<String, Vec<Vec<u8>>>, packs: &PackSet, flash: bool) -> Vec<Match> {
-    let mut out = vec![];
-    for p in packs.bus("spi").into_iter().filter(|p| kind(p) != DISPLAY) {
-        let d = device(&p);
-        let cmds = list(&p, "command");
-        let makers: BTreeMap<i64, String> = p
-            .get("jedec_manufacturers")
-            .and_then(|v| v.as_table())
-            .map(|t| {
-                t.iter()
-                    .filter_map(|(k, v)| {
-                        Some((
-                            i64::from_str_radix(k.trim_start_matches("0x").trim_start_matches("0X"), 16).ok()?,
-                            v.as_str()?.to_string(),
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let lookup = |b0: u8| -> Option<&toml::Table> {
-            cmds.iter()
-                .copied()
-                .find(|c| (b0 as i64 & get_i(c, "mask", 0xFF)) == get_i(c, "code", -1))
-        };
-        let cover = (0..=255u8).filter(|&b| lookup(b).is_some()).count() as f64 / 256.0;
-        let pins: Vec<&String> = lines.keys().collect();
-        let mut best: Option<((u8, usize), Match)> = None;
-        for &cmd_pin in &pins {
-            let resp: Vec<&String> = pins.iter().copied().filter(|p| *p != cmd_pin).collect();
-            let (mut known, mut unknown, mut consistent) = (0usize, 0usize, 0usize);
-            let mut ident: BTreeSet<String> = BTreeSet::new();
-            let mut msgs = vec![];
-            for (i, f) in lines[cmd_pin].iter().enumerate() {
-                if f.is_empty() {
-                    continue;
-                }
-                let Some(c) = lookup(f[0]) else {
-                    unknown += usize::from(!(flash && crate::flash::command(f[0]).is_some()));
-                    continue;
-                };
-                known += 1;
-                let ab = get_i(c, "address_bytes", 0) as usize;
-                let need = 1 + ab + get_i(c, "dummy_bytes", 0) as usize;
-                let ok = match c.get("length").and_then(int) {
-                    Some(l) => f.len() == l as usize,
-                    None => f.len() >= need + c.get("response").is_some() as usize,
-                };
-                consistent += ok as usize;
-                let mut rec = json!({"frame": i, "command": c.get("name").and_then(|v| v.as_str()), "length_ok": ok});
-                if let Some(m) = c.get("mask").and_then(int) {
-                    let arg = c.get("arg").and_then(|v| v.as_str()).unwrap_or("arg");
-                    rec[arg] = json!(f[0] as i64 & !m & 0xFF);
-                }
-                if ab > 0 && f.len() >= need {
-                    rec["address"] = json!(be(&f[1..1 + ab]));
-                }
-                for rp in &resp {
-                    let r: &[u8] = lines[*rp].get(i).map(|v| v.as_slice()).unwrap_or(&[]);
-                    let idf = c.get("identify").and_then(|v| v.as_str());
-                    if idf == Some("jedec") && r.len() >= 4 {
-                        let mid = r[1] as i64;
-                        if let Some(mk) = makers.get(&mid)
-                            && r[2..4] != [0, 0]
-                            && r[2..4] != [0xFF, 0xFF]
-                        {
-                            ident.insert(format!("{mk} {}", crate::pulse::hex(&r[1..4])));
-                            rec["jedec_id"] = json!(crate::pulse::hex(&r[1..4]));
-                        }
-                    }
-                    if idf == Some("sfdp") && r.len() >= need + 4 && &r[need..need + 4] == b"SFDP" {
-                        ident.insert("SFDP signature".into());
-                    }
-                    for idr in list(&p, "identify_read") {
-                        let at = get_i(idr, "at", 1) as usize;
-                        let vals: Vec<i64> = idr
-                            .get("values")
-                            .and_then(|v| v.as_array())
-                            .map(|a| a.iter().filter_map(int).collect())
-                            .unwrap_or_default();
-                        if f[0] as i64 == get_i(idr, "byte", -1) && r.len() > at && vals.contains(&(r[at] as i64)) {
-                            let nm = idr.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                            ident.insert(format!("{nm} {:#04x}", r[at]));
-                            rec["identity"] = json!(nm);
-                        }
-                    }
-                }
-                msgs.push(rec);
-            }
-            if known + unknown == 0 {
-                continue;
-            }
-            let ratio = known as f64 / (known + unknown) as f64;
-            let level = if !ident.is_empty() && ratio >= 0.5 {
-                "identified"
-            } else if known >= 3
-                && ratio >= 0.8
-                && consistent as f64 >= 0.8 * known as f64
-                && cover <= SPI_TABLE_SELECTIVE
-            {
-                "consistent"
-            } else {
-                "none"
-            };
-            let rank = (
-                match level {
-                    "identified" => 2,
-                    "consistent" => 1,
-                    _ => 0,
-                },
-                known,
-            );
-            let ev = json!({"known_commands": known, "unknown_commands": unknown, "length_consistent": consistent,
-                            "identity": ident.into_iter().collect::<Vec<_>>(), "command_pin": cmd_pin});
-            if best.as_ref().is_none_or(|b| rank > b.0) {
-                best = Some((
-                    rank,
-                    Match {
-                        device: name(d),
-                        level,
-                        evidence: ev.as_object().unwrap().clone(),
-                        messages: msgs,
-                    },
-                ));
-            }
-        }
-        if let Some((_, m)) = best
-            && m.level != "none"
-        {
-            out.push(m);
-        }
-    }
+pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &PackSet, flash: bool) -> Vec<Match> {
+    let packs = packs.bus("spi");
+    let packs = packs.iter().filter(|p| kind(p) != DISPLAY);
+    let mut out: Vec<Match> = packs
+        .filter_map(|p| crate::spiparts::read(p, lines, spans, flash))
+        .collect();
+    // (a part told surely: no other whose commands fit as well)
+    let pin = |m: &Match| m.evidence["command_pin"].clone();
+    let sure: Vec<Value> = out.iter().filter(|m| m.level == "identified").map(pin).collect();
+    out.retain(|m| m.level == "identified" || !sure.contains(&pin(m)));
     out
 }
 

@@ -19,7 +19,35 @@ The chips' knowledge is kept in EmbedBenchDeviceData (`knowledge/<chip>.yaml`, t
 
 There are three types, and five kinds of chip read by code of their own (`kind = "hd44780"`: a character display behind an I²C port expander, `_engine/lcd.py`; `kind = "oled"`: a small OLED display on I²C, `_engine/oled.py`; `kind = "display"`: a display on SPI, a colour one, a small OLED or an e-paper, `_engine/display.py`; `kind = "ads1115"`: a converter whose range is set before its result, `_engine/ads1115.py`; `kind = "tm1637"`: framed as I²C is, but with no address and each byte its lowest bit first, `_engine/tm1637.py`; their definitions here let them be chosen or left out). `register_map` and `command_table` live in this folder; message frames (NMEA, Modbus, SCPI, ...) are in `_engine/analyzers/`. A match has one of three strengths: `identified` (an identifier value or a check such as a CRC matches), `consistent` (fits the table, nothing to check), `address_only` (no claim, only the candidate list). Why: [design decisions](../../../../docs/design.md) §3.4.
 
-An SPI `command_table` command may take a `mask` (the first byte matches where `byte & mask == code`; its other bits are given as `arg`, e.g. `register`), and a definition may name its chip by `[[identify_read]]` (`byte`: the first byte of the read, `values`: the answer's byte at `at`, 1 by default). A table taking more than a quarter of the first byte's values is identified only by such a read, never "consistent" (any SPI traffic fits it).
+### On SPI
+
+A `command_table` on SPI reads each transfer by its first byte. Beside `code` and `name`, a command may have:
+
+| key | |
+|---|---|
+| `mask`, `arg` | the first byte matches where `byte & mask == code`; its other bits are given under the name in `arg` (`register`) |
+| `names` | the list of tables (`[[register]]`, `[[strobe]]`, ...; each `address` and `name`) that names those bits; a number not in it is no command. A table's `bytes` is how many bytes it comes with |
+| `address_bytes`, `dummy_bytes`, `address_names` | an address after the first byte, bytes with nothing in them, the list that names the addresses |
+| `length`, `most`, `response` | the transfer's bytes, the most it has, the bytes answered |
+| `answers` | `true`: what it carries is the answer's, not what is sent |
+| `says` | the words shown in place of its name (`"erase 4 KB at"`) |
+| `bits` | a status byte's bits in words (`{ 0x01 = "busy" }`) |
+| `own` | `true` (of a named register too): no other part has it. Where a table marks any, one of them must be seen |
+
+A definition may name its chip by `[[identify_read]]` (`byte`: the first byte of the read, `values`: the answer's byte at `at`, 1 by default), or by a command with `identify = "jedec"` or `"sfdp"`. A table taking more than a quarter of the first byte's values is identified only by such a read, never "consistent" (any SPI traffic fits it).
+
+A `register_map` on SPI is identified by `[[identify]]` alone, as on I²C. In `[device]`, how its first byte is made:
+
+| key | |
+|---|---|
+| `read_bit` | the bit set in a reading, `0x80` by default |
+| `write_bit` | in its place, where the bit is set in a writing (an SX1276) |
+| `burst_bit` | the bit that says that more bytes come (an ADXL345's `0x40`) |
+| `shift` | how far up the register's number stands (an MFRC522's 1) |
+| `high` | bits of every register's number that the first byte leaves out (a BME280's `0x80`) |
+| `skip` | bytes before the answer (a BMP388's 1) |
+
+`like = "i2c/bosch/bme280.toml"` takes the tables (`identify`, `register`, `value`) of one of WireSkein's own definitions: a part that speaks I²C and SPI has them once.
 
 What an I²C part answers may be given in its unit with `[[value]]`: `of` (the command codes, or the registers, it is in), `at` (its first byte in the answer, a CRC's bytes counted; 0 by default), `type` (`u8`, `s8`, `u16`, `s16`, `u16le`, `s16le`, and `u20`, `u20low`: twenty bits at the top or at the bottom of three bytes, `u24le`, and `s13`: the lowest thirteen bits of two bytes, signed; `u16` by default), then `raw * scale / per + offset` in `unit`, written with `digits` after the point. It is put in the message's `values` and `text` (`read measurement: CO2 612 ppm, temperature 21.40 °C, ...`), but not where the answer's CRC fails. A register's value is found inside a longer read too; `register_bytes = 2` in `[device]` says that each register is two bytes. Give only what the bytes alone tell: a value that needs a range or a calibration set elsewhere is left as bytes.
 

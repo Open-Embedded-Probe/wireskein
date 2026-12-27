@@ -11,50 +11,158 @@ command_bytes = 1
 [[command]]
 code = 0x9F
 name = "RDID"
+says = "read ID"
 response = 3
 identify = "jedec"
 
 [[command]]
 code = 0x03
 name = "READ"
+says = "read"
 address_bytes = 3
+answers = true
 
 [[command]]
 code = 0x0B
 name = "FAST_READ"
+says = "read"
 address_bytes = 3
 dummy_bytes = 1
+answers = true
 
 [[command]]
 code = 0x05
 name = "RDSR"
+says = "status"
+response = 1
+bits = { 0x01 = "busy", 0x02 = "writing enabled", 0x80 = "status locked" }
+
+[[command]]
+code = 0x35
+name = "RDSR2"
+says = "second status"
+response = 1
+
+[[command]]
+code = 0x15
+name = "RDSR3"
+says = "third status"
+response = 1
+
+[[command]]
+code = 0x01
+name = "WRSR"
+says = "write status"
+most = 4
 
 [[command]]
 code = 0x06
 name = "WREN"
+says = "enable writing"
 length = 1
 
 [[command]]
 code = 0x04
 name = "WRDI"
+says = "disable writing"
 length = 1
 
 [[command]]
 code = 0x02
 name = "PAGE_PROGRAM"
+says = "write"
 address_bytes = 3
 
 [[command]]
 code = 0x20
 name = "SECTOR_ERASE_4K"
+says = "erase 4 KB at"
 address_bytes = 3
 length = 4
 
 [[command]]
+code = 0x52
+name = "BLOCK_ERASE_32K"
+says = "erase 32 KB at"
+address_bytes = 3
+length = 4
+
+[[command]]
+code = 0xD8
+name = "BLOCK_ERASE_64K"
+says = "erase 64 KB at"
+address_bytes = 3
+length = 4
+
+[[command]]
+code = 0xC7
+name = "CHIP_ERASE"
+says = "erase all of it"
+length = 1
+
+[[command]]
+code = 0xB9
+name = "POWER_DOWN"
+says = "power down"
+length = 1
+
+[[command]]
+code = 0xAB
+name = "RELEASE_POWER_DOWN"
+says = "wake up"
+
+[[command]]
+code = 0x66
+name = "RESET_ENABLE"
+says = "enable a reset"
+length = 1
+
+[[command]]
+code = 0x99
+name = "RESET"
+says = "reset"
+length = 1
+
+[[command]]
+code = 0xB7
+name = "ADDRESS_4_BYTES"
+says = "addresses of four bytes"
+length = 1
+
+[[command]]
+code = 0x13
+name = "READ4"
+says = "read"
+address_bytes = 4
+answers = true
+
+[[command]]
+code = 0x12
+name = "PAGE_PROGRAM4"
+says = "write"
+address_bytes = 4
+
+[[command]]
+code = 0x21
+name = "SECTOR_ERASE_4K4"
+says = "erase 4 KB at"
+address_bytes = 4
+length = 5
+
+[[command]]
+code = 0xDC
+name = "BLOCK_ERASE_64K4"
+says = "erase 64 KB at"
+address_bytes = 4
+length = 5
+
+[[command]]
 code = 0x5A
 name = "READ_SFDP"
+says = "read its parameters"
 address_bytes = 3
 dummy_bytes = 1
+answers = true
 identify = "sfdp"
 
 [jedec_manufacturers]

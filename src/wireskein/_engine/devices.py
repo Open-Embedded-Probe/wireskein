@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import os
 import re
-from . import ads1115, defs, display, lcd, oled, tm1637
+from . import ads1115, defs, display, lcd, oled, spiparts, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .worth import said, values
 
 HERE = Path(__file__).resolve().parents[1] / "decl" / "devices"   # <bus>/<vendor or class>/<pack>.toml
 # I2CDeviceDB (https://github.com/tanakamasayuki/I2CDeviceDB) chips/ folder, for
@@ -79,7 +81,11 @@ class PackSet:
 
     def pack(self, rel: Path) -> dict:
         if rel not in self._full:
-            self._full[rel] = defs.read(self.root / rel, "device") | {"_file": str(rel)}
+            p = defs.read(self.root / rel, "device") | {"_file": str(rel)}
+            # (`like`: one of WireSkein's own packs, its tables taken where this one has none: a part on another bus)
+            if like := p["device"].get("like"):
+                p = {k: v for k, v in defs.read(HERE / like, "device").items() if k != "device"} | p
+            self._full[rel] = p
         return self._full[rel]
 
     def i2c(self, addresses) -> list[dict]:
@@ -180,39 +186,6 @@ def address_table() -> dict[int, list[str]]:
 
 # ---------------- I2C ----------------
 
-# how a value of an answer is written ([[value]]'s `type`): its bytes, their order, whether it has a sign
-TYPES = {"u8": (1, "big", False), "s8": (1, "big", True), "u16": (2, "big", False), "s16": (2, "big", True),
-         "u16le": (2, "little", False), "s16le": (2, "little", True), "u20": (3, "big", False),
-         "u20low": (3, "big", False),               # (twenty bits, at the top or at the bottom of three bytes)
-         "u24le": (3, "little", False), "s13": (2, "big", False)}       # (s13: the lowest thirteen bits, signed)
-
-
-def _values(pack, of: int, b: bytes, step: int | None) -> list[dict]:
-    """What an answer's bytes are worth ([[value]]: raw * scale / per + offset, in its unit); of: the command answered,
-    or the register read from, `step` bytes each (a read goes on into the next ones)."""
-    out = []
-    for v in pack.get("value", []):
-        size, order, signed = TYPES[v.get("type", "u16")]
-        for x in v["of"]:
-            at = int(v.get("at", 0)) + (0 if step is None else (int(x) - of) * step)
-            if (step is None and int(x) != of) or not 0 <= at <= len(b) - size:
-                continue
-            raw = int.from_bytes(b[at:at + size], order, signed=signed)
-            raw = raw >> 4 if v.get("type") == "u20" else raw & 0xFFFFF if v.get("type") == "u20low" else raw
-            raw = ((raw & 0x1FFF) ^ 0x1000) - 0x1000 if v.get("type") == "s13" else raw
-            got = raw * float(v.get("scale", 1)) / float(v.get("per", 1)) + float(v.get("offset", 0))
-            out.append({"name": v["name"], "value": float(f"{got:.{int(v.get('digits', 0))}f}"),
-                        "unit": v.get("unit", "")})
-            break
-    return out
-
-
-def _said(pack, values: list[dict]) -> str:
-    """An answer's values in words."""
-    digits = {v["name"]: int(v.get("digits", 0)) for v in pack.get("value", [])}
-    return ", ".join(f"{v['name']} {v['value']:.{digits[v['name']]}f} {v['unit']}".rstrip() for v in values)
-
-
 # a clock's registers, binary coded decimal ([clock]'s `order`): the bits that count, the least and the most
 CLOCK = {"second": (0x7F, 0, 59), "minute": (0x7F, 0, 59), "hour": (0x3F, 0, 23), "weekday": (0x07, 0, 7),
          "day": (0x3F, 1, 31), "month": (0x1F, 1, 12), "year": (0xFF, 0, 99)}
@@ -274,8 +247,8 @@ def _i2c_command_table(pack, txs) -> Match | None:
                 passed += sum(oks)
                 failed += len(oks) - sum(oks)
                 crc_ok = all(oks)
-            vals = _values(pack, int(pending["code"]), b, None) if crc_ok is not False else []
-            text = f"{pending['name']}: {_said(pack, vals) or b.hex(' ')}{', wrong CRC' if crc_ok is False else ''}"
+            vals = values(pack, int(pending["code"]), b, None) if crc_ok is not False else []
+            text = f"{pending['name']}: {said(pack, vals) or b.hex(' ')}{', wrong CRC' if crc_ok is False else ''}"
             msgs.append({**_span(t), "response_to": pending["name"], "bytes": b.hex(), "crc_ok": crc_ok,
                          **({"values": vals} if vals else {}), "text": text})
             if pending.get("again"):                                        # (it measures on: each read, one more answer)
@@ -337,9 +310,9 @@ def _i2c_register_map(pack, txs) -> Match | None:
                         hits += 1
                     else:
                         misses += 1
-            name, vals = regs.get(ptr, f"0x{ptr:02x}"), _values(pack, ptr, b, step)
+            name, vals = regs.get(ptr, f"0x{ptr:02x}"), values(pack, ptr, b, step)
             msgs.append({**_span(t), "read": name, "value": b.hex(), **({"values": vals} if vals else {}),
-                         "text": f"read {name}: {b.hex(' ')}" + (f" ({_said(pack, vals)})" if vals else ""),
+                         "text": f"read {name}: {b.hex(' ')}" + (f" ({said(pack, vals)})" if vals else ""),
                          **told(ptr, b, "read the time")})
             ptr = None
     if accesses == 0:
@@ -434,87 +407,19 @@ def _merge_indistinguishable(ms: list[Match]) -> list[Match]:
 
 # ---------------- SPI ----------------
 
-SPI_TABLE_SELECTIVE = 0.25   # a command table fitting by chance (its share of the first byte's values) at most for
-                             # "consistent"
-
-
-def match_spi(lines: dict, packs: PackSet) -> list[Match]:
-    """lines: {pin: [frame bytes arrays]} of one SPI bus. Tries each pin as the command line."""
+def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:
+    """lines: {pin: [each transfer's bytes]} of one SPI bus, spans: where each transfer is (its start and end). The
+    parts whose packs fit what is sent (spiparts.py)."""
     out = []
     for p in packs.bus("spi"):
-        d = p["device"]
-        if d.get("kind") == "display":
+        if p["device"].get("kind") == "display":
             continue
-        cmds = p.get("command", [])
-        makers = {int(k, 16): v for k, v in p.get("jedec_manufacturers", {}).items()}
-
-        def lookup(b0):
-            """The command a first byte is: an exact code, or a code under its mask (the rest of the byte its
-            argument: a register's number)."""
-            for c in cmds:
-                if (b0 & int(c.get("mask", 0xFF))) == int(c["code"]):
-                    return c
-            return None
-        best = None
-        pins = list(lines)
-        # how much of the first byte's 256 values the table takes: a table of registers in its low bits takes most,
-        # and any SPI traffic "fits" it: only a table as selective as SPI_TABLE_SELECTIVE tells by fitting
-        cover = sum(lookup(b) is not None for b in range(256)) / 256
-        for cmd_pin in pins:
-            resp_pins = [x for x in pins if x != cmd_pin]
-            known = unknown = consistent = 0
-            ident, msgs = [], []
-            for i, fr in enumerate(lines[cmd_pin]):
-                f = bytes(int(v) & 0xFF for v in fr)
-                if not f:
-                    continue
-                c = lookup(f[0])
-                if c is None:
-                    unknown += 1
-                    continue
-                known += 1
-                need = 1 + int(c.get("address_bytes", 0)) + int(c.get("dummy_bytes", 0))
-                ok = len(f) == int(c["length"]) if "length" in c else len(f) >= need + (1 if c.get("response") else 0)
-                consistent += ok
-                rec = {"frame": i, "command": c["name"], "length_ok": bool(ok)}
-                if "mask" in c:
-                    rec[c.get("arg", "arg")] = f[0] & ~int(c["mask"]) & 0xFF
-                if c.get("address_bytes") and len(f) >= need:
-                    rec["address"] = int.from_bytes(f[1:1 + int(c["address_bytes"])], "big")
-                for rp in resp_pins:
-                    r = bytes(int(v) & 0xFF for v in lines[rp][i]) if i < len(lines[rp]) else b""
-                    if c.get("identify") == "jedec" and len(r) >= 4:
-                        mid = r[1]
-                        if mid in makers and r[2:4] not in (b"\x00\x00", b"\xff\xff"):
-                            ident.append(f"{makers[mid]} {r[1:4].hex()}")
-                            rec["jedec_id"] = r[1:4].hex()
-                    if c.get("identify") == "sfdp" and len(r) >= need + 4 and r[need:need + 4] == b"SFDP":
-                        ident.append("SFDP signature")
-                    # a register whose value names the chip, read: [[identify_read]] first byte, the answer's byte
-                    # after it (`at`, 1 by default) among `values`
-                    for idr in p.get("identify_read", []):
-                        if f[0] == int(idr["byte"]) and len(r) > int(idr.get("at", 1)) \
-                                and r[int(idr.get("at", 1))] in [int(v) for v in idr["values"]]:
-                            ident.append(f'{idr["name"]} {r[int(idr.get("at", 1))]:#04x}')
-                            rec["identity"] = idr["name"]
-                msgs.append(rec)
-            if known + unknown == 0:
-                continue
-            ev = {"known_commands": known, "unknown_commands": unknown, "length_consistent": consistent,
-                  "identity": sorted(set(ident)), "command_pin": cmd_pin}
-            ratio = known / (known + unknown)
-            if ident and ratio >= 0.5:
-                level = "identified"
-            elif known >= 3 and ratio >= 0.8 and consistent >= 0.8 * known and cover <= SPI_TABLE_SELECTIVE:
-                level = "consistent"
-            else:
-                level = None
-            score = (2 if level == "identified" else 1 if level == "consistent" else 0, known)
-            if best is None or score > best[0]:
-                best = (score, Match(d["name"], level or "none", ev, msgs, {"mosi": cmd_pin}))
-        if best is not None and best[1].level != "none":
-            out.append(best[1])
-    return out
+        if (got := spiparts.read(p, lines, spans)) is not None:
+            level, ev, msgs = got
+            out.append(Match(p["device"]["name"], level, ev, msgs, {"mosi": ev["command_pin"]}))
+    # (a part told surely: no other whose commands fit as well)
+    sure = {m.evidence["command_pin"] for m in out if m.level == "identified"}
+    return [m for m in out if m.level == "identified" or m.evidence["command_pin"] not in sure]
 
 
 def displays(layers: dict, params: dict, packs: PackSet) -> list[Match]:

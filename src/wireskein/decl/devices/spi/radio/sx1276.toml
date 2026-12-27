@@ -1,0 +1,188 @@
+# Semtech SX1276 to SX1279 (LoRa transceivers; HopeRF RFM95 and its kind): the first bit is set in a writing.
+format = "wireskein-device/1"
+
+[device]
+name = "SX1276"
+bus = "spi"
+kind = "register_map"
+write_bit = 0x80
+
+[[identify]]
+register = 0x42
+value = 0x12
+
+[[register]]
+address = 0x00
+name = "RegFifo"
+
+[[register]]
+address = 0x01
+name = "RegOpMode"
+
+[[register]]
+address = 0x06
+name = "RegFrfMsb"
+
+[[register]]
+address = 0x07
+name = "RegFrfMid"
+
+[[register]]
+address = 0x08
+name = "RegFrfLsb"
+
+[[register]]
+address = 0x09
+name = "RegPaConfig"
+
+[[register]]
+address = 0x0A
+name = "RegPaRamp"
+
+[[register]]
+address = 0x0B
+name = "RegOcp"
+
+[[register]]
+address = 0x0C
+name = "RegLna"
+
+[[register]]
+address = 0x0D
+name = "RegFifoAddrPtr"
+
+[[register]]
+address = 0x0E
+name = "RegFifoTxBaseAddr"
+
+[[register]]
+address = 0x0F
+name = "RegFifoRxBaseAddr"
+
+[[register]]
+address = 0x10
+name = "RegFifoRxCurrentAddr"
+
+[[register]]
+address = 0x11
+name = "RegIrqFlagsMask"
+
+[[register]]
+address = 0x12
+name = "RegIrqFlags"
+
+[[register]]
+address = 0x13
+name = "RegRxNbBytes"
+
+[[register]]
+address = 0x18
+name = "RegModemStat"
+
+[[register]]
+address = 0x19
+name = "RegPktSnrValue"
+
+[[register]]
+address = 0x1A
+name = "RegPktRssiValue"
+
+[[register]]
+address = 0x1B
+name = "RegRssiValue"
+
+[[register]]
+address = 0x1C
+name = "RegHopChannel"
+
+[[register]]
+address = 0x1D
+name = "RegModemConfig1"
+
+[[register]]
+address = 0x1E
+name = "RegModemConfig2"
+
+[[register]]
+address = 0x1F
+name = "RegSymbTimeoutLsb"
+
+[[register]]
+address = 0x20
+name = "RegPreambleMsb"
+
+[[register]]
+address = 0x21
+name = "RegPreambleLsb"
+
+[[register]]
+address = 0x22
+name = "RegPayloadLength"
+
+[[register]]
+address = 0x23
+name = "RegMaxPayloadLength"
+
+[[register]]
+address = 0x24
+name = "RegHopPeriod"
+
+[[register]]
+address = 0x25
+name = "RegFifoRxByteAddr"
+
+[[register]]
+address = 0x26
+name = "RegModemConfig3"
+
+[[register]]
+address = 0x27
+name = "RegPpmCorrection"
+
+[[register]]
+address = 0x28
+name = "RegFeiMsb"
+
+[[register]]
+address = 0x2C
+name = "RegRssiWideband"
+
+[[register]]
+address = 0x31
+name = "RegDetectOptimize"
+
+[[register]]
+address = 0x33
+name = "RegInvertIQ"
+
+[[register]]
+address = 0x37
+name = "RegDetectionThreshold"
+
+[[register]]
+address = 0x39
+name = "RegSyncWord"
+
+[[register]]
+address = 0x3B
+name = "RegInvertIQ2"
+
+[[register]]
+address = 0x40
+name = "RegDioMapping1"
+
+[[register]]
+address = 0x41
+name = "RegDioMapping2"
+
+[[register]]
+address = 0x42
+name = "RegVersion"
+
+[[register]]
+address = 0x4B
+name = "RegTcxo"
+
+[[register]]
+address = 0x4D
+name = "RegPaDac"

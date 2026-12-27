@@ -1,0 +1,125 @@
+# Bosch BMI270: an accelerometer and gyroscope. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI270"
+bus = "spi"
+kind = "register_map"
+read_bit = 0x80
+skip = 1
+
+[[identify]]
+register = 0x00
+value = 0x24
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "ERR_REG"
+
+[[register]]
+address = 0x03
+name = "STATUS"
+
+[[register]]
+address = 0x04
+name = "DATA"
+
+[[register]]
+address = 0x0C
+name = "DATA_ACC"
+
+[[register]]
+address = 0x12
+name = "DATA_GYR"
+
+[[register]]
+address = 0x1B
+name = "EVENT"
+
+[[register]]
+address = 0x1C
+name = "INT_STATUS"
+
+[[register]]
+address = 0x21
+name = "INTERNAL_STATUS"
+
+[[register]]
+address = 0x24
+name = "FIFO_LENGTH"
+
+[[register]]
+address = 0x26
+name = "FIFO_DATA"
+
+[[register]]
+address = 0x2F
+name = "FEATURES"
+
+[[register]]
+address = 0x40
+name = "ACC_CONF"
+
+[[register]]
+address = 0x41
+name = "ACC_RANGE"
+
+[[register]]
+address = 0x42
+name = "GYR_CONF"
+
+[[register]]
+address = 0x43
+name = "GYR_RANGE"
+
+[[register]]
+address = 0x48
+name = "FIFO_CONFIG"
+
+[[register]]
+address = 0x53
+name = "INT1_IO_CTRL"
+
+[[register]]
+address = 0x54
+name = "INT2_IO_CTRL"
+
+[[register]]
+address = 0x56
+name = "INT1_MAP_FEAT"
+
+[[register]]
+address = 0x58
+name = "INT_MAP_DATA"
+
+[[register]]
+address = 0x59
+name = "INIT_CTRL"
+
+[[register]]
+address = 0x5B
+name = "INIT_ADDR"
+
+[[register]]
+address = 0x5E
+name = "INIT_DATA"
+
+[[register]]
+address = 0x6B
+name = "IF_CONF"
+
+[[register]]
+address = 0x7C
+name = "PWR_CONF"
+
+[[register]]
+address = 0x7D
+name = "PWR_CTRL"
+
+[[register]]
+address = 0x7E
+name = "CMD"

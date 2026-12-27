@@ -1,0 +1,9 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "MPU-6500"
+bus = "spi"
+kind = "register_map"
+like = "i2c/invensense/mpu6500.toml"
+read_bit = 0x80

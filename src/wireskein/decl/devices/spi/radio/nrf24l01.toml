@@ -1,0 +1,211 @@
+# Nordic nRF24L01+ (2.4 GHz transceiver): a command byte, those for a register with its number in the low bits. It has no
+# identity to read: that each register comes with as many bytes as it has
+# tells it, with one of five bytes or a command no other part has (`own`).
+format = "wireskein-device/1"
+
+[device]
+name = "nRF24L01"
+bus = "spi"
+kind = "command_table"
+command_bytes = 1
+
+[[command]]
+code = 0x00
+mask = 0xE0
+name = "R_REGISTER"
+says = "read"
+arg = "register"
+names = "register"
+answers = true
+
+[[command]]
+code = 0x20
+mask = 0xE0
+name = "W_REGISTER"
+says = "write"
+arg = "register"
+names = "register"
+
+[[command]]
+code = 0xA0
+name = "W_TX_PAYLOAD"
+says = "send"
+own = true
+
+[[command]]
+code = 0xB0
+name = "W_TX_PAYLOAD_NOACK"
+says = "send, no answer wanted"
+
+[[command]]
+code = 0x61
+name = "R_RX_PAYLOAD"
+says = "received"
+own = true
+answers = true
+
+[[command]]
+code = 0x60
+name = "R_RX_PL_WID"
+says = "received length"
+length = 2
+answers = true
+
+[[command]]
+code = 0xE1
+name = "FLUSH_TX"
+says = "empty what is to send"
+own = true
+length = 1
+
+[[command]]
+code = 0xE2
+name = "FLUSH_RX"
+says = "empty what was received"
+own = true
+length = 1
+
+[[command]]
+code = 0xE3
+name = "REUSE_TX_PL"
+says = "send again"
+length = 1
+
+[[command]]
+code = 0x50
+name = "ACTIVATE"
+says = "activate"
+length = 2
+
+[[register]]
+address = 0x00
+name = "CONFIG"
+bytes = 1
+
+[[register]]
+address = 0x01
+name = "EN_AA"
+bytes = 1
+
+[[register]]
+address = 0x02
+name = "EN_RXADDR"
+bytes = 1
+
+[[register]]
+address = 0x03
+name = "SETUP_AW"
+bytes = 1
+
+[[register]]
+address = 0x04
+name = "SETUP_RETR"
+bytes = 1
+
+[[register]]
+address = 0x05
+name = "RF_CH"
+bytes = 1
+
+[[register]]
+address = 0x06
+name = "RF_SETUP"
+bytes = 1
+
+[[register]]
+address = 0x07
+name = "STATUS"
+bytes = 1
+
+[[register]]
+address = 0x08
+name = "OBSERVE_TX"
+bytes = 1
+
+[[register]]
+address = 0x09
+name = "RPD"
+bytes = 1
+
+[[register]]
+address = 0x0A
+name = "RX_ADDR_P0"
+bytes = 5
+own = true
+
+[[register]]
+address = 0x0B
+name = "RX_ADDR_P1"
+bytes = 5
+own = true
+
+[[register]]
+address = 0x0C
+name = "RX_ADDR_P2"
+bytes = 1
+
+[[register]]
+address = 0x0D
+name = "RX_ADDR_P3"
+bytes = 1
+
+[[register]]
+address = 0x0E
+name = "RX_ADDR_P4"
+bytes = 1
+
+[[register]]
+address = 0x0F
+name = "RX_ADDR_P5"
+bytes = 1
+
+[[register]]
+address = 0x10
+name = "TX_ADDR"
+bytes = 5
+own = true
+
+[[register]]
+address = 0x11
+name = "RX_PW_P0"
+bytes = 1
+
+[[register]]
+address = 0x12
+name = "RX_PW_P1"
+bytes = 1
+
+[[register]]
+address = 0x13
+name = "RX_PW_P2"
+bytes = 1
+
+[[register]]
+address = 0x14
+name = "RX_PW_P3"
+bytes = 1
+
+[[register]]
+address = 0x15
+name = "RX_PW_P4"
+bytes = 1
+
+[[register]]
+address = 0x16
+name = "RX_PW_P5"
+bytes = 1
+
+[[register]]
+address = 0x17
+name = "FIFO_STATUS"
+bytes = 1
+
+[[register]]
+address = 0x1C
+name = "DYNPD"
+bytes = 1
+
+[[register]]
+address = 0x1D
+name = "FEATURE"
+bytes = 1

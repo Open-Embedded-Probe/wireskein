@@ -155,8 +155,13 @@ def _devices(r: dict, up: Upper, hints) -> None:
     from ._engine import devices as dev
     packs, addr_db = _device_packs(tuple((hints or {}).get("devices") or ["**"]))
     try:
-        up.devices = (dev.match_i2c(_transactions(r), packs, addr_db) if r["protocol"] == "i2c"
-                      else dev.match_spi(_spi_lines(r), packs) + dev.displays(r.get("layers") or {}, r["params"], packs))
+        if r["protocol"] == "i2c":
+            up.devices = dev.match_i2c(_transactions(r), packs, addr_db)
+        else:
+            lay = r.get("layers") or {}
+            lines = {p: [x.astype(np.uint8).tobytes() for x in v] for p, v in _spi_lines(r).items()}
+            spans = [(x["s"], x["e"]) for x in lay.get("transfers", [])]
+            up.devices = dev.match_spi(lines, spans, packs) + dev.displays(lay, r["params"], packs)
     except (KeyError, TypeError):
         up.devices = []
     if up.devices:

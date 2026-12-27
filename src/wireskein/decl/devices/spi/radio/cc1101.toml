@@ -17,37 +17,356 @@ values = [0x14, 0x04]
 [[command]]
 code = 0xF0
 mask = 0xF0
-arg = "status_register"
 name = "READ_STATUS"
+says = "read"
+arg = "status_register"
+names = "status"
 length = 2
+answers = true
 
 [[command]]
 code = 0x30
 mask = 0x30
-arg = "strobe"
 name = "STROBE"
+says = ""
+arg = "strobe"
+names = "strobe"
 length = 1
 
 [[command]]
 code = 0x00
 mask = 0xC0
-arg = "register"
 name = "WRITE"
+says = "write"
+arg = "register"
+names = "register"
 
 [[command]]
 code = 0x40
 mask = 0xC0
-arg = "register"
 name = "WRITE_BURST"
+says = "write"
+arg = "register"
+names = "register"
 
 [[command]]
 code = 0x80
 mask = 0xC0
-arg = "register"
 name = "READ"
+says = "read"
+arg = "register"
+names = "register"
+answers = true
 
 [[command]]
 code = 0xC0
 mask = 0xC0
-arg = "register"
 name = "READ_BURST"
+says = "read"
+arg = "register"
+names = "register"
+answers = true
+
+[[register]]
+address = 0x00
+name = "IOCFG2"
+
+[[register]]
+address = 0x01
+name = "IOCFG1"
+
+[[register]]
+address = 0x02
+name = "IOCFG0"
+
+[[register]]
+address = 0x03
+name = "FIFOTHR"
+
+[[register]]
+address = 0x04
+name = "SYNC1"
+
+[[register]]
+address = 0x05
+name = "SYNC0"
+
+[[register]]
+address = 0x06
+name = "PKTLEN"
+
+[[register]]
+address = 0x07
+name = "PKTCTRL1"
+
+[[register]]
+address = 0x08
+name = "PKTCTRL0"
+
+[[register]]
+address = 0x09
+name = "ADDR"
+
+[[register]]
+address = 0x0A
+name = "CHANNR"
+
+[[register]]
+address = 0x0B
+name = "FSCTRL1"
+
+[[register]]
+address = 0x0C
+name = "FSCTRL0"
+
+[[register]]
+address = 0x0D
+name = "FREQ2"
+
+[[register]]
+address = 0x0E
+name = "FREQ1"
+
+[[register]]
+address = 0x0F
+name = "FREQ0"
+
+[[register]]
+address = 0x10
+name = "MDMCFG4"
+
+[[register]]
+address = 0x11
+name = "MDMCFG3"
+
+[[register]]
+address = 0x12
+name = "MDMCFG2"
+
+[[register]]
+address = 0x13
+name = "MDMCFG1"
+
+[[register]]
+address = 0x14
+name = "MDMCFG0"
+
+[[register]]
+address = 0x15
+name = "DEVIATN"
+
+[[register]]
+address = 0x16
+name = "MCSM2"
+
+[[register]]
+address = 0x17
+name = "MCSM1"
+
+[[register]]
+address = 0x18
+name = "MCSM0"
+
+[[register]]
+address = 0x19
+name = "FOCCFG"
+
+[[register]]
+address = 0x1A
+name = "BSCFG"
+
+[[register]]
+address = 0x1B
+name = "AGCCTRL2"
+
+[[register]]
+address = 0x1C
+name = "AGCCTRL1"
+
+[[register]]
+address = 0x1D
+name = "AGCCTRL0"
+
+[[register]]
+address = 0x1E
+name = "WOREVT1"
+
+[[register]]
+address = 0x1F
+name = "WOREVT0"
+
+[[register]]
+address = 0x20
+name = "WORCTRL"
+
+[[register]]
+address = 0x21
+name = "FREND1"
+
+[[register]]
+address = 0x22
+name = "FREND0"
+
+[[register]]
+address = 0x23
+name = "FSCAL3"
+
+[[register]]
+address = 0x24
+name = "FSCAL2"
+
+[[register]]
+address = 0x25
+name = "FSCAL1"
+
+[[register]]
+address = 0x26
+name = "FSCAL0"
+
+[[register]]
+address = 0x27
+name = "RCCTRL1"
+
+[[register]]
+address = 0x28
+name = "RCCTRL0"
+
+[[register]]
+address = 0x29
+name = "FSTEST"
+
+[[register]]
+address = 0x2A
+name = "PTEST"
+
+[[register]]
+address = 0x2B
+name = "AGCTEST"
+
+[[register]]
+address = 0x2C
+name = "TEST2"
+
+[[register]]
+address = 0x2D
+name = "TEST1"
+
+[[register]]
+address = 0x2E
+name = "TEST0"
+
+[[register]]
+address = 0x3E
+name = "PATABLE"
+
+[[register]]
+address = 0x3F
+name = "FIFO"
+
+[[strobe]]
+address = 0x00
+name = "SRES"
+
+[[strobe]]
+address = 0x01
+name = "SFSTXON"
+
+[[strobe]]
+address = 0x02
+name = "SXOFF"
+
+[[strobe]]
+address = 0x03
+name = "SCAL"
+
+[[strobe]]
+address = 0x04
+name = "SRX"
+
+[[strobe]]
+address = 0x05
+name = "STX"
+
+[[strobe]]
+address = 0x06
+name = "SIDLE"
+
+[[strobe]]
+address = 0x08
+name = "SWOR"
+
+[[strobe]]
+address = 0x09
+name = "SPWD"
+
+[[strobe]]
+address = 0x0A
+name = "SFRX"
+
+[[strobe]]
+address = 0x0B
+name = "SFTX"
+
+[[strobe]]
+address = 0x0C
+name = "SWORRST"
+
+[[strobe]]
+address = 0x0D
+name = "SNOP"
+
+[[status]]
+address = 0x00
+name = "PARTNUM"
+
+[[status]]
+address = 0x01
+name = "VERSION"
+
+[[status]]
+address = 0x02
+name = "FREQEST"
+
+[[status]]
+address = 0x03
+name = "LQI"
+
+[[status]]
+address = 0x04
+name = "RSSI"
+
+[[status]]
+address = 0x05
+name = "MARCSTATE"
+
+[[status]]
+address = 0x06
+name = "WORTIME1"
+
+[[status]]
+address = 0x07
+name = "WORTIME0"
+
+[[status]]
+address = 0x08
+name = "PKTSTATUS"
+
+[[status]]
+address = 0x09
+name = "VCO_VC_DAC"
+
+[[status]]
+address = 0x0A
+name = "TXBYTES"
+
+[[status]]
+address = 0x0B
+name = "RXBYTES"
+
+[[status]]
+address = 0x0C
+name = "RCCTRL1_STATUS"
+
+[[status]]
+address = 0x0D
+name = "RCCTRL0_STATUS"

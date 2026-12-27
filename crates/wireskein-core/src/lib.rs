@@ -51,6 +51,7 @@ pub mod serial;
 pub mod slowat;
 pub mod spdif;
 pub mod spi;
+mod spiparts;
 pub mod swd;
 pub mod swim;
 pub mod swio;

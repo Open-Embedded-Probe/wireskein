@@ -1,0 +1,10 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "BME280"
+bus = "spi"
+kind = "register_map"
+like = "i2c/bosch/bme280.toml"
+read_bit = 0x80
+high = 0x80

@@ -1,0 +1,231 @@
+# Microchip MCP2515 (a CAN controller): a command byte, those for a register with its address after it. Some of its codes
+# are a flash's too: one that is its own (`own`) is wanted before it is told.
+format = "wireskein-device/1"
+
+[device]
+name = "MCP2515"
+bus = "spi"
+kind = "command_table"
+command_bytes = 1
+
+[[command]]
+code = 0xC0
+name = "RESET"
+says = "reset"
+length = 1
+own = true
+
+[[command]]
+code = 0x03
+name = "READ"
+says = "read"
+address_bytes = 1
+address_names = "register"
+answers = true
+
+[[command]]
+code = 0x02
+name = "WRITE"
+says = "write"
+address_bytes = 1
+address_names = "register"
+
+[[command]]
+code = 0x05
+name = "BIT_MODIFY"
+says = "change bits of"
+address_bytes = 1
+address_names = "register"
+length = 4
+own = true
+
+[[command]]
+code = 0xA0
+name = "READ_STATUS"
+says = "status"
+response = 1
+own = true
+
+[[command]]
+code = 0xB0
+name = "RX_STATUS"
+says = "what was received"
+response = 1
+own = true
+
+[[command]]
+code = 0x80
+mask = 0xF8
+name = "RTS"
+says = "send buffers"
+arg = "buffers"
+length = 1
+own = true
+
+[[command]]
+code = 0x90
+mask = 0xF9
+name = "READ_RX"
+says = "received"
+arg = "buffer"
+answers = true
+
+[[command]]
+code = 0x40
+mask = 0xF8
+name = "LOAD_TX"
+says = "load to send"
+arg = "buffer"
+own = true
+
+[[register]]
+address = 0x00
+name = "RXF0SIDH"
+
+[[register]]
+address = 0x04
+name = "RXF1SIDH"
+
+[[register]]
+address = 0x08
+name = "RXF2SIDH"
+
+[[register]]
+address = 0x0E
+name = "CANSTAT"
+
+[[register]]
+address = 0x0F
+name = "CANCTRL"
+
+[[register]]
+address = 0x10
+name = "RXF3SIDH"
+
+[[register]]
+address = 0x14
+name = "RXF4SIDH"
+
+[[register]]
+address = 0x18
+name = "RXF5SIDH"
+
+[[register]]
+address = 0x1C
+name = "TEC"
+
+[[register]]
+address = 0x1D
+name = "REC"
+
+[[register]]
+address = 0x20
+name = "RXM0SIDH"
+
+[[register]]
+address = 0x24
+name = "RXM1SIDH"
+
+[[register]]
+address = 0x28
+name = "CNF3"
+
+[[register]]
+address = 0x29
+name = "CNF2"
+
+[[register]]
+address = 0x2A
+name = "CNF1"
+
+[[register]]
+address = 0x2B
+name = "CANINTE"
+
+[[register]]
+address = 0x2C
+name = "CANINTF"
+
+[[register]]
+address = 0x2D
+name = "EFLG"
+
+[[register]]
+address = 0x30
+name = "TXB0CTRL"
+
+[[register]]
+address = 0x31
+name = "TXB0SIDH"
+
+[[register]]
+address = 0x35
+name = "TXB0DLC"
+
+[[register]]
+address = 0x36
+name = "TXB0D0"
+
+[[register]]
+address = 0x40
+name = "TXB1CTRL"
+
+[[register]]
+address = 0x41
+name = "TXB1SIDH"
+
+[[register]]
+address = 0x45
+name = "TXB1DLC"
+
+[[register]]
+address = 0x46
+name = "TXB1D0"
+
+[[register]]
+address = 0x50
+name = "TXB2CTRL"
+
+[[register]]
+address = 0x51
+name = "TXB2SIDH"
+
+[[register]]
+address = 0x55
+name = "TXB2DLC"
+
+[[register]]
+address = 0x56
+name = "TXB2D0"
+
+[[register]]
+address = 0x60
+name = "RXB0CTRL"
+
+[[register]]
+address = 0x61
+name = "RXB0SIDH"
+
+[[register]]
+address = 0x65
+name = "RXB0DLC"
+
+[[register]]
+address = 0x66
+name = "RXB0D0"
+
+[[register]]
+address = 0x70
+name = "RXB1CTRL"
+
+[[register]]
+address = 0x71
+name = "RXB1SIDH"
+
+[[register]]
+address = 0x75
+name = "RXB1DLC"
+
+[[register]]
+address = 0x76
+name = "RXB1D0"

@@ -1,0 +1,10 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "BMP390"
+bus = "spi"
+kind = "register_map"
+like = "i2c/bosch/bmp390.toml"
+read_bit = 0x80
+skip = 1

@@ -1,0 +1,9 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "LSM6DS3"
+bus = "spi"
+kind = "register_map"
+like = "i2c/st/lsm6ds3.toml"
+read_bit = 0x80

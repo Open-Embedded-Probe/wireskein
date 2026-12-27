@@ -2,6 +2,7 @@
 are told is in words, each where its bytes are. Waveforms made here."""
 import numpy as np
 import pytest
+import rust_upper
 
 from wireskein import decode
 from wireskein._engine import gen
@@ -58,7 +59,9 @@ def split(commands):
 
 def read(waves, t):
     cap = gen.quantize(waves, 24e6, t + 1e-3, np.random.default_rng(1))
-    (c,) = [c for c in decode.export(decode.analyze(cap), cap, "all")["claims"] if c["protocol"] == "spi"]
+    claims = decode.export(decode.analyze(cap), cap, "all")["claims"]
+    rust_upper.same(cap, claims)
+    (c,) = [c for c in claims if c["protocol"] == "spi"]
     return c
 
 

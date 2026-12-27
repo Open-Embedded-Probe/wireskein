@@ -1,0 +1,189 @@
+# NXP MFRC522 (13.56 MHz card reader; the RC522 boards) and the FM17522: a register's number stands one bit up.
+format = "wireskein-device/1"
+
+[device]
+name = "MFRC522"
+bus = "spi"
+kind = "register_map"
+read_bit = 0x80
+shift = 1
+
+[[identify]]
+register = 0x37
+value = 0x91
+
+[[identify]]
+register = 0x37
+value = 0x92
+
+[[identify]]
+register = 0x37
+value = 0x88
+
+[[identify]]
+register = 0x37
+value = 0xB2
+
+[[register]]
+address = 0x01
+name = "CommandReg"
+
+[[register]]
+address = 0x02
+name = "ComIEnReg"
+
+[[register]]
+address = 0x03
+name = "DivIEnReg"
+
+[[register]]
+address = 0x04
+name = "ComIrqReg"
+
+[[register]]
+address = 0x05
+name = "DivIrqReg"
+
+[[register]]
+address = 0x06
+name = "ErrorReg"
+
+[[register]]
+address = 0x07
+name = "Status1Reg"
+
+[[register]]
+address = 0x08
+name = "Status2Reg"
+
+[[register]]
+address = 0x09
+name = "FIFODataReg"
+
+[[register]]
+address = 0x0A
+name = "FIFOLevelReg"
+
+[[register]]
+address = 0x0B
+name = "WaterLevelReg"
+
+[[register]]
+address = 0x0C
+name = "ControlReg"
+
+[[register]]
+address = 0x0D
+name = "BitFramingReg"
+
+[[register]]
+address = 0x0E
+name = "CollReg"
+
+[[register]]
+address = 0x11
+name = "ModeReg"
+
+[[register]]
+address = 0x12
+name = "TxModeReg"
+
+[[register]]
+address = 0x13
+name = "RxModeReg"
+
+[[register]]
+address = 0x14
+name = "TxControlReg"
+
+[[register]]
+address = 0x15
+name = "TxASKReg"
+
+[[register]]
+address = 0x16
+name = "TxSelReg"
+
+[[register]]
+address = 0x17
+name = "RxSelReg"
+
+[[register]]
+address = 0x18
+name = "RxThresholdReg"
+
+[[register]]
+address = 0x19
+name = "DemodReg"
+
+[[register]]
+address = 0x1C
+name = "MfTxReg"
+
+[[register]]
+address = 0x1D
+name = "MfRxReg"
+
+[[register]]
+address = 0x1F
+name = "SerialSpeedReg"
+
+[[register]]
+address = 0x21
+name = "CRCResultRegH"
+
+[[register]]
+address = 0x22
+name = "CRCResultRegL"
+
+[[register]]
+address = 0x24
+name = "ModWidthReg"
+
+[[register]]
+address = 0x26
+name = "RFCfgReg"
+
+[[register]]
+address = 0x27
+name = "GsNReg"
+
+[[register]]
+address = 0x28
+name = "CWGsPReg"
+
+[[register]]
+address = 0x29
+name = "ModGsPReg"
+
+[[register]]
+address = 0x2A
+name = "TModeReg"
+
+[[register]]
+address = 0x2B
+name = "TPrescalerReg"
+
+[[register]]
+address = 0x2C
+name = "TReloadRegH"
+
+[[register]]
+address = 0x2D
+name = "TReloadRegL"
+
+[[register]]
+address = 0x2E
+name = "TCounterValRegH"
+
+[[register]]
+address = 0x2F
+name = "TCounterValRegL"
+
+[[register]]
+address = 0x36
+name = "AutoTestReg"
+
+[[register]]
+address = 0x37
+name = "VersionReg"

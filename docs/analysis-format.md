@@ -239,7 +239,7 @@ or the command's byte `0xcf`, one of the maker's own; `known: false` where it is
 `text` (`columns 16 to 23`, `240 x 320 pixels`, `setting 0xcf: 0x00 0xc1 0x30`), a message from the command's first bit to the last of
 what goes with it; `evidence` has `command_pin` and `dc_pin` (no `dc_pin` on three wires).
 
-Every message of an I2C device has `s`, `e` and `text`. Of a register map: `write` or `read` (the register) and `value`
+Every message of a device has `s`, `e` and `text`; of one on SPI also `frame`, the transfer it is (an index of `transfers`), and it is a flash's, a radio's, a card reader's, a CAN controller's or a sensor's by its definition: `command` with `length_ok`, `address`, `jedec_id`, or `write` / `read` with `value` (`read ID: Winbond, 16 MB (ef 40 18)`, `erase 4 KB at 0x001000`, `status: 0x03 (busy, writing enabled)`, `read VersionReg: 92`). `evidence.command_pin` is the line it is sent on. Of a register map: `write` or `read` (the register) and `value`
 (hex); of a command table: `command` (`known: false`: not in the table), or `response_to` with `bytes` and `crc_ok`.
 `values` (`name`, `value`, `unit`) are there where the definition says what the answer is worth, `time` (`2026-12-27 15:31:05`) where a clock was read or set.
 

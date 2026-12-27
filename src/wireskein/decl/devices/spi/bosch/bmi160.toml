@@ -1,0 +1,92 @@
+# Bosch BMI160: an accelerometer and gyroscope. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI160"
+bus = "spi"
+kind = "register_map"
+read_bit = 0x80
+
+[[identify]]
+register = 0x00
+value = 0xD1
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "ERR_REG"
+
+[[register]]
+address = 0x03
+name = "PMU_STATUS"
+
+[[register]]
+address = 0x04
+name = "DATA"
+
+[[register]]
+address = 0x12
+name = "DATA_ACC"
+
+[[register]]
+address = 0x1B
+name = "STATUS"
+
+[[register]]
+address = 0x1C
+name = "INT_STATUS"
+
+[[register]]
+address = 0x22
+name = "FIFO_LENGTH"
+
+[[register]]
+address = 0x24
+name = "FIFO_DATA"
+
+[[register]]
+address = 0x40
+name = "ACC_CONF"
+
+[[register]]
+address = 0x41
+name = "ACC_RANGE"
+
+[[register]]
+address = 0x42
+name = "GYR_CONF"
+
+[[register]]
+address = 0x43
+name = "GYR_RANGE"
+
+[[register]]
+address = 0x46
+name = "FIFO_CONFIG"
+
+[[register]]
+address = 0x50
+name = "INT_EN"
+
+[[register]]
+address = 0x53
+name = "INT_OUT_CTRL"
+
+[[register]]
+address = 0x55
+name = "INT_MAP"
+
+[[register]]
+address = 0x7C
+name = "PWR_CONF"
+
+[[register]]
+address = 0x7E
+name = "CMD"
+
+[[register]]
+address = 0x7F
+name = "SPI_READ"
