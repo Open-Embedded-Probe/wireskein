@@ -1,0 +1,123 @@
+# Written by hand from the data sheet: a touch panel's controller.
+format = "wireskein-device/1"
+
+[device]
+name = "STMPE610 / STMPE811"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x41, 0x44]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x0811
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+bytes = 2
+
+[[register]]
+address = 0x02
+name = "ID_VER"
+
+[[register]]
+address = 0x03
+name = "SYS_CTRL1"
+
+[[register]]
+address = 0x04
+name = "SYS_CTRL2"
+
+[[register]]
+address = 0x08
+name = "SPI_CFG"
+
+[[register]]
+address = 0x09
+name = "INT_CTRL"
+
+[[register]]
+address = 0x0A
+name = "INT_EN"
+
+[[register]]
+address = 0x0B
+name = "INT_STA"
+
+[[register]]
+address = 0x10
+name = "GPIO_SET_PIN"
+
+[[register]]
+address = 0x11
+name = "GPIO_CLR_PIN"
+
+[[register]]
+address = 0x12
+name = "GPIO_MP_STA"
+
+[[register]]
+address = 0x13
+name = "GPIO_DIR"
+
+[[register]]
+address = 0x17
+name = "GPIO_AF"
+
+[[register]]
+address = 0x20
+name = "ADC_CTRL1"
+
+[[register]]
+address = 0x21
+name = "ADC_CTRL2"
+
+[[register]]
+address = 0x40
+name = "TSC_CTRL"
+
+[[register]]
+address = 0x41
+name = "TSC_CFG"
+
+[[register]]
+address = 0x4A
+name = "FIFO_TH"
+
+[[register]]
+address = 0x4B
+name = "FIFO_STA"
+
+[[register]]
+address = 0x4C
+name = "FIFO_SIZE"
+
+[[register]]
+address = 0x4D
+name = "TSC_DATA_X"
+
+[[register]]
+address = 0x4F
+name = "TSC_DATA_Y"
+
+[[register]]
+address = 0x51
+name = "TSC_DATA_Z"
+
+[[register]]
+address = 0x56
+name = "TSC_FRACTION_Z"
+
+[[register]]
+address = 0x57
+name = "TSC_DATA"
+
+[[register]]
+address = 0x58
+name = "TSC_I_DRIVE"
+
+[[register]]
+address = 0xD7
+name = "TSC_DATA"

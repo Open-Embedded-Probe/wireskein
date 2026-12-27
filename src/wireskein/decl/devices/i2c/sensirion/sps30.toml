@@ -1,0 +1,112 @@
+# Written by hand from the data sheet: a dust sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SPS30"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x69]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x0010
+name = "start measuring"
+
+[[command]]
+code = 0x0104
+name = "stop measuring"
+
+[[command]]
+code = 0x0202
+name = "ready?"
+response = 3
+
+[[command]]
+code = 0x0300
+name = "read values"
+response = 60
+
+[[command]]
+code = 0x1001
+name = "sleep"
+
+[[command]]
+code = 0x1103
+name = "wake up"
+
+[[command]]
+code = 0x5607
+name = "clean the fan"
+
+[[command]]
+code = 0x8004
+name = "cleaning interval"
+response = 6
+
+[[command]]
+code = 0xD002
+name = "product type"
+response = 12
+
+[[command]]
+code = 0xD033
+name = "serial number"
+response = 48
+
+[[command]]
+code = 0xD100
+name = "firmware version"
+response = 3
+
+[[command]]
+code = 0xD206
+name = "status"
+response = 6
+
+[[command]]
+code = 0xD210
+name = "clear the status"
+
+[[command]]
+code = 0xD304
+name = "reset"
+
+[[value]]
+name = "PM1.0"
+of = [0x0300]
+type = "f32crc"
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM2.5"
+of = [0x0300]
+type = "f32crc"
+at = 6
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM4"
+of = [0x0300]
+type = "f32crc"
+at = 12
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM10"
+of = [0x0300]
+type = "f32crc"
+at = 18
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "typical size"
+of = [0x0300]
+type = "f32crc"
+at = 54
+digits = 2
+unit = "um"

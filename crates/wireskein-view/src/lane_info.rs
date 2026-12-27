@@ -73,6 +73,8 @@ pub fn protocol_name(p: &str) -> String {
         "wiegand" => "Wiegand".into(),
         "joybus" => "Joybus".into(),
         "hub75" => "HUB75".into(),
+        "ssi" => "SSI".into(),
+        "i3c" => "I3C".into(),
         "spdif" => "S/PDIF".into(),
         x => x.replace('_', " ").to_uppercase(),
     }

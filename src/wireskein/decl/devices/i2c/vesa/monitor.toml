@@ -1,0 +1,8 @@
+# Written by hand from the standard: a monitor's settings on its cable (DDC/CI), told by the checksum of each message. It has a reader of its own (crates/wireskein-core/src/i2csmbus.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "DDC/CI"
+bus = "i2c"
+kind = "monitor"
+addresses = [0x37]

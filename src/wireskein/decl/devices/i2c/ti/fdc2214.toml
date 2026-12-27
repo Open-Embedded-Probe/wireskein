@@ -1,0 +1,158 @@
+# Written by hand from the data sheet: a converter of a coil's or a plate's frequency.
+format = "wireskein-device/1"
+
+[device]
+name = "FDC2214 / LDC1614"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x2A, 0x2B]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x7F
+value = 0x3055
+
+[[identify]]
+register = 0x7F
+value = 0x3054
+
+[[register]]
+address = 0x00
+name = "DATA_CH0"
+
+[[register]]
+address = 0x01
+name = "DATA_LSB_CH0"
+
+[[register]]
+address = 0x02
+name = "DATA_CH1"
+
+[[register]]
+address = 0x03
+name = "DATA_LSB_CH1"
+
+[[register]]
+address = 0x04
+name = "DATA_CH2"
+
+[[register]]
+address = 0x05
+name = "DATA_LSB_CH2"
+
+[[register]]
+address = 0x06
+name = "DATA_CH3"
+
+[[register]]
+address = 0x07
+name = "DATA_LSB_CH3"
+
+[[register]]
+address = 0x08
+name = "RCOUNT_CH0"
+
+[[register]]
+address = 0x09
+name = "RCOUNT_CH1"
+
+[[register]]
+address = 0x0A
+name = "RCOUNT_CH2"
+
+[[register]]
+address = 0x0B
+name = "RCOUNT_CH3"
+
+[[register]]
+address = 0x0C
+name = "OFFSET_CH0"
+
+[[register]]
+address = 0x0D
+name = "OFFSET_CH1"
+
+[[register]]
+address = 0x0E
+name = "OFFSET_CH2"
+
+[[register]]
+address = 0x0F
+name = "OFFSET_CH3"
+
+[[register]]
+address = 0x10
+name = "SETTLECOUNT_CH0"
+
+[[register]]
+address = 0x11
+name = "SETTLECOUNT_CH1"
+
+[[register]]
+address = 0x12
+name = "SETTLECOUNT_CH2"
+
+[[register]]
+address = 0x13
+name = "SETTLECOUNT_CH3"
+
+[[register]]
+address = 0x14
+name = "CLOCK_DIVIDERS_CH0"
+
+[[register]]
+address = 0x15
+name = "CLOCK_DIVIDERS_CH1"
+
+[[register]]
+address = 0x16
+name = "CLOCK_DIVIDERS_CH2"
+
+[[register]]
+address = 0x17
+name = "CLOCK_DIVIDERS_CH3"
+
+[[register]]
+address = 0x18
+name = "STATUS"
+
+[[register]]
+address = 0x19
+name = "ERROR_CONFIG"
+
+[[register]]
+address = 0x1A
+name = "CONFIG"
+
+[[register]]
+address = 0x1B
+name = "MUX_CONFIG"
+
+[[register]]
+address = 0x1C
+name = "RESET_DEV"
+
+[[register]]
+address = 0x1E
+name = "DRIVE_CURRENT_CH0"
+
+[[register]]
+address = 0x1F
+name = "DRIVE_CURRENT_CH1"
+
+[[register]]
+address = 0x20
+name = "DRIVE_CURRENT_CH2"
+
+[[register]]
+address = 0x21
+name = "DRIVE_CURRENT_CH3"
+
+[[register]]
+address = 0x7E
+name = "MANUFACTURER_ID"
+
+[[register]]
+address = 0x7F
+name = "DEVICE_ID"

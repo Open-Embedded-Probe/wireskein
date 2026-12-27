@@ -150,3 +150,60 @@ def test_parts_by_what_they_are_told():
     assert got[0] == "AMG8833" and "board 25.00 °C" in got[2][3]
     (got,) = found([W(0x70, 0, 0x51), W(0x70, 2), R(0x70, 0, 123), W(0x70, 0, 0x51), W(0x70, 2), R(0x70, 0, 125)])
     assert got[0] == "SRF02 / SRF08" and "range 123 cm" in got[2][1]
+
+
+def pec(*sent):
+    c = 0
+    for b in sent:
+        c ^= b
+        for _ in range(8):
+            c = (c << 1 ^ 7) & 0xFF if c & 0x80 else c << 1
+    return c
+
+
+def supply(addr, code, *data, check=True):
+    """What a power supply answers to a command, with its check byte or without."""
+    last = [pec(addr << 1, code, addr << 1 | 1, *data)] if check else []
+    return [W(addr, code), R(addr, *data, *last)]
+
+
+def test_a_power_supply_with_its_check():
+    mode = pec(0x80, 0x00, 1)
+    (got,) = found([W(0x40, 0, 1, mode), *supply(0x40, 0x20, 0x17), *supply(0x40, 0x88, 0x10, 0xE3),
+                    *supply(0x40, 0x8B, 0x99, 0x01), *supply(0x40, 0x8D, 0x19, 0), *supply(0x40, 0x79, 0x40, 0x08),
+                    *supply(0x40, 0x99, 3, 65, 66, 67)])
+    assert got[:2] == ("PMBus", "identified")
+    assert got[2] == ["set page: 0x01", "output voltage's scale: 0x17", "input voltage: 49.000 V",
+                      "output voltage: 0.799 V", "temperature: 25 °C", "status: off, power not good", "maker: ABC"]
+
+
+def test_a_power_supply_without_a_check():
+    asked = [*supply(0x5A, 0x88, 0x10, 0xE3, check=False), *supply(0x5A, 0x8C, 0x20, 0xC3, check=False),
+             *supply(0x5A, 0x8D, 0x19, 0, check=False)]
+    (got,) = found(asked * 2)
+    assert got[:2] == ("PMBus", "consistent")
+    assert found(asked) == []
+
+
+def test_a_monitors_settings():
+    def sent(to, sender, *body):
+        b = [sender, 0x80 | len(body), *body]
+        return [*b, int(np.bitwise_xor.reduce([to, *b]))]
+    (got,) = found([W(0x37, *sent(0x6E, 0x51, 1, 0x10)), R(0x37, *sent(0x50, 0x6E, 2, 0, 0x10, 0, 0, 100, 0, 40)),
+                    W(0x37, *sent(0x6E, 0x51, 3, 0x10, 0, 60)), R(0x37, *sent(0x50, 0x6E)),
+                    W(0x37, *sent(0x6E, 0x51, 3, 0x60, 0, 0x11))])
+    assert got == ("DDC/CI", "identified", ["ask brightness", "brightness 40 of 100", "set brightness to 60",
+                                            "nothing to say", "set input: 0x11"])
+
+
+def test_a_motion_sensor_with_messages_of_its_own():
+    ask = [0xFD, 5, 0, 0, 0, *(20000).to_bytes(4, "little"), *[0] * 8]
+    turned = [0xFB, 0, 0, 0, 0, 5, 7, 3, 0, *np.array([0, 0, 11585, 11585, 0], "<i2").tobytes()]
+
+    def said(channel, n, body):
+        return [len(body) + 4, 0, channel, n, *body]
+    (got,) = found([W(0x4A, *said(2, 1, ask)), R(0x4A, *said(3, 9, turned)[:4]), R(0x4A, *said(3, 9, turned)),
+                    W(0x4A, *said(2, 2, [0xF9, 0])), R(0x4A, 0, 0, 0, 0)])
+    assert got == ("BNO085 / BNO080", "consistent",
+                   ["report orientation every 20 ms", "19 bytes wait, reports",
+                    "orientation 0.000 0.000 0.707 0.707", "ask what it is", "nothing to say"])

@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "L3G4200D"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68, 0x69]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0xD3
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x20
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x21
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x22
+name = "CTRL_REG3"
+
+[[register]]
+address = 0x23
+name = "CTRL_REG4"
+
+[[register]]
+address = 0x24
+name = "CTRL_REG5"
+
+[[register]]
+address = 0x25
+name = "REFERENCE"
+
+[[register]]
+address = 0x26
+name = "OUT_TEMP"
+
+[[register]]
+address = 0x27
+name = "STATUS"
+
+[[register]]
+address = 0x28
+name = "OUT_X_L"
+
+[[register]]
+address = 0x2E
+name = "FIFO_CTRL"
+
+[[register]]
+address = 0x2F
+name = "FIFO_SRC"
+
+[[register]]
+address = 0x30
+name = "INT1_CFG"
+
+[[register]]
+address = 0x31
+name = "INT1_SRC"

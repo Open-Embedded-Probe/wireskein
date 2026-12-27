@@ -247,6 +247,20 @@ layers = ["frames"]
 result = ["frames"]
 engines = ["main"]
 
+[protocols.i3c]
+kind = "bus"
+roles = ["scl", "sda"]
+layers = ["frames"]
+result = ["frames"]
+engines = ["main"]
+
+[protocols.ssi]
+kind = "bus"
+roles = ["clk", "data"]
+layers = ["frames"]
+result = ["frames"]
+engines = ["main"]
+
 [protocols.hub75]
 kind = "bus"                     # a panel of LEDs: six lines of colours on a clock, a latch, the row's number
 roles = ["clk", "lat", "oe", "a", "b", "c", "d", "e", "r1", "g1", "b1", "r2", "g2", "b2"]

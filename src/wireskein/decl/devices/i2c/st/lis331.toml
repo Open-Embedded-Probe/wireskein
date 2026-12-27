@@ -1,0 +1,85 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "LIS331 / H3LIS331"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x32
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x20
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x21
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x22
+name = "CTRL_REG3"
+
+[[register]]
+address = 0x23
+name = "CTRL_REG4"
+
+[[register]]
+address = 0x24
+name = "CTRL_REG5"
+
+[[register]]
+address = 0x25
+name = "HP_FILTER_RESET"
+
+[[register]]
+address = 0x26
+name = "REFERENCE"
+
+[[register]]
+address = 0x27
+name = "STATUS"
+
+[[register]]
+address = 0x28
+name = "OUT_X_L"
+
+[[register]]
+address = 0x30
+name = "INT1_CFG"
+
+[[register]]
+address = 0x31
+name = "INT1_SRC"
+
+[[register]]
+address = 0x32
+name = "INT1_THS"
+
+[[register]]
+address = 0x33
+name = "INT1_DURATION"
+
+[[register]]
+address = 0x34
+name = "INT2_CFG"
+
+[[register]]
+address = 0x35
+name = "INT2_SRC"
+
+[[register]]
+address = 0x36
+name = "INT2_THS"
+
+[[register]]
+address = 0x37
+name = "INT2_DURATION"

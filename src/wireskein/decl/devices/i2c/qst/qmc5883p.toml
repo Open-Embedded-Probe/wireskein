@@ -1,0 +1,37 @@
+# Written by hand from the data sheet: a magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "QMC5883P"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x2C]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x80
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x01
+name = "DATA_X_L"
+
+[[register]]
+address = 0x09
+name = "STATUS"
+
+[[register]]
+address = 0x0A
+name = "CONTROL_1"
+
+[[register]]
+address = 0x0B
+name = "CONTROL_2"
+
+[[register]]
+address = 0x29
+name = "SIGNS"

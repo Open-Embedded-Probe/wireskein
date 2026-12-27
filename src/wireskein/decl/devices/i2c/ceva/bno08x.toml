@@ -1,0 +1,8 @@
+# Written by hand from the data sheet: a motion sensor that speaks in messages of its own (SHTP). It has a reader of its own (crates/wireskein-core/src/i2chub.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "BNO085 / BNO080"
+bus = "i2c"
+kind = "motion_hub"
+addresses = [0x4A, 0x4B]

@@ -401,9 +401,10 @@ def _fit(m: Match) -> float | None:
     return sum(not n.startswith("0x") for n in asked) / max(1, len(asked))
 
 
-# (read by the Rust core alone: i2cframes.rs, i2cmore.rs)
+# (read by the Rust core alone: i2cframes.rs, i2cmore.rs, i2csmbus.rs, i2chub.rs)
 FRAMED = ("pn532", "key_chip", "satellites", "onewire_bridge", "thermometer_modbus", "adc_settings", "adc_dac",
-          "adc_commands", "dac_four", "barometer", "radio", "radio_ring", "heat_camera", "audio_nine_bits", "plain_port")
+          "adc_commands", "dac_four", "barometer", "radio", "radio_ring", "heat_camera", "audio_nine_bits", "plain_port",
+          "power_supply", "monitor", "motion_hub")
 
 
 def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> list[Match]:

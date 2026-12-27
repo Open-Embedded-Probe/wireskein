@@ -1,0 +1,144 @@
+# Written by hand from the data sheet: a charger of a lithium cell.
+format = "wireskein-device/1"
+
+[device]
+name = "BQ25895"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x6A]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x14
+value = 0x39
+
+[[identify]]
+register = 0x14
+value = 0x79
+
+[[identify]]
+register = 0x14
+value = 0x3D
+
+[[identify]]
+register = 0x14
+value = 0x7D
+
+[[register]]
+address = 0x00
+name = "INPUT_LIMIT"
+
+[[register]]
+address = 0x01
+name = "VINDPM_OFFSET"
+
+[[register]]
+address = 0x02
+name = "ADC_CONTROL"
+
+[[register]]
+address = 0x03
+name = "SYSTEM_CONTROL"
+
+[[register]]
+address = 0x04
+name = "CHARGE_CURRENT"
+
+[[register]]
+address = 0x05
+name = "PRECHARGE"
+
+[[register]]
+address = 0x06
+name = "CHARGE_VOLTAGE"
+
+[[register]]
+address = 0x07
+name = "TIMER"
+
+[[register]]
+address = 0x08
+name = "THERMAL"
+
+[[register]]
+address = 0x09
+name = "OPERATION"
+
+[[register]]
+address = 0x0A
+name = "BOOST"
+
+[[register]]
+address = 0x0B
+name = "STATUS"
+
+[[register]]
+address = 0x0C
+name = "FAULT"
+
+[[register]]
+address = 0x0D
+name = "VINDPM"
+
+[[register]]
+address = 0x0E
+name = "BATTERY_VOLTAGE"
+
+[[register]]
+address = 0x0F
+name = "SYSTEM_VOLTAGE"
+
+[[register]]
+address = 0x10
+name = "THERMISTOR"
+
+[[register]]
+address = 0x11
+name = "BUS_VOLTAGE"
+
+[[register]]
+address = 0x12
+name = "CHARGE_CURRENT_NOW"
+
+[[register]]
+address = 0x13
+name = "INPUT_LIMIT_NOW"
+
+[[register]]
+address = 0x14
+name = "PART"
+
+[[value]]
+name = "battery voltage"
+of = [0x0E]
+type = "u7"
+scale = 0.02
+offset = 2.304
+digits = 3
+unit = "V"
+
+[[value]]
+name = "system voltage"
+of = [0x0F]
+type = "u7"
+scale = 0.02
+offset = 2.304
+digits = 3
+unit = "V"
+
+[[value]]
+name = "input voltage"
+of = [0x11]
+type = "u7"
+scale = 0.1
+offset = 2.6
+digits = 1
+unit = "V"
+
+[[value]]
+name = "charge current"
+of = [0x12]
+type = "u7"
+scale = 0.05
+digits = 2
+unit = "A"

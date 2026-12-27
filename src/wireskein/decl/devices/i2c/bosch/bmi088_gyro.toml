@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a motion sensor's gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI088 / BMI055 gyroscope"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x68, 0x69]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x0F
+
+[[register]]
+address = 0x00
+name = "GYRO_CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "RATE_X_LSB"
+
+[[register]]
+address = 0x0A
+name = "GYRO_INT_STAT_1"
+
+[[register]]
+address = 0x0E
+name = "FIFO_STATUS"
+
+[[register]]
+address = 0x0F
+name = "GYRO_RANGE"
+
+[[register]]
+address = 0x10
+name = "GYRO_BANDWIDTH"
+
+[[register]]
+address = 0x11
+name = "GYRO_LPM1"
+
+[[register]]
+address = 0x14
+name = "GYRO_SOFTRESET"
+
+[[register]]
+address = 0x15
+name = "GYRO_INT_CTRL"
+
+[[register]]
+address = 0x16
+name = "INT3_INT4_IO_CONF"
+
+[[register]]
+address = 0x18
+name = "INT3_INT4_IO_MAP"
+
+[[register]]
+address = 0x3C
+name = "GYRO_SELF_TEST"
+
+[[register]]
+address = 0x3E
+name = "FIFO_CONFIG_1"
+
+[[register]]
+address = 0x3F
+name = "FIFO_DATA"

@@ -13,6 +13,8 @@ const PIXELS: usize = 16; // of a row, at least
 const SAME: f64 = 0.9; // the share of the rows of the most common length
 const SHORT: f64 = 0.25; // the part of a row a latch is high at most
 const ADDRESS: (usize, usize) = (2, 5); // so many lines say the row
+/// A pixel by the colours lit in it (1 red, 2 green, 4 blue): red, green, yellow, blue, magenta, cyan, white, none.
+const LIT: &[u8; 8] = b".RGYBMCW";
 const COLOURS: [&str; 6] = ["r1", "g1", "b1", "r2", "g2", "b2"];
 
 fn level(ch: &Channel, t: i64) -> bool {
@@ -146,10 +148,10 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
         let mut halves = [String::new(), String::new()];
         for &t in &rises[a..b] {
             let bits: usize = data.iter().map(|(k, c)| usize::from(level(c, t)) << k).sum();
-            halves[0].push(char::from(b'0' + (bits & 7) as u8));
-            halves[1].push(char::from(b'0' + (bits >> 3) as u8));
+            halves[0].push(char::from(LIT[bits & 7]));
+            halves[1].push(char::from(LIT[bits >> 3]));
         }
-        let lit = halves.iter().flat_map(|h| h.bytes()).filter(|c| *c != b'0').count();
+        let lit = halves.iter().flat_map(|h| h.bytes()).filter(|c| *c != LIT[0]).count();
         items.push(obj(vec![
             ("s", json!(rises[a])),
             ("e", json!(latches[i + 1].1)),
@@ -258,7 +260,7 @@ mod tests {
         );
         let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
         let row = &lay["frames"][0];
-        let said = |y: usize| (0..16).map(|x| picture(y, x).to_string()).collect::<String>();
+        let said = |y: usize| (0..16).map(|x| char::from(LIT[picture(y, x)])).collect::<String>();
         assert_eq!(
             (&row["row"], &row["upper"], &row["lower"]),
             (&json!(1), &json!(said(1)), &json!(said(5)))

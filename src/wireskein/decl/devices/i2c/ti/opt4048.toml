@@ -1,0 +1,74 @@
+# Written by hand from the data sheet: a light or colour sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "OPT4001 / OPT4048"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x44, 0x45, 0x46]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x11
+value = 0x0821
+
+[[identify]]
+register = 0x11
+value = 0x0121
+
+[[register]]
+address = 0x00
+name = "CH0"
+
+[[register]]
+address = 0x01
+name = "CH0_LSB"
+
+[[register]]
+address = 0x02
+name = "CH1"
+
+[[register]]
+address = 0x03
+name = "CH1_LSB"
+
+[[register]]
+address = 0x04
+name = "CH2"
+
+[[register]]
+address = 0x05
+name = "CH2_LSB"
+
+[[register]]
+address = 0x06
+name = "CH3"
+
+[[register]]
+address = 0x07
+name = "CH3_LSB"
+
+[[register]]
+address = 0x08
+name = "THRESHOLD_LOW"
+
+[[register]]
+address = 0x09
+name = "THRESHOLD_HIGH"
+
+[[register]]
+address = 0x0A
+name = "CONFIG"
+
+[[register]]
+address = 0x0B
+name = "INTERRUPT_CONFIG"
+
+[[register]]
+address = 0x0C
+name = "STATUS"
+
+[[register]]
+address = 0x11
+name = "DEVICE_ID"

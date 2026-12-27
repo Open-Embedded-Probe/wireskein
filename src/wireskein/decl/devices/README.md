@@ -43,6 +43,9 @@ There are five types, and forty-seven kinds of chip read by code of their own (b
 | `heat_camera` | I²C | a camera for heat (MLX90640) | `i2cmore.rs` |
 | `audio_nine_bits` | I²C | audio converters with settings of nine bits (WM8960, WM8978, WM8731) | `i2cmore.rs` |
 | `plain_port` | I²C | eight plain lines, with no register (PCF8574) | `i2cmore.rs` |
+| `power_supply` | I²C | a power supply on PMBus | `i2csmbus.rs` |
+| `monitor` | I²C | a monitor's settings (DDC/CI) | `i2csmbus.rs` |
+| `motion_hub` | I²C | a motion sensor with messages of its own (BNO085) | `i2chub.rs` |
 | `display` | SPI | a display: a colour one, an OLED, a one-colour liquid crystal, an e-paper | `_engine/display.py` |
 | `max7219` | SPI | a driver of LED digits and matrices, alone or in a chain | `max7219.rs` |
 | `led_strip` | SPI | LEDs with a clock line (APA102) | `spiframes.rs` |
@@ -136,7 +139,7 @@ A `register_map` on I²C may have more than addresses and names. A part with no 
 
 `like = "i2c/bosch/bme280.toml"` takes the tables (`identify`, `register`, `value`) of one of WireSkein's own definitions: a part that speaks I²C and SPI has them once.
 
-What an I²C part answers may be given in its unit with `[[value]]`: `of` (the command codes, or the registers, it is in), `at` (its first byte in the answer, a CRC's bytes counted; 0 by default), `type` (`u8`, `s8`, `u16`, `s16`, `u16le`, `s16le`, and `u20`, `u20low`: twenty bits at the top or at the bottom of three bytes, `u24le`, and `s13`: the lowest thirteen bits of two bytes, signed; `u16` by default), then `raw * scale / per + offset` in `unit`, written with `digits` after the point (`u13hi`: the highest thirteen bits of two bytes). `written = true` reads what is written to the register too. It is put in the message's `values` and `text` (`read measurement: CO2 612 ppm, temperature 21.40 °C, ...`), but not where the answer's CRC fails. A register's value is found inside a longer read too; `register_bytes = 2` in `[device]` says that each register is two bytes. Give only what the bytes alone tell: a value that needs a range or a calibration set elsewhere is left as bytes.
+What an I²C part answers may be given in its unit with `[[value]]`: `of` (the command codes, or the registers, it is in), `at` (its first byte in the answer, a CRC's bytes counted; 0 by default), `type` (`u8`, `s8`, `u16`, `s16`, `u16le`, `s16le`, and `u20`, `u20low`: twenty bits at the top or at the bottom of three bytes, `u24le`, and `s13`: the lowest thirteen bits of two bytes, signed; `u16` by default), then `raw * scale / per + offset` in `unit`, written with `digits` after the point (`u13hi`: the highest thirteen bits of two bytes; `s24`: three bytes, signed; `u7`: the lowest seven bits of a byte; `f32crc`: a float in two words with a check after each). `written = true` reads what is written to the register too. It is put in the message's `values` and `text` (`read measurement: CO2 612 ppm, temperature 21.40 °C, ...`), but not where the answer's CRC fails. A register's value is found inside a longer read too; `register_bytes = 2` in `[device]` says that each register is two bytes. Give only what the bytes alone tell: a value that needs a range or a calibration set elsewhere is left as bytes.
 
 A clock's time is read with `[clock]`: `first` (the register it begins at) and `order` (`second`, `minute`, `hour`, `weekday`, `day`, `month`, `year`, as they follow), each in binary coded decimal. An access that ends with all of them says `read the time: 2026-12-27 15:31:05` and has `time`; the part is `consistent` where every one of them is a time.
 

@@ -1,0 +1,58 @@
+# Written by hand from the data sheet: a formaldehyde sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "SFA30"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x5D]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x0006
+name = "start measuring"
+
+[[command]]
+code = 0x0104
+name = "stop measuring"
+
+[[command]]
+code = 0x0327
+name = "read values"
+response = 9
+
+[[command]]
+code = 0xD060
+name = "device marking"
+response = 48
+
+[[command]]
+code = 0xD304
+name = "reset"
+
+[[value]]
+name = "formaldehyde"
+of = [0x0327]
+type = "s16"
+per = 5
+digits = 1
+unit = "ppb"
+
+[[value]]
+name = "humidity"
+of = [0x0327]
+type = "s16"
+at = 3
+per = 100
+digits = 2
+unit = "%RH"
+
+[[value]]
+name = "temperature"
+of = [0x0327]
+type = "s16"
+at = 6
+per = 200
+digits = 2
+unit = "°C"

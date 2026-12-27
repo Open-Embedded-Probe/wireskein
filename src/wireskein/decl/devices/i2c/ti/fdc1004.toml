@@ -1,0 +1,74 @@
+# Written by hand from the data sheet: a converter of capacitance.
+format = "wireskein-device/1"
+
+[device]
+name = "FDC1004"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x50]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0xFF
+value = 0x1004
+
+[[register]]
+address = 0x00
+name = "MEAS1_MSB"
+
+[[register]]
+address = 0x01
+name = "MEAS1_LSB"
+
+[[register]]
+address = 0x02
+name = "MEAS2_MSB"
+
+[[register]]
+address = 0x03
+name = "MEAS2_LSB"
+
+[[register]]
+address = 0x04
+name = "MEAS3_MSB"
+
+[[register]]
+address = 0x05
+name = "MEAS3_LSB"
+
+[[register]]
+address = 0x06
+name = "MEAS4_MSB"
+
+[[register]]
+address = 0x07
+name = "MEAS4_LSB"
+
+[[register]]
+address = 0x08
+name = "CONF_MEAS1"
+
+[[register]]
+address = 0x09
+name = "CONF_MEAS2"
+
+[[register]]
+address = 0x0A
+name = "CONF_MEAS3"
+
+[[register]]
+address = 0x0B
+name = "CONF_MEAS4"
+
+[[register]]
+address = 0x0C
+name = "FDC_CONF"
+
+[[register]]
+address = 0xFE
+name = "MANUFACTURER_ID"
+
+[[register]]
+address = 0xFF
+name = "DEVICE_ID"

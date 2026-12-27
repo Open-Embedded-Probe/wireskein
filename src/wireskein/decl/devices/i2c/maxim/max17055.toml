@@ -1,0 +1,138 @@
+# Written by hand from the data sheet: a battery's gauge.
+format = "wireskein-device/1"
+
+[device]
+name = "MAX17055"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x36]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x21
+value = 0x1040
+
+[[register]]
+address = 0x00
+name = "Status"
+
+[[register]]
+address = 0x05
+name = "RepCap"
+
+[[register]]
+address = 0x06
+name = "RepSOC"
+
+[[register]]
+address = 0x07
+name = "Age"
+
+[[register]]
+address = 0x08
+name = "Temp"
+
+[[register]]
+address = 0x09
+name = "VCell"
+
+[[register]]
+address = 0x0A
+name = "Current"
+
+[[register]]
+address = 0x0B
+name = "AvgCurrent"
+
+[[register]]
+address = 0x10
+name = "FullCapRep"
+
+[[register]]
+address = 0x11
+name = "TTE"
+
+[[register]]
+address = 0x17
+name = "Cycles"
+
+[[register]]
+address = 0x18
+name = "DesignCap"
+
+[[register]]
+address = 0x19
+name = "AvgVCell"
+
+[[register]]
+address = 0x1D
+name = "Config"
+
+[[register]]
+address = 0x1E
+name = "IChgTerm"
+
+[[register]]
+address = 0x20
+name = "TTF"
+
+[[register]]
+address = 0x21
+name = "DevName"
+
+[[register]]
+address = 0x3A
+name = "VEmpty"
+
+[[register]]
+address = 0x3D
+name = "FStat"
+
+[[register]]
+address = 0x45
+name = "dQAcc"
+
+[[register]]
+address = 0x46
+name = "dPAcc"
+
+[[register]]
+address = 0x60
+name = "Command"
+
+[[register]]
+address = 0xBA
+name = "HibCfg"
+
+[[register]]
+address = 0xBB
+name = "Config2"
+
+[[register]]
+address = 0xDB
+name = "ModelCfg"
+
+[[value]]
+name = "voltage"
+of = [0x09, 0x19]
+type = "u16le"
+scale = 7.8125e-05
+digits = 3
+unit = "V"
+
+[[value]]
+name = "charge"
+of = [0x06]
+type = "u16le"
+per = 256
+digits = 1
+unit = "%"
+
+[[value]]
+name = "temperature"
+of = [0x08]
+type = "s16le"
+per = 256
+digits = 1
+unit = "°C"

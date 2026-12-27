@@ -21,7 +21,7 @@ pub(crate) fn val(name: &str, value: impl Into<f64>, unit: &str) -> Value {
 type Reader = fn(&[u8]) -> Option<Said>;
 
 /// The kinds, each with the fewest frames that tell it (more where a frame is short or has no check).
-const READERS: [(&str, Reader, usize); 46] = [
+const READERS: [(&str, Reader, usize); 49] = [
     ("RDM6300", rdm6300, 1),
     ("PMS5003", pms5003, 1),
     ("SDS011", sds011, 1),
@@ -65,9 +65,12 @@ const READERS: [(&str, Reader, usize); 46] = [
     ("STM32 bootloader", links::stm32, 4),
     ("SUMD", links::sumd, 1),
     ("SRXL2", links::srxl2, 1),
+    ("Spektrum satellite", links::satellite, 3),
     ("PPP", links::ppp, 1),
     ("SWO (ITM)", links::swo, 1),
     ("KNX", links::knx, 1),
+    ("Smart card", links::smart_card, 2),
+    ("SDI-12", links::sdi12, 2),
 ];
 
 pub(crate) fn said(n: usize, text: impl Into<String>) -> Option<Said> {

@@ -28,9 +28,12 @@ pub mod hub75;
 pub mod hx711;
 pub mod i2c;
 mod i2cframes;
+mod i2chub;
 pub mod i2cin;
 mod i2cmore;
 mod i2cparts;
+mod i2csmbus;
+pub mod i3c;
 pub mod i2s;
 pub mod irnec;
 pub mod j1850;
@@ -72,6 +75,7 @@ pub mod sht1x;
 pub mod slowat;
 pub mod spdif;
 pub mod spi;
+pub mod ssi;
 mod spichips;
 mod spiframes;
 mod spimore;
@@ -180,9 +184,9 @@ pub fn choose(mut cands: Vec<Candidate>) -> Vec<Claim> {
     // (a reading only - its evidence `reading_only`: one whose lines hold no framing of their own, read where a
     // caller names them, a test's or a spec's pins, never put up as a claim)
     cands.retain(|c| c.score > CLAIM_COST && c.evidence.get("reading_only") != Some(&serde_json::Value::Bool(true)));
-    // an SPI of the two lines that an I2C reads surely, with a third as its select, is no rival of it: its STARTs and
-    // STOPs change the data while the clock is high, as no SPI does, and a line that marks the exchange (a trigger's)
-    // is around its clocks whatever they are, eight at a time once in eight (an SHT21's, of sigrok-dumps)
+    // an SPI of the two lines that an I2C reads surely, alone or with a third as its select, is no rival of it: its
+    // STARTs and STOPs change the data while the clock is high, as no SPI does, and a line that marks the exchange (a
+    // trigger's) is around its clocks whatever they are, eight at a time once in eight (an SHT21's, of sigrok-dumps)
     // (either of the two taken for the clock)
     let on = |c: &Candidate, a: &str, b: &str| {
         let mut of = [c.roles.get(a).cloned(), c.roles.get(b).cloned()];
@@ -194,7 +198,7 @@ pub fn choose(mut cands: Vec<Candidate>) -> Vec<Claim> {
         .map(|c| on(c, "scl", "sda"))
         .collect();
     cands.retain(|c| {
-        let one = c.protocol == "spi" && c.roles.len() == 3 && c.roles.contains_key("cs");
+        let one = c.protocol == "spi" && c.roles.len() == 2 + usize::from(c.roles.contains_key("cs"));
         !(one && sure.contains(&on(c, "clk", "data0")))
     });
     let value = |c: &Candidate| c.roles.len() as f64 * (c.score - CLAIM_COST);
@@ -324,7 +328,7 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 34] = [
+pub const ALONE: [&str; 36] = [
     "mdio",
     "jtag",
     "sdmmc",
@@ -359,6 +363,8 @@ pub const ALONE: [&str; 34] = [
     "sht1x",
     "joybus",
     "hub75",
+    "ssi",
+    "i3c",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -377,7 +383,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 35] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 37] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -406,6 +412,8 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("caliper", &|| caliper::candidates(view)),
             ("joybus", &|| joybus::candidates(view)),
             ("hub75", &|| hub75::candidates(view)),
+            ("ssi", &|| ssi::candidates(view)),
+            ("i3c", &|| i3c::candidates(view)),
             ("sht1x", &|| sht1x::candidates(view)),
             ("dshot", &|| pwmcode::dshot(view)),
             ("ook", &|| pwmcode::ook(view)),
@@ -491,6 +499,8 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(microwire::candidates(view));
     own.extend(caliper::candidates(view));
     own.extend(joybus::candidates(view));
+    own.extend(ssi::candidates(view));
+    own.extend(i3c::candidates(view));
     let panels = hub75::candidates(view);
     own.extend(sht1x::candidates(view));
     own.extend(pwmcode::dshot(view));

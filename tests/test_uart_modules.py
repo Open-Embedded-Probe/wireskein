@@ -313,6 +313,9 @@ CASES = {
                           "go", "at 0x08000000"]),
     "SUMD": (115200, [(b := bytes([0xA8, 1, 4]) + b"".join(be(8 * x) for x in (1500, 1100, 1900, 1512))) + ccitt(b)] * 3,
              ["1500 1100 1900 1512 us"] * 3),
+    "Spektrum satellite": (115200, [bytes([k, 0xB2]) + b"".join(be(n << 11 | 1024 + 300 * n) for n in range(4))
+                                    + bytes([0xFF] * 6) for k in range(3)],
+                           ["channels 1: 1500, 2: 1675, 3: 1850, 4: 2025 us" + x for x in ("", ", 1 missed", ", 2 missed")]),
     "SRXL2": (115200, [(b := b"\xa6\xcd\x12\0\0\x64\0\0\5\0\0\0" + le(32768) + le(32768 + 21856) + b"\0\0")[:16]
                        + ccitt(b[:16])] * 3, ["channels 1: 1500, 3: 1900 us"] * 3),
     "SWO (ITM)": (2_000_000, [bytes(5) + b"\x80", b"".join(b"\1" + bytes([c]) for c in b"tick 41\n"),
@@ -325,6 +328,16 @@ CASES = {
                    knx(0xB0, 0x11, 9, 9, 2, 0xE3, 0, 0x80, 0x0C, 0x1A) + b"\xcc", knx(0xB0, 0x11, 1, 0x11, 9, 0x60, 0x80)],
             ["1.1.5 writes 1/0/1: 1, taken", "1.1.7 asks 1/0/1", "1.1.9 writes 1/1/2: 0c 1a (21 as a number), taken",
              "1.1.1 to 1.1.9: connects"]),
+    "Smart card": (9600, [bytes.fromhex("3b6800000073c84012009000"), bytes.fromhex("00a4040007a4a00000000410106120"),
+                          bytes.fromhex("00c0000003c0" "6f1a84" "9000"), bytes.fromhex("0020008008" "20" "241234ffffffffff"
+                                                                                       "63c2"),
+                          bytes.fromhex("00b2010c006c1c")],
+                   ["the card wakes: T=0, of its maker 00 73 c8 40 12 00 90 00", "select: a0 00 00 00 04 10 10: ok, "
+                    "32 bytes more to fetch", "the rest of the answer: 6f 1a 84: ok",
+                    "check the PIN: 24 12 34 ff ff ff ff ff: wrong, 2 tries left", "read a record 01 0c: ask for 28 bytes"]),
+    "SDI-12": (1200, [b"?!0\r\n", b"0I!013ACMESOIL  SM100 1.0\r\n", b"0M!00013\r\n", b"0D0!0+22.1-3.5+1013\r\n", b"1M!"],
+               ["any sensor: there?: number 0 is here", "sensor 0: who are you: 13ACMESOIL  SM100 1.0",
+                "sensor 0: measure: 3 values in 1 s", "sensor 0: values 0: 22.1 -3.5 1013", "sensor 1: measure"]),
     "PPP": (115200, [ppp(0xC0, 0x21, 1, 1, 0, 4), ppp(0xC0, 0x21, 2, 1, 0, 4),
                      ppp(0, 0x21, 0x45, *bytes(8), 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2, 1, 2, 3, 4)],
             ["LCP asks #1", "LCP agrees #1", "UDP 10.0.0.1 to 10.0.0.2, 24 bytes"]),
@@ -332,7 +345,7 @@ CASES = {
 }
 
 
-EIGHT_E = ("CSE7766", "UPDI", "M-Bus", "DL/T 645", "STM32 bootloader")
+EIGHT_E = ("Smart card", "CSE7766", "UPDI", "M-Bus", "DL/T 645", "STM32 bootloader")
 
 
 def _read(frames, baud, **how):
@@ -376,6 +389,6 @@ def test_what_is_no_module():
         assert "modules" not in _read([rng.bytes(24) for _ in range(20)], 115200)["result"]
     for module, (baud, frames, _) in CASES.items():
         if module not in ("STK500", "LD2410", "DFPlayer", "ESP bootloader", "CSE7766", "Nextion", "UPDI", "VISCA",
-                          "LD2450", "Bluetooth HCI", "STM32 bootloader", "Z-Wave", "SWO (ITM)"):          # (no check, or left out)
+                          "LD2450", "Bluetooth HCI", "STM32 bootloader", "Z-Wave", "SWO (ITM)", "Smart card", "SDI-12", "Spektrum satellite"):          # (no check, or left out)
             bad = [f[:-2] + bytes([f[-2] ^ 0x10, f[-1] ^ 0x21]) for f in frames]
             assert "modules" not in _read(bad, baud)["result"], module

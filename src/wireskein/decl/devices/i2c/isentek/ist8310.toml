@@ -1,0 +1,53 @@
+# Written by hand from the data sheet: a magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "IST8310"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0C, 0x0D, 0x0E, 0x0F]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x10
+
+[[register]]
+address = 0x00
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x02
+name = "STATUS_1"
+
+[[register]]
+address = 0x03
+name = "DATA_X_L"
+
+[[register]]
+address = 0x09
+name = "STATUS_2"
+
+[[register]]
+address = 0x0A
+name = "CONTROL_1"
+
+[[register]]
+address = 0x0B
+name = "CONTROL_2"
+
+[[register]]
+address = 0x0C
+name = "SELF_TEST"
+
+[[register]]
+address = 0x1C
+name = "TEMP_L"
+
+[[register]]
+address = 0x41
+name = "AVERAGE"
+
+[[register]]
+address = 0x42
+name = "PULSE"

@@ -991,7 +991,9 @@ fn claim_of(
         .find(|(r, _)| DATA_ROLES.contains(&r.as_str()))
         // (a JTAG's scans: under the last of its data)
         .or(roles.iter().rfind(|(r, _)| r == "tdo" || r == "tdi"))
-        .or(roles.last())
+        .or(roles.iter().rfind(|(r, _)| r.starts_with("data")))
+        // (lines read together, a panel's or a display's: under the last of them on the screen)
+        .or(roles.iter().max_by_key(|(_, n)| line_names.iter().position(|l| l == n)))
         .map(|(_, n)| n.clone())
         .filter(|n| line_names.contains(n));
     let protocol = c["protocol"].as_str().unwrap_or("?");

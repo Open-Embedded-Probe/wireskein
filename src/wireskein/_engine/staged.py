@@ -2142,7 +2142,7 @@ ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand", "joybus"}
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
               "rvswd", "swio", "can", "hx711", "microwire", "dshot", "ook", "hd44780", "lcd8080",
-              "parallel", "caliper", "sht1x", "joybus", "hub75"}
+              "parallel", "caliper", "sht1x", "joybus", "hub75", "ssi", "i3c"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850",
@@ -3161,13 +3161,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     and k.total >= sp.total - SCAN_BELOW)
         roots_pack = [n for n in roots_pack if n.analyzer != "spi" or "cs" in n.roles
                       or not any(same_bits(n, k) for k in framed)]
-    # an SPI of the two lines that an I2C reads surely, with a third as its select, is no rival of it: its STARTs and
-    # STOPs change the data while the clock is high, as no SPI does, and a line that marks the exchange (a trigger's)
-    # is around its clocks whatever they are, eight at a time once in eight (the Rust core's `choose`)
+    # an SPI of the two lines that an I2C reads surely, alone or with a third as its select, is no rival of it: its
+    # STARTs and STOPs change the data while the clock is high, as no SPI does, and a line that marks the exchange (a
+    # trigger's) is around its clocks whatever they are, eight at a time once in eight (the Rust core's `choose`)
     # (either of them taken for the clock)
     buses = [{n.roles.get("scl"), n.roles.get("sda")} for n in roots_pack
              if n.analyzer == "i2c" and n.total >= I2C_SURE]
-    roots_pack = [n for n in roots_pack if not (n.analyzer == "spi" and len(n.roles) == 3 and "cs" in n.roles
+    roots_pack = [n for n in roots_pack if not (n.analyzer == "spi" and len(n.roles) == 2 + ("cs" in n.roles)
                                                 and {n.roles.get("clk"), n.roles.get("data0")} in buses)]
     roots_pack = _whole_readings(roots_pack, tx.survey, cap)
     roots_pack += shared_buses(roots_pack, tx.survey, cap)

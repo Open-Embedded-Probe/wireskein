@@ -1,0 +1,154 @@
+# Written by hand from the data sheet: a small controller with buttons, knobs and lights (seesaw).
+format = "wireskein-device/1"
+
+[device]
+name = "seesaw"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x49, 0x50, 0x51, 0x52, 0x53, 0x5E]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x0001
+value = 0x55
+
+[[identify]]
+register = 0x0001
+value = 0x84
+
+[[identify]]
+register = 0x0001
+value = 0x85
+
+[[identify]]
+register = 0x0001
+value = 0x86
+
+[[identify]]
+register = 0x0001
+value = 0x87
+
+[[identify]]
+register = 0x0001
+value = 0x88
+
+[[identify]]
+register = 0x0001
+value = 0x89
+
+[[register]]
+address = 0x0001
+name = "HW_ID"
+
+[[register]]
+address = 0x0002
+name = "VERSION"
+bytes = 0
+
+[[register]]
+address = 0x0003
+name = "OPTIONS"
+bytes = 0
+
+[[register]]
+address = 0x0004
+name = "TEMPERATURE"
+bytes = 0
+
+[[register]]
+address = 0x007F
+name = "RESET"
+
+[[register]]
+address = 0x0102
+name = "GPIO_OUTPUT"
+bytes = 0
+
+[[register]]
+address = 0x0103
+name = "GPIO_INPUT"
+bytes = 0
+
+[[register]]
+address = 0x0104
+name = "GPIO_READ"
+bytes = 0
+
+[[register]]
+address = 0x0105
+name = "GPIO_SET"
+bytes = 0
+
+[[register]]
+address = 0x0106
+name = "GPIO_CLEAR"
+bytes = 0
+
+[[register]]
+address = 0x0108
+name = "GPIO_INTERRUPT_ON"
+bytes = 0
+
+[[register]]
+address = 0x010B
+name = "GPIO_PULL_ON"
+bytes = 0
+
+[[register]]
+address = 0x0801
+name = "PWM"
+bytes = 0
+
+[[register]]
+address = 0x0907
+name = "ADC"
+bytes = 0
+count = 16
+every = 1
+
+[[register]]
+address = 0x0E01
+name = "LIGHTS_PIN"
+bytes = 0
+
+[[register]]
+address = 0x0E02
+name = "LIGHTS_SPEED"
+bytes = 0
+
+[[register]]
+address = 0x0E03
+name = "LIGHTS_LENGTH"
+bytes = 0
+
+[[register]]
+address = 0x0E04
+name = "LIGHTS"
+bytes = 0
+
+[[register]]
+address = 0x0E05
+name = "LIGHTS_SHOW"
+bytes = 0
+
+[[register]]
+address = 0x0F10
+name = "TOUCH"
+bytes = 0
+count = 4
+every = 1
+
+[[register]]
+address = 0x1110
+name = "KNOB_INTERRUPT_ON"
+bytes = 0
+
+[[register]]
+address = 0x1130
+name = "KNOB"
+bytes = 0
+
+[[register]]
+address = 0x1140
+name = "KNOB_CHANGE"
+bytes = 0

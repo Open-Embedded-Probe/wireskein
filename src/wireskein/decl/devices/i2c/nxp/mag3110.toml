@@ -1,0 +1,51 @@
+# Written by hand from the data sheet: a magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "MAG3110"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0E]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x07
+value = 0xC4
+
+[[register]]
+address = 0x00
+name = "DR_STATUS"
+
+[[register]]
+address = 0x01
+name = "OUT_X_MSB"
+
+[[register]]
+address = 0x07
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x08
+name = "SYSMOD"
+
+[[register]]
+address = 0x09
+name = "OFF_X_MSB"
+
+[[register]]
+address = 0x0F
+name = "DIE_TEMP"
+
+[[register]]
+address = 0x10
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x11
+name = "CTRL_REG2"
+
+[[value]]
+name = "temperature"
+of = [0x0F]
+type = "s8"
+unit = "°C"

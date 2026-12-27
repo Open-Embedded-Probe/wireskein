@@ -43,6 +43,9 @@
 | `heat_camera` | I²C | 熱を見るカメラ（MLX90640） | `i2cmore.rs` |
 | `audio_nine_bits` | I²C | 9 ビットの設定を書くオーディオ IC（WM8960、WM8978、WM8731） | `i2cmore.rs` |
 | `plain_port` | I²C | レジスタのない 8 本の入出力（PCF8574） | `i2cmore.rs` |
+| `power_supply` | I²C | PMBus の電源 | `i2csmbus.rs` |
+| `monitor` | I²C | モニターの設定（DDC/CI） | `i2csmbus.rs` |
+| `motion_hub` | I²C | 独自のメッセージで通信するモーションセンサー（BNO085） | `i2chub.rs` |
 | `display` | SPI | 表示器（カラー液晶、OLED、白黒の液晶、電子ペーパー） | `_engine/display.py` |
 | `max7219` | SPI | LED の数字表示とドットマトリクスのドライバー（直列接続も可） | `max7219.rs` |
 | `led_strip` | SPI | クロック線のある LED テープ（APA102） | `spiframes.rs` |
@@ -136,7 +139,7 @@ I²C の `register_map` には、番地と名前のほかに次も書けます�
 
 `like = "i2c/bosch/bme280.toml"` と書くと、WireSkein に入っている定義の表（`identify`、`register`、`value`）をそのまま使います。I²C でも SPI でも使える部品の表を、1 か所にまとめるためです。
 
-I²C の部品が返す値は、`[[value]]` で単位の付いた値にできます。`of`（その値が入るコマンドかレジスタ）、`at`（返事の何バイト目から始まるか。CRC のバイトも数えます。既定は 0）、`type`（`u8`、`s8`、`u16`、`s16`、`u16le`、`s16le`、3 バイトの上か下の 20 ビットの `u20`、`u20low`、`u24le`、2 バイトの下 13 ビットを符号付きで読む `s13`、上 13 ビットの `u13hi`。既定は `u16`）を書くと、`生の値 * scale / per + offset` を `unit` の単位で、小数点以下 `digits` 桁まで出します。`written = true` を付けると、書き込んだ値にも付きます。結果はメッセージの `values` と `text` に入ります（`read measurement: CO2 612 ppm, temperature 21.40 °C, ...`）。CRC が合わない返事には付けません。レジスタの値は、手前からまとめて読んだ中にあっても見つけます。1 つのレジスタが 2 バイトの部品には、`[device]` に `register_bytes = 2` と書きます。書くのは、そのバイトだけで決まる値に限ってください。別の所で設定した測定範囲や補正の係数が要る値は、バイトのまま残します。
+I²C の部品が返す値は、`[[value]]` で単位の付いた値にできます。`of`（その値が入るコマンドかレジスタ）、`at`（返事の何バイト目から始まるか。CRC のバイトも数えます。既定は 0）、`type`（`u8`、`s8`、`u16`、`s16`、`u16le`、`s16le`、3 バイトの上か下の 20 ビットの `u20`、`u20low`、`u24le`、2 バイトの下 13 ビットを符号付きで読む `s13`、上 13 ビットの `u13hi`、3 バイトを符号付きで読む `s24`、1 バイトの下 7 ビットの `u7`、CRC の付いた 2 つのワードに分かれた浮動小数点の `f32crc`。既定は `u16`）を書くと、`生の値 * scale / per + offset` を `unit` の単位で、小数点以下 `digits` 桁まで出します。`written = true` を付けると、書き込んだ値にも付きます。結果はメッセージの `values` と `text` に入ります（`read measurement: CO2 612 ppm, temperature 21.40 °C, ...`）。CRC が合わない返事には付けません。レジスタの値は、手前からまとめて読んだ中にあっても見つけます。1 つのレジスタが 2 バイトの部品には、`[device]` に `register_bytes = 2` と書きます。書くのは、そのバイトだけで決まる値に限ってください。別の所で設定した測定範囲や補正の係数が要る値は、バイトのまま残します。
 
 時計 IC の時刻は `[clock]` で読みます。`first`（時刻が始まるレジスタ）と `order`（`second`、`minute`、`hour`、`weekday`、`day`、`month`、`year` の並び順）を書きます。値は 2 進化 10 進です。そのすべてで終わる読み書きには `read the time: 2026-12-27 15:31:05` のような文と `time` が付きます。どれも時刻として正しければ、その部品は `consistent` になります。
 

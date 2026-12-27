@@ -1,0 +1,42 @@
+# Written by hand from the data sheet: a thermometer.
+format = "wireskein-device/1"
+
+[device]
+name = "TMP1075"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x0F
+value = 0x7500
+
+[[register]]
+address = 0x00
+name = "TEMPERATURE"
+
+[[register]]
+address = 0x01
+name = "CONFIG"
+
+[[register]]
+address = 0x02
+name = "LOW_LIMIT"
+
+[[register]]
+address = 0x03
+name = "HIGH_LIMIT"
+
+[[register]]
+address = 0x0F
+name = "DEVICE_ID"
+
+[[value]]
+name = "temperature"
+of = [0x00]
+type = "s16"
+per = 256
+digits = 2
+unit = "°C"

@@ -270,7 +270,7 @@ impl crate::Session {
 const LOOKED_AT: usize = 64;
 
 /// Whether a column of `l` holds bytes as a string of hex ("1980"): each of its first rows' is one, and one of them at
-/// least is not empty.
+/// least is not empty. (Not a text, nor a panel's pixels, a letter each: "BBBB" is four blue ones.)
 pub fn holds_bytes(l: &Layer, col: &str) -> bool {
     let mut some = false;
     for i in 0..l.len().min(LOOKED_AT) {
@@ -281,7 +281,7 @@ pub fn holds_bytes(l: &Layer, col: &str) -> bool {
             _ => return false,
         }
     }
-    some && col != "text"
+    some && !["text", "upper", "lower"].contains(&col)
 }
 
 /// Whether the radix changes what a column of `l` shows: a value's number, or bytes.

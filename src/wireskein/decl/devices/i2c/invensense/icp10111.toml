@@ -1,0 +1,78 @@
+# Written by hand from the data sheet: a pressure sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "ICP-10111 / ICP-10125"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x63]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0xEFC8
+name = "read ID"
+response = 3
+
+[[command]]
+code = 0x805D
+name = "reset"
+
+[[command]]
+code = 0xC595
+name = "calibration from"
+
+[[command]]
+code = 0xC7F7
+name = "read calibration"
+response = 3
+
+[[command]]
+code = 0x609C
+name = "measure, low power, temperature first"
+response = 9
+
+[[command]]
+code = 0x6825
+name = "measure, temperature first"
+response = 9
+
+[[command]]
+code = 0x70DF
+name = "measure, low noise, temperature first"
+response = 9
+
+[[command]]
+code = 0x7866
+name = "measure, lowest noise, temperature first"
+response = 9
+
+[[command]]
+code = 0x401A
+name = "measure, low power"
+response = 9
+
+[[command]]
+code = 0x48A3
+name = "measure"
+response = 9
+
+[[command]]
+code = 0x5059
+name = "measure, low noise"
+response = 9
+
+[[command]]
+code = 0x58E0
+name = "measure, lowest noise"
+response = 9
+
+[[value]]
+name = "temperature"
+of = [0x609C, 0x6825, 0x70DF, 0x7866]
+type = "u16"
+scale = 175
+per = 65536
+offset = -45
+digits = 2
+unit = "°C"

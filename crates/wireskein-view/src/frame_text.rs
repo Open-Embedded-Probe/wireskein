@@ -344,7 +344,7 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.extend(is(it, "answered", false).then(|| "no answer".into()));
         }
         // (a reading of the second input says so; the first's gains do not change what it is of)
-        "caliper" | "sht1x" | "joybus" | "hub75" => p.push(word(it, "text")?.into()),
+        "caliper" | "sht1x" | "joybus" | "hub75" | "ssi" | "i3c" => p.push(word(it, "text")?.into()),
         "hx711" => {
             p.extend(word(it, "input").filter(|i| i.starts_with('B')).map(|_| "B:".into()));
             p.push(num(it, "value")?.to_string());

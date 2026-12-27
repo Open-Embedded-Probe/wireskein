@@ -1,0 +1,109 @@
+# Written by hand from the data sheet: a converter of sound.
+format = "wireskein-device/1"
+
+[device]
+name = "SGTL5000"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0A, 0x2A]
+pointer_bytes = 2
+register_bytes = 2
+
+[[identify]]
+register = 0x0000
+value = 0xA011
+
+[[register]]
+address = 0x0000
+name = "CHIP_ID"
+
+[[register]]
+address = 0x0002
+name = "DIG_POWER"
+clear = "ff8c"
+
+[[register]]
+address = 0x0004
+name = "CLK_CTRL"
+clear = "ffc0"
+
+[[register]]
+address = 0x0006
+name = "I2S_CTRL"
+clear = "fe00"
+
+[[register]]
+address = 0x000A
+name = "SSS_CTRL"
+
+[[register]]
+address = 0x000E
+name = "ADCDAC_CTRL"
+
+[[register]]
+address = 0x0010
+name = "DAC_VOL"
+
+[[register]]
+address = 0x0014
+name = "PAD_STRENGTH"
+
+[[register]]
+address = 0x0020
+name = "ANA_ADC_CTRL"
+
+[[register]]
+address = 0x0022
+name = "ANA_HP_CTRL"
+
+[[register]]
+address = 0x0024
+name = "ANA_CTRL"
+
+[[register]]
+address = 0x0026
+name = "LINREG_CTRL"
+clear = "ff90"
+
+[[register]]
+address = 0x0028
+name = "REF_CTRL"
+clear = "fe00"
+
+[[register]]
+address = 0x002A
+name = "MIC_CTRL"
+clear = "fc8c"
+
+[[register]]
+address = 0x002C
+name = "LINE_OUT_CTRL"
+clear = "f0c0"
+
+[[register]]
+address = 0x002E
+name = "LINE_OUT_VOL"
+
+[[register]]
+address = 0x0030
+name = "ANA_POWER"
+
+[[register]]
+address = 0x0032
+name = "PLL_CTRL"
+
+[[register]]
+address = 0x0034
+name = "CLK_TOP_CTRL"
+
+[[register]]
+address = 0x0036
+name = "ANA_STATUS"
+
+[[register]]
+address = 0x003C
+name = "SHORT_CTRL"
+
+[[register]]
+address = 0x0100
+name = "DAP_CONTROL"

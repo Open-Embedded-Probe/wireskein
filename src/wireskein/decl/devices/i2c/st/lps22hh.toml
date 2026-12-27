@@ -1,0 +1,69 @@
+# Written by hand from the data sheet: a pressure sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "LPS22HH"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x5C, 0x5D]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0xB3
+
+[[register]]
+address = 0x0B
+name = "INTERRUPT_CFG"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "CTRL_REG1"
+
+[[register]]
+address = 0x11
+name = "CTRL_REG2"
+
+[[register]]
+address = 0x12
+name = "CTRL_REG3"
+
+[[register]]
+address = 0x13
+name = "FIFO_CTRL"
+
+[[register]]
+address = 0x24
+name = "INT_SOURCE"
+
+[[register]]
+address = 0x27
+name = "STATUS"
+
+[[register]]
+address = 0x28
+name = "PRESS_OUT_XL"
+
+[[register]]
+address = 0x2B
+name = "TEMP_OUT_L"
+
+[[value]]
+name = "pressure"
+of = [0x28]
+type = "u24le"
+per = 4096
+digits = 2
+unit = "hPa"
+
+[[value]]
+name = "temperature"
+of = [0x2B]
+type = "s16le"
+per = 100
+digits = 2
+unit = "°C"

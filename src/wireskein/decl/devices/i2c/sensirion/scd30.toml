@@ -60,3 +60,26 @@ response = 3
 [[command]]
 code = 0xD304
 name = "reset"
+
+[[value]]
+name = "CO2"
+of = [0x0300]
+type = "f32crc"
+digits = 0
+unit = "ppm"
+
+[[value]]
+name = "temperature"
+of = [0x0300]
+type = "f32crc"
+at = 6
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "humidity"
+of = [0x0300]
+type = "f32crc"
+at = 12
+digits = 2
+unit = "%RH"

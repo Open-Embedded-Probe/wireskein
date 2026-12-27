@@ -56,8 +56,8 @@ def test_a_panel(names):
                           **dict(zip(("r1", "g1", "b1", "r2", "g2", "b2"), names))}
     assert (c["params"]["width"], c["params"]["height"]) == (32, 16)
     for r in c["layers"]["frames"]:
-        assert r["upper"] == "".join(map(str, picture[r["row"]])) and r["ok"]
-        assert r["lower"] == "".join(map(str, picture[r["row"] + 8]))
+        assert r["upper"] == "".join(".RGYBMCW"[x] for x in picture[r["row"]]) and r["ok"]
+        assert r["lower"] == "".join(".RGYBMCW"[x] for x in picture[r["row"] + 8])
 
 
 def test_the_clock_runs_on():

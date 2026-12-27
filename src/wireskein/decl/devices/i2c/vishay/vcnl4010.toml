@@ -1,0 +1,74 @@
+# Written by hand from the data sheet: a proximity and light sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "VCNL4010 / VCNL4020"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x13]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x81
+value = 0x21
+
+[[register]]
+address = 0x80
+name = "COMMAND"
+
+[[register]]
+address = 0x81
+name = "PRODUCT_ID"
+
+[[register]]
+address = 0x82
+name = "PROXIMITY_RATE"
+
+[[register]]
+address = 0x83
+name = "IR_LED_CURRENT"
+
+[[register]]
+address = 0x84
+name = "AMBIENT_PARAMETER"
+
+[[register]]
+address = 0x85
+name = "AMBIENT_RESULT"
+
+[[register]]
+address = 0x87
+name = "PROXIMITY_RESULT"
+
+[[register]]
+address = 0x89
+name = "INTERRUPT_CONTROL"
+
+[[register]]
+address = 0x8A
+name = "LOW_THRESHOLD"
+
+[[register]]
+address = 0x8C
+name = "HIGH_THRESHOLD"
+
+[[register]]
+address = 0x8E
+name = "INTERRUPT_STATUS"
+
+[[register]]
+address = 0x8F
+name = "PROXIMITY_TIMING"
+
+[[value]]
+name = "light"
+of = [0x85]
+type = "u16"
+scale = 0.25
+digits = 2
+unit = "lx"
+
+[[value]]
+name = "proximity"
+of = [0x87]
+type = "u16"

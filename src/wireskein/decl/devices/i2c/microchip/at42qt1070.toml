@@ -1,0 +1,75 @@
+# Written by hand from the data sheet: seven touch keys.
+format = "wireskein-device/1"
+
+[device]
+name = "AT42QT1070"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x2E
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x01
+name = "FIRMWARE"
+
+[[register]]
+address = 0x02
+name = "DETECTION"
+
+[[register]]
+address = 0x03
+name = "KEYS"
+
+[[register]]
+address = 0x04
+name = "KEY_SIGNAL"
+count = 7
+every = 2
+bytes = 2
+
+[[register]]
+address = 0x12
+name = "REFERENCE"
+count = 7
+every = 2
+bytes = 2
+
+[[register]]
+address = 0x20
+name = "THRESHOLD"
+count = 7
+every = 1
+
+[[register]]
+address = 0x27
+name = "AVERAGING"
+count = 7
+every = 1
+
+[[register]]
+address = 0x35
+name = "GUARD"
+
+[[register]]
+address = 0x36
+name = "LOW_POWER"
+
+[[register]]
+address = 0x37
+name = "MAX_ON"
+
+[[register]]
+address = 0x38
+name = "CALIBRATE"
+
+[[register]]
+address = 0x39
+name = "RESET"

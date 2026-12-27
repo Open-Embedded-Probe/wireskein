@@ -21,6 +21,7 @@ macro_rules! built_in {
 
 /// WireSkein's own packs (src/wireskein/decl/devices), built in: every one there (a test looks).
 const BUILTIN: &[(&str, &str)] = built_in![
+    "i2c/adafruit/seesaw.toml",
     "i2c/akm/ak09916.toml",
     "i2c/akm/ak8963.toml",
     "i2c/ams/as3935.toml",
@@ -38,6 +39,8 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/bosch/bma423.toml",
     "i2c/bosch/bme280.toml",
     "i2c/bosch/bme680.toml",
+    "i2c/bosch/bmi088_accel.toml",
+    "i2c/bosch/bmi088_gyro.toml",
     "i2c/bosch/bmi160.toml",
     "i2c/bosch/bmi270.toml",
     "i2c/bosch/bmm150.toml",
@@ -48,6 +51,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/bosch/bmp581.toml",
     "i2c/bosch/bno055.toml",
     "i2c/broadcom/apds9960.toml",
+    "i2c/ceva/bno08x.toml",
     "i2c/devantech/srf02.toml",
     "i2c/epson/rx8900.toml",
     "i2c/everest/es7210.toml",
@@ -68,10 +72,12 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/invensense/icm20948.toml",
     "i2c/invensense/icm42670.toml",
     "i2c/invensense/icm42688.toml",
+    "i2c/invensense/icp10111.toml",
     "i2c/invensense/mpu6050.toml",
     "i2c/invensense/mpu6500.toml",
     "i2c/invensense/mpu6886.toml",
     "i2c/invensense/mpu9250.toml",
+    "i2c/isentek/ist8310.toml",
     "i2c/issi/is31fl3731.toml",
     "i2c/kionix/kxtj3.toml",
     "i2c/liteon/ltr303.toml",
@@ -80,12 +86,14 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/maxim/ds2482.toml",
     "i2c/maxim/ds3231.toml",
     "i2c/maxim/max17048.toml",
+    "i2c/maxim/max17055.toml",
     "i2c/maxim/max30100.toml",
     "i2c/maxim/max30102.toml",
     "i2c/melexis/mlx90614.toml",
     "i2c/melexis/mlx90640.toml",
     "i2c/memsic/mmc5603.toml",
     "i2c/memsic/mmc5983.toml",
+    "i2c/microchip/at42qt1070.toml",
     "i2c/microchip/atecc608.toml",
     "i2c/microchip/cap1188.toml",
     "i2c/microchip/cap1203.toml",
@@ -102,8 +110,10 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/microchip/pac1934.toml",
     "i2c/microcrystal/rv3028.toml",
     "i2c/nintendo/nunchuk.toml",
+    "i2c/nuvoton/nau7802.toml",
     "i2c/nxp/fxas21002.toml",
     "i2c/nxp/fxos8700.toml",
+    "i2c/nxp/mag3110.toml",
     "i2c/nxp/mma8451.toml",
     "i2c/nxp/mpl3115a2.toml",
     "i2c/nxp/mpr121.toml",
@@ -114,6 +124,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/nxp/pcf8574.toml",
     "i2c/nxp/pcf8591.toml",
     "i2c/nxp/pn532.toml",
+    "i2c/nxp/sgtl5000.toml",
     "i2c/nxp/tea5767.toml",
     "i2c/omnivision/ov2640.toml",
     "i2c/omnivision/ov5640.toml",
@@ -122,37 +133,49 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/onsemi/lc709203f.toml",
     "i2c/panasonic/amg8833.toml",
     "i2c/pixart/paj7620u2.toml",
+    "i2c/pmbus/power_supply.toml",
+    "i2c/qst/qma6100p.toml",
+    "i2c/qst/qma7981.toml",
     "i2c/qst/qmc5883l.toml",
+    "i2c/qst/qmc5883p.toml",
     "i2c/qst/qmi8658.toml",
     "i2c/qst/qmp6988.toml",
+    "i2c/renesas/isl29125.toml",
     "i2c/rohm/bh1745.toml",
     "i2c/rohm/bh1750.toml",
     "i2c/sbs/smart_battery.toml",
     "i2c/sciosense/ens160.toml",
+    "i2c/sciosense/ens210.toml",
     "i2c/sensirion/scd30.toml",
     "i2c/sensirion/scd4x.toml",
     "i2c/sensirion/sdp8xx.toml",
     "i2c/sensirion/sen5x.toml",
+    "i2c/sensirion/sfa30.toml",
     "i2c/sensirion/sgp30.toml",
     "i2c/sensirion/sgp40.toml",
     "i2c/sensirion/sht30.toml",
     "i2c/sensirion/sht4x.toml",
     "i2c/sensirion/shtc3.toml",
+    "i2c/sensirion/sps30.toml",
     "i2c/silabs/si1145.toml",
     "i2c/silabs/si4703.toml",
     "i2c/silabs/si5351.toml",
     "i2c/silabs/si7021.toml",
+    "i2c/silan/sc7a20.toml",
     "i2c/solomon/ssd1306.toml",
     "i2c/st/hts221.toml",
     "i2c/st/ism330dhcx.toml",
+    "i2c/st/l3g4200d.toml",
     "i2c/st/l3gd20.toml",
     "i2c/st/l3gd20h.toml",
     "i2c/st/lis2dw12.toml",
     "i2c/st/lis2mdl.toml",
+    "i2c/st/lis331.toml",
     "i2c/st/lis3dh.toml",
     "i2c/st/lis3mdl.toml",
     "i2c/st/lps22df.toml",
     "i2c/st/lps22hb.toml",
+    "i2c/st/lps22hh.toml",
     "i2c/st/lps25hb.toml",
     "i2c/st/lsm6ds3.toml",
     "i2c/st/lsm6dsl.toml",
@@ -161,6 +184,8 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/st/lsm9ds1.toml",
     "i2c/st/lsm9ds1_mag.toml",
     "i2c/st/sths34pf80.toml",
+    "i2c/st/stmpe610.toml",
+    "i2c/st/stts22h.toml",
     "i2c/st/stusb4500.toml",
     "i2c/st/vl53l0x.toml",
     "i2c/st/vl53l1x.toml",
@@ -170,8 +195,11 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/ads1115.toml",
     "i2c/ti/ads7828.toml",
     "i2c/ti/ads7830.toml",
+    "i2c/ti/bq25895.toml",
     "i2c/ti/bq27441.toml",
     "i2c/ti/drv2605.toml",
+    "i2c/ti/fdc1004.toml",
+    "i2c/ti/fdc2214.toml",
     "i2c/ti/hdc1080.toml",
     "i2c/ti/hdc2080.toml",
     "i2c/ti/ina219.toml",
@@ -181,16 +209,21 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/ina260.toml",
     "i2c/ti/ina3221.toml",
     "i2c/ti/opt3001.toml",
+    "i2c/ti/opt4048.toml",
     "i2c/ti/tca9548a.toml",
     "i2c/ti/tca9554.toml",
     "i2c/ti/tca9555.toml",
     "i2c/ti/tmag5273.toml",
     "i2c/ti/tmp102.toml",
+    "i2c/ti/tmp1075.toml",
     "i2c/ti/tmp116.toml",
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
     "i2c/ublox/receiver.toml",
+    "i2c/vesa/monitor.toml",
+    "i2c/vishay/vcnl4010.toml",
     "i2c/vishay/vcnl4040.toml",
+    "i2c/vishay/vcnl4200.toml",
     "i2c/vishay/veml6075.toml",
     "i2c/vishay/veml7700.toml",
     "i2c/wolfson/wm8731.toml",
@@ -563,7 +596,7 @@ pub struct Match {
     pub messages: Vec<Value>,
 }
 
-fn crc8(data: &[u8], poly: u8, init: u8) -> u8 {
+pub(crate) fn crc8(data: &[u8], poly: u8, init: u8) -> u8 {
     let mut c = init;
     for &b in data {
         c ^= b;
@@ -620,7 +653,16 @@ fn get_f(t: &toml::Table, k: &str, d: f64) -> f64 {
     v.and_then(|v| v.as_float().or(int(v).map(|i| i as f64))).unwrap_or(d)
 }
 
-/// A number written at so many bytes ([[value]]'s `type`).
+/// A number written at so many bytes ([[value]]'s `type`), as it is or a float in two words with a check after each.
+fn number(kind: &str, b: &[u8]) -> Option<f64> {
+    if kind == "f32crc" {
+        let v = f32::from_be_bytes([*b.first()?, *b.get(1)?, *b.get(3)?, *b.get(4)?]);
+        return v.is_finite().then_some(f64::from(v));
+    }
+    raw(kind, b).map(|v| v as f64)
+}
+
+/// A whole number at so many bytes.
 fn raw(kind: &str, b: &[u8]) -> Option<i64> {
     let two = || Some([*b.first()?, *b.get(1)?]);
     Some(match kind {
@@ -634,6 +676,9 @@ fn raw(kind: &str, b: &[u8]) -> Option<i64> {
         "u20" => be(b.get(..3)?) >> 4,
         "u20low" => be(b.get(..3)?) & 0xF_FFFF,
         "u24le" => be(&[*b.get(2)?, b[1], b[0]]),
+        "s24" => (be(b.get(..3)?) << 40) >> 40,
+        // (the lowest seven: a bit of another meaning above them)
+        "u7" => i64::from(b.first()? & 0x7F),
         // (the highest thirteen bits)
         "u13hi" => u16::from_be_bytes(two()?) as i64 >> 3,
         // (the lowest thirteen, signed)
@@ -660,9 +705,9 @@ pub(crate) fn values(p: &toml::Table, of: i64, b: &[u8], step: Option<i64>, writ
             None => (x == of).then_some(0),
         });
         let kind = text("type", "u16");
-        let read = |at: i64| raw(&kind, b.get(usize::try_from(at + get_i(v, "at", 0)).ok()?..)?);
+        let read = |at: i64| number(&kind, b.get(usize::try_from(at + get_i(v, "at", 0)).ok()?..)?);
         let Some(n) = at.filter_map(read).next() else { continue };
-        let got = n as f64 * get_f(v, "scale", 1.0) / get_f(v, "per", 1.0) + get_f(v, "offset", 0.0);
+        let got = n * get_f(v, "scale", 1.0) / get_f(v, "per", 1.0) + get_f(v, "offset", 0.0);
         let shown = format!("{got:.0$}", get_i(v, "digits", 0).clamp(0, 9) as usize);
         let (name, unit) = (text("name", ""), text("unit", ""));
         said.push(format!("{name} {shown} {unit}").trim_end().to_string());
@@ -1240,8 +1285,8 @@ const MAX7219: &str = "max7219";
 
 type Framed = fn(&str, i64, &[Tx]) -> Option<Match>;
 
-/// Those told by frames or commands of their own (`i2cframes`, `i2cmore`).
-const FRAMED: [(&str, Framed); 15] = [
+/// Those told by frames or commands of their own (`i2cframes`, `i2cmore`, `i2csmbus`, `i2chub`).
+const FRAMED: [(&str, Framed); 18] = [
     ("pn532", crate::i2cframes::pn532),
     ("key_chip", crate::i2cframes::key_chip),
     ("satellites", crate::i2cframes::satellites),
@@ -1257,6 +1302,9 @@ const FRAMED: [(&str, Framed); 15] = [
     ("heat_camera", crate::i2cmore::heat_camera),
     ("audio_nine_bits", crate::i2cmore::audio_nine_bits),
     ("plain_port", crate::i2cmore::plain_port),
+    ("power_supply", crate::i2csmbus::power_supply),
+    ("monitor", crate::i2csmbus::monitor),
+    ("motion_hub", crate::i2chub::motion_hub),
 ];
 
 pub(crate) fn kind(p: &toml::Table) -> &str {

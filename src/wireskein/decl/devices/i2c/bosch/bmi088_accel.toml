@@ -1,0 +1,89 @@
+# Written by hand from the data sheet: a motion sensor's accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI088 accelerometer"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x1E
+
+[[register]]
+address = 0x00
+name = "ACC_CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "ACC_ERR_REG"
+
+[[register]]
+address = 0x03
+name = "ACC_STATUS"
+
+[[register]]
+address = 0x12
+name = "ACC_X_LSB"
+
+[[register]]
+address = 0x18
+name = "SENSORTIME_0"
+
+[[register]]
+address = 0x1D
+name = "ACC_INT_STAT_1"
+
+[[register]]
+address = 0x22
+name = "TEMP_MSB"
+
+[[register]]
+address = 0x23
+name = "TEMP_LSB"
+
+[[register]]
+address = 0x24
+name = "FIFO_LENGTH_0"
+
+[[register]]
+address = 0x26
+name = "FIFO_DATA"
+
+[[register]]
+address = 0x40
+name = "ACC_CONF"
+
+[[register]]
+address = 0x41
+name = "ACC_RANGE"
+
+[[register]]
+address = 0x53
+name = "INT1_IO_CTRL"
+
+[[register]]
+address = 0x54
+name = "INT2_IO_CTRL"
+
+[[register]]
+address = 0x58
+name = "INT_MAP_DATA"
+
+[[register]]
+address = 0x6D
+name = "ACC_SELF_TEST"
+
+[[register]]
+address = 0x7C
+name = "ACC_PWR_CONF"
+
+[[register]]
+address = 0x7D
+name = "ACC_PWR_CTRL"
+
+[[register]]
+address = 0x7E
+name = "ACC_SOFTRESET"

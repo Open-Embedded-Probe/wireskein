@@ -1,6 +1,6 @@
 //! More of `modules`' readers, those of links and radios: corrections for a precise position (RTCM 3), electricity
 //! meters (SML), radios as a computer has them (EnOcean's ESP3, TI's Zigbee, Z-Wave, Bluetooth's HCI), an STM32's own
-//! loader, an RC receiver's (SUMD, SRXL2), PPP, a Cortex-M's trace (SWO), KNX.
+//! loader, an RC receiver's (SUMD, SRXL2), PPP, a Cortex-M's trace (SWO), KNX, a smart card, SDI-12.
 
 use crate::modules::{Said, be16, hex, le16, name, said, val, with};
 
@@ -464,6 +464,220 @@ pub(crate) fn srxl2(b: &[u8]) -> Option<Said> {
         _ => return None,
     };
     said(n, text)
+}
+
+/// Spektrum's satellite receivers (DSMX, DSM2): sixteen bytes, how much was missed, the system, seven channels with
+/// their numbers, of 2048 or 1024 steps.
+pub(crate) fn satellite(b: &[u8]) -> Option<Said> {
+    let b = b.get(..16)?;
+    let fine = match b[1] {
+        0x12 | 0xA2 | 0xB2 => true,
+        0x01 => false,
+        _ => return None,
+    };
+    let (shift, most) = if fine { (11, 2048.0) } else { (10, 1024.0) };
+    let mut set: Vec<(u16, f64)> = vec![];
+    for v in b[2..].as_chunks::<2>().0 {
+        let v = u16::from_be_bytes(*v);
+        if v == 0xFFFF {
+            continue;
+        }
+        let (n, x) = (v >> shift & 15, f64::from(v & ((1 << shift) - 1)));
+        if n > 11 || set.iter().any(|c| c.0 == n) || !fine && v >> 14 & 1 != 0 {
+            return None;
+        }
+        // (the middle 1500 us; 1194 steps of 2048 for 700 us)
+        set.push((n, 1500.0 + (x / most - 0.5) * 2048.0 * 0.583));
+    }
+    if set.len() < 4 {
+        return None;
+    }
+    set.sort_by_key(|c| c.0);
+    let us: Vec<String> = set.iter().map(|(n, v)| format!("{}: {v:.0}", n + 1)).collect();
+    let missed = if b[0] > 0 {
+        format!(", {} missed", b[0])
+    } else {
+        String::new()
+    };
+    said(16, format!("channels {} us{missed}", us.join(", ")))
+}
+
+/// What a smart card says as it is woken (ISO 7816-3's answer to reset): how long, the protocols it knows, its maker's
+/// own bytes.
+fn answer_to_reset(b: &[u8]) -> Option<Said> {
+    let (&[0x3B, t0], mut at) = (b.first_chunk::<2>()?, 2) else {
+        return None;
+    };
+    let (mut more, mut knows) = (t0 >> 4, vec![]);
+    // (up to four bytes a round, the last of them saying what the next round holds)
+    while more != 0 {
+        at += (more & 7).count_ones() as usize;
+        if more & 8 == 0 {
+            break;
+        }
+        let td = *b.get(at)?;
+        at += 1;
+        if at > 24 {
+            return None;
+        }
+        if td & 15 < 15 && !knows.contains(&(td & 15)) {
+            knows.push(td & 15);
+        }
+        more = td >> 4;
+    }
+    let own = b.get(at..at + usize::from(t0 & 15))?;
+    at += own.len();
+    // (a check of all but the first byte where it knows more than T=0)
+    if knows.iter().any(|t| *t != 0) {
+        if b.get(1..=at)?.iter().fold(0, |x, y| x ^ y) != 0 {
+            return None;
+        }
+        at += 1;
+    }
+    if knows.is_empty() {
+        knows.push(0);
+    }
+    let knows: Vec<String> = knows.iter().map(|t| format!("T={t}")).collect();
+    let text = format!("the card wakes: {}", knows.join(", "));
+    said(
+        at,
+        if own.is_empty() {
+            text
+        } else {
+            format!("{text}, of its maker {}", hex(own))
+        },
+    )
+}
+
+/// A smart card's talk (ISO 7816, T=0): its answer to reset; a command of five bytes, the card's byte that takes it,
+/// the data one way or the other, and how it went.
+pub(crate) fn smart_card(b: &[u8]) -> Option<Said> {
+    const COMMANDS: [(u32, &str); 24] = [
+        (0x04, "deactivate"),
+        (0x10, "terminal profile"),
+        (0x12, "fetch"),
+        (0x14, "terminal response"),
+        (0x20, "check the PIN"),
+        (0x24, "change the PIN"),
+        (0x2C, "unblock the PIN"),
+        (0x44, "activate"),
+        (0x70, "a channel"),
+        (0x82, "the terminal proves itself"),
+        (0x84, "a random number"),
+        (0x88, "the card proves itself"),
+        (0xA2, "search"),
+        (0xA4, "select"),
+        (0xA8, "what can you do"),
+        (0xAE, "a cryptogram"),
+        (0xB0, "read"),
+        (0xB2, "read a record"),
+        (0xC0, "the rest of the answer"),
+        (0xC2, "envelope"),
+        (0xCA, "read an entry"),
+        (0xD6, "write"),
+        (0xDC, "write a record"),
+        (0xF2, "state?"),
+    ];
+    if b.first() == Some(&0x3B) {
+        return answer_to_reset(b);
+    }
+    let &[class, ins, p1, p2, n] = b.first_chunk::<5>()?;
+    let of = COMMANDS.iter().find(|c| c.0 == u32::from(ins))?.1;
+    if !matches!(class, 0..=0x0F | 0x80..=0x8F | 0xA0..=0xAF) {
+        return None;
+    }
+    // (0x60 again and again: wait)
+    let waits = |at: usize| at + b[at.min(b.len())..].iter().take_while(|x| **x == 0x60).count();
+    let mut at = waits(5);
+    let mut data: &[u8] = &[];
+    if *b.get(at)? == ins {
+        // (none asked for is all there is, 256, where the card is to say something)
+        let n = if n == 0 && matches!(ins, 0xB0 | 0xB2 | 0xC0 | 0xCA | 0xF2 | 0x12) {
+            256
+        } else {
+            usize::from(n)
+        };
+        data = b.get(at + 1..at + 1 + n)?;
+        at = waits(at + 1 + n);
+    }
+    let &[one, two] = b.get(at..)?.first_chunk::<2>()?;
+    let went = match (one, two) {
+        (0x90, 0) => "ok".to_string(),
+        (0x61, n) => format!("ok, {n} bytes more to fetch"),
+        (0x9F, n) => format!("ok, {n} bytes to fetch"),
+        (0x91, n) => format!("ok, {n} bytes for the phone"),
+        (0x6C, n) => format!("ask for {n} bytes"),
+        (0x63, n) if n >> 4 == 0xC => format!("wrong, {} tries left", n & 15),
+        (0x69, 0x82) => "refused: not allowed yet".into(),
+        (0x69, 0x83) => "refused: blocked".into(),
+        (0x69, 0x85) => "refused: not now".into(),
+        (0x6A, 0x82) => "no such file".into(),
+        (0x6A, 0x83) => "no such record".into(),
+        (0x6A, 0x86) | (0x6B, _) => "refused: wrong parameters".into(),
+        (0x6D, _) => "it knows no such command".into(),
+        (0x6E, _) => "it knows no such class".into(),
+        (0x62..=0x6F, _) => format!("refused: {one:02x} {two:02x}"),
+        _ => return None,
+    };
+    let what = match ins {
+        0xA4 | 0x20 | 0xC0 | 0x84 | 0xF2 | 0x88 | 0x10 | 0x12 | 0x14 => of.to_string(),
+        _ => format!("{of} {p1:02x} {p2:02x}"),
+    };
+    said(at + 2, format!("{}: {went}", with(what, data)))
+}
+
+/// SDI-12, the bus of soil and weather sensors: a command (`0M!`) and the line that answers it, by the sensor's number.
+pub(crate) fn sdi12(b: &[u8]) -> Option<Said> {
+    const LONG: usize = 82;
+    let n = b.iter().take(8).position(|x| *x == b'!')?;
+    let (&who, ask) = b[..n].split_first()?;
+    let is = |x: u8| x.is_ascii_alphanumeric();
+    if !(is(who) || who == b'?') || !ask.iter().all(|x| is(*x)) || who == b'?' && !ask.is_empty() {
+        return None;
+    }
+    let ask = std::str::from_utf8(ask).ok()?;
+    let what = match ask {
+        "" => "there?".to_string(),
+        "I" => "who are you".into(),
+        "V" => "check yourself".into(),
+        _ => match (ask.as_bytes()[0], &ask[1..]) {
+            (b'M' | b'C', _) if ask.len() <= 3 => "measure".into(),
+            (b'D', k) if k.len() == 1 => format!("values {k}"),
+            (b'R', k) if k.len() <= 2 => "values now".into(),
+            (b'A', to) if to.len() == 1 => format!("be number {to}"),
+            _ => return None,
+        },
+    };
+    let rest = &b[n + 1..];
+    let line = rest
+        .iter()
+        .take(LONG)
+        .position(|x| *x == b'\n')
+        .filter(|e| *e > 1 && rest[e - 1] == b'\r');
+    let number = match who {
+        b'?' => "any sensor".to_string(),
+        w => format!("sensor {}", char::from(w)),
+    };
+    // (another command comes first, or nothing does: no answer)
+    let answer = line
+        .map(|e| &rest[..e - 1])
+        .filter(|a| who == b'?' || a[0] == who || ask.starts_with('A'));
+    let Some(answer) = answer.filter(|a| a.iter().all(|x| (0x20..0x7F).contains(x) && *x != b'!')) else {
+        return said(n + 1, format!("{number}: {what}"));
+    };
+    let long = n + 1 + answer.len() + 2;
+    let says = std::str::from_utf8(&answer[1..]).ok()?;
+    let digits = says.bytes().all(|x| x.is_ascii_digit());
+    let text = match ask.as_bytes().first() {
+        Some(b'M' | b'C' | b'V') if digits && (4..=5).contains(&says.len()) => {
+            let (wait, many) = (says[..3].parse::<u32>().ok()?, says[3..].parse::<u32>().ok()?);
+            format!("{many} values in {wait} s")
+        }
+        Some(b'D' | b'R') => says.replace('+', " ").replace('-', " -").trim().to_string(),
+        None => format!("number {} is here", char::from(answer[0])),
+        _ => says.trim().to_string(),
+    };
+    said(long, format!("{number}: {what}: {text}"))
 }
 
 /// A telegram on the KNX bus: who tells whom what, all of it XORed at its end, and the byte that answers it.
