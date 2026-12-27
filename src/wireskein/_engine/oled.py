@@ -1,5 +1,6 @@
-"""A small OLED display (an SSD1306, an SH1106 and their kind; 128 x 64, 128 x 32) on I2C, read from its transactions
-(as the Rust core's oled.rs): after a control byte its commands, each with what they take, or the pixels it shows."""
+"""A small OLED display (an SSD1306, an SH1106 and their kind; 128 x 64, 128 x 32), as the Rust core's oled.rs: its
+commands, each with what they take, and the pixels it shows. On I2C a control byte tells which come, on SPI a line of
+its own (display.py)."""
 from __future__ import annotations
 
 COMMANDS = 4              # known commands, this many at least
@@ -62,58 +63,80 @@ def told(c: int, a: list[int]) -> dict | None:
     return None
 
 
-def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
-    """(name, level, evidence, messages) of one address's transactions, where they work such a display."""
-    out: list[dict] = []
-    known = unknown = sure = pixels = 0
-    codes, part = set(), None                   # (a command whose values are still to come: its start, code, values)
+class Run:
+    """Bytes sent one after another as commands, or as the pixels shown (`data`), and where each begins and ends."""
+
+    def __init__(self, data: bool, values: list[int], start, end):
+        self.data, self.values, self.start, self.end = data, values, start, end
+
+
+def _runs(txs: list[dict]) -> list[Run] | None:
+    """What an address is written, behind control bytes; None: there is none, no such display."""
+    out = []
     for t in txs:
         if t.get("rw") != "write" or not t.get("addr_ack"):
             continue
         b, k = [int(x) for x in t["bytes"]], 0
         s, e = t.get("start", t.get("s")), t.get("end", t.get("e"))
-        done = 0                                 # (its bytes that are messages already)
 
         def of(i: int, n: int = len(b), s=s, e=e):
-            """Where its byte i starts, of bytes as long as each other after the address; the first with what is before."""
+            """Where its byte i starts, of bytes as long as each other after the address (the first: the whole)."""
             return s if i == 0 or s is None or e is None else s + (e - s) * (i + 1) // (n + 1)
 
         def to(i: int, n: int = len(b), e=e, of=of):
             return e if i == n or e is None else of(i) - 1
         while k < len(b):
-            if b[k] & 0x3F:                      # (no control byte: no such display)
+            if b[k] & 0x3F:
                 return None
-            data, one = b[k] & 0x40, b[k] & 0x80
-            run = b[k + 1:k + 2] if one else b[k + 1:]
+            data, one = bool(b[k] & 0x40), b[k] & 0x80
+            run, k0 = b[k + 1:k + 2] if one else b[k + 1:], k
+            if run:
+                # (the first with its control byte)
+                out.append(Run(data, run, lambda i, k0=k0, of=of: of(k0 + 1 + i if i else k0),
+                               lambda i, k0=k0, to=to: to(k0 + 2 + i)))
             k += 1 + len(run)
-            if data and run:
-                part, pixels = None, pixels + len(run)
-                if not out or out[-1]["command"] != "PIXELS":
-                    out.append({"s": of(done), "e": 0, "command": "PIXELS", "count": 0})
-                last = out[-1]
-                done = k
-                last.update(e=to(k), count=last["count"] + len(run))
-                last["text"] = f"pixels, {last['count']} bytes"
+    return out
+
+
+def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
+    """(name, level, evidence, messages) of one address's transactions, where they work such a display."""
+    runs = _runs(txs)
+    return said(runs) if runs else None
+
+
+def said(runs: list[Run]) -> tuple[str, str, dict, list[dict]] | None:
+    """(name, level, evidence, messages) of what is sent, where it works such a display."""
+    out: list[dict] = []
+    known = unknown = sure = pixels = 0
+    codes, part = set(), None                   # (a command whose values are still to come: its start, code, values)
+    for r in runs:
+        if r.data:
+            part, pixels = None, pixels + len(r.values)
+            if not out or out[-1]["command"] != "PIXELS":
+                out.append({"s": r.start(0), "e": 0, "command": "PIXELS", "count": 0})
+            last = out[-1]
+            last.update(e=r.end(len(r.values) - 1), count=last["count"] + len(r.values))
+            last["text"] = f"pixels, {last['count']} bytes"
+            continue
+        for i, x in enumerate(r.values):
+            if part is None:
+                part = (r.start(i), x, [])
+            else:
+                part[2].append(x)
+            at, c, a = part
+            if len(a) < takes(c):
                 continue
-            for i, x in enumerate(run, k - len(run)):
-                if part is None:
-                    part = (of(done), x, [])
-                else:
-                    part[2].append(x)
-                at, c, a = part
-                if len(a) < takes(c):
-                    continue
-                part, done = None, i + 1
-                m = told(c, a)
-                if m is None or a and not fits(c, a):
-                    unknown += 1
-                    out.append({"s": at, "e": to(done), "command": f"0x{c:02x}", "known": False,
-                                "text": " ".join(f"0x{v:02x}" for v in [c, *a])})
-                    continue
-                known += 1
-                sure += bool(a) and c not in codes and len(SETTINGS[c][1]) < 128
-                codes.add(c)
-                out.append({"s": at, "e": to(done), **m})
+            part = None
+            m = told(c, a)
+            if m is None or a and not fits(c, a):
+                unknown += 1
+                out.append({"s": at, "e": r.end(i), "command": f"0x{c:02x}", "known": False,
+                            "text": " ".join(f"0x{v:02x}" for v in [c, *a])})
+                continue
+            known += 1
+            sure += bool(a) and c not in codes and len(SETTINGS[c][1]) < 128
+            codes.add(c)
+            out.append({"s": at, "e": r.end(i), **m})
     if known < COMMANDS or known < KNOWN * (known + unknown) or not (pixels or sure >= SURE):
         return None
     name = "SSD1306" if codes & {0x8D, 0x21, 0x22} else "SH1106" if 0xAD in codes else "SSD1306 / SH1106"

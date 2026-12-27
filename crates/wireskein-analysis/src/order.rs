@@ -268,6 +268,7 @@ const DEVICE_EVIDENCE: &[&str] = &[
     "length_consistent",
     "identity",
     "command_pin",
+    "dc_pin",
     "identity_hits",
     "identity_misses",
     "accesses",

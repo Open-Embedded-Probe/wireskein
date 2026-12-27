@@ -1,5 +1,6 @@
-//! A small OLED display (an SSD1306, an SH1106 and their kind; 128 x 64, 128 x 32) on I2C, read from its transactions
-//! (Python's `_engine/oled.py`): after a control byte its commands, each with what they take, or the pixels it shows.
+//! A small OLED display (an SSD1306, an SH1106 and their kind; 128 x 64, 128 x 32; Python's `_engine/oled.py`): its
+//! commands, each with what they take, and the pixels it shows. On I2C a control byte tells which come, on SPI a line
+//! of its own (`display`).
 
 use std::collections::BTreeSet;
 
@@ -103,80 +104,137 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("0x{x:02x}")).collect::<Vec<_>>().join(" ")
 }
 
-/// One address's transactions, where they work such a display.
-pub(crate) fn read(addr: i64, txs: &[Tx]) -> Option<Match> {
-    let mut out: Vec<Value> = vec![];
-    let (mut known, mut unknown, mut sure, mut pixels, mut run_of) = (0, 0, 0, 0, 0);
-    let mut codes = BTreeSet::new();
-    let mut part: Option<(Value, u8, Vec<u8>)> = None; // a command whose values are still to come: its start, code, values
+/// Bytes sent one after another as commands, or as the pixels shown (`data`), and where each is.
+pub(crate) struct Run<'a> {
+    pub data: bool,
+    pub values: &'a [u8],
+    pub at: At<'a>,
+}
+
+/// Where a run's bytes are.
+pub(crate) enum At<'a> {
+    /// In a transaction (its start and end, how many bytes it has), behind its control byte `k`: of bytes as long as
+    /// each other after the address.
+    Tx {
+        s: &'a Value,
+        e: &'a Value,
+        n: usize,
+        k: usize,
+    },
+    /// At a clock's edges, `word` of them a byte, from the first one on.
+    Clock { t: &'a [i64], word: usize },
+}
+
+impl Run<'_> {
+    /// Where its byte i starts (its first behind a control byte: with that).
+    pub fn start(&self, i: usize) -> Value {
+        match self.at {
+            At::Tx { s, e, n, k } => within(s, e, n, if i > 0 { k + 1 + i } else { k }),
+            At::Clock { t, word } => json!(t[word * i]),
+        }
+    }
+
+    /// Where its byte i ends.
+    pub fn end(&self, i: usize) -> Value {
+        match self.at {
+            At::Tx { s, e, n, k } => match within(s, e, n, k + 2 + i).as_i64() {
+                Some(x) if k + 2 + i < n && e.is_i64() => json!(x - 1),
+                _ => e.clone(),
+            },
+            At::Clock { t, word } => json!(t[word * i + word - 1]),
+        }
+    }
+}
+
+/// Where a transaction's byte i starts, of `n`; its first with what is before it.
+fn within(s: &Value, e: &Value, n: usize, i: usize) -> Value {
+    match (s.as_i64(), e.as_i64()) {
+        (Some(s), Some(e)) if i > 0 => json!(s + (e - s) * (i as i64 + 1) / (n as i64 + 1)),
+        _ => s.clone(),
+    }
+}
+
+/// What an address is written, behind control bytes; None: there is none, no such display.
+fn runs(addr: i64, txs: &[Tx]) -> Option<Vec<Run<'_>>> {
+    let mut out = vec![];
     for t in txs.iter().filter(|t| t.addr == addr && t.read == Some(false) && t.ack) {
-        let mut b = &t.bytes[..];
-        let n = b.len();
-        // where its byte i starts, of bytes as long as each other after the address (the first with what is before), and
-        // where the bytes before i end
-        let of = |i: usize| match (t.s.as_i64(), t.e.as_i64()) {
-            (Some(s), Some(e)) if i > 0 => json!(s + (e - s) * (i as i64 + 1) / (n as i64 + 1)),
-            _ => t.s.clone(),
-        };
-        let to = |i: usize| match of(i).as_i64() {
-            Some(x) if i < n && t.e.is_i64() => json!(x - 1),
-            _ => t.e.clone(),
-        };
-        let mut done = 0; // (its bytes that are messages already)
+        let (mut b, n) = (&t.bytes[..], t.bytes.len());
         while let Some((&control, rest)) = b.split_first() {
             if control & 0x3F != 0 {
-                return None; // (no control byte: no such display)
+                return None;
             }
             let long = if control & 0x80 != 0 {
                 rest.len().min(1)
             } else {
                 rest.len()
             };
-            let (run, after) = rest.split_at(long);
+            let (k, (values, after)) = (n - b.len(), rest.split_at(long));
             b = after;
-            let end = n - after.len();
-            if control & 0x40 != 0 && !run.is_empty() {
-                part = None;
-                pixels += run.len();
-                if out.last().is_none_or(|m| m["command"] != "PIXELS") {
-                    run_of = 0;
-                    out.push(json!({"s": of(done), "command": "PIXELS"}));
+            if !values.is_empty() {
+                out.push(Run {
+                    data: control & 0x40 != 0,
+                    values,
+                    at: At::Tx { s: &t.s, e: &t.e, n, k },
+                });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// One address's transactions, where they work such a display.
+pub(crate) fn read(addr: i64, txs: &[Tx]) -> Option<Match> {
+    let mut m = said(&runs(addr, txs)?)?;
+    m.evidence.insert("address".into(), json!(addr));
+    Some(m)
+}
+
+/// What is sent, where it works such a display.
+pub(crate) fn said(runs: &[Run]) -> Option<Match> {
+    let mut out: Vec<Value> = vec![];
+    let (mut known, mut unknown, mut sure, mut pixels, mut run_of) = (0, 0, 0, 0, 0);
+    let mut codes = BTreeSet::new();
+    let mut part: Option<(Value, u8, Vec<u8>)> = None; // a command whose values are still to come: its start, code, values
+    for r in runs {
+        if r.data {
+            part = None;
+            pixels += r.values.len();
+            if out.last().is_none_or(|m| m["command"] != "PIXELS") {
+                run_of = 0;
+                out.push(json!({"s": r.start(0), "command": "PIXELS"}));
+            }
+            run_of += r.values.len();
+            let last = out.last_mut().expect("just put in");
+            last["e"] = r.end(r.values.len() - 1);
+            last["count"] = json!(run_of);
+            last["text"] = json!(format!("pixels, {run_of} bytes"));
+            continue;
+        }
+        for (i, &x) in r.values.iter().enumerate() {
+            let (at, c, a) = match part.take() {
+                None => (r.start(i), x, vec![]),
+                Some((at, c, mut a)) => {
+                    a.push(x);
+                    (at, c, a)
                 }
-                run_of += run.len();
-                let last = out.last_mut().expect("just put in");
-                done = end;
-                last["e"] = to(end);
-                last["count"] = json!(run_of);
-                last["text"] = json!(format!("pixels, {run_of} bytes"));
+            };
+            if a.len() < takes(c) {
+                part = Some((at, c, a));
                 continue;
             }
-            for (i, &x) in (end - run.len()..).zip(run) {
-                let (at, c, a) = match part.take() {
-                    None => (of(done), x, vec![]),
-                    Some((at, c, mut a)) => {
-                        a.push(x);
-                        (at, c, a)
-                    }
-                };
-                if a.len() < takes(c) {
-                    part = Some((at, c, a));
-                    continue;
+            match told(c, &a).filter(|_| a.first().is_none_or(|&x| fits(c, x))) {
+                None => {
+                    unknown += 1;
+                    let all: Vec<u8> = std::iter::once(c).chain(a).collect();
+                    out.push(
+                        json!({"s": at, "e": r.end(i), "command": format!("0x{c:02x}"), "known": false,
+                                    "text": hex(&all)}),
+                    );
                 }
-                done = i + 1;
-                match told(c, &a).filter(|_| a.first().is_none_or(|&x| fits(c, x))) {
-                    None => {
-                        unknown += 1;
-                        let all: Vec<u8> = std::iter::once(c).chain(a).collect();
-                        out.push(
-                            json!({"s": at, "e": to(done), "command": format!("0x{c:02x}"), "known": false,
-                                        "text": hex(&all)}),
-                        );
-                    }
-                    Some((command, text)) => {
-                        known += 1;
-                        sure += (codes.insert(c) && !a.is_empty() && telling(c)) as usize;
-                        out.push(json!({"s": at, "e": to(done), "command": command, "text": text}));
-                    }
+                Some((command, text)) => {
+                    known += 1;
+                    sure += (codes.insert(c) && !a.is_empty() && telling(c)) as usize;
+                    out.push(json!({"s": at, "e": r.end(i), "command": command, "text": text}));
                 }
             }
         }
@@ -199,7 +257,6 @@ pub(crate) fn read(addr: i64, txs: &[Tx]) -> Option<Match> {
             ("known_commands", json!(known)),
             ("unknown_commands", json!(unknown)),
             ("pixel_bytes", json!(pixels)),
-            ("address", json!(addr)),
         ]),
         messages: out,
     })

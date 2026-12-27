@@ -156,7 +156,7 @@ def _devices(r: dict, up: Upper, hints) -> None:
     packs, addr_db = _device_packs(tuple((hints or {}).get("devices") or ["**"]))
     try:
         up.devices = (dev.match_i2c(_transactions(r), packs, addr_db) if r["protocol"] == "i2c"
-                      else dev.match_spi(_spi_lines(r), packs))
+                      else dev.match_spi(_spi_lines(r), packs) + dev.displays(r.get("layers") or {}, r["params"], packs))
     except (KeyError, TypeError):
         up.devices = []
     if up.devices:

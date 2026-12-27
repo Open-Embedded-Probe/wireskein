@@ -60,6 +60,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/ina226.toml",
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
+    "spi/display/displays.toml",
     "spi/flash/spi_nor.toml",
     "spi/radio/cc1101.toml",
 ];
@@ -849,21 +850,28 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
 
 const SPI_TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance at most this for "consistent"
 
-/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`).
+/// The kinds of the packs that have a reader of their own (`tm1637`, `lcd`, `oled`, `ads1115`, `display`).
 const TM1637: &str = "tm1637";
 const HD44780: &str = "hd44780";
 const OLED: &str = "oled";
 const ADS1115: &str = "ads1115";
+const DISPLAY: &str = "display";
 
 fn kind(p: &toml::Table) -> &str {
     device(p).get("kind").and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// A display on an SPI bus, by what it is told (`display`), where its pack is wanted.
+pub fn displays(layers: &Map<String, Value>, params: &Map<String, Value>, packs: &PackSet) -> Option<Match> {
+    let wanted = packs.bus("spi").iter().any(|p| kind(p) == DISPLAY);
+    crate::display::read(layers, params).filter(|_| wanted)
 }
 
 /// The packs on an SPI bus's transfers ({pin: bytes of each transfer}), each pin tried as the command line.
 /// `flash`: a bus read as a serial flash's (`flash`), whose commands that a pack does not name are known all the same.
 pub fn match_spi(lines: &BTreeMap<String, Vec<Vec<u8>>>, packs: &PackSet, flash: bool) -> Vec<Match> {
     let mut out = vec![];
-    for p in packs.bus("spi") {
+    for p in packs.bus("spi").into_iter().filter(|p| kind(p) != DISPLAY) {
         let d = device(&p);
         let cmds = list(&p, "command");
         let makers: BTreeMap<i64, String> = p

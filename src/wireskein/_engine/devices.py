@@ -7,6 +7,7 @@ Three kinds of description, following how datasheets describe devices:
   tm1637         a chip framed as I2C is but with no address (tm1637.py)
   hd44780        a character display behind an I2C port expander (lcd.py)
   oled           a small OLED display, its commands behind a control byte (oled.py)
+  display        a display on SPI, its commands told by a line of their own (display.py)
   ads1115        a converter whose range is told before its result (ads1115.py)
   (message framing for UART upper protocols lives in analyzers/upper.py and duplex.py)
 
@@ -24,7 +25,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import ads1115, defs, lcd, oled, tm1637
+from . import ads1115, defs, display, lcd, oled, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -442,6 +443,8 @@ def match_spi(lines: dict, packs: PackSet) -> list[Match]:
     out = []
     for p in packs.bus("spi"):
         d = p["device"]
+        if d.get("kind") == "display":
+            continue
         cmds = p.get("command", [])
         makers = {int(k, 16): v for k, v in p.get("jedec_manufacturers", {}).items()}
 
@@ -512,3 +515,11 @@ def match_spi(lines: dict, packs: PackSet) -> list[Match]:
         if best is not None and best[1].level != "none":
             out.append(best[1])
     return out
+
+
+def displays(layers: dict, params: dict, packs: PackSet) -> list[Match]:
+    """A display on an SPI bus, by what it is told (display.py), where its pack is wanted."""
+    if not any(p["device"].get("kind") == "display" for p in packs.bus("spi")):
+        return []
+    got = display.read(layers, params)
+    return [Match(*got[:2], got[2], got[3], {"mosi": got[2]["command_pin"]})] if got else []

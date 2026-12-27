@@ -2815,9 +2815,11 @@ pub fn command_select<'a>(transfers: &[&Map<String, Value>], lines: &[&'a str]) 
         .copied()
 }
 
-/// An SPI reading with a select (its roles, params and layers) read over with the line that tells a display's commands
-/// from data (`command_select`), where one of `spare` does so: it moves between the transfers as often as in them (low
-/// before the select, or between a command and its data), as no data line does, so the reading left it out.
+/// An SPI reading (its roles, params and layers) read over with the line that tells a display's commands from data, where
+/// one of `spare` does so: it moves between the transfers as often as in them (low before the select, or between a
+/// command and its data), as no data line does, so the reading left it out. By its look (`command_select`) where the bus
+/// has a select; without one, or where several commands come before their data (a small OLED's), only by what is said
+/// (`display`).
 fn with_command_line(
     view: &View,
     roles: &std::collections::BTreeMap<String, String>,
@@ -2825,7 +2827,7 @@ fn with_command_line(
     layers: &serde_json::value::RawValue,
     spare: impl Fn(&str) -> bool,
 ) -> Option<Candidate> {
-    let (clk, cs) = (roles.get("clk")?, roles.get("cs")?);
+    let (clk, cs) = (roles.get("clk")?, roles.get("cs"));
     let data: Vec<&str> = roles
         .iter()
         .filter(|(r, _)| is_data_role(r))
@@ -2865,7 +2867,7 @@ fn with_command_line(
             return None;
         }
         let all: Vec<&str> = data.iter().copied().chain([l.name]).collect();
-        let mut read = fixed(view, clk, Some(cs), &all, given)?;
+        let mut read = fixed(view, clk, cs.map(String::as_str), &all, given)?;
         let now = transfers(&read.layers);
         let alike = now.len() == had.len()
             && now
@@ -2880,18 +2882,25 @@ fn with_command_line(
             .map(|h| h.as_bytes().chunk_by(|a, b| a == b).filter(|r| r[0] == b'0').count())
             .sum();
         let alike = alike && l.edges.len() <= 2 * (commands + 1);
-        (alike && command_select(&now.iter().collect::<Vec<_>>(), &all) == Some(l.name)).then_some(read)
+        let looks = || cs.is_some() && command_select(&now.iter().collect::<Vec<_>>(), &all) == Some(l.name);
+        let says = || {
+            let lay: Map<String, Value> = serde_json::from_str(read.layers.get()).unwrap_or_default();
+            crate::display::read(&lay, &read.params).is_some_and(|m| m.evidence["dc_pin"] == l.name)
+        };
+        (alike && (looks() || says())).then_some(read)
     })
 }
 
-/// The targets of a bus of several (`shared`) among the claims, each with its display's command line where a line that
-/// no claim has is one: the targets of a bus share its lines, and that line is one target's alone.
-pub fn command_lines_of_targets(view: &View, claims: &mut [crate::Claim]) {
-    if claims.iter().all(|c| c.bus.is_none()) {
+/// The targets of a bus of several (`shared`) among the claims and the buses with no select, each with its display's
+/// command line where a line that no claim has is one: the targets of a bus share its lines, and that line is one
+/// target's alone.
+pub fn command_lines_of_claims(view: &View, claims: &mut [crate::Claim]) {
+    let open = |c: &crate::Claim| c.protocol == "spi" && (c.bus.is_some() || !c.roles.contains_key("cs"));
+    if !claims.iter().any(open) {
         return;
     }
     let used: std::collections::BTreeSet<String> = claims.iter().flat_map(|c| c.roles.values().cloned()).collect();
-    for c in claims.iter_mut().filter(|c| c.protocol == "spi" && c.bus.is_some()) {
+    for c in claims.iter_mut().filter(|c| open(c)) {
         if let Some(read) = with_command_line(view, &c.roles, &c.params, &c.layers, |l| !used.contains(l)) {
             c.roles = read.roles;
             c.layers = read.layers;
@@ -3012,8 +3021,12 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
         let dc = {
             let ls: Vec<&str> = lines.iter().map(String::as_str).collect();
             let transfers: Vec<&Map<String, Value>> = told.iter().flat_map(|(t, _)| &t.transfers).collect();
-            command_select(&transfers, &ls)
-                .filter(|_| ls.len() > 1)
+            // (the line a display's commands were told by, else the one that looks like it)
+            let told_by = told.iter().flat_map(|(t, _)| &t.devices);
+            let told_by = told_by.filter_map(|d| d["evidence"]["dc_pin"].as_str());
+            let told_by = told_by.filter_map(|p| ls.iter().copied().find(|l| *l == p)).next();
+            told_by
+                .or_else(|| command_select(&transfers, &ls).filter(|_| ls.len() > 1))
                 .map(String::from)
         };
         if dc.is_none() && lines.len() > 2 {

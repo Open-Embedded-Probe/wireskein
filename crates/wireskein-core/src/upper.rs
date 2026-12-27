@@ -257,7 +257,9 @@ fn devices_upper(c: &Claim, packs: &crate::devices::PackSet, up: &mut Upper) {
                 (p.clone(), v)
             })
             .collect();
-        crate::devices::match_spi(&lines, packs, said.is_some())
+        let mut ms = crate::devices::match_spi(&lines, packs, said.is_some());
+        ms.extend(crate::devices::displays(&lay, &c.params, packs));
+        ms
     };
     if ms.is_empty() {
         return;

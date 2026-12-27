@@ -14,6 +14,8 @@ import re
 import sys
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from . import _rust, _upper
 from ._engine import staged
 
@@ -54,6 +56,8 @@ def main(view, hints: dict | None = None):
     the UART pairs' relations (res.relations)."""
     res = staged.analyze(view, hints)
     res.hints = hints
+    displays_without_select(view, res.claims, hints)
+    command_lines(view, res.claims)
     mine = [c for c in res.claims if not c.bus and c.node.output is not None]
     ups, res.relations = _upper.run([reading(c.node, c.total) for c in mine], float(view.rate), hints)
     for c, up in zip(mine, ups):
@@ -162,6 +166,84 @@ def command_select(transfers: list, lines: list) -> str | None:
     return next((ln for ln in lines if one(ln)), None)
 
 
+def command_lines(view, claims) -> None:
+    """The SPI claims read over with the line that tells a display's commands from data, where one that no claim has
+    does so: it moves between the transfers as often as in them (low before the select, or between a command and its
+    data), as no data line does, so the reading left it out. By its look (command_select) where the bus has a select;
+    without one, or where several commands come before their data (a small OLED's), only by what is said (display.py).
+    As the Rust core's spi::with_command_line."""
+    from dataclasses import replace
+
+    from ._engine import display
+    used = {ln for c in claims for ln in c.roles.values()}
+    for c in claims:
+        lay = getattr(c.node, "layers", None) or {}
+        sb, fr = lay.get("bits"), lay.get("frames")
+        if (c.protocol != "spi" or c.bus or sb is None or fr is None or not 1 <= len(sb.data) <= 2
+                or (c.params.get("word_bits") or 8) != 8):
+            continue
+        spans = [(a, a + (b - a) // 8 * 8) for a, b in fr.bounds.tolist() if b > a]
+        for ch in view.channels:
+            e = np.asarray(ch.edges, np.int64)
+            if ch.name in used or len(e) < DC_COMMANDS:
+                continue
+            level = (int(ch.initial) + np.searchsorted(e, sb.t, "right")) % 2
+            told, commands = [], 0
+            for a, b in spans:
+                v = level[a:b].reshape(-1, 8)
+                if not len(v) or (v != v[:, :1]).any():
+                    break
+                told.append(v[:, 0])
+                commands += int(np.count_nonzero(np.diff(v[:, 0], prepend=1) == -1))
+            if len(told) != len(spans) or len(e) > 2 * (commands + 1):
+                continue
+            items = c.node.output.items["lines"]
+            whole = [k for k, (a, b) in enumerate(fr.bounds.tolist()) if b > a]
+            rows = []
+            for k, v, (a, _) in zip(whole, told, spans):
+                sent = {d: bytes(x & 0xFF for x in items[d][k].tolist()).hex()[:2 * len(v)] for d in sb.data}
+                rows.append({"s": int(sb.t[a]), **sent, ch.name: "".join("ff" if x else "00" for x in v.tolist())})
+            if "cs" not in c.roles or command_select(rows, [*sb.data, ch.name]) != ch.name:
+                says = display.read({"transfers": rows, "bits": {"t": sb.t}}, c.params)
+                if says is None or says[2].get("dc_pin") != ch.name:
+                    continue
+            role = f"data{len(sb.data)}"
+            line = [np.zeros(0, np.int64)] * len(items[sb.data[0]])
+            for k, v in zip(whole, told):
+                line[k] = v.astype(np.int64) * 0xFF
+            items[ch.name] = line
+            sb = replace(sb, data=(*sb.data, ch.name), bits=np.vstack([sb.bits, level.astype(sb.bits.dtype)[None]]))
+            c.node.layers = {**lay, "bits": sb, "frames": replace(fr, source=sb)}
+            c.roles = c.node.roles = {**c.roles, role: ch.name}
+            used.add(ch.name)
+            break
+
+
+def displays_without_select(view, claims, hints: dict | None) -> None:
+    """A display with no select of its own, claimed as two targets of one bus (what is sent while its command line is
+    low, as if that line were a select, and the rest): the one claim of that bus, its clock and data read by themselves,
+    where that line then tells its commands (display.py; the Rust core's displays_without_select)."""
+    def data(c):
+        return sorted(ln for r, ln in c.roles.items() if r not in ("clk", "cs"))
+
+    def part(names):
+        return type(view)(view.rate, view.n_samples, [ch for ch in view.channels if ch.name in names])
+    for free in [c for c in claims if c.protocol == "spi" and c.bus and "cs" not in c.roles]:
+        on = [c for c in claims if c.bus == free.bus]
+        dc = next((c.roles["cs"] for c in on if "cs" in c.roles), None)
+        if (dc is None or len(on) != 2 or any(data(c) != data(free) for c in on)
+                or dc in ((hints or {}).get("pins") or {})):
+            continue
+        lines = {free.roles["clk"], *data(free)}
+        alone = [c for c in staged.analyze(part(lines), hints).claims
+                 if c.protocol == "spi" and not c.bus and "cs" not in c.roles]
+        command_lines(part(lines | {dc}), alone)
+        got = next((c for c in alone if dc in c.roles.values()), None)
+        if got is not None:
+            claims[next(i for i, c in enumerate(claims) if c is on[0])] = got
+            claims[:] = [c for c in claims if c.bus != free.bus]
+
+
 def name_directions(claims) -> None:
     """The SPI claims' data lines named by direction where it can be told (docs/analysis-format.md §3.1: mosi,
     miso), once for each bus: the claims of one clock and the same data lines (a bus's targets, each on its select)
@@ -185,7 +267,11 @@ def name_directions(claims) -> None:
         from ._engine import export
         transfers = [(t, c.params.get("bit_order") == "lsb") for c, up in zip(members, ups)
                      for t in export.layers_of(c.node, up).get("transfers") or [] if isinstance(t, dict)]
-        dc = command_select([t for t, _ in transfers], lines) if len(lines) > 1 else None
+        # (the line a display's commands were told by, else the one that looks like it)
+        dc = next((m.evidence["dc_pin"] for up in ups for m in getattr(up, "devices", None) or []
+                   if m.evidence.get("dc_pin") in lines), None)
+        if dc is None and len(lines) > 1:
+            dc = command_select([t for t, _ in transfers], lines)
         if dc is None and len(lines) > 2:
             continue
         lines = [ln for ln in lines if ln != dc]

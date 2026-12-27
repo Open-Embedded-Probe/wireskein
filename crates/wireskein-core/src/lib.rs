@@ -16,6 +16,7 @@ pub mod dcc;
 pub mod declared;
 pub mod devices;
 pub mod dht;
+mod display;
 pub mod duplex;
 pub mod features;
 pub mod flash;
@@ -927,8 +928,47 @@ pub fn analyze_with_packs(
 /// Python's, with its device packs and definitions directories).
 pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
     let mut claims = choose(readings(view, hints));
-    spi::command_lines_of_targets(view, &mut claims);
+    displays_without_select(view, hints, &mut claims);
+    spi::command_lines_of_claims(view, &mut claims);
     claims
+}
+
+/// A display with no select of its own, claimed as two targets of one bus (what is sent while its command line is low,
+/// as if that line were a select, and the rest): the one claim of that bus, its clock and data read by themselves, where
+/// that line then tells its commands (`display`).
+fn displays_without_select(view: &View, hints: &serde_json::Value, claims: &mut Vec<Claim>) {
+    let data = |c: &Claim| -> Vec<String> {
+        let of = c.roles.iter().filter(|(r, _)| spi::is_data_role(r));
+        of.map(|(_, l)| l.clone()).collect()
+    };
+    let spi_bus = |c: &&Claim| c.protocol == "spi" && c.bus.is_some();
+    let mut found = vec![];
+    for free in claims.iter().filter(spi_bus).filter(|c| !c.roles.contains_key("cs")) {
+        let on: Vec<&Claim> = claims.iter().filter(|c| c.bus == free.bus).collect();
+        let Some(dc) = on.iter().find_map(|c| c.roles.get("cs")).filter(|_| on.len() == 2) else {
+            continue;
+        };
+        let lines: Vec<String> = data(free).into_iter().chain(free.roles.get("clk").cloned()).collect();
+        if on.iter().any(|c| data(c) != data(free)) || hints["pins"].get(dc).is_some() {
+            continue;
+        }
+        let part = |keep: &dyn Fn(&str) -> bool| View {
+            rate: view.rate,
+            n_samples: view.n_samples,
+            channels: view.channels.iter().filter(|c| keep(c.name)).copied().collect(),
+        };
+        let mut alone = choose(readings(&part(&|n| lines.iter().any(|l| l == n)), hints));
+        alone.retain(|c| c.protocol == "spi" && c.bus.is_none() && !c.roles.contains_key("cs"));
+        spi::command_lines_of_claims(&part(&|n| n == dc || lines.iter().any(|l| l == n)), &mut alone);
+        if let Some(c) = alone.into_iter().find(|c| c.roles.values().any(|l| l == dc)) {
+            found.push((free.bus.clone(), c));
+        }
+    }
+    for (bus, claim) in found {
+        let at = claims.iter().position(|c| c.bus == bus).unwrap_or(0);
+        claims[at] = claim;
+        claims.retain(|c| c.bus != bus);
+    }
 }
 
 /// Every reading of a part's lines the hints allow, before the claims are chosen (a decode spec's bus is read
