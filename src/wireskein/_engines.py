@@ -299,9 +299,16 @@ def name_directions(claims) -> None:
             mosi = sender(transfers, lines)
         if mosi is None and told and len(lines) == 1:
             mosi = lines[0]                    # (what a display is sent)
+        # (a part that only answers: a thermocouple's converter)
+        answers = mosi is None and len(lines) == 1 and any(
+            m.evidence.get("answer_pin") == lines[0] for up in ups for m in getattr(up, "devices", None) or [])
         for c in members:
             if dc is not None:
                 c.roles = dict(sorted({**{r: ln for r, ln in c.roles.items() if ln != dc}, "dc": dc}.items()))
+            if answers:
+                roles = {r: ln for r, ln in c.roles.items() if not _NUMBERED.fullmatch(r)}
+                c.roles = dict(sorted({**roles, "miso": lines[0]}.items()))
+                continue
             if mosi is None:
                 # (in key order, as the core's map)
                 c.params = dict(sorted({**c.params, "direction": "unknown"}.items()))

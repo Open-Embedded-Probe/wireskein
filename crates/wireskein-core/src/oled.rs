@@ -123,6 +123,8 @@ pub(crate) enum At<'a> {
     },
     /// At a clock's edges, `word` of them a byte, from the first one on.
     Clock { t: &'a [i64], word: usize },
+    /// From one tick to another: a command alone, or what goes with it together.
+    Whole { s: i64, e: i64 },
 }
 
 impl Run<'_> {
@@ -131,6 +133,7 @@ impl Run<'_> {
         match self.at {
             At::Tx { s, e, n, k } => within(s, e, n, if i > 0 { k + 1 + i } else { k }),
             At::Clock { t, word } => json!(t[word * i]),
+            At::Whole { s, .. } => json!(s),
         }
     }
 
@@ -142,6 +145,7 @@ impl Run<'_> {
                 _ => e.clone(),
             },
             At::Clock { t, word } => json!(t[word * i + word - 1]),
+            At::Whole { e, .. } => json!(e),
         }
     }
 }
@@ -241,6 +245,10 @@ pub(crate) fn said(runs: &[Run]) -> Option<Match> {
     }
     let share = known as f64 >= KNOWN * (known + unknown) as f64;
     if known < COMMANDS || !share || (pixels == 0 && sure < SURE) {
+        return None;
+    }
+    // (any small number is a column's)
+    if sure < SURE && !out.iter().any(|m| m["command"] == "PAGE") {
         return None;
     }
     let device = if [0x8D, 0x21, 0x22].iter().any(|c| codes.contains(c)) {

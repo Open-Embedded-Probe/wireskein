@@ -1,0 +1,38 @@
+# A thermocouple's converter: 32 bits a reading, nothing sent (Maxim's MAX31855 datasheet, "Serial-Interface Protocol").
+format = "wireskein-device/1"
+
+[device]
+name = "MAX31855"
+bus = "spi"
+kind = "reading"
+length = 4
+clear = "00020008"          # the bits that are never set
+together = [16, "7"]        # the fault bit, set where one of the three faults is
+
+[[value]]
+name = "temperature"
+bits = [31, 18]
+signed = true
+scale = 0.25
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "chip"
+bits = [15, 4]
+signed = true
+scale = 0.0625
+digits = 2
+unit = "°C"
+
+[[fault]]
+bit = 0
+text = "thermocouple not connected"
+
+[[fault]]
+bit = 1
+text = "thermocouple shorted to ground"
+
+[[fault]]
+bit = 2
+text = "thermocouple shorted to supply"

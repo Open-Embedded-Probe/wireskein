@@ -62,6 +62,8 @@ pub enum Of {
     Text,
     /// an LED strip's sendings: the LEDs under them
     Leds,
+    /// a parallel bus's transfers, what is written to a display on one: each word under them
+    Words,
 }
 
 impl Merge {
@@ -74,7 +76,7 @@ impl Merge {
         match self.of {
             Of::Text => CHAR_PX,
             Of::Leds => LED_PX,
-            Of::I2c | Of::Spi => WORD_PX,
+            Of::I2c | Of::Spi | Of::Words => WORD_PX,
         }
     }
 }
@@ -275,6 +277,18 @@ pub fn merges_of(c: &Claim) -> Vec<Merge> {
             .zip(at("leds"))
             .map(|(over, words)| Merge {
                 of: Of::Leds,
+                lane: over,
+                over,
+                words,
+                marks: None,
+            })
+            .into_iter()
+            .collect(),
+        "parallel" | "lcd8080" => at("transfers")
+            .or_else(|| at("writes"))
+            .zip(at("words"))
+            .map(|(over, words)| Merge {
+                of: Of::Words,
                 lane: over,
                 over,
                 words,
@@ -514,6 +528,7 @@ fn line_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> String {
 fn over_text(c: &Claim, m: Merge, i: usize, room: f32, char_px: f32) -> Option<Option<String>> {
     match m.of {
         Of::I2c | Of::Leds => None,
+        Of::Words => Some(clip(c.layers[m.over].track.text(i), room, char_px)),
         Of::Text => Some(clip(&line_text(c, m, i, room, char_px), room, char_px)),
         Of::Spi => {
             let Rows::Json(rows) = &c.layers[m.over].rows else {

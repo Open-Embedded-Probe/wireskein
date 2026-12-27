@@ -1,0 +1,17 @@
+# An analog to digital converter of 10 bits: a start bit, single-ended or differential and the channel, then the value
+# (Microchip's MCP3004/3008 datasheet, "Using the MCP3004/3008 with Microcontroller (MCU) SPI Ports").
+format = "wireskein-device/1"
+
+[device]
+name = "MCP3008"
+bus = "spi"
+kind = "reading"
+length = 3
+sent_mask = "ff8fff"        # the bits of what is sent that are the same for every reading, and what they are
+sent = "018000"
+arg = { name = "channel", bits = [14, 12] }
+clear = "000400"            # the null bit before the value
+
+[[value]]
+name = "value"
+bits = [9, 0]

@@ -1,7 +1,7 @@
 //! A display on SPI (Python's `_engine/display.py`): the line that tells its commands from what goes with them (D/C, RS,
-//! A0) or, on three wires, a bit before each byte; what it is told is written in words. Three kinds: a colour display of
-//! the MIPI command set (an ILI9341, an ST7789, an ST7735, a GC9A01), a small OLED (`oled`), an e-paper (an SSD1680 and
-//! its kind).
+//! A0) or, on three wires, a bit before each byte; what it is told is written in words. The kinds: a colour display of
+//! the MIPI command set (an ILI9341, an ST7789, an ST7735, a GC9A01), a colour OLED (an SSD1351), a small OLED (`oled`),
+//! a one-colour liquid crystal (`glcd`), an e-paper (an SSD1680, a UC8151 and their kinds).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,6 +87,77 @@ fn epaper_command(c: u8) -> Option<Command> {
     })
 }
 
+/// The same of one of the UC8151 (UltraChip; also IL0373, GD7965), a place told high byte first.
+fn epaper_uc_command(c: u8) -> Option<Command> {
+    Some(match c {
+        0x00 => (&[1, 2], "SETUP", "panel"),
+        0x01 => (&[4, 5], "SETUP", "voltages"),
+        0x02 => (&[0], "SLEEP", "power off"),
+        0x03 => (&[1], "SETUP", "power off order"),
+        0x04 => (&[0], "SLEEP", "power on"),
+        0x06 => (&[3, 4], "SETUP", "soft start"),
+        0x07 => (&[1], "SLEEP", "deep sleep"),
+        0x10 => (&[], "PIXELS", "black or old pixels"),
+        0x11 => (&[0], "SYNC", "end of the pixels"),
+        0x12 => (&[0], "REFRESH", "refresh"),
+        0x13 => (&[], "PIXELS", "red or new pixels"),
+        0x20..=0x25 => (&[], "SETUP", "waveform table"),
+        0x30 => (&[1], "SETUP", "clock"),
+        0x40 => (&[], "READ", "read its temperature"),
+        0x41 => (&[1], "SETUP", "temperature sensor"),
+        0x50 => (&[1, 2], "SETUP", "border and data interval"),
+        0x60 => (&[1], "SETUP", "gate timing"),
+        0x61 => (&[3, 4], "SETUP", "size"),
+        0x71 => (&[], "READ", "read its status"),
+        0x82 => (&[1], "SETUP", "VCOM"),
+        0x90 => (&[7, 9], "COLUMN", "a part of the screen"),
+        0x91 => (&[0], "SHOW", "a part of the screen"),
+        0x92 => (&[0], "SHOW", "the whole screen"),
+        0xE0 => (&[1], "SETUP", "cascade"),
+        0xE3 => (&[1], "SETUP", "power saving"),
+        0xE5 => (&[1], "SETUP", "temperature"),
+        _ => return None,
+    })
+}
+
+/// The same of a colour OLED (an SSD1351).
+fn oled_command(c: u8) -> Option<Command> {
+    Some(match c {
+        0x15 => (&[2], "COLUMN", "columns"),
+        0x75 => (&[2], "ROW", "rows"),
+        0x5C => (&[], "PIXELS", "pixels"),
+        0x5D => (&[], "READ", "read its pixels"),
+        0x96 => (&[5], "SCROLL", "scroll"),
+        0x9E => (&[0], "SCROLL", "scrolling off"),
+        0x9F => (&[0], "SCROLL", "scrolling on"),
+        0xA0 => (&[1], "MIRROR", "orientation"),
+        0xA1 => (&[1], "LINE", "starts at row"),
+        0xA2 => (&[1], "OFFSET", "moved up rows"),
+        0xA4 => (&[0], "SHOW", "every pixel off"),
+        0xA5 => (&[0], "SHOW", "every pixel lit"),
+        0xA6 => (&[0], "INVERT", "not inverted"),
+        0xA7 => (&[0], "INVERT", "inverted"),
+        0xAB => (&[1], "SETUP", "supply"),
+        0xAE => (&[0], "DISPLAY", "display off"),
+        0xAF => (&[0], "DISPLAY", "display on"),
+        0xB1 => (&[1], "SETUP", "precharge"),
+        0xB2 => (&[3], "SETUP", "enhancement"),
+        0xB3 => (&[1], "SETUP", "clock"),
+        0xB4 => (&[3], "SETUP", "segment low level"),
+        0xB5 => (&[1], "SETUP", "pins"),
+        0xB6 => (&[1], "SETUP", "second precharge"),
+        0xB8 => (&[63], "SETUP", "gray levels"),
+        0xB9 => (&[0], "SETUP", "gray levels as they were"),
+        0xBB => (&[1], "SETUP", "precharge level"),
+        0xBE => (&[1], "SETUP", "row level"),
+        0xC1 => (&[3], "CONTRAST", "contrast"),
+        0xC7 => (&[1], "BRIGHTNESS", "brightness"),
+        0xCA => (&[1], "ROWS", "rows"),
+        0xFD => (&[1], "SETUP", "lock"),
+        _ => return None,
+    })
+}
+
 fn hex(b: &[u8]) -> String {
     let shown: Vec<String> = b.iter().take(SHOWN).map(|x| format!("0x{x:02x}")).collect();
     shown.join(" ") + if b.len() > SHOWN { " ..." } else { "" }
@@ -112,8 +183,10 @@ fn setting(fits: Option<bool>, c: u8, a: &[u8]) -> Said {
     (fits, format!("0x{c:02x}"), format!("setting 0x{c:02x}{with}"))
 }
 
-/// What was set before (a command's: how many columns, how many rows, bits a pixel).
+/// What was set before (a command's: how many columns, how many rows, bits a pixel; of `WHOLE`, no command that sets
+/// any: that as many pixels came as those hold).
 type State = BTreeMap<u8, i64>;
+const WHOLE: u8 = 0xFF;
 
 /// a: the first bytes a command takes; count: how many it takes.
 fn mipi(c: u8, a: &[u8], count: usize, state: &mut State) -> Said {
@@ -137,7 +210,9 @@ fn mipi(c: u8, a: &[u8], count: usize, state: &mut State) -> Said {
             };
             match (state.get(&0x2A), state.get(&0x2B)) {
                 (Some(w), Some(h)) if c == 0x2C && *w > 0 && *h > 0 && count as i64 == w * h * bits / 8 => {
-                    format!("{w} x {h} pixels")
+                    let text = format!("{w} x {h} pixels");
+                    state.insert(WHOLE, 1);
+                    text
                 }
                 _ => format!("pixels, {count} bytes"),
             }
@@ -198,19 +273,100 @@ fn epaper(c: u8, a: &[u8], count: usize, _: &mut State) -> Said {
     (Some(fits), name.into(), text)
 }
 
+/// What a command of a table says: whether it takes as many bytes, its name, the words.
+fn plain((n, name, text): Command, a: &[u8], count: usize) -> Said {
+    let text = if name == "PIXELS" {
+        format!("{text}, {count} bytes")
+    } else if !a.is_empty() && name != "READ" {
+        format!("{text} {}", hex(a))
+    } else {
+        text.to_string()
+    };
+    (Some(n.is_empty() || n.contains(&count)), name.into(), text)
+}
+
+fn epaper_uc(c: u8, a: &[u8], count: usize, _: &mut State) -> Said {
+    let Some(command) = epaper_uc_command(c) else {
+        return setting(Some(false), c, a);
+    };
+    let mut said = plain(command, a, count);
+    if c == 0x61 && said.0 == Some(true) {
+        let (w, h) = if count == 3 {
+            (a[0] as u32, be(&a[1..]))
+        } else {
+            (be(a), be(&a[2..]))
+        };
+        said.2 = format!("{w} x {h} pixels");
+    }
+    said
+}
+
+fn colour_oled(c: u8, a: &[u8], count: usize, state: &mut State) -> Said {
+    let Some(command) = oled_command(c) else {
+        return setting(Some(false), c, a);
+    };
+    let mut said = plain(command, a, count);
+    let fits = said.0 == Some(true);
+    match c {
+        0x15 | 0x75 if fits => {
+            said.0 = Some(a[0] <= a[1]);
+            state.insert(c, a[1] as i64 - a[0] as i64 + 1);
+            said.2 = format!("{} {} to {}", command.2, a[0], a[1]);
+        }
+        0x5C => {
+            let size = |k: u8| state.get(&k).copied().filter(|&n| n != 0);
+            if let (Some(w), Some(h)) = (size(0x15), size(0x75))
+                && count as i64 == 2 * w * h
+            {
+                state.insert(WHOLE, 1);
+                said.2 = format!("{w} x {h} pixels");
+            }
+        }
+        0xCA if fits => said.2 = format!("{} rows", a[0] as u32 + 1),
+        0xA1 if fits => said.2 = format!("starts at row {}", a[0]),
+        0xA2 if fits => said.2 = format!("moved up {} rows", a[0]),
+        _ => {}
+    }
+    said
+}
+
+/// A kind of display: what a command of it says, its commands, its name.
+type Kind = (
+    fn(u8, &[u8], usize, &mut State) -> Said,
+    fn(u8) -> Option<Command>,
+    &'static str,
+);
+
+const MIPI: &str = "MIPI display";
+const KINDS: [Kind; 4] = [
+    (mipi, mipi_command, MIPI),
+    (epaper, epaper_command, "SSD1680"),
+    (epaper_uc, epaper_uc_command, "UC8151"),
+    (colour_oled, oled_command, "SSD1351"),
+];
+
 /// What a display is told whose commands are a byte each and what they take comes as data.
 #[derive(Default)]
 struct Told {
     known: usize,
     unknown: usize,
     pixels: usize,
-    /// the different ones that take bytes
+    /// the different ones that take a number of bytes
     sure: BTreeSet<u8>,
+    /// as many pixels came as the columns and rows told before hold
+    whole: bool,
     codes: BTreeSet<u8>,
     messages: Vec<Value>,
 }
 
-fn told(runs: &[Run], kind: fn(u8, &[u8], usize, &mut State) -> Said) -> Told {
+impl Told {
+    /// What tells the display, how much of it.
+    fn sure(&self) -> usize {
+        self.sure.len() + self.whole as usize
+    }
+}
+
+fn told(runs: &[Run], (kind, commands, _): &Kind) -> Told {
     // (each command: its byte, start and end, what it takes: the first bytes, how many)
     let mut sent: Vec<(u8, Value, Value, Vec<u8>, usize)> = vec![];
     for r in runs {
@@ -232,7 +388,7 @@ fn told(runs: &[Run], kind: fn(u8, &[u8], usize, &mut State) -> Said) -> Told {
         match fits {
             Some(true) => {
                 t.known += 1;
-                if n > 0 && name != "PIXELS" && name != "READ" {
+                if n > 0 && commands(c).is_some_and(|(n, ..)| !n.is_empty()) {
                     t.sure.insert(c);
                 }
             }
@@ -248,37 +404,37 @@ fn told(runs: &[Run], kind: fn(u8, &[u8], usize, &mut State) -> Said) -> Told {
         }
         t.messages.push(m);
     }
+    t.whole = state.contains_key(&WHOLE);
     t
 }
 
 /// What is sent, where it works one of these displays.
-fn said(runs: &[Run]) -> Option<Match> {
-    let mut best: Option<(bool, Told)> = None;
-    for paper in [false, true] {
-        let t = told(runs, if paper { epaper } else { mipi });
+pub(crate) fn said(runs: &[Run]) -> Option<Match> {
+    let mut best: Option<(&str, Told)> = None;
+    for kind in &KINDS {
+        let t = told(runs, kind);
         let enough = t.known as f64 >= KNOWN * (t.known + t.unknown) as f64;
-        if t.known < COMMANDS || !enough || (t.pixels == 0 && t.sure.len() < SURE) {
+        let least = if t.whole { SURE } else { COMMANDS };
+        if t.known < least || !enough || (t.pixels == 0 && t.sure() < SURE) {
             continue;
         }
-        let more = |b: &Told| (t.sure.len(), t.known) > (b.sure.len(), b.known);
+        let more = |b: &Told| (t.sure(), t.known) > (b.sure(), b.known);
         if best.as_ref().is_none_or(|(_, b)| more(b)) {
-            best = Some((paper, t));
+            best = Some((kind.2, t));
         }
     }
-    let sure = best.as_ref().is_some_and(|(_, t)| t.sure.len() >= SURE);
-    if !sure && let Some(small) = crate::oled::said(runs) {
+    let sure = best.as_ref().is_some_and(|(_, t)| t.sure() >= SURE);
+    if !sure && let Some(small) = crate::glcd::said(runs).or_else(|| crate::oled::said(runs)) {
         return Some(small);
     }
-    let (paper, t) = best?;
-    let own = |codes: &[u8]| codes.iter().any(|c| t.codes.contains(c));
-    let device = if paper {
-        "SSD1680"
-    } else if own(&[0xCB, 0xCF, 0xED]) {
+    let (name, t) = best?;
+    let own = |codes: &[u8]| name == MIPI && codes.iter().any(|c| t.codes.contains(c));
+    let device = if own(&[0xCB, 0xCF, 0xED]) {
         "ILI9341"
     } else if own(&[0xBB, 0xC6, 0xD0]) {
         "ST7789"
     } else {
-        "MIPI display"
+        name
     };
     Some(Match {
         device: device.into(),

@@ -1,5 +1,6 @@
-# Displays on SPI: a colour one of the MIPI command set (an ILI9341, an ST7789 and their kind), a small OLED (an SSD1306),
-# an e-paper (an SSD1680). Written by hand: their commands have a reader of their own (_engine/display.py), this only says
+# Displays on SPI or on eight data lines: a colour one of the MIPI command set (an ILI9341, an ST7789 and their kind), an
+# OLED (an SSD1306, an SSD1351), a one-colour liquid crystal (a PCD8544, an ST7565), an e-paper (an SSD1680, a UC8151).
+# Written by hand: their commands have a reader of their own (_engine/display.py), this only says
 # that it is wanted.
 format = "wireskein-device/1"
 

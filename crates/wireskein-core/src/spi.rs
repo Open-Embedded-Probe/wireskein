@@ -2859,11 +2859,16 @@ fn with_command_line(
         word_bits: None,
     };
     spare.iter().find_map(|l| {
-        // (what the levels at the transfers' ends tell before any byte is read: low as two begin, or the only one, and
-        // high as one ends)
+        // (what the levels at the transfers' ends tell before any byte is read: low as two begin, or as one does where
+        // it hardly moves, and high as one ends)
         let at = |t: i64| level_at(l.edges, l.initial, t) == 1;
         let low = spans.iter().filter(|x| !at(x.0)).take(DC_COMMANDS).count();
-        if low < DC_COMMANDS.min(spans.len()) || !spans.iter().any(|x| at(x.1)) {
+        let least = if l.edges.len() <= 4 {
+            1
+        } else {
+            DC_COMMANDS.min(spans.len())
+        };
+        if low < least || !spans.iter().any(|x| at(x.1)) {
             return None;
         }
         let all: Vec<&str> = data.iter().copied().chain([l.name]).collect();
@@ -3050,11 +3055,21 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
                 _ => None,
             })
             .map(String::from);
+        // (a part that only answers: a thermocouple's converter)
+        let answers = match ls.as_slice() {
+            [a] if mosi.is_none() => devices.iter().any(|d| d["evidence"]["answer_pin"] == **a),
+            _ => false,
+        };
         for &i in &members {
             let c = &mut claims[i];
             if let Some(dc) = &dc {
                 c.roles.retain(|_, l| l != dc);
                 c.roles.insert("dc".into(), dc.clone());
+            }
+            if answers {
+                c.roles.retain(|r, _| !is_numbered_data(r));
+                c.roles.insert("miso".into(), lines[0].clone());
+                continue;
             }
             let Some(mosi) = mosi.clone() else {
                 c.params.insert("direction".into(), json!("unknown"));

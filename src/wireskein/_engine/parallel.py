@@ -1,0 +1,143 @@
+"""A parallel bus (as the Rust core's parallel.rs): eight lines or more that a clock or a strobe takes together, a word
+at each of its edges. Nothing in it is checked, so what tells one is that all of them keep clear of that edge, change
+for change; `likely` at most. A bus the hints name is read of any number of lines."""
+from __future__ import annotations
+
+import re
+
+import numpy as np
+
+from .stack import Node, Stream
+
+PULSES = 16               # of the clock, at least
+FEW = 1.25                # a line changes this many times a clock at most
+CHANGES = 3               # and so many times in all, at least
+LINES = (8, 32)           # so many lines
+BUSY = (5, 16.0)          # so many of them change once in so many clocks or more (an SPI's selects and resets do not)
+ODD = 0.02                # the share of a line's changes that may be anywhere
+FREE = 0.25               # the part of the clock's period, about its edge, that they all keep clear of, at least
+EVIDENCE_BITS = 8.0
+SURE = 0.79               # the score, at most (no margin makes that `confirmed`)
+GAP = 8.0                 # a rest of this many clocks parts two transfers
+
+
+def _margins(x: np.ndarray, t: np.ndarray) -> tuple[int, int] | None:
+    """How long before the clock's edges `t` a line's changes are, and how long after, at least."""
+    j = np.searchsorted(t, x, "right")                 # (one with the edge: after it)
+    x, j = x[(j > 0) & (j < len(t))], j[(j > 0) & (j < len(t))]
+    if not len(x):
+        return None
+    k = int(ODD * len(x))
+    return int(np.sort(t[j] - x)[k]), int(np.sort(x - t[j - 1])[k])
+
+
+def _in_order(names: list[str]) -> list[int]:
+    """The lines from the lowest bit up: by the numbers their names end in where they are named alike (D0, D1, ...),
+    else as they come in the recording."""
+    n = [re.fullmatch(r"(.*?)(\d+)", x) for x in names]
+    if all(n) and len({m[1] for m in n}) == 1 and len({int(m[2]) for m in n}) == len(n):
+        return sorted(range(len(n)), key=lambda i: int(n[i][2]))
+    return list(range(len(names)))
+
+
+def _sampled(ch, t: np.ndarray) -> np.ndarray:
+    return (np.searchsorted(np.asarray(ch.edges, np.int64), t, "left") + int(ch.initial)) & 1
+
+
+def _node(clk, lines: list, rise: bool, select, score: float, ev: dict) -> Node | None:
+    e = np.asarray(clk.edges, np.int64)
+    t = e[(np.arange(len(e)) + int(clk.initial)) % 2 == (0 if rise else 1)]
+    if not len(t):
+        return None
+    level = [_sampled(c, t) for c in lines]
+    word = sum(v << k for k, v in enumerate(level))
+    period = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
+    cut = np.diff(t) > GAP * period
+    if select is not None:                             # (a transfer to each select)
+        cut |= np.diff(np.searchsorted(np.asarray(select.edges, np.int64), t)) > 0
+    at = [0, *(np.flatnonzero(cut) + 1).tolist(), len(t)]
+    size = (len(lines) + 7) // 8
+    raw = word.astype(">u4").view(np.uint8).reshape(-1, 4)[:, 4 - size:]
+    names = [c.name for c in lines]
+    roles = {"clk": clk.name, **{f"data{k}": n for k, n in enumerate(names)}}
+    if select is not None:
+        roles["cs"] = select.name
+    # (each word from the clock's edge before the one that takes it to the one after, a period at most)
+    i, most = np.searchsorted(e, t), max(2, int(period))
+    s = np.maximum(np.where(i > 0, e[np.maximum(i - 1, 0)], 0), t - most // 2)
+    end = np.where(i + 1 < len(e), e[np.minimum(i + 1, len(e) - 1)], t + most)
+    end = np.maximum(t, np.minimum(end, s + most) - 1)
+    items = [{"s": int(s[a]), "e": int(end[z - 1]), "words": z - a, "data": raw[a:z].tobytes().hex()}
+             for a, z in zip(at, at[1:])]
+    out = Stream("parallel.transfers", items, meta={
+        "bits": {"clock": clk.name, "data": names, "sample_edge": "rise" if rise else "fall", "t": t.tolist(),
+                 "values": [v.tolist() for v in level]},
+        "words": [{"s": a, "e": z, "value": f"{v:0{(len(lines) + 3) // 4}x}"}
+                  for a, z, v in zip(s.tolist(), end.tolist(), word.tolist())]})
+    return Node("parallel", {"data_bits": len(lines), "sample_edge": "rise" if rise else "fall"},
+                dict(sorted(roles.items())), out, ev, layer_score=score, total=score)
+
+
+def _found(clk, others: list) -> Node | None:
+    """The bus of a clock, where eight lines or more keep to it."""
+    e = np.asarray(clk.edges, np.int64)
+    if len(e) < 2 * PULSES:
+        return None
+    lines = [c for c in others if CHANGES <= len(c.edges) <= FEW * len(e) / 2 + 2]
+    if len(lines) < LINES[0]:
+        return None
+    best = None
+    for rise in (True, False):
+        t = e[(np.arange(len(e)) + int(clk.initial)) % 2 == (0 if rise else 1)]
+        level = [_sampled(c, t) for c in lines]
+        vary = [(c, m) for c, v in zip(lines, level) if v.any() and not v.all()
+                and (m := _margins(np.asarray(c.edges, np.int64), t))]
+        if len(vary) < LINES[0]:
+            continue
+        a, b = (float(np.median([m[k] for _, m in vary])) for k in (0, 1))
+        kept = [(c, m) for c, m in vary if m[0] >= a / 2 and m[1] >= b / 2]
+        if not LINES[0] <= len(kept) <= LINES[1]:
+            continue
+        a, b = (min(m[k] for _, m in kept) for k in (0, 1))
+        select = next((c for c, v in zip(lines, level) if not v.any()), None)
+        if best is None or min(a, b) > best[0]:
+            best = min(a, b), rise, [c for c, _ in kept], (a + b) / float(np.median(np.diff(t))), select, len(t)
+    if best is None:
+        return None
+    _, rise, kept, free, select, n = best
+    if free < FREE or sum(len(c.edges) * BUSY[1] >= n for c in kept) < BUSY[0]:
+        return None
+    changes = sum(len(c.edges) for c in kept)
+    score = SURE * (1 - 0.5 ** (-np.log2(1 - min(free, 0.9)) * changes / EVIDENCE_BITS / len(kept)))
+    if select is None:                                 # (a select may change twice a recording)
+        t = e[(np.arange(len(e)) + int(clk.initial)) % 2 == (0 if rise else 1)]
+        select = next((c for c in others if 0 < len(c.edges) < CHANGES and not _sampled(c, t).any()), None)
+    order = _in_order([c.name for c in kept])
+    return _node(clk, [kept[i] for i in order], rise, select, float(score),
+                 {"words": n, "changes": changes, "clear": round(float(min(free, 1.0)), 3)})
+
+
+def _given(b: dict, chs: dict) -> Node | None:
+    """A bus the hints name, on the edge they say (else a strobe's or a clock's rise), however little it says."""
+    pins = b.get("pins") or {}
+    data = sorted((r for r in pins if re.fullmatch(r"data\d*", r)), key=lambda r: int(r[4:] or 0))
+    clk, lines = chs.get(pins.get("clk")), [chs.get(pins[r]) for r in data]
+    if clk is None or not lines or None in lines or len(lines) > LINES[1]:
+        return None
+    rise = (b.get("params") or {}).get("sample_edge") != "fall"
+    return _node(clk, lines, rise, chs.get(pins.get("cs")), SURE, {"given": True})
+
+
+def nodes(cap, hints: dict | None = None, taken: set | None = None) -> list[Node]:
+    """The parallel buses of a part; `taken`: the clocks another reader read."""
+    chs = {c.name: c for c in cap.channels}
+    out = []
+    for b in (hints or {}).get("buses") or []:
+        if b.get("protocol") == "parallel" and (n := _given(b, chs)) is not None:
+            out.append(n)
+    done = {n.roles["clk"] for n in out} | (taken or set())
+    moving = [c for c in cap.channels if len(c.edges)]
+    for clk in moving if len(moving) > LINES[0] else ():
+        if clk.name not in done and (n := _found(clk, [c for c in moving if c is not clk])) is not None:
+            out.append(n)
+    return out

@@ -1,6 +1,7 @@
 //! Parts on an SPI bus, by their packs (Python's `_engine/spiparts.py`): a command table (a flash's, a radio's: the first
 //! byte a command, or one under a mask with a register's number in its other bits) and a register map (a sensor's: the
-//! first byte a register's number and whether it is read). Each transfer in words, where it is.
+//! first byte a register's number and whether it is read), several blocks of registers and memory (an Ethernet
+//! controller's) and readings of one length (a thermocouple's, a converter's). Each transfer in words, where it is.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +12,10 @@ use crate::devices::{Match, be, device, get_i, int, kind, list, name, values};
 const TABLE_SELECTIVE: f64 = 0.25; // a command table fitting by chance (its share of the first byte's values) at most for "consistent"
 const NAMED: f64 = 0.7; // a register map's: the share of the transfers whose register it names, at least
 const SHOWN: usize = 8; // bytes written, at most
+const BLOCK_REGISTERS: usize = 3; // a part of several blocks: so many of its registers, at least, where none names it
+const READINGS: usize = 3; // a part of readings alone: so many, at least
+/// And so many bits of them as they must be: those of different answers, and of what is sent once.
+const READING_BITS: u32 = 16;
 
 /// Each line's transfers, their bytes.
 pub type Lines = BTreeMap<String, Vec<Vec<u8>>>;
@@ -343,8 +348,261 @@ fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>],
     Some(((2, named), found))
 }
 
+/// The bits [highest, lowest] of a number (`bits`: the key that tells them).
+fn field(v: u64, t: &toml::Table, bits: &str, signed: bool) -> i64 {
+    let bits: Vec<i64> = t
+        .get(bits)
+        .and_then(|b| b.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(int)
+        .collect();
+    let &[hi, lo] = bits.as_slice() else { return 0 };
+    if lo < 0 || hi < lo || hi > 62 {
+        return 0;
+    }
+    let x = (v >> lo & ((1u64 << (hi - lo + 1)) - 1)) as i64;
+    x - if signed && x >> (hi - lo) != 0 {
+        1 << (hi - lo + 1)
+    } else {
+        0
+    }
+}
+
+/// The number that bytes are, the first the highest.
+fn number(b: &[u8]) -> u64 {
+    b.iter().fold(0, |v, &x| v << 8 | x as u64)
+}
+
+/// A register's bytes as it is written: an address, a number, a value by its name.
+fn shown(b: &[u8], reg: &toml::Table) -> String {
+    let each = |sep: &str, f: fn(&u8) -> String| b.iter().map(f).collect::<Vec<_>>().join(sep);
+    match text(reg, "show") {
+        Some("ip") => each(".", |x| x.to_string()),
+        Some("mac") => each(":", |x| format!("{x:02x}")),
+        Some("number") => number(b).to_string(),
+        _ => {
+            let is = |k: &str| u64::from_str_radix(k.trim_start_matches("0x"), 16).ok() == Some(number(b));
+            let names = reg.get("names").and_then(|n| n.as_table());
+            let name = names.and_then(|n| n.iter().find(|(k, _)| is(k))?.1.as_str());
+            hex(b) + &name.map(|n| format!(" ({n})")).unwrap_or_default()
+        }
+    }
+}
+
+/// A part of several blocks of registers and memory: a header of `header` bytes says the `address`, the `block` and
+/// whether it is written (`write_bit`), then its bytes, those of the registers one after another.
+fn blocks(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>], spans: &[(i64, i64)]) -> Option<Got> {
+    let d = device(p);
+    let (n, write_bit) = (
+        get_i(d, "header", 0).clamp(1, 7) as usize,
+        get_i(d, "write_bit", 0) & 63,
+    );
+    let clear = u64::from_str_radix(text(d, "clear").unwrap_or("0"), 16).unwrap_or(0);
+    let of = list(p, "block");
+    let numbered = |x: i64| {
+        of.iter().find_map(|b| {
+            let (k, every) = (x - get_i(b, "number", 0), get_i(b, "every", 1).max(1));
+            (k >= 0 && k % every == 0 && k / every < get_i(b, "count", 1)).then_some((*b, k / every))
+        })
+    };
+    let kinds: BTreeSet<&str> = of.iter().filter_map(|b| text(b, "registers")).collect();
+    let regs: BTreeMap<&str, Named> = kinds.into_iter().map(|k| (k, names(p, k))).collect();
+    let ident = list(p, "identify");
+    let (mut messages, mut hits, mut named, mut seen) = (vec![], 0, 0, BTreeSet::new());
+    for (i, f) in f_of.iter().enumerate() {
+        // (every transfer is one)
+        if f.len() <= n {
+            return None;
+        }
+        let head = number(&f[..n]);
+        let (b, k) = numbered(field(head, d, "block", false))?;
+        if head & clear != 0 {
+            return None;
+        }
+        let (at, write) = (field(head, d, "address", false), head >> write_bit & 1 != 0);
+        let body = if write {
+            &f[n..]
+        } else {
+            r_of.get(i).and_then(|r| r.get(n..)).unwrap_or(&[])
+        };
+        let what = if write { "write" } else { "read" };
+        let mut m = crate::pulse::obj(vec![
+            ("s", json!(spans[i].0)),
+            ("e", json!(spans[i].1)),
+            ("frame", json!(i)),
+        ]);
+        let mut place = String::new();
+        if let Some(a) = text(b, "arg") {
+            m.insert(a.into(), json!(k));
+            place = format!("{a} {k}: ");
+        }
+        let colon = |t: String| if t.is_empty() { t } else { format!(": {t}") };
+        let (name, words);
+        if let Some(kind) = text(b, "registers") {
+            let table = &regs[kind];
+            name = text(table.get(&at)?, "name").unwrap_or("");
+            let (mut parts, mut x) = (vec![], 0);
+            // (those that follow it in the same transfer)
+            while x < f.len() - n {
+                let to = at + x as i64;
+                let reg = table.get(&to);
+                let size = reg.map_or(1, |r| get_i(r, "bytes", 1)).max(1) as usize;
+                let v = &body[x.min(body.len())..(x + size).min(body.len())];
+                let label = reg
+                    .and_then(|r| text(r, "name"))
+                    .map_or_else(|| format!("0x{to:04x}"), String::from);
+                let whole = reg.filter(|_| v.len() == size && size > 0);
+                parts.push(label + &colon(whole.map_or_else(|| hex(v), |r| shown(v, r))));
+                for q in &ident {
+                    let this = text(q, "of") == Some(kind) && get_i(q, "address", -1) == to;
+                    if reg.is_some() && !write && !v.is_empty() && this {
+                        if number(v) as i64 != get_i(q, "value", -1) {
+                            return None;
+                        }
+                        hits += 1;
+                    }
+                }
+                x += size;
+            }
+            words = parts.join(", ");
+            named += 1;
+            seen.insert((kind, at));
+        } else {
+            name = text(b, "says").unwrap_or("");
+            words = format!("{name} at 0x{at:04x}") + &colon(hex(body));
+        }
+        m.insert(what.into(), json!(name));
+        m.insert("value".into(), json!(all_hex(body)));
+        m.insert("address".into(), json!(at));
+        m.insert("text".into(), json!(format!("{place}{what} {words}")));
+        messages.push(Value::Object(m));
+    }
+    if hits == 0 && seen.len() < BLOCK_REGISTERS {
+        return None;
+    }
+    let evidence = crate::pulse::obj(vec![
+        ("identity_hits", json!(hits)),
+        ("identity_misses", json!(0)),
+        ("accesses", json!(messages.len())),
+        ("command_pin", json!(sent)),
+    ]);
+    let m = Match {
+        device: self::name(d),
+        level: if hits > 0 { "identified" } else { "consistent" },
+        evidence,
+        messages,
+    };
+    Some(((if hits > 0 { 2 } else { 1 }, named), m))
+}
+
+/// Readings, each of `length` bytes and nothing else: the bits of an answer that are never set (`clear`), one that is
+/// set where any of others is (`together`), what is sent for one (`sent` under `sent_mask`; none given: nothing, a line
+/// at rest), the values and faults its bits are.
+fn readings(p: &toml::Table, f_of: Option<&[Vec<u8>]>, r_of: &[Vec<u8>], spans: &[(i64, i64)]) -> Option<Match> {
+    let d = device(p);
+    let of = |k: &str| u64::from_str_radix(text(d, k).unwrap_or("0"), 16).unwrap_or(0);
+    let (n, clear, mask, sent) = (get_i(d, "length", 0) as usize, of("clear"), of("sent_mask"), of("sent"));
+    let fits = r_of.len() >= READINGS && r_of.iter().all(|r| r.len() == n) && (1..=8).contains(&n);
+    if !fits || mask != 0 && f_of.is_none() {
+        return None;
+    }
+    let got: Vec<u64> = r_of.iter().map(|b| number(b)).collect();
+    let ask: Vec<u64> = f_of.map_or_else(|| vec![0; got.len()], |f| f.iter().map(|b| number(b)).collect());
+    let rest = [0, u64::MAX >> (64 - 8 * n)];
+    let still = ask.iter().all(|a| *a == ask[0]) && rest.contains(&ask[0]);
+    if ask.iter().any(|a| a & mask != sent) || mask == 0 && !still {
+        return None;
+    }
+    if got.iter().any(|v| v & clear != 0) || got.iter().all(|v| rest.contains(v)) {
+        return None;
+    }
+    // [a bit, the mask of the others]
+    let both = d.get("together").and_then(|b| b.as_array()).and_then(|b| {
+        let others = u64::from_str_radix(b.get(1)?.as_str()?, 16).ok()?;
+        Some((int(b.first()?)? & 63, others))
+    });
+    if both.is_some_and(|(bit, others)| got.iter().any(|v| (v >> bit & 1 != 0) != (v & others != 0))) {
+        return None;
+    }
+    let different = got.iter().collect::<BTreeSet<_>>().len();
+    let each = clear.count_ones() + both.is_some() as u32;
+    if mask.count_ones() + different as u32 * each < READING_BITS {
+        return None;
+    }
+    let mut messages = vec![];
+    for (i, (&a, &v)) in ask.iter().zip(&got).enumerate() {
+        let mut m = crate::pulse::obj(vec![
+            ("s", json!(spans[i].0)),
+            ("e", json!(spans[i].1)),
+            ("frame", json!(i)),
+        ]);
+        let mut before = String::new();
+        if let Some(arg) = d.get("arg").and_then(|x| x.as_table()) {
+            let (k, n) = (text(arg, "name").unwrap_or("arg"), field(a, arg, "bits", false));
+            m.insert(k.into(), json!(n));
+            before = format!("{k} {n}: ");
+        }
+        let faults = list(p, "fault").into_iter();
+        let faults = faults.filter(|x| v >> (get_i(x, "bit", 0) & 63) & 1 != 0);
+        let faults: Vec<&str> = faults.filter_map(|x| text(x, "text")).collect();
+        let (mut vals, mut said) = (vec![], vec![]);
+        for x in list(p, "value").into_iter().filter(|_| faults.is_empty()) {
+            let scale = x
+                .get("scale")
+                .map_or(1.0, |s| s.as_float().or(int(s).map(|i| i as f64)).unwrap_or(1.0));
+            let signed = x.get("signed").and_then(|s| s.as_bool()).unwrap_or(false);
+            let shown = format!(
+                "{:.1$}",
+                field(v, x, "bits", signed) as f64 * scale,
+                get_i(x, "digits", 0).clamp(0, 9) as usize
+            );
+            let (name, unit) = (text(x, "name").unwrap_or(""), text(x, "unit").unwrap_or(""));
+            said.push(format!("{name} {shown} {unit}").trim_end().to_string());
+            vals.push(json!({"name": name, "value": shown.parse::<f64>().unwrap_or(0.0), "unit": unit}));
+        }
+        if !vals.is_empty() {
+            m.insert("values".into(), json!(vals));
+        }
+        let words = if faults.is_empty() {
+            said.join(", ")
+        } else {
+            faults.join(", ")
+        };
+        m.insert("text".into(), json!(before + &words));
+        messages.push(Value::Object(m));
+    }
+    Some(Match {
+        device: name(d),
+        level: "consistent",
+        evidence: crate::pulse::obj(vec![("readings", json!(got.len())), ("different", json!(different))]),
+        messages,
+    })
+}
+
+/// The same of a bus's lines: the one the answers are on, the one it is asked on where there are two.
+fn reading(p: &toml::Table, lines: &Lines, spans: &[(i64, i64)]) -> Option<Match> {
+    for (answered, r_of) in lines.iter().rev() {
+        let others: Vec<Option<&String>> = lines.keys().filter(|l| *l != answered).map(Some).collect();
+        for sent in if others.is_empty() { vec![None] } else { others } {
+            let f_of = sent.map(|l| lines[l].as_slice());
+            if let Some(mut m) = readings(p, f_of, r_of, spans) {
+                if let Some(l) = sent {
+                    m.evidence.insert("command_pin".into(), json!(l));
+                }
+                m.evidence.insert("answer_pin".into(), json!(answered));
+                return Some(m);
+            }
+        }
+    }
+    None
+}
+
 /// An SPI bus's transfers, where they are this part's: each line tried as the one it is sent on, the answers on another.
 pub fn read(p: &toml::Table, lines: &Lines, spans: &[(i64, i64)], flash: bool) -> Option<Match> {
+    if kind(p) == "reading" {
+        return reading(p, lines, spans);
+    }
     let mut best: Option<Got> = None;
     for (sent, f_of) in lines {
         let r_of = lines
@@ -352,10 +610,10 @@ pub fn read(p: &toml::Table, lines: &Lines, spans: &[(i64, i64)], flash: bool) -
             .rfind(|(l, _)| *l != sent)
             .map(|(_, v)| v.as_slice())
             .unwrap_or(&[]);
-        let got = if kind(p) == "register_map" {
-            register_map(p, sent, f_of, r_of, spans)
-        } else {
-            table(p, sent, f_of, r_of, spans, flash)
+        let got = match kind(p) {
+            "register_map" => register_map(p, sent, f_of, r_of, spans),
+            "blocks" => blocks(p, sent, f_of, r_of, spans),
+            _ => table(p, sent, f_of, r_of, spans, flash),
         };
         if let Some(g) = got
             && best.as_ref().is_none_or(|b| g.0 > b.0)

@@ -225,6 +225,8 @@ fn devices_upper(c: &Claim, packs: &crate::devices::PackSet, up: &mut Upper) {
             })
             .unwrap_or_default();
         crate::devices::match_i2c(&txs, packs)
+    } else if c.protocol == "lcd8080" {
+        crate::devices::displays8080(&lay, packs).into_iter().collect()
     } else {
         let tr = lay
             .get("transfers")
@@ -401,7 +403,7 @@ pub fn stage_with_packs(
             if let Some(l) = bytes_upper(c, rate, &mut up) {
                 lines.push((i, l));
             }
-        } else if c.protocol == "i2c" {
+        } else if matches!(c.protocol.as_str(), "i2c" | "lcd8080") {
             devices_upper(c, packs, &mut up);
         } else if c.protocol == "spi" {
             devices_upper(c, packs, &mut up);

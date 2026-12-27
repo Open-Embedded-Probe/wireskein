@@ -105,3 +105,69 @@ def test_no_name_for_random_bytes(seed):
         n = int(rng.integers(2, 9))
         frames.append(tuple(rng.integers(0, 256, n, dtype=np.uint8).tobytes() for _ in "ab"))
     assert parts(frames, seed) == {}
+
+
+def thermocouple(hot: float, chip: float, fault: int = 0) -> bytes:
+    """A MAX31855's 32 bits."""
+    bits = (int(hot * 4) & 0x3FFF) << 18 | (int(chip * 16) & 0xFFF) << 4 | bool(fault) << 16 | fault
+    return bits.to_bytes(4, "big")
+
+
+@pytest.mark.parametrize("name, frames, drop, said", [
+    ("MAX31855", [(b"\0" * 4, thermocouple(100 + k * 1.25, 24 + k / 16)) for k in range(8)]
+     + [(b"\0" * 4, thermocouple(0, 25, 1))], ("MOSI",),
+     {0: "temperature 100.00 °C, chip 24.00 °C", 7: "temperature 108.75 °C, chip 24.44 °C",
+      8: "thermocouple not connected"}),
+    ("MAX31855", [(b"\0" * 4, thermocouple(-5 - k * 1.25, 24 + k / 16)) for k in range(8)], (),
+     {0: "temperature -5.00 °C, chip 24.00 °C"}),
+    ("MAX6675", [(b"\0" * 2, (90 + k << 3).to_bytes(2, "big")) for k in range(9)], ("MOSI",),
+     {0: "temperature 22.50 °C", 1: "temperature 22.75 °C"}),
+    ("MCP3008", [(bytes([1, 0x80 | k << 4, 0]), (512 + 13 * k).to_bytes(3, "big")) for k in range(6)], (),
+     {0: "channel 0: value 512", 5: "channel 5: value 577"}),
+    ("MCP3208", [(bytes([6 | k >> 2, (k & 3) << 6, 0]), (2512 + 13 * k).to_bytes(3, "big")) for k in range(6)], (),
+     {0: "channel 0: value 2512", 5: "channel 5: value 2577"}),
+])
+def test_a_part_of_readings_alone(name, frames, drop, said):
+    """No commands: every transfer of one length, the bits that must be so in each; no other part's name beside it."""
+    got = parts(frames, drop=drop)
+    assert list(got) == [name]
+    level, texts = got[name]
+    assert level == "consistent" and len(texts) == len(frames)
+    assert {k: texts[k] for k in said} == said
+
+
+def test_few_or_the_same_readings_are_no_part():
+    one = thermocouple(100, 24)
+    assert parts([(b"\0" * 4, one)] * 12, drop=("MOSI",)) == {}
+    assert parts([(b"\0" * 4, thermocouple(100 + k, 24)) for k in range(4)], drop=("MOSI",)) == {}
+
+
+def test_the_line_of_a_part_that_only_answers():
+    """A thermocouple's converter on three lines: its data line is the controller's input."""
+    clk, miso, cs = gen.Wave(0), gen.Wave(0), gen.Wave(1)
+    frames = [(b"\0" * 4, thermocouple(100 + k * 1.25, 24)) for k in range(8)]
+    t = gen.spi(clk, gen.Wave(0), miso, cs, 20e-6, frames, 1e6, gap=30e-6)
+    cap = gen.quantize({"SCK": clk, "SO": miso, "CS": cs}, 20e6, t + 20e-6, np.random.default_rng(1))
+    claims = decode.export(decode.analyze(cap), cap, "all")["claims"]
+    rust_upper.same(cap, claims)
+    (c,) = [c for c in claims if c["protocol"] == "spi"]
+    assert c["roles"]["miso"] == "SO" and "data0" not in c["roles"] and "direction" not in c["params"]
+
+
+ETHERNET = [ask("003900", "00000004"), ask("000104 c0a80101 ffffff00 02000000000a c0a80132"), ask("00000c01"),
+            ask("00040c0050"), ask("00010c01"), ask("000308", "00000013"), ask("002648", "0000000012"),
+            ask("000018", "000000 47455420"), ask("000014" + b"HTTP/1.1 20".hex()), ask("00010c20")]
+ETHERNET_SAYS = [
+    "read VERSIONR: 04", "write GAR: 192.168.1.1, SUBR: 255.255.255.0, SHAR: 02:00:00:00:00:0a, SIPR: 192.168.1.50",
+    "socket 0: write Sn_MR: 01", "socket 0: write Sn_PORT: 80", "socket 0: write Sn_CR: 01 (open)",
+    "socket 0: read Sn_SR: 13 (initialized)", "socket 2: read Sn_RX_RSR: 18",
+    "socket 0: read receive buffer at 0x0000: 47 45 54 20",
+    "socket 0: write transmit buffer at 0x0000: 48 54 54 50 2f 31 2e 31 ... (11 bytes)",
+    "socket 0: write Sn_CR: 20 (send)"]
+
+
+def test_an_ethernet_controller():
+    """A W5500: its blocks of registers and buffers; told by its version, or by registers enough."""
+    assert parts(ETHERNET) == {"W5500": ("identified", ETHERNET_SAYS)}
+    assert parts(ETHERNET[1:]) == {"W5500": ("consistent", ETHERNET_SAYS[1:])}
+    assert parts([ask("003900", "00000005"), *ETHERNET[1:]]) == {}

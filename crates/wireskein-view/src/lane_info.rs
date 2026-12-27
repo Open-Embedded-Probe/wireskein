@@ -65,6 +65,8 @@ pub fn protocol_name(p: &str) -> String {
         "ps2" => "PS/2".into(),
         "sync_unknown" => "Clocked".into(),
         "dshot" => "DShot".into(),
+        "parallel" => "Parallel".into(),
+        "lcd8080" => "LCD 8080".into(),
         x => x.replace('_', " ").to_uppercase(),
     }
 }
@@ -552,6 +554,7 @@ impl crate::Session {
                             crate::rows::Of::Spi => "lane.spi_row",
                             crate::rows::Of::Text => "lane.uart_row",
                             crate::rows::Of::Leds => "lane.led_row",
+                            crate::rows::Of::Words => "lane.word_row",
                         };
                         format!("{tip}\n{}", tr(key, self.lang))
                     }

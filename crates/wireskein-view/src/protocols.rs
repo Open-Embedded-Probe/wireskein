@@ -151,6 +151,12 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
                 ja: "クロック周波数 Hz（空欄: 測定。レートに対して速すぎれば undersampled として言う）",
             },
         ],
+        "parallel" => vec![Setting {
+            key: "sample_edge",
+            kind: SettingKind::Choice(vec![Value::from("rise"), Value::from("fall")]),
+            en: "Edge the words are taken on (empty: rise)",
+            ja: "値を取り込むエッジ（空欄: rise）",
+        }],
         "i2c" => vec![
             Setting {
                 key: "freq_hz",

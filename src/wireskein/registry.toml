@@ -233,6 +233,20 @@ layers = ["messages"]
 result = ["messages"]
 engines = ["main"]
 
+[protocols.lcd8080]
+kind = "bus"                     # a display on eight data lines (the 8080's bus): WR takes a byte, D/C tells a command
+roles = ["wr", "dc", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "cs?"]
+layers = ["words", "writes"]
+result = ["writes"]
+engines = ["main"]
+
+[protocols.parallel]
+kind = "bus"                     # eight lines or more that a clock or a strobe takes together (named: any number)
+roles = ["clk", "data+", "cs?"]
+layers = ["bits", "words", "transfers"]
+result = ["transfers"]
+engines = ["main"]
+
 [protocols.sync_unknown]
 kind = "bus"                     # a clocked bus whose framing is none of the above (verdict unknown-sync)
 roles = ["clk", "data+", "cs?"]
@@ -298,6 +312,11 @@ layers = ["devices"]
 [protocols.spi_devices]
 kind = "upper"
 over = ["spi"]
+layers = ["devices"]
+
+[protocols.lcd8080_devices]
+kind = "upper"
+over = ["lcd8080"]
 layers = ["devices"]
 
 [protocols.sd]

@@ -1124,3 +1124,26 @@ def hd44780(lines: dict[str, Wave], t: float, said: list[tuple[int, int]], setup
         half(rs, b & 15)
         t += 2e-3 if (rs, b) == (0, 1) else 0
     return t
+
+
+def lcd8080(lines: dict[str, Wave], t: float, said: list[tuple[int, list[int]]], cycle: float = 5e-7,
+            wait: float = 2e-6) -> float:
+    """A display on eight data lines (the 8080's bus): `lines` its WR, DC, D0 to D7 and, where there is one, CS;
+    `said` (a command, the bytes that go with it). A byte is put out as WR falls and taken as it rises. Returns the
+    end time."""
+    cs = lines.get("CS")
+    for command, data in said:
+        if cs:
+            cs.set(t, 0)
+            t += cycle / 2
+        for k, v in enumerate([command, *data]):
+            lines["DC"].set(t, int(k > 0))
+            for i in range(8):
+                lines[f"D{i}"].set(t, v >> i & 1)
+            lines["WR"].set(t, 0)
+            lines["WR"].set(t + cycle / 2, 1)
+            t += cycle
+        if cs:
+            cs.set(t, 1)
+        t += wait
+    return t

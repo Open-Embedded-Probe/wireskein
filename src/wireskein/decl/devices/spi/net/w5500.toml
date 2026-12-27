@@ -1,0 +1,262 @@
+# WIZnet W5500, an Ethernet controller: 16 bits of address, a byte of which block, reading or writing, and the bytes
+# (its datasheet, "SPI Frame"; its registers, "Register and Memory Organization").
+format = "wireskein-device/1"
+
+[device]
+name = "W5500"
+bus = "spi"
+kind = "blocks"
+header = 3                  # bytes before the data; in bits of them, 0 the last one sent:
+address = [23, 8]
+block = [7, 3]
+write_bit = 2
+clear = "3"                 # never set: how long the data is, told by the chip select
+
+[[identify]]
+of = "common"
+address = 0x39
+value = 0x04
+
+[[block]]
+number = 0
+registers = "common"
+
+[[block]]
+number = 1
+every = 4
+count = 8
+arg = "socket"
+registers = "socket"
+
+[[block]]
+number = 2
+every = 4
+count = 8
+arg = "socket"
+says = "transmit buffer"
+
+[[block]]
+number = 3
+every = 4
+count = 8
+arg = "socket"
+says = "receive buffer"
+
+[[common]]
+address = 0x00
+name = "MR"
+
+[[common]]
+address = 0x01
+name = "GAR"
+bytes = 4
+show = "ip"
+
+[[common]]
+address = 0x05
+name = "SUBR"
+bytes = 4
+show = "ip"
+
+[[common]]
+address = 0x09
+name = "SHAR"
+bytes = 6
+show = "mac"
+
+[[common]]
+address = 0x0F
+name = "SIPR"
+bytes = 4
+show = "ip"
+
+[[common]]
+address = 0x13
+name = "INTLEVEL"
+bytes = 2
+show = "number"
+
+[[common]]
+address = 0x15
+name = "IR"
+
+[[common]]
+address = 0x16
+name = "IMR"
+
+[[common]]
+address = 0x17
+name = "SIR"
+
+[[common]]
+address = 0x18
+name = "SIMR"
+
+[[common]]
+address = 0x19
+name = "RTR"
+bytes = 2
+show = "number"
+
+[[common]]
+address = 0x1B
+name = "RCR"
+show = "number"
+
+[[common]]
+address = 0x1C
+name = "PTIMER"
+
+[[common]]
+address = 0x1D
+name = "PMAGIC"
+
+[[common]]
+address = 0x1E
+name = "PHAR"
+bytes = 6
+show = "mac"
+
+[[common]]
+address = 0x24
+name = "PSID"
+bytes = 2
+
+[[common]]
+address = 0x26
+name = "PMRU"
+bytes = 2
+show = "number"
+
+[[common]]
+address = 0x28
+name = "UIPR"
+bytes = 4
+show = "ip"
+
+[[common]]
+address = 0x2C
+name = "UPORTR"
+bytes = 2
+show = "number"
+
+[[common]]
+address = 0x2E
+name = "PHYCFGR"
+
+[[common]]
+address = 0x39
+name = "VERSIONR"
+
+[[socket]]
+address = 0x00
+name = "Sn_MR"
+
+[[socket]]
+address = 0x01
+name = "Sn_CR"
+names = { 0x00 = "taken", 0x01 = "open", 0x02 = "listen", 0x04 = "connect", 0x08 = "disconnect", 0x10 = "close", 0x20 = "send", 0x21 = "send to a MAC", 0x22 = "keep alive", 0x40 = "receive" }
+
+[[socket]]
+address = 0x02
+name = "Sn_IR"
+
+[[socket]]
+address = 0x03
+name = "Sn_SR"
+names = { 0x00 = "closed", 0x13 = "initialized", 0x14 = "listening", 0x15 = "connecting", 0x16 = "accepting", 0x17 = "connected", 0x18 = "closing", 0x1A = "closing", 0x1B = "closing", 0x1C = "closed by the other side", 0x1D = "closing", 0x22 = "UDP", 0x42 = "MAC raw" }
+
+[[socket]]
+address = 0x04
+name = "Sn_PORT"
+bytes = 2
+show = "number"
+
+[[socket]]
+address = 0x06
+name = "Sn_DHAR"
+bytes = 6
+show = "mac"
+
+[[socket]]
+address = 0x0C
+name = "Sn_DIPR"
+bytes = 4
+show = "ip"
+
+[[socket]]
+address = 0x10
+name = "Sn_DPORT"
+bytes = 2
+show = "number"
+
+[[socket]]
+address = 0x12
+name = "Sn_MSSR"
+bytes = 2
+show = "number"
+
+[[socket]]
+address = 0x15
+name = "Sn_TOS"
+
+[[socket]]
+address = 0x16
+name = "Sn_TTL"
+show = "number"
+
+[[socket]]
+address = 0x1E
+name = "Sn_RXBUF_SIZE"
+show = "number"
+
+[[socket]]
+address = 0x1F
+name = "Sn_TXBUF_SIZE"
+show = "number"
+
+[[socket]]
+address = 0x20
+name = "Sn_TX_FSR"
+bytes = 2
+show = "number"
+
+[[socket]]
+address = 0x22
+name = "Sn_TX_RD"
+bytes = 2
+
+[[socket]]
+address = 0x24
+name = "Sn_TX_WR"
+bytes = 2
+
+[[socket]]
+address = 0x26
+name = "Sn_RX_RSR"
+bytes = 2
+show = "number"
+
+[[socket]]
+address = 0x28
+name = "Sn_RX_RD"
+bytes = 2
+
+[[socket]]
+address = 0x2A
+name = "Sn_RX_WR"
+bytes = 2
+
+[[socket]]
+address = 0x2C
+name = "Sn_IMR"
+
+[[socket]]
+address = 0x2D
+name = "Sn_FRAG"
+bytes = 2
+
+[[socket]]
+address = 0x2F
+name = "Sn_KPALVTR"
+show = "number"

@@ -1,0 +1,20 @@
+# A thermocouple's converter: 16 bits a reading, nothing sent (Maxim's MAX6675 datasheet, "SO Output").
+format = "wireskein-device/1"
+
+[device]
+name = "MAX6675"
+bus = "spi"
+kind = "reading"
+length = 2
+clear = "8002"              # the bits that are never set
+
+[[value]]
+name = "temperature"
+bits = [14, 3]
+scale = 0.25
+digits = 2
+unit = "°C"
+
+[[fault]]
+bit = 2
+text = "thermocouple not connected"

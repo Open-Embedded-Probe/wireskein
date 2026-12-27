@@ -139,6 +139,8 @@ def said(runs: list[Run]) -> tuple[str, str, dict, list[dict]] | None:
             out.append({"s": at, "e": r.end(i), **m})
     if known < COMMANDS or known < KNOWN * (known + unknown) or not (pixels or sure >= SURE):
         return None
+    if sure < SURE and "PAGE" not in {m["command"] for m in out}:
+        return None                              # (any small number is a column's)
     name = "SSD1306" if codes & {0x8D, 0x21, 0x22} else "SH1106" if 0xAD in codes else "SSD1306 / SH1106"
     ev = {"known_commands": known, "unknown_commands": unknown, "pixel_bytes": pixels}
     return name, "identified" if sure >= SURE else "consistent", ev, out

@@ -1,6 +1,7 @@
 """Parts on an SPI bus, by their packs (as the Rust core's spiparts.rs): a command table (a flash's, a radio's: the
 first byte a command, or one under a mask with a register's number in its other bits) and a register map (a sensor's:
-the first byte a register's number and whether it is read). Each transfer in words, where it is."""
+the first byte a register's number and whether it is read), several blocks of registers and memory (an Ethernet
+controller's) and readings of one length (a thermocouple's, a converter's). Each transfer in words, where it is."""
 from __future__ import annotations
 
 from .worth import said, values
@@ -9,6 +10,9 @@ TABLE_SELECTIVE = 0.25   # a command table fitting by chance (its share of the f
                          # "consistent"
 NAMED = 0.7              # a register map's: the share of the transfers whose register it names, at least
 SHOWN = 8                # bytes written, at most
+BLOCK_REGISTERS = 3      # a part of several blocks: so many of its registers, at least, where none names it
+READINGS = 3             # a part of readings alone: so many, at least
+READING_BITS = 16        # and so many bits of them as they must be: those of different answers, what is sent once
 
 
 def _hex(b: bytes) -> str:
@@ -179,10 +183,134 @@ def _map_with(pack, f_of, r_of, spans, cmd_pin):
     return (2, named), ("identified", ev, msgs)
 
 
+def _field(v: int, bits: list, signed: bool = False) -> int:
+    """The bits [highest, lowest] of a number."""
+    hi, lo = bits
+    x = v >> lo & (1 << hi - lo + 1) - 1
+    return x - (1 << hi - lo + 1) if signed and x >> hi - lo else x
+
+
+def _readings_with(pack, f_of, r_of, spans) -> tuple | None:
+    """Readings, each of `length` bytes and nothing else: the bits of an answer that are never set (`clear`), one that
+    is set where any of others is (`together`), what is sent for one (`sent` under `sent_mask`; none given: nothing, a
+    line at rest), the values and faults its bits are."""
+    d = pack["device"]
+    n, clear = int(d["length"]), int(d.get("clear", "0"), 16)
+    mask, sent = int(d.get("sent_mask", "0"), 16), int(d.get("sent", "0"), 16)
+    if len(r_of) < READINGS or any(len(r) != n for r in r_of) or mask and f_of is None:
+        return None
+    ask = [int.from_bytes(f, "big") for f in f_of] if f_of is not None else [0] * len(r_of)
+    got = [int.from_bytes(r, "big") for r in r_of]
+    rest = (0, (1 << 8 * n) - 1)
+    if any(a & mask != sent for a in ask) or not mask and (len(set(ask)) > 1 or ask[0] not in rest):
+        return None
+    if any(v & clear for v in got) or not set(got) - set(rest):
+        return None
+    both = d.get("together")                       # [a bit, the mask of the others]
+    if both and any(bool(v >> int(both[0]) & 1) != bool(v & int(both[1], 16)) for v in got):
+        return None
+    if mask.bit_count() + len(set(got)) * (clear.bit_count() + bool(both)) < READING_BITS:
+        return None
+    msgs = []
+    for a, v, (s, e) in zip(ask, got, spans):
+        rec = {"s": s, "e": e, "frame": len(msgs)}
+        text = ""
+        if arg := d.get("arg"):
+            rec[arg["name"]] = _field(a, arg["bits"])
+            text = f"{arg['name']} {rec[arg['name']]}"
+        faults = [x["text"] for x in pack.get("fault", []) if v >> int(x["bit"]) & 1]
+        vals = []
+        for x in [] if faults else pack.get("value", []):
+            worth = _field(v, x["bits"], bool(x.get("signed"))) * float(x.get("scale", 1))
+            vals.append({"name": x["name"], "value": float(f"{worth:.{int(x.get('digits', 0))}f}"),
+                         "unit": x.get("unit", "")})
+        if vals:
+            rec["values"] = vals
+        words = ", ".join(faults) or said(pack, vals)
+        msgs.append({**rec, "text": f"{text}: {words}" if text else words})
+    return ("consistent", {"readings": len(got), "different": len(set(got))}, msgs)
+
+
+def _reading(pack, lines: dict, spans: list) -> tuple | None:
+    """The same of a bus's lines: the one the answers are on, the one it is asked on where there are two."""
+    for answered in reversed(lines):
+        for sent in [x for x in lines if x != answered] or [None]:
+            got = _readings_with(pack, lines.get(sent), lines[answered], spans)
+            if got is not None:
+                level, ev, msgs = got
+                return level, {**ev, **({"command_pin": sent} if sent else {}), "answer_pin": answered}, msgs
+    return None
+
+
+def _shown(b: bytes, reg: dict) -> str:
+    """A register's bytes as it is written: an address, a number, a value by its name."""
+    show, name = reg.get("show"), {int(k, 0): v for k, v in reg.get("names", {}).items()}.get(int.from_bytes(b, "big"))
+    if show == "ip":
+        return ".".join(str(x) for x in b)
+    if show == "mac":
+        return b.hex(":")
+    if show == "number":
+        return str(int.from_bytes(b, "big"))
+    return _hex(b) + (f" ({name})" if name else "")
+
+
+def _blocks_with(pack, f_of, r_of, spans, cmd_pin):
+    """A part of several blocks of registers and memory: a header of `header` bytes says the `address`, the `block`
+    and whether it is written (`write_bit`), then its bytes, those of the registers one after another."""
+    d = pack["device"]
+    n, clear, write_bit = int(d["header"]), int(d.get("clear", "0"), 16), int(d["write_bit"])
+    blocks = {int(b["number"]) + k * int(b.get("every", 1)): (b, k)
+              for b in pack.get("block", []) for k in range(int(b.get("count", 1)))}
+    regs = {b["registers"]: _names(pack, b["registers"]) for b in pack.get("block", []) if "registers" in b}
+    msgs, hits, named, seen = [], 0, 0, set()
+    for i, f in enumerate(f_of):
+        head = int.from_bytes(f[:n], "big")
+        b, k = blocks.get(_field(head, d["block"]), (None, 0))
+        if len(f) <= n or head & clear or b is None:
+            return None                            # (every transfer is one)
+        at, write = _field(head, d["address"]), bool(head >> write_bit & 1)
+        r = r_of[i] if r_of is not None and i < len(r_of) else b""
+        body, what = f[n:] if write else r[n:], "write" if write else "read"
+        rec = {"s": spans[i][0], "e": spans[i][1], "frame": i}
+        where = ""
+        if "arg" in b:
+            rec[b["arg"]], where = k, f"{b['arg']} {k}: "
+        if "registers" not in b:
+            name = b["says"]
+            text = f"{name} at 0x{at:04x}" + (f": {_hex(body)}" if body else "")
+        else:
+            table, parts, x = regs[b["registers"]], [], 0
+            if at not in table:
+                return None
+            name = table[at]["name"]
+            while x < len(f) - n:                  # (those that follow it in the same transfer)
+                reg = table.get(at + x)
+                size = int(reg.get("bytes", 1)) if reg else 1
+                v = body[x:x + size]
+                label = reg["name"] if reg else f"0x{at + x:04x}"
+                parts.append(label + (f": {_shown(v, reg or {}) if len(v) == size else _hex(v)}" if v else ""))
+                for q in pack.get("identify", []):
+                    if (reg and not write and v and q["of"] == b["registers"] and int(q["address"]) == at + x):
+                        if int.from_bytes(v, "big") != int(q["value"]):
+                            return None
+                        hits += 1
+                x += size
+            text = ", ".join(parts)
+            named += 1
+            seen.add((b["registers"], at))
+        msgs.append({**rec, what: name, "value": body.hex(), "address": at, "text": f"{where}{what} {text}"})
+    if not (hits or len(seen) >= BLOCK_REGISTERS):
+        return None
+    ev = {"identity_hits": hits, "identity_misses": 0, "accesses": len(msgs), "command_pin": cmd_pin}
+    return (2 if hits else 1, named), ("identified" if hits else "consistent", ev, msgs)
+
+
 def read(pack, lines: dict, spans: list) -> tuple | None:
     """(level, evidence, messages) of an SPI bus's transfers ({pin: bytes of each}, where each is), where they are this
     part's: each line tried as the one it is sent on, the answers on another."""
-    of = _map_with if pack["device"]["kind"] == "register_map" else _table_with
+    if pack["device"]["kind"] == "reading":
+        return _reading(pack, lines, spans)
+    of = {"register_map": _map_with, "blocks": _blocks_with}.get(pack["device"]["kind"], _table_with)
     best = None
     for sent in lines:
         others = [x for x in lines if x != sent]

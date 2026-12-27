@@ -61,6 +61,10 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
     "spi/analog/adxl345.toml",
+    "spi/analog/max31855.toml",
+    "spi/analog/max6675.toml",
+    "spi/analog/mcp3008.toml",
+    "spi/analog/mcp3208.toml",
     "spi/bosch/bme280.toml",
     "spi/bosch/bmi160.toml",
     "spi/bosch/bmi270.toml",
@@ -73,6 +77,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "spi/invensense/icm42688.toml",
     "spi/invensense/mpu6500.toml",
     "spi/invensense/mpu9250.toml",
+    "spi/net/w5500.toml",
     "spi/radio/cc1101.toml",
     "spi/radio/nrf24l01.toml",
     "spi/radio/sx1276.toml",
@@ -892,6 +897,12 @@ pub fn displays(layers: &Map<String, Value>, params: &Map<String, Value>, packs:
     crate::display::read(layers, params).filter(|_| wanted)
 }
 
+/// A display on eight data lines, the same (`lcd8080`).
+pub fn displays8080(layers: &Map<String, Value>, packs: &PackSet) -> Option<Match> {
+    let wanted = packs.bus("spi").iter().any(|p| kind(p) == DISPLAY);
+    crate::lcd8080::read(layers).filter(|_| wanted)
+}
+
 /// The parts on an SPI bus whose packs fit what is sent (`spiparts`); lines: each one's transfers, spans: where each is.
 /// `flash`: a bus read as a serial flash's (`flash`), whose commands that a pack does not name are known all the same.
 pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &PackSet, flash: bool) -> Vec<Match> {
@@ -900,10 +911,11 @@ pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &P
     let mut out: Vec<Match> = packs
         .filter_map(|p| crate::spiparts::read(p, lines, spans, flash))
         .collect();
-    // (a part told surely: no other whose commands fit as well)
-    let pin = |m: &Match| m.evidence["command_pin"].clone();
-    let sure: Vec<Value> = out.iter().filter(|m| m.level == "identified").map(pin).collect();
-    out.retain(|m| m.level == "identified" || !sure.contains(&pin(m)));
+    // (a part told surely, or by all that it is sent: no other whose commands fit as well)
+    let pin = |m: &Match| m.evidence.get("command_pin").cloned();
+    let first = |m: &Match| m.level == "identified" || m.evidence.contains_key("readings");
+    let sure: Vec<Option<Value>> = out.iter().filter(|m| first(m)).map(pin).collect();
+    out.retain(|m| first(m) || !sure.contains(&pin(m)));
     out
 }
 

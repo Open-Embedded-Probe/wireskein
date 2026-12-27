@@ -20,6 +20,7 @@ mod display;
 pub mod duplex;
 pub mod features;
 pub mod flash;
+mod glcd;
 pub mod hx711;
 pub mod i2c;
 pub mod i2cin;
@@ -29,11 +30,13 @@ pub mod j1850;
 pub mod jtag;
 pub mod kernels;
 pub mod lcd;
+pub mod lcd8080;
 pub mod lcdbus;
 pub mod mdio;
 pub mod obd;
 mod oled;
 pub mod onewire;
+pub mod parallel;
 pub mod ps2;
 pub mod pulse;
 pub mod pulsecode;
@@ -280,9 +283,10 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 27] = [
+pub const ALONE: [&str; 29] = [
     "mdio", "jtag", "sdmmc", "i2s", "usb", "cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand",
     "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711", "dshot", "ook", "hd44780",
+    "lcd8080", "parallel",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -301,7 +305,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 28] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 30] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -329,6 +333,8 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("dshot", &|| pwmcode::dshot(view)),
             ("ook", &|| pwmcode::ook(view)),
             ("hd44780", &|| lcdbus::candidates(view, h)),
+            ("lcd8080", &|| lcd8080::candidates(view, h)),
+            ("parallel", &|| parallel::candidates(view, h, &[])),
             ("can", &|| can::candidates_given(view, &h.can_bitrates())),
         ];
         return readers
@@ -405,6 +411,10 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(pwmcode::dshot(view));
     own.extend(pwmcode::ook(view));
     own.extend(lcdbus::candidates(view, h));
+    let lcds = lcd8080::candidates(view, h);
+    let strobes: Vec<String> = lcds.iter().filter_map(|c| c.roles.get("wr").cloned()).collect();
+    own.extend(lcds);
+    own.extend(parallel::candidates(view, h, &strobes));
     own.extend(can::candidates_given(view, &h.can_bitrates()));
     own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own

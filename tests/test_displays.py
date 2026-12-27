@@ -163,3 +163,37 @@ def test_a_display_on_three_wires():
         t += 2e-5
     d, texts = said(read(w, t))
     assert (d["device"], d["level"], texts[-1]) == ("ILI9341", "identified", "8 x 4 pixels")
+
+
+PHONE = bytes([0x21, 0xBF, 0x04, 0x14, 0x20, 0x0C, 0x80, 0x40])
+MODULE = bytes([0xE2, 0xA2, 0xA0, 0xC8, 0x40, 0x2F, 0x26, 0x81, 0x1C, 0xA4, 0xA6, 0xAF, 0xB3, 0x10, 0x00])
+SMALL = [("PCD8544", [[(False, PHONE)], [(True, bytes(504))]],
+          ["wakes up, settings", "contrast 63", "temperature curve 0", "bias 4", "wakes up, drawing",
+           "shows what is drawn", "column 0", "page 0", "pixels, 504 bytes"]),
+         ("ST7565 / UC1701", [[(False, MODULE)], [(True, bytes(range(128)))]],
+          ["reset", "bias 1/9", "left to right", "bottom to top", "starts at row 0", "power: booster, regulator, follower",
+           "voltage ratio 6", "contrast 28", "shows what is drawn", "not inverted", "display on", "page 3",
+           "column high 0", "column low 0", "pixels, 128 bytes"]),
+         ("SSD1351", split([(0xFD, b"\x12"), (0xAE, b""), (0xB3, b"\xf1"), (0xCA, b"\x7f"), (0xA2, b"\x00"),
+                            (0xC1, b"\xc8\x80\xc8"), (0xA6, b""), (0xAF, b""), (0x15, b"\x08\x0f"),
+                            (0x75, b"\x00\x03"), (0x5C, PIXELS)]),
+          ["lock 0x12", "display off", "clock 0xf1", "128 rows", "moved up 0 rows", "contrast 0xc8 0x80 0xc8",
+           "not inverted", "display on", "columns 8 to 15", "rows 0 to 3", "8 x 4 pixels"]),
+         ("UC8151", split([(0x01, b"\x03\x00\x2b\x2b"), (0x04, b""), (0x00, b"\xbf"), (0x61, b"\x80\x01\x28"),
+                           (0x50, b"\x97"), (0x10, bytes(200)), (0x13, bytes(range(200))), (0x12, b""), (0x02, b"")]),
+          ["voltages 0x03 0x00 0x2b 0x2b", "power on", "panel 0xbf", "128 x 296 pixels", "border and data interval 0x97",
+           "black or old pixels, 200 bytes", "red or new pixels, 200 bytes", "refresh", "power off"])]
+
+
+@pytest.mark.parametrize("name, parts, want", SMALL, ids=[x[0] for x in SMALL])
+def test_the_other_displays(name, parts, want):
+    d, texts = said(read(*lines(parts)))
+    assert (d["device"], d["level"], texts) == (name, "identified", want)
+
+
+def test_small_numbers_are_no_display():
+    """Any of them is a column's place on a small OLED: that alone names none."""
+    r = np.random.default_rng(3)
+    parts = [[(False, bytes([int(r.integers(16))])), (True, r.integers(0, 16, 4, dtype=np.uint8).tobytes())]
+             for _ in range(20)]
+    assert "devices" not in read(*lines(parts))["layers"]

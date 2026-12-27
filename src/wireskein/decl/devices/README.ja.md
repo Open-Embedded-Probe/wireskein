@@ -17,7 +17,7 @@
 - 証拠がなくアドレスが合うだけの定義は、アドレスごとに 1 つの候補一覧にまとめます。使われたレジスタやコマンドを持つものから順に並べ、識別番号を読んで違うと分かったものは入れません。
 - `register_map` は `[[identify]]` で部品を見分けます。`register` と、そこから読める `value` を書きます。比べるのはレジスタの幅全体（`register_bytes`）です。メーカーの番号は別の部品も返すので、部品そのものの番号を書いてください。
 
-型は 3 つと、専用のコードで読む部品が 5 種類あります（`kind = "hd44780"`。I²C のポート拡張 IC につないだ文字液晶。`_engine/lcd.py`。`kind = "oled"`。I²C につないだ小さな OLED。`_engine/oled.py`。`kind = "display"`。SPI につないだ表示器（カラー液晶、小さな OLED、電子ペーパー）。`_engine/display.py`。`kind = "ads1115"`。結果の前に測定範囲を決める変換 IC。`_engine/ads1115.py`。`kind = "tm1637"`。区切り方は I²C と同じですが、アドレスがなく、各バイトを下位ビットから送ります。`_engine/tm1637.py`。ここの定義は、使うかどうかを選ぶためのものです）。`register_map`（レジスタ表）と `command_table`（コマンド表）はこのフォルダに置き、メッセージのフレーム（NMEA、Modbus、SCPI など）は `_engine/analyzers/` にあります。一致の強さは 3 段階です: `identified`（識別子の値や CRC などの検算が一致）、`consistent`（表には合うが、検算するものがない）、`address_only`（主張はせず、候補一覧だけ）。理由は [設計上の決定](../../../../docs/design.ja.md) §3.4 にあります。
+型は 5 つと、専用のコードで読む部品が 5 種類あります（`kind = "hd44780"`。I²C のポート拡張 IC につないだ文字液晶。`_engine/lcd.py`。`kind = "oled"`。I²C につないだ小さな OLED。`_engine/oled.py`。`kind = "display"`。SPI につないだ表示器（カラー液晶、OLED、白黒の液晶、電子ペーパー）。`_engine/display.py`。`kind = "ads1115"`。結果の前に測定範囲を決める変換 IC。`_engine/ads1115.py`。`kind = "tm1637"`。区切り方は I²C と同じですが、アドレスがなく、各バイトを下位ビットから送ります。`_engine/tm1637.py`。ここの定義は、使うかどうかを選ぶためのものです）。`register_map`（レジスタ表）、`command_table`（コマンド表）、`blocks`（いくつもの区画を持つ部品。後述）、`reading`（測った値だけを返す部品。後述）はこのフォルダに置き、メッセージのフレーム（NMEA、Modbus、SCPI など）は `_engine/analyzers/` にあります。一致の強さは 3 段階です: `identified`（識別子の値や CRC などの検算が一致）、`consistent`（表には合うが、検算するものがない）、`address_only`（主張はせず、候補一覧だけ）。理由は [設計上の決定](../../../../docs/design.ja.md) §3.4 にあります。
 
 ### SPI の部品
 
@@ -46,6 +46,29 @@ SPI の `register_map` は、I²C と同じ `[[identify]]` だけで識別しま
 | `shift` | レジスタ番号が何ビット上に置かれるか（MFRC522 は 1） |
 | `high` | 1 バイト目に入らない、どのレジスタ番号にもあるビット（BME280 の `0x80`） |
 | `skip` | 返事の前にあるバイト数（BMP388 は 1） |
+
+`blocks` は、レジスタやメモリの区画をいくつも持ち、データの前のヘッダーで区画を選ぶ部品です（W5500）。`[device]` に `header`（ヘッダーのバイト数）を書き、ヘッダーの中のビット（最後に送られるビットが 0）で `address`、`block`（`[上, 下]`）、`write_bit`（書き込みのとき 1）、`clear`（決して 1 にならないビット。16 進）を書きます。
+
+| `[[block]]` のキー | |
+|---|---|
+| `number`、`every`、`count` | 区画の番号。同じ区画が番号 `every` おきに `count` 個ある |
+| `arg` | 繰り返す区画の呼び名（`"socket"`）。メッセージには、この名前で番号が入る |
+| `registers` | その区画のレジスタの表（`[[common]]` など。`address`、`name`、`bytes` と、`show`（`"ip"`、`"mac"`、`"number"`）か `names`（値ごとの言葉）） |
+| `says` | `registers` の代わりに書く。メモリの区画と、その呼び名 |
+
+`[[identify]]` には `of`（表の名前）、`address`、`value` を書きます。これが合えば `identified`、合わなくても、すべての転送が表のとおりで、3 種類以上のレジスタが使われていれば `consistent` です。
+
+`reading` は、コマンドのない部品です。どの転送も同じ長さで、1 回が 1 つの測定値になります（熱電対の変換 IC、A/D 変換 IC）。`[device]` に次を書きます。ビットの番号は転送全体で数え、最後に送られるビットが 0 です。
+
+| キー | |
+|---|---|
+| `length` | 転送のバイト数。8 まで |
+| `clear` | 返事のうち、決して 1 にならないビット（16 進） |
+| `together` | `[ビット, "マスク"]`。マスクのどれかが 1 のとき、そのときだけ 1 になるビット（異常を示すビット） |
+| `sent_mask`、`sent` | 送る側のうち、どの測定でも同じビットと、その値（16 進）。書かなければ、何も送らない部品（線が止まったままか、線がない） |
+| `arg` | `{ name = "channel", bits = [14, 12] }`。何を測るかの指定。上のビットから書く |
+
+`[[value]]` には `name`、`bits`、`signed`、`scale`、`digits`、`unit` を、`[[fault]]` には `bit` と、値の代わりに出す `text` を書きます。3 回以上の測定がすべて合い、決まっているはずのビットが合計 16 以上あれば `consistent` になります。`sent_mask` のビットは 1 度だけ、`clear` と `together` のビットは違う返事ごとに数えます。
 
 `like = "i2c/bosch/bme280.toml"` と書くと、WireSkein に入っている定義の表（`identify`、`register`、`value`）をそのまま使います。I²C でも SPI でも使える部品の表を、1 か所にまとめるためです。
 

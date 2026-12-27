@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import os
 import re
-from . import ads1115, defs, display, lcd, oled, spiparts, tm1637
+from . import ads1115, defs, display, lcd, lcd8080, oled, spiparts, tm1637
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -270,16 +270,64 @@ def _i2c_command_table(pack, txs) -> Match | None:
     return Match(d["name"], level, ev, msgs)
 
 
+FIXED_BITS = 16   # a part with no identity: so many bits of its registers as they must be, at least
+
+
+def _registers(pack) -> dict[int, dict]:
+    """A map's registers by their address, those told once for `count` of them, every `every`, each by itself."""
+    out = {}
+    for r in pack.get("register", []):
+        n = int(r.get("count", 1))
+        for k in range(n):
+            out[int(r["address"]) + k * int(r.get("every", 1))] = r | ({"name": f"{r['name']}{k}"} if n > 1 else {})
+    return out
+
+
+class _Fixed:
+    """The bits of a part's registers that must be so: those never set (`clear`), a setting that is its usual one
+    (`usual`). A part with no identity is told by them, where all it is asked is its own."""
+
+    def __init__(self, regs: dict[int, dict], step: int):
+        self.regs, self.step = regs, step
+        self.wanted = any("clear" in r or "usual" in r for r in regs.values())
+        self.bits: dict = {}
+        self.strange = self.wrong = 0
+
+    def add(self, reg: int, b: bytes) -> None:
+        x = 0
+        while x < len(b):
+            r = self.regs.get(reg + x // self.step, {})
+            size = int(r.get("bytes", self.step)) or len(b) - x                  # (none: as many as there are)
+            v = b[x:x + size]
+            if not r or len(v) < size:
+                self.strange += 1
+            elif int.from_bytes(v, "big") & int(r.get("clear", "0"), 16):
+                self.wrong += 1
+            elif v.hex() in r.get("usual", []):
+                self.bits[reg + x // self.step] = 8 * size
+            elif any(v):                                         # (nothing at all is anyone's)
+                self.bits[reg + x // self.step, v] = int(r.get("clear", "0"), 16).bit_count()
+            x += size
+
+    def tells(self) -> bool:
+        return not self.strange and not self.wrong and sum(self.bits.values()) >= FIXED_BITS
+
+
 def _i2c_register_map(pack, txs) -> Match | None:
     d = pack["device"]
     pb = int(d.get("pointer_bytes", 1))
-    ident = {(int(i["register"]), int(i["value"])) for i in pack.get("identify", [])}
-    regs = {int(r["address"]): r["name"] for r in pack.get("register", [])}
+    table = _registers(pack)
+    regs = {a: r["name"] for a, r in table.items()}
     step = int(d.get("register_bytes", 1))
+    ident: dict[tuple, set] = {}                       # {(register, its bytes): the values that are this part's}
+    for i in pack.get("identify", []):
+        ident.setdefault((int(i["register"]), int(i.get("bytes", step))), set()).add(int(i["value"]))
+    fixed, pec, passed, failed = _Fixed(table, step), bool(d.get("pec")), 0, 0
     clock = pack.get("clock")
     hits = misses = accesses = times = strange = 0
     msgs = []
-    ptr = None
+    stays = bool(d.get("stays"))                       # (read again, the same register: its number need not be sent)
+    ptr = 0 if stays else None
 
     def told(reg: int, b: bytes, what: str) -> dict:
         """The time, where this access ends with it (a longer one is no clock's: a memory's page)."""
@@ -297,30 +345,45 @@ def _i2c_register_map(pack, txs) -> Match | None:
         if t["rw"] == "write" and len(b) == pb:
             ptr = int.from_bytes(b, "big")
         elif t["rw"] == "write" and len(b) > pb:
-            reg = int.from_bytes(b[:pb], "big")
+            reg, whole = int.from_bytes(b[:pb], "big"), b
             accesses += 1
-            name = regs.get(reg, f"0x{reg:02x}")
-            msgs.append({**_span(t), "write": name, "value": b[pb:].hex(), "text": f"write {name}: {b[pb:].hex(' ')}",
+            if pec and len(b) == pb + step + 1:            # (the last byte checks the rest, the address too)
+                b, right = b[:-1], crc8(bytes([2 * t["addr"]]) + b[:-1], 0x07, 0) == b[-1]
+                passed, failed = passed + right, failed + (not right)
+            fixed.add(reg, b[pb:])
+            name, vals = regs.get(reg, f"0x{reg:02x}"), values(pack, reg, b[pb:], step, written=True)
+            msgs.append({**_span(t), "write": name, "value": whole[pb:].hex(), **({"values": vals} if vals else {}),
+                         "text": f"write {name}: {whole[pb:].hex(' ')}" + (f" ({said(pack, vals)})" if vals else ""),
                          **told(reg, b[pb:], "set the time")})
         elif t["rw"] == "read" and b and ptr is not None:
             accesses += 1
-            for reg, val in ident:
-                if reg == ptr and len(b) >= step:                  # (its whole register: a maker's many parts begin alike)
-                    if int.from_bytes(b[:step], "big") == val:
+            for (reg, size), of in ident.items():
+                if reg == ptr and len(b) >= size:              # (its whole register: a maker's many parts begin alike)
+                    if int.from_bytes(b[:size], "big") in of:
                         hits += 1
                     else:
                         misses += 1
+            if pec and len(b) == step + 1:
+                head = bytes([2 * t["addr"]]) + ptr.to_bytes(pb, "big") + bytes([2 * t["addr"] + 1])
+                right = crc8(head + b[:-1], 0x07, 0) == b[-1]
+                passed, failed = passed + right, failed + (not right)
+            fixed.add(ptr, b[:step] if pec else b)
             name, vals = regs.get(ptr, f"0x{ptr:02x}"), values(pack, ptr, b, step)
             msgs.append({**_span(t), "read": name, "value": b.hex(), **({"values": vals} if vals else {}),
                          "text": f"read {name}: {b.hex(' ')}" + (f" ({said(pack, vals)})" if vals else ""),
                          **told(ptr, b, "read the time")})
-            ptr = None
+            ptr = ptr if stays else None
     if accesses == 0:
         return None
     ev = {"identity_hits": hits, "identity_misses": misses, "accesses": accesses}
     if clock:
         ev |= {"times": times, "not_times": strange}
-    level = ("identified" if hits >= 1 and misses == 0 else "consistent" if times and not strange else "address_only")
+    if pec:
+        ev |= {"crc_passed": passed, "crc_failed": failed}
+    if fixed.wanted:                               # (bits that are otherwise: another part)
+        ev |= {"identity_misses": misses + fixed.wrong, "fixed_bits": sum(fixed.bits.values())}
+    level = ("identified" if hits >= 1 and misses == 0 or passed >= 2 and not failed
+             else "consistent" if times and not strange or fixed.tells() else "address_only")
     return Match(d["name"], level, ev, msgs)
 
 
@@ -416,10 +479,11 @@ def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:
             continue
         if (got := spiparts.read(p, lines, spans)) is not None:
             level, ev, msgs = got
-            out.append(Match(p["device"]["name"], level, ev, msgs, {"mosi": ev["command_pin"]}))
-    # (a part told surely: no other whose commands fit as well)
-    sure = {m.evidence["command_pin"] for m in out if m.level == "identified"}
-    return [m for m in out if m.level == "identified" or m.evidence["command_pin"] not in sure]
+            out.append(Match(p["device"]["name"], level, ev, msgs, {"mosi": ev.get("command_pin")}))
+    # (a part told surely, or by all that it is sent: no other whose commands fit as well)
+    first = [m for m in out if m.level == "identified" or "readings" in m.evidence]
+    sure = {m.evidence.get("command_pin") for m in first}
+    return [m for m in out if any(m is x for x in first) or m.evidence["command_pin"] not in sure]
 
 
 def displays(layers: dict, params: dict, packs: PackSet) -> list[Match]:
@@ -428,3 +492,11 @@ def displays(layers: dict, params: dict, packs: PackSet) -> list[Match]:
         return []
     got = display.read(layers, params)
     return [Match(*got[:2], got[2], got[3], {"mosi": got[2]["command_pin"]})] if got else []
+
+
+def displays8080(layers: dict, packs: PackSet) -> list[Match]:
+    """A display on eight data lines, the same (lcd8080.py)."""
+    if not any(p["device"].get("kind") == "display" for p in packs.bus("spi")):
+        return []
+    got = lcd8080.read(layers.get("writes") or [])
+    return [Match(*got[:4], {})] if got else []

@@ -82,7 +82,7 @@ def read(r: dict, rate: float | None, hints: dict | None = None) -> Upper:
     node = _bytes_node(r, rate)
     if node is not None:
         _bytes_upper(node, up)
-    if proto in ("i2c", "spi"):
+    if proto in ("i2c", "spi", "lcd8080"):
         _devices(r, up, hints)
     # (an I2C bus's addresses are its own evidence, not a reading above it: the engine's, staged.i2c_addresses)
     if proto == "spi":
@@ -157,6 +157,8 @@ def _devices(r: dict, up: Upper, hints) -> None:
     try:
         if r["protocol"] == "i2c":
             up.devices = dev.match_i2c(_transactions(r), packs, addr_db)
+        elif r["protocol"] == "lcd8080":
+            up.devices = dev.displays8080(r.get("layers") or {}, packs)
         else:
             lay = r.get("layers") or {}
             lines = {p: [x.astype(np.uint8).tobytes() for x in v] for p, v in _spi_lines(r).items()}

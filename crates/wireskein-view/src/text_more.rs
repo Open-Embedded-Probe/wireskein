@@ -40,6 +40,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // the annotation layers' names (`lane_info::layer_name`) and what their items are (`lane_info::layer_about`)
     ("layer.transactions", "transactions", "トランザクション"),
     ("layer.transfers", "transfers", "転送"),
+    ("layer.writes", "writes", "書き込み"),
     ("layer.frames", "frames", "フレーム"),
     ("layer.conditions", "START/STOP", "START/STOP"),
     ("layer.words", "words", "ワード"),
@@ -176,6 +177,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "lane.led_row",
         "This row follows the zoom: each LED's bytes where they have room, in the order sent; how many LEDs were sent to as one box where not",
         "この行は拡大率に合わせて変わります: 幅があれば、LED ごとのバイト（送られた順）。幅がなければ、1 回に送った LED の数を 1 つの箱",
+    ),
+    (
+        "lane.word_row",
+        "This row follows the zoom: each word where the words have room; a transfer as one box where not",
+        "この行は拡大率に合わせて変わります: 幅があれば、値を 1 つずつ。幅がなければ、ひと続きの転送を 1 つの箱",
     ),
     ("rows.hide", "Hide {row}", "{row} を隠す"),
     (

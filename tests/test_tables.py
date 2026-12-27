@@ -168,8 +168,8 @@ def test_rusts_tables_give_what_pythons_give(capture, table):
     rs = _same(req)
     found = [m for u in rs["claims"] for m in u.values()] + rs["relations"]
     assert found and all(f["checks_passed"] > f["checks_failed"] for f in found if f.get("score", 0) >= 0.3)
-    # the buses the tables held on raised (a UART pair's both lines, each bus its own)
-    assert any(s > c["score"] for s, c in zip(rs["scores"], req["claims"]))
+    # the buses the tables held on raised (a UART pair's both lines, each bus its own; a whole score has no higher)
+    assert any(s > c["score"] or s == c["score"] == 1 for s, c in zip(rs["scores"], req["claims"]))
 
 
 @rust_only

@@ -41,6 +41,24 @@ fn bytes(it: &Value, k: &str) -> Option<String> {
     word(it, k).map(pairs)
 }
 
+const SHOWN: usize = 32; // the words written of a parallel bus's, at most
+
+/// Words of `size` bytes in hex, the first of them, and how many there are where that is not all.
+fn some_words(hex: &str, size: usize, what: &str) -> String {
+    if !hex.is_ascii() {
+        return hex.into();
+    }
+    let n = hex.len() / 2 / size;
+    let two = |w: &[u8]| String::from_utf8_lossy(w).into_owned();
+    let first: Vec<String> = hex.as_bytes().chunks(2 * size).take(SHOWN).map(two).collect();
+    let first = first.join(" ");
+    if n > SHOWN {
+        format!("{first} \u{2026} ({n} {what})")
+    } else {
+        first
+    }
+}
+
 /// A hex string's bytes.
 fn raw(it: &Value, k: &str) -> Vec<u8> {
     let h = word(it, k).filter(|h| h.is_ascii()).unwrap_or("");
@@ -348,6 +366,31 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         }
         "ook" => p.push(word(it, "value")?.into()),
         "hd44780" => p.push(word(it, "text")?.into()),
+        // (a display's: a command, or what goes with it: a screen's pixels are many)
+        "lcd8080" => {
+            if let Some(v) = word(it, "value") {
+                let command = is(it, "command", true);
+                p.push(if command {
+                    format!("CMD {}", v.to_uppercase())
+                } else {
+                    v.into()
+                });
+                short = command.then(|| format!("C {}", v.to_uppercase()));
+            } else if let Some(c) = word(it, "command") {
+                p.push(format!("CMD {}", c.to_uppercase()));
+                short = Some(format!("C {}", c.to_uppercase()));
+            } else {
+                p.push(some_words(word(it, "data")?, 1, "bytes"));
+            }
+        }
+        // (a word, or a transfer of them)
+        "parallel" => match word(it, "value") {
+            Some(v) => p.push(v.into()),
+            None => {
+                let (d, n) = (word(it, "data")?, num(it, "words")?.max(1) as usize);
+                p.push(some_words(d, (d.len() / 2 / n).max(1), "words"));
+            }
+        },
         "dht" => {
             let of = |k: &str| it.get(k).and_then(|v| v.as_f64());
             p.push(format!("{} \u{b0}C", of("t")?));
@@ -670,6 +713,12 @@ mod tests {
             ("dshot", json!({"value": "0aa0", "throttle": 85, "ok": true}), "85"),
             ("ook", json!({"bits": 24, "value": "a5c3f1"}), "a5c3f1"),
             ("hd44780", json!({"command": "TEXT", "text": "\"Hi\""}), "\"Hi\""),
+            ("lcd8080", json!({"s": 1, "e": 2, "command": "2a"}), "CMD 2A"),
+            ("lcd8080", json!({"s": 1, "e": 2, "data": "000a000d"}), "00 0a 00 0d"),
+            ("lcd8080", json!({"value": "2a", "command": true}), "CMD 2A"),
+            ("lcd8080", json!({"value": "0d"}), "0d"),
+            ("parallel", json!({"value": "1a5"}), "1a5"),
+            ("parallel", json!({"words": 2, "data": "01a50003"}), "01a5 0003"),
             (
                 "sdmmc",
                 json!({"dir": "CMD", "index": 17, "arg": 2048, "ok": true}),

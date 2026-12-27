@@ -18,7 +18,7 @@ const OSCILLATING: usize = 1000;
 pub const NOISY: f64 = 0.01;
 
 /// The protocols a clock samples (their bits and frames are where they were cut, not what was read).
-pub const SYNC: [&str; 12] = [
+pub const SYNC: [&str; 14] = [
     "i2c",
     "spi",
     "rvswd",
@@ -31,6 +31,8 @@ pub const SYNC: [&str; 12] = [
     "sdmmc",
     "hx711",
     "hd44780",
+    "lcd8080",
+    "parallel",
 ];
 
 pub fn median(v: &mut [f64]) -> f64 {
@@ -63,11 +65,12 @@ fn after(l: &Line, i: usize) -> u8 {
 pub fn lower(protocol: &str) -> &'static str {
     match protocol {
         "i2c" | "swim" => "transactions",
-        "spi" | "sync_unknown" => "transfers",
+        "spi" | "sync_unknown" | "parallel" => "transfers",
         "uart" => "bytes",
         "rvswd" | "swio" => "dmi",
         "swd" | "usb_pd" | "dcc" | "usb" | "dmx512" => "packets",
         "cec" | "sent" | "hd44780" => "messages",
+        "lcd8080" => "writes",
         "spdif" => "subframes",
         "jtag" => "scans",
         "dht" | "hx711" => "readings",

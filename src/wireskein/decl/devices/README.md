@@ -17,7 +17,7 @@ The chips' knowledge is kept in EmbedBenchDeviceData (`knowledge/<chip>.yaml`, t
 - Definitions that only match an address, without evidence, are gathered into one candidate list per address. Those that have the registers or commands used come first; one whose identity was read and is another is left out.
 - A `register_map` names its chip by `[[identify]]`: `register` and the `value` read from it, compared over the whole register (`register_bytes`). Take the part's own number, not its maker's, which other parts give too.
 
-There are three types, and five kinds of chip read by code of their own (`kind = "hd44780"`: a character display behind an I²C port expander, `_engine/lcd.py`; `kind = "oled"`: a small OLED display on I²C, `_engine/oled.py`; `kind = "display"`: a display on SPI, a colour one, a small OLED or an e-paper, `_engine/display.py`; `kind = "ads1115"`: a converter whose range is set before its result, `_engine/ads1115.py`; `kind = "tm1637"`: framed as I²C is, but with no address and each byte its lowest bit first, `_engine/tm1637.py`; their definitions here let them be chosen or left out). `register_map` and `command_table` live in this folder; message frames (NMEA, Modbus, SCPI, ...) are in `_engine/analyzers/`. A match has one of three strengths: `identified` (an identifier value or a check such as a CRC matches), `consistent` (fits the table, nothing to check), `address_only` (no claim, only the candidate list). Why: [design decisions](../../../../docs/design.md) §3.4.
+There are five types, and five kinds of chip read by code of their own (`kind = "hd44780"`: a character display behind an I²C port expander, `_engine/lcd.py`; `kind = "oled"`: a small OLED display on I²C, `_engine/oled.py`; `kind = "display"`: a display on SPI, a colour one, an OLED, a one-colour liquid crystal or an e-paper, `_engine/display.py`; `kind = "ads1115"`: a converter whose range is set before its result, `_engine/ads1115.py`; `kind = "tm1637"`: framed as I²C is, but with no address and each byte its lowest bit first, `_engine/tm1637.py`; their definitions here let them be chosen or left out). `register_map`, `command_table`, `blocks` and `reading` (both below) live in this folder; message frames (NMEA, Modbus, SCPI, ...) are in `_engine/analyzers/`. A match has one of three strengths: `identified` (an identifier value or a check such as a CRC matches), `consistent` (fits the table, nothing to check), `address_only` (no claim, only the candidate list). Why: [design decisions](../../../../docs/design.md) §3.4.
 
 ### On SPI
 
@@ -46,6 +46,29 @@ A `register_map` on SPI is identified by `[[identify]]` alone, as on I²C. In `[
 | `shift` | how far up the register's number stands (an MFRC522's 1) |
 | `high` | bits of every register's number that the first byte leaves out (a BME280's `0x80`) |
 | `skip` | bytes before the answer (a BMP388's 1) |
+
+`blocks` is a part of several blocks of registers and memory, a header before the bytes saying which (a W5500). In `[device]`: `header` (its bytes), and in bits of it, 0 the last one sent, `address` and `block` (`[highest, lowest]`), `write_bit` (set in a writing) and `clear` (the bits never set, in hex).
+
+| key of `[[block]]` | |
+|---|---|
+| `number`, `every`, `count` | the block's number; the same block again for every `every` numbers, `count` of them |
+| `arg` | what the repeated ones are (`"socket"`): the message has its number under this name |
+| `registers` | the list of tables with its registers (`[[common]]`: `address`, `name`, `bytes`, and `show`: `"ip"`, `"mac"` or `"number"`, or `names`, the words of its values) |
+| `says` | in place of `registers`: memory, and what it is called |
+
+`[[identify]]` has `of` (the list), `address` and `value`. The part is `identified` by it; `consistent` where every transfer fits and three different registers or more begin one.
+
+A `reading` is a part with no commands: every transfer is one reading, of one length (a thermocouple's converter, an analog to digital converter). In `[device]`, all of them in bits of the whole transfer, 0 the last one sent:
+
+| key | |
+|---|---|
+| `length` | the transfer's bytes, 8 at most |
+| `clear` | the bits of the answer that are never set, in hex |
+| `together` | `[bit, "mask"]`: a bit set where any of the others is, and only there (a fault bit) |
+| `sent_mask`, `sent` | the bits of what is sent that are the same for every reading, and what they are, in hex. Without them nothing is sent: a line at rest, or none |
+| `arg` | `{ name = "channel", bits = [14, 12] }`: what is asked for, highest bit first |
+
+`[[value]]` has `name`, `bits`, `signed`, `scale`, `digits` and `unit`; `[[fault]]` a `bit` and its `text`, shown in place of the values. The part is `consistent` where three readings or more fit, and the bits that had to be so are sixteen or more: those of `sent_mask` once, those of `clear` and `together` for each different answer.
 
 `like = "i2c/bosch/bme280.toml"` takes the tables (`identify`, `register`, `value`) of one of WireSkein's own definitions: a part that speaks I²C and SPI has them once.
 
