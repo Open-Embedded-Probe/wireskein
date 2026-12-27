@@ -240,6 +240,9 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.extend(word(it, "input").filter(|i| i.starts_with('B')).map(|_| "B:".into()));
             p.push(num(it, "value")?.to_string());
         }
+        // a motor's command: how fast (0 to 2047; under 48 a command of its own, but 0: stop)
+        "dshot" => p.push(num(it, "throttle")?.to_string()),
+        "ook" => p.push(word(it, "value")?.into()),
         "dht" => {
             let of = |k: &str| it.get(k).and_then(|v| v.as_f64());
             p.push(format!("{} \u{b0}C", of("t")?));
@@ -429,6 +432,8 @@ mod tests {
             ),
             ("hx711", json!({"value": -1520, "input": "A128", "ok": true}), "-1520"),
             ("hx711", json!({"value": 377, "input": "B32", "ok": true}), "B: 377"),
+            ("dshot", json!({"value": "0aa0", "throttle": 85, "ok": true}), "85"),
+            ("ook", json!({"bits": 24, "value": "a5c3f1"}), "a5c3f1"),
             (
                 "sdmmc",
                 json!({"dir": "CMD", "index": 17, "arg": 2048, "ok": true}),

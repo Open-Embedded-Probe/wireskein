@@ -1,10 +1,14 @@
 """An HX711 (a load cell's converter) on its two lines: the readings, the input and gain each is of, a clock held high
 too long inside one. Waveforms made here."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
+from wireskein import _fileformat as fileformat
 from wireskein import decode
-from wireskein._engine import gen
+from wireskein._engine import fileio, gen
+from wireskein._engine.model import Capture
 
 VALUES = [84213, -1520, 84377, 0x7FFFFF, -0x800000, 90001]
 
@@ -56,3 +60,25 @@ def test_through_spikes():
     _, rows = read(taken(rate=24e6, spikes=12))
     assert sum(r["value"] == v for r, v in zip(rows, VALUES)) >= 5
 
+
+def test_several_chips_on_one_clock():
+    a, b = taken(), taken(values=[-v - 1 for v in VALUES[::-1]])
+    cap = Capture(a.rate, a.n_samples, [a.channel("SCK"), a.channel("DT"), replace(b.channel("DT"), name="DT2")])
+    (c,) = decode.export(decode.analyze(cap), cap)["claims"]
+    assert (c["verdict"], c["roles"]) == ("confirmed", {"clk": "SCK", "data0": "DT", "data1": "DT2"})
+    rows = c["result"]["readings"]
+    assert [r["value"] for r in rows if r["pin"] == "DT"] == VALUES
+    assert [r["value"] for r in rows if r["pin"] == "DT2"] == [-v - 1 for v in VALUES[::-1]]
+
+
+@pytest.mark.parametrize("pins", [{"clk": "SCK", "data": "DT"}, {"clk": "SCK", "data": "DT2"},
+                                  {"clk": "SCK", "data0": "DT", "data1": "DT2"}])
+def test_decoded_by_hand(pins, tmp_path):
+    a, b = taken(), taken(values=VALUES[::-1])
+    cap = Capture(a.rate, a.n_samples, [a.channel("SCK"), a.channel("DT"), replace(b.channel("DT"), name="DT2")])
+    f = fileformat.write(tmp_path / "scale.wireskein", int(a.rate),
+                         [fileio.to_channel(c, cap.n_samples) for c in cap.channels])
+    (bus,) = decode.decode_file(f, {"buses": [{"protocol": "hx711", "pins": pins}]})["parts"][0]["buses"]
+    rows = bus["result"]["readings"]
+    assert [r["value"] for r in rows if r.get("pin", pins.get("data")) == list(pins.values())[1]] == (
+        VALUES[::-1] if pins.get("data") == "DT2" else VALUES)

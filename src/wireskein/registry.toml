@@ -205,9 +205,23 @@ layers = ["frames"]
 result = ["frames"]
 engines = ["main"]
 
+[protocols.dshot]
+kind = "bus"                     # a flight controller's command to a motor's driver
+roles = ["data"]
+layers = ["frames"]
+result = ["frames"]
+engines = ["main"]
+
+[protocols.ook]
+kind = "bus"                     # a radio remote's or sensor's code (433 MHz: EV1527, PT2262 and their kind)
+roles = ["data"]
+layers = ["frames"]
+result = ["frames"]
+engines = ["main"]
+
 [protocols.hx711]
 kind = "bus"                     # a load cell's converter (HX711, HX710, ADS1232 and others read alike)
-roles = ["clk", "data"]
+roles = ["clk", "data+"]             # (several chips on one clock: data0, data1, ...)
 layers = ["readings"]
 result = ["readings"]
 engines = ["main"]

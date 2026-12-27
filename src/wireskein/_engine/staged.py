@@ -32,6 +32,7 @@ from . import methods
 from . import plugins_uartlike as UL
 from . import timing, typed
 from .analyzers.pulse import DhtPlugin, NecPlugin, OneWirePlugin, RgbLedPlugin
+from .analyzers.pwmcode import DshotPlugin, OokPlugin, coded
 from .swim import SwimPlugin
 from .cec import CecPlugin
 from .usbpd import UsbPdPlugin
@@ -45,6 +46,7 @@ from .i2s import I2sPlugin
 from .jtag import JtagPlugin
 from .cjtag import CjtagPlugin
 from .model import Capture
+from .pulsecode import pulses as code_pulses
 from . import survey as survey_mod
 from .scoring import DefaultScorer, degenerate, divided, two_values, value_bits
 from .stack import Node, Stream, explanations
@@ -576,7 +578,9 @@ class UartPlugin:
         nb = max(1, int(v.max()).bit_length()) if len(v) else 1
         fixed = float(np.mean([max(x, 1 - x) >= 0.95 for x in (((v >> b) & 1).mean() for b in range(nb))])) if len(v) else 0.0
         m["fixed_bits"] = fixed
-        paced = (m["L"] or 0) % 3 == 0 and fixed >= UART_FIXED_BITS
+        # (or its changes come at one pace, highs or lows of two widths: a radio remote's code)
+        paced = ((m["L"] or 0) % 3 == 0 and fixed >= UART_FIXED_BITS
+                 or any(coded(*code_pulses(pin, c.cap.n_samples, a), 0.8 * (m["L"] or 10) * u_main) for a in (0, 1)))
         # how clock-like the line is, and how it keeps to some clock, count only past what UART lines show: on the
         # bench a real UART's clock_like is under 0.37 and its keeping under 0.21 (99%), lines of pulses (1-Wire, LED)
         # 0.7 or more and synchronous data 0.45 or more. Below that both are the competing readings' to decide (by
@@ -1049,7 +1053,7 @@ class DmxPlugin:
 
 # the plugins written in Python (state across frames, search, upper layers), then the frame-local protocols
 # declared in decl/*.toml (docs/design.ja.md §3.2)
-PLUGINS = ([SyncUnknownPlugin(), UartPlugin(), LinPlugin(), DmxPlugin(), CanFdPlugin(), SwioPlugin(), RgbLedPlugin(),
+PLUGINS = ([SyncUnknownPlugin(), UartPlugin(), LinPlugin(), DmxPlugin(), CanFdPlugin(), SwioPlugin(), RgbLedPlugin(), DshotPlugin(), OokPlugin(),
             OneWirePlugin(), NecPlugin(), I2sPlugin(), JtagPlugin(), CjtagPlugin(), DhtPlugin(), SwimPlugin(), CecPlugin(), UsbPdPlugin(), SpdifPlugin(), DaliPlugin(), DccPlugin(), SentPlugin(), J1850Plugin(), SdmmcPlugin()]
            + load_all(["i2c", "spi", "rvswd"]) + load_all(["swd", "can", "mdio", "ps2"]))
 def _slow_at(edges: np.ndarray, k: int, rises: np.ndarray, raw_rises: np.ndarray | None = None,
@@ -2073,10 +2077,11 @@ ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
 # the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
-              "rvswd", "swio", "can", "hx711"}
+              "rvswd", "swio", "can", "hx711", "dshot", "ook"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
-PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850"}
+PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850",
+                   "dshot", "ook"}
 # (an SPI's data lines by direction, or by number as a claim whose direction was not told names them)
 SYNC_ROLES = {"i2c": {"scl": "clock", "sda": "data"},
               "spi": {"clk": "clock", "mosi": "data", "miso": "data", "dc": "data", "cs": "select",
@@ -2926,9 +2931,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         roots.append(n)
     # a load cell's converter: a clock resting low in groups of 25 to 27, and its data line
     if run_sync and (not allowed or "hx711" in allowed):
-        from .hx711 import Hx711Plugin, clocks_so
+        from .hx711 import Hx711Plugin, clocks_so, together
         plugin = Hx711Plugin()
         for a in [ch.name for ch in cap.channels if len(ch.edges) >= 50]:
+            of = []
             for b in [ch.name for ch in cap.channels if ch.name != a and len(ch.edges) >= 2]:
                 best = None
                 for vcap, k in _pair_views(cap, a, b):
@@ -2940,8 +2946,15 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             n.params["deglitch"] = k
                         if best is None or n.total > best.total:
                             best = n
-                if best is not None:
-                    roots.append(best)
+                # (a bus of one of a clock's lines alone, where the hints name it)
+                if best is not None and _hint_keeps(best.analyzer, {a, b}, *_refused(hints)):
+                    of.append(best)
+            # (the lines of one clock together, but where the hints name a bus of some of them: those, and the others)
+            named = [set(b["pins"].values()) for b in (hints or {}).get("buses") or []
+                     if b.get("protocol") == "hx711" and (b.get("pins") or {}).get("clk") == a]
+            bus = {n.roles["data"]: next((i for i, s in enumerate(named) if n.roles["data"] in s), -1) for n in of}
+            for i in sorted(set(bus.values())):
+                roots += together([n for n in of if bus[n.roles["data"]] == i])
     # readings refused by the hints ("reject": that protocol on exactly those lines, a viewer's "not this") and lines
     # named one bus ("groups": a reading takes all its lines from inside a group or none)
     rejects, groups = _refused(hints)

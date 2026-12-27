@@ -976,13 +976,18 @@ const FULL: [i64; 2] = [-0x80_0000, 0x7f_ffff];
 /// the clock's own high), and those at an end of its range (`out_of_range`: the sensor's wires off or crossed, too much
 /// weight).
 fn scale(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
-    let (Some(clk), Some(data)) = (b.roles.get("clk"), b.roles.get("data")) else {
-        return;
-    };
+    let Some(clk) = b.roles.get("clk") else { return };
+    // (of several chips on one clock, each has its own line)
+    let line_of = |r: &Value| r["pin"].as_str().map(String::from).or(b.roles.get("data").cloned());
+    let mut told = -1;
     let edges = lines.iter().find(|l| &l.name == clk).map_or(&[][..], |l| &l.edges);
     for r in items(b.lay, "readings") {
         let (s, e) = (tick(r, "s"), tick(r, "e"));
         if r["ok"] == false {
+            // (once for the chips of one clock)
+            if s == std::mem::replace(&mut told, s) {
+                continue;
+            }
             // (the reading starts at a rise)
             let from = edges.partition_point(|&x| x < s);
             let highs = edges[from..].as_chunks::<2>().0.iter().take_while(|w| w[1] <= e);
@@ -1003,7 +1008,7 @@ fn scale(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
                 kind: "out_of_range",
                 level: WARN,
                 claim: b.i,
-                lines: vec![data.clone()],
+                lines: line_of(r).into_iter().collect(),
                 s,
                 e,
                 more: json!({"value": r["value"]}),

@@ -701,6 +701,31 @@ def wiegand(d0: Wave, d1: Wave, t: float, frames: list[list[int]], width: float 
     return t
 
 
+def dshot(w: Wave, t: float, throttles: list[int], rate: int = 600, every: float = 125e-6,
+          telemetry: bool = False) -> float:
+    """DShot frames, one each `every`: 11 bits of throttle, one asking for telemetry, four of a checksum, highest first,
+    at `rate` kbit/s; a 1 high for three quarters of the bit, a 0 for three eighths. The line rests low."""
+    bit = 1e-3 / rate
+    for v in throttles:
+        x = v << 1 | telemetry
+        for k, b in enumerate(_msb(x << 4 | (x ^ x >> 4 ^ x >> 8) & 15, 16)):
+            w.set(t + k * bit, 1)
+            w.set(t + (k + (0.75 if b else 0.375)) * bit, 0)
+        t += every
+    return t
+
+
+def ook(w: Wave, t: float, codes: list[int], bits: int = 24, unit: float = 350e-6, sync: int = 31) -> float:
+    """A radio remote's codes (EV1527): each a pulse of one unit and `sync` units low, then its bits, highest first, of
+    four units each, high for three of them (1) or for one (0). The line rests low."""
+    for v in codes:
+        for high, low in [(1, sync)] + [(3, 1) if b else (1, 3) for b in _msb(v, bits)]:
+            w.set(t, 1)
+            w.set(t + high * unit, 0)
+            t += (high + low) * unit
+    return t
+
+
 def hx711(clk: Wave, dat: Wave, t: float, values: list[int], clocks: int | list[int] = 25, half: float = 1e-6,
           every: float = 12.5e-3, ready: float = 0.3e-3, off: dict[int, tuple[int, float]] | None = None) -> float:
     """HX711 readings, one each `every`: the data line falls when one is ready, `ready` later its clocks come (24 and

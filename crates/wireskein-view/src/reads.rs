@@ -351,6 +351,12 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bit
             })
             .collect();
     }
+    if c.protocol == "hx711" {
+        // (a line each of the chips on one clock)
+        return (c.roles.iter().filter(|(r, _)| r.starts_with("data")))
+            .filter_map(|(_, l)| Some((l.as_str(), (scale_bits(doc, c, l, vp)?, vec![]))))
+            .collect();
+    }
     let Some(name) = c.roles.iter().find(|(r, _)| r == "data").map(|(_, l)| l.as_str()) else {
         return vec![];
     };
@@ -361,7 +367,6 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bit
         "uart" => uart_bits(doc, c, line, vp),
         "can" => can_bits(doc, c, line, vp),
         "rgb_led" => led_bits(doc, c, line, vp).map(|b| (b, vec![])),
-        "hx711" => scale_bits(doc, c, line, vp).map(|b| (b, vec![])),
         _ => None,
     };
     let (t0, t1) = (vp.t0, vp.t1());
@@ -592,11 +597,13 @@ fn led_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewp
 
 /// An HX711's bits: at each fall of its clock, those that ask for the next reading too (dimmer, as they are no bits of
 /// this one's value).
-fn scale_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Viewport) -> Option<Vec<Bit>> {
+fn scale_bits(doc: &Document, c: &Claim, line: &str, vp: &Viewport) -> Option<Vec<Bit>> {
     const VALUE: usize = 24;
     let clk = c.roles.iter().find(|(r, _)| r == "clk").map(|(_, l)| l.as_str())?;
     let clk = &doc.lines[doc.line_index(clk)?];
-    let readings = c.layers.iter().find(|l| l.name == "readings")?;
+    let of = |l: &&crate::analysis::Layer| l.name == "readings" && l.pin.as_deref().is_none_or(|p| p == line);
+    let readings = c.layers.iter().find(of)?;
+    let line = &doc.lines[doc.line_index(line)?];
     let (a, b) = span(vp);
     let mut out = vec![];
     for i in readings.track.range(a, b) {
@@ -623,6 +630,7 @@ fn scale_bits(doc: &Document, c: &Claim, line: &crate::document::DLine, vp: &Vie
             )
         }));
     }
+    out.retain(|b| (vp.t0..=vp.t1()).contains(&b.0));
     Some(out)
 }
 

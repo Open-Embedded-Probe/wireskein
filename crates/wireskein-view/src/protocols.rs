@@ -186,6 +186,11 @@ fn decode_roles(protocol: &str) -> Option<Vec<Vec<Role>>> {
             r(&["clk", "mosi", "miso?", "cs?", "dc?"]),
             r(&["clk", "miso", "cs?"]),
         ]),
+        // (several chips on one clock, up to a scale's four corners)
+        "hx711" => Some(vec![
+            r(&["clk", "data"]),
+            r(&["clk", "data0", "data1", "data2?", "data3?"]),
+        ]),
         _ => None,
     }
 }

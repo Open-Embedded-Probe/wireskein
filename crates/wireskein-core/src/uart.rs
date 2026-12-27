@@ -998,7 +998,9 @@ fn read(
             .count() as f64
             / nb as f64
     };
-    let paced = l.is_multiple_of(3) && fixed >= UART_FIXED_BITS;
+    // (or its changes come at one pace, highs or lows of two widths: a radio remote's code. Python's)
+    let paced = l.is_multiple_of(3) && fixed >= UART_FIXED_BITS
+        || [0, 1].iter().any(|&a| crate::pwmcode::coded(ch, a, 0.8 * l as f64 * u));
     let framed_raw = blocks
         .iter()
         .map(|b| framed_by_breaks(&b.3, view.rate / b.2))

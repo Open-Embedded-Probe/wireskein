@@ -79,6 +79,9 @@ class RgbLedPlugin:
         fr = [f for f in r["frames"] if f["bits"] >= 8]
         if not fr:
             return []
+        # (no LED takes 16 bits: frame after frame of them is a motor's DShot)
+        if len(fr) >= RGB_SAME_FRAMES and all(f["bits"] == 16 for f in fr):
+            return []
         bit_s = r["bit"] / c.cap.rate
         # (a one-wire LED's bit is 1.2-2.5 us, 0.9 at the least its timings allow: a free clock aliased by the
         # sampling to a bit of 0.5 us, its bounces read as varied bits, was likely: synth-mixed-nack-99 with bounces)

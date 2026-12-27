@@ -16,6 +16,7 @@ PERIOD_S = 1e-3           # a clock's usual period at most
 KEEPS = 0.9               # the data's changes that come while the clock is high, at least
 READING_BITS = 11.0       # what a reading tells: its clocks' number, the data low before it, high after it
 EVIDENCE_BITS = 8.0
+SURE = 0.6                # (as staged.OWN_TIMING_SURE)
 
 
 def _groups(clk, rate: float):
@@ -83,6 +84,20 @@ def readings(clk, dat, n: int, rate: float) -> tuple[list[dict], int, float] | N
         before = "A128" if len(cut) or turned_off else r["next"]
         out.append(r)
     return (out, seen, kept / changes if changes else 1.0) if out else None
+
+
+def together(nodes: list) -> list:
+    """Several chips on one clock (a scale of four corners): the readings of each data line surely read, in one, each
+    with the line it is of (`pin`). One line: its own reading."""
+    sure = [n for n in nodes if n.total >= SURE]
+    if len(sure) < 2:
+        return nodes
+    rows = [{**r, "pin": n.roles["data"]} for n in sure for r in n.output.items]
+    rows.sort(key=lambda r: r["s"])                 # (stable: a reading's lines in the recording's order)
+    best = max(sure, key=lambda n: n.total)
+    roles = {"clk": best.roles["clk"], **{f"data{i}": n.roles["data"] for i, n in enumerate(sure)}}
+    return [Node("hx711", best.params, roles, Stream("hx711.readings", rows), best.metrics,
+                 layer_score=best.layer_score, total=best.total)]
 
 
 class Hx711Plugin:

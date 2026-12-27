@@ -135,11 +135,51 @@ fn read(clk: &Channel, dat: &Channel, n: i64, rate: f64, k: i64) -> Option<Candi
     ))
 }
 
+/// Several chips on one clock (a scale of four corners): the readings of each data line surely read, in one, each with
+/// the line it is of (`pin`). One line: its own reading.
+fn together(mut of: Vec<Candidate>) -> Vec<Candidate> {
+    if of.iter().filter(|c| c.score >= crate::SPECIFIC).count() < 2 {
+        return of;
+    }
+    of.retain(|c| c.score >= crate::SPECIFIC);
+    let mut rows: Vec<Value> = vec![];
+    for c in &of {
+        let mut lay: Value = serde_json::from_str(c.layers.get()).unwrap_or_default();
+        for r in lay["readings"].as_array_mut().into_iter().flatten() {
+            r["pin"] = json!(c.roles["data"]);
+            rows.push(r.take());
+        }
+    }
+    rows.sort_by_key(|r| r["s"].as_i64()); // (stable: a reading's lines in the recording's order)
+    let mut roles: std::collections::BTreeMap<String, String> =
+        [("clk".to_string(), of[0].roles["clk"].clone())].into();
+    roles.extend(
+        of.iter()
+            .enumerate()
+            .map(|(i, c)| (format!("data{i}"), c.roles["data"].clone())),
+    );
+    let best = of.into_iter().reduce(|a, b| if b.score > a.score { b } else { a });
+    best.map(|b| Candidate {
+        roles,
+        layers: crate::claim::raw(json!({ "readings": rows }).to_string()),
+        ..b
+    })
+    .into_iter()
+    .collect()
+}
+
 /// The readings of a part: each line with a group of as many clocks as a reading takes, with each other line, the best
-/// of its views.
-pub fn candidates(view: &View) -> Vec<Candidate> {
+/// of its views; the lines of one clock together, but where the hints name a bus of
+/// some of them: those, and the others.
+pub fn candidates(view: &View, h: &crate::Hints) -> Vec<Candidate> {
+    let named = |c: &Candidate| {
+        let line = |r: &str| c.roles.get(r);
+        let on = |b: &crate::Setting| b.protocol == "hx711" && b.roles.get("clk") == line("clk");
+        (h.buses.iter()).position(|b| on(b) && b.roles.values().any(|l| Some(l) == line("data")))
+    };
     let mut out = vec![];
     for a in view.channels.iter().filter(|c| c.edges.len() >= 50) {
+        let mut of = vec![];
         for b in view.channels.iter().filter(|c| c.name != a.name && c.edges.len() >= 2) {
             let mut best: Option<Candidate> = None;
             for (ea, eb, k) in pair_views(a, b, view.n_samples) {
@@ -155,7 +195,13 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     best = Some(r);
                 }
             }
-            out.extend(best);
+            of.extend(best.filter(|c| h.allows(c)));
+        }
+        while let Some(first) = of.first() {
+            let bus = named(first);
+            let (one, rest) = of.into_iter().partition(|c| named(c) == bus);
+            out.extend(together(one));
+            of = rest;
         }
     }
     out
@@ -197,7 +243,7 @@ mod tests {
     fn rows(values: &[(i64, usize)], held: Option<(usize, usize, i64)>) -> (Vec<Candidate>, Vec<Value>) {
         let (clk, dat, n) = lines(values, held);
         let v = View::new(1e7, n, vec![Channel::new("SCK", 0, &clk), Channel::new("DT", 1, &dat)]).unwrap();
-        let c = candidates(&v);
+        let c = candidates(&v, &Default::default());
         let lay: Value = serde_json::from_str(c[0].layers.get()).unwrap();
         (c, lay["readings"].as_array().unwrap().clone())
     }
@@ -228,9 +274,41 @@ mod tests {
     }
 
     #[test]
+    fn several_chips_on_one_clock() {
+        let (a, b) = (
+            [(84213, 25), (84377, 25), (90001, 25)],
+            [(-1520, 25), (-1498, 25), (77, 25)],
+        );
+        let ((clk, one, n), (_, two, _)) = (lines(&a, None), lines(&b, None));
+        // (and a line that is none of them)
+        let other: Vec<i64> = (0..40).map(|k| 500 + 9_137 * k).collect();
+        let v = View::new(
+            1e7,
+            n,
+            vec![
+                Channel::new("SCK", 0, &clk),
+                Channel::new("A", 1, &one),
+                Channel::new("X", 1, &other),
+                Channel::new("B", 1, &two),
+            ],
+        )
+        .unwrap();
+        let c = candidates(&v, &Default::default());
+        assert_eq!(c.len(), 1);
+        let roles: Vec<(&str, &str)> = c[0].roles.iter().map(|(r, l)| (r.as_str(), l.as_str())).collect();
+        assert_eq!(roles, [("clk", "SCK"), ("data0", "A"), ("data1", "B")]);
+        let lay: Value = serde_json::from_str(c[0].layers.get()).unwrap();
+        let of = |pin: &str| -> Vec<i64> {
+            let rows = lay["readings"].as_array().unwrap().iter().filter(|r| r["pin"] == pin);
+            rows.filter_map(|r| r["value"].as_i64()).collect()
+        };
+        assert_eq!((of("A"), of("B")), (a.map(|x| x.0).to_vec(), b.map(|x| x.0).to_vec()));
+    }
+
+    #[test]
     fn a_clock_in_whole_bytes_is_none() {
         let (clk, dat, n) = lines(&[(84213, 24), (84377, 24), (90001, 32)], None);
         let v = View::new(1e7, n, vec![Channel::new("SCK", 0, &clk), Channel::new("DT", 1, &dat)]).unwrap();
-        assert!(candidates(&v).is_empty());
+        assert!(candidates(&v, &Default::default()).is_empty());
     }
 }

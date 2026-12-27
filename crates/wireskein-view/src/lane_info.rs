@@ -64,6 +64,7 @@ pub fn protocol_name(p: &str) -> String {
         "onewire" => "1-Wire".into(),
         "ps2" => "PS/2".into(),
         "sync_unknown" => "Clocked".into(),
+        "dshot" => "DShot".into(),
         x => x.replace('_', " ").to_uppercase(),
     }
 }

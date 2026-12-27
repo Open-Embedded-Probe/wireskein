@@ -121,6 +121,10 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Can
     if fr.is_empty() {
         return None;
     }
+    // (no LED takes 16 bits: frame after frame of them is a motor's DShot)
+    if fr.len() >= SAME_FRAMES && fr.iter().all(|f| f.bits == 16) {
+        return None;
+    }
     let bit_s = r.bit / rate;
     if !(BIT_MIN_S..=BIT_MAX_S).contains(&bit_s) {
         return None;

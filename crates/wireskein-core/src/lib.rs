@@ -31,6 +31,7 @@ pub mod onewire;
 pub mod ps2;
 pub mod pulse;
 pub mod pulsecode;
+pub mod pwmcode;
 pub mod rebuild;
 pub mod rgbled;
 pub mod riscv_dm;
@@ -270,9 +271,9 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 24] = [
+pub const ALONE: [&str; 26] = [
     "mdio", "jtag", "sdmmc", "i2s", "usb", "cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand",
-    "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711",
+    "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711", "dshot", "ook",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -291,7 +292,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 25] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 27] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -315,7 +316,9 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("rgb_led", &|| rgbled::candidates(view)),
             ("ps2", &|| ps2::candidates(view)),
             ("swd", &|| swd::candidates(view)),
-            ("hx711", &|| hx711::candidates(view)),
+            ("hx711", &|| hx711::candidates(view, h)),
+            ("dshot", &|| pwmcode::dshot(view)),
+            ("ook", &|| pwmcode::ook(view)),
             ("can", &|| can::candidates_given(view, &h.can_bitrates())),
         ];
         return readers
@@ -377,7 +380,9 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(dht::candidates(view));
     own.extend(rvswd::candidates(view));
     own.extend(swio::candidates(view));
-    own.extend(hx711::candidates(view));
+    own.extend(hx711::candidates(view, h));
+    own.extend(pwmcode::dshot(view));
+    own.extend(pwmcode::ook(view));
     own.extend(can::candidates_given(view, &h.can_bitrates()));
     own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own
@@ -861,12 +866,14 @@ impl Hints {
                 return false;
             }
         }
+        // (several HX711s on one clock are read a line at a time, each its `data`)
+        let data = |r: &str| spi::is_data_role(r) || r == "data";
         c.roles.iter().all(|(role, pin)| match self.pins.get(pin) {
             None => true,
             Some(h) => {
                 h.protocol.as_ref().is_none_or(|p| *p == c.protocol)
                     && h.role.as_ref().is_none_or(|r| {
-                        r == role || (c.protocol == "spi" && spi::is_data_role(role) && spi::is_data_role(r))
+                        r == role || (["spi", "hx711"].contains(&c.protocol.as_str()) && data(role) && data(r))
                     })
             }
         })
