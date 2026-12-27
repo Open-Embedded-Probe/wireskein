@@ -333,6 +333,22 @@ def clock_rests(e: dict) -> float | None:
     return float(np.clip((held - FREE_CLOCK) / (HELD - FREE_CLOCK), 0.0, 1.0))
 
 
+IDLE_WORD = 0xFF         # what fills an SPI line that says nothing
+SAID_SCALE = 16.0        # the words that are no filling counted as 1 - exp(-n / SAID_SCALE)
+WORD_AFTER_WORD = 0.9    # from one fall of the data to the next, this share of them a word: one word repeated
+
+
+def word_after_word(data, t, size: int) -> bool:
+    """Whether a data line falls once every word (`size` clocks, t their ticks): one byte and its ACK again and again,
+    its runs as even as a divided clock's - but no counter divides a clock by I2C's 9. (The Rust core's i2c
+    word_after_word.)"""
+    falls = np.asarray(data.edges, np.int64)[1 if data.initial == 0 else 0::2]
+    if len(falls) < 4 or size & (size - 1) == 0:
+        return False
+    n = np.diff(np.searchsorted(np.asarray(t, np.int64), falls, side="right"))
+    return bool(np.mean(n == size) >= WORD_AFTER_WORD)
+
+
 def data_per_bit(e: dict) -> float | None:
     """Inside the frames, the most changes a data line makes per bit sampled (changes closer than a quarter of the
     clock's period merged: a bounce is one). Data on a clock edge changes at most once a bit, alternating bits
@@ -989,7 +1005,14 @@ class DeclarativePlugin:
             if sc.get("degenerate") == "pooled":
                 # (the pins' words together, and half the score at most: a short exchange is mostly one value - a
                 # register read's dummies, a write of zeros - on a bus its frames tell; the Rust core's spi)
-                score *= 0.5 + 0.5 * varied(np.concatenate(pins)) if pins else 0.5
+                # (0xFF is what a line says that has nothing to say - an SD card's bus, a flash's while it is asked:
+                # what is said between counts, the more of it the more)
+                every = np.concatenate(pins) if pins else np.zeros(0, np.int64)
+                said = every[every != IDLE_WORD]
+                if 2 * len(said) >= len(every):
+                    said = said[:0]
+                share = varied(said) * (1 - np.exp(-len(said) / SAID_SCALE)) if len(said) else 0.0
+                score *= 0.5 + 0.5 * max(varied(every), share) if pins else 0.5
             else:
                 score *= max((varied(v) for v in pins), default=0.0)
         if "divided" in terms:
@@ -1000,7 +1023,7 @@ class DeclarativePlugin:
             view = getattr(sb, "view", c.cap)
             unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
             dv = min((divided(view.channel(d).edges, unit, c.cap.channel(d).edges) for d in sb.data), default=1.0)
-            if dv < 1.0:
+            if dv < 1.0 and not (fr.delimiter == "startstop" and word_after_word(view.channel(sb.data[0]), sb.t, size)):
                 score *= dv
                 evidence["divided"] = dv
         if "static_data" in terms:

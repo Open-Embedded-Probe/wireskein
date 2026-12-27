@@ -187,6 +187,11 @@ def read(clk, dat, rate: float):
     m = len(e) // 2
     fall, rise = e[0:2 * m:2], e[1:2 * m:2]         # (its whole low pulses)
     mine = rise - fall <= HELD * half               # (not the host holding it)
+    # (a host that takes hold in the stop bit's low, or right at its end: the byte's eleventh clock)
+    apart = np.concatenate(([True], (fall[1:] - rise[:-1] > 4 * half) | ~mine[:-1]))
+    first = np.maximum.accumulate(np.where(apart, np.arange(m), 0))
+    last = ~mine & ~apart & (np.arange(m) - first == 10)
+    rise, mine = np.where(last, fall + int(half), rise), mine | last
     fall, rise = fall[mine], rise[mine]
     if not len(fall):
         return None

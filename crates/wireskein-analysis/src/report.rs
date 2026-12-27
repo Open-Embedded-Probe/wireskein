@@ -18,7 +18,7 @@ const OSCILLATING: usize = 1000;
 pub const NOISY: f64 = 0.01;
 
 /// The protocols a clock samples (their bits and frames are where they were cut, not what was read).
-pub const SYNC: [&str; 14] = [
+pub const SYNC: [&str; 15] = [
     "i2c",
     "spi",
     "rvswd",
@@ -30,6 +30,7 @@ pub const SYNC: [&str; 14] = [
     "ps2",
     "sdmmc",
     "hx711",
+    "microwire",
     "hd44780",
     "lcd8080",
     "parallel",
@@ -64,7 +65,7 @@ fn after(l: &Line, i: usize) -> u8 {
 /// The layer a bus reads frame by frame (Python's `export.LOWER`).
 pub fn lower(protocol: &str) -> &'static str {
     match protocol {
-        "i2c" | "swim" => "transactions",
+        "i2c" | "swim" | "microwire" => "transactions",
         "spi" | "sync_unknown" | "parallel" => "transfers",
         "uart" => "bytes",
         "rvswd" | "swio" => "dmi",

@@ -13,6 +13,7 @@ from .analog import LEAST_SWING_V
 MOST = 100_000   # the changes of a line looked at, from its first
 PERIODS = 5      # a clock: this many periods at least, ...
 ODD = 50         # ... and all but one in so many of them alike
+SMALL_SWING_V = 0.05     # a signal of volts too small to be read as digital is told by its two ends from here on
 STEADY = 0.02    # a clock's high told as one share: its least and its most this near
 SERVO_HZ = (40.0, 60.0)          # pulses so often, ...
 SERVO_S = (0.4e-3, 2.6e-3)       # ... each so long: a servo's
@@ -198,7 +199,9 @@ def _voltage(name: str, unit: str, low: float, high: float) -> dict:
     """What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two."""
     def r(v):
         return math.floor(v * 100 + 0.5) / 100
-    if unit == "V" and high - low < LEAST_SWING_V:
+    # (a signal from zero up, too small to be read as digital: a probe's x10 that nobody told the scope of)
+    small = low <= high / 3 and high - low >= SMALL_SWING_V
+    if unit == "V" and high - low < LEAST_SWING_V and not small:
         return {"line": name, "does": "still", "volts": r((low + high) / 2)}
     return {"line": name, "does": "voltage", "low": r(low), "high": r(high), "unit": unit}
 

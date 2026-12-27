@@ -34,3 +34,12 @@ def test_a_command_of_four_bytes_is_read(rest):
     (c,) = decode.export(decode.analyze(cap), cap, mode="final", depth="frames")["claims"]
     assert c["protocol"] == "spi" and c["roles"]["clk"] == "SCK"
     assert sorted(v for r, v in c["roles"].items() if r != "clk") == ["MISO", "MOSI"]
+
+
+def test_a_rest_of_less_than_a_clock_after_each_byte():
+    """A controller that sends word by word, 2.5 half periods between them: 256 bytes were one transfer standing alone,
+    and nothing was said (a public recording that counts)."""
+    sent = bytes(range(256))
+    cap = programmer([(sent[k:k + 4], sent[k:k + 4][::-1]) for k in range(0, 256, 4)], 50)
+    (c,) = decode.export(decode.analyze(cap), cap, mode="final", depth="frames")["claims"]
+    assert c["protocol"] == "spi" and c["verdict"] == "confirmed" and c["roles"]["clk"] == "SCK"

@@ -52,9 +52,9 @@ def test_a_few_scan_codes_beat_the_unknown_reading():
     assert c["protocol"] == "ps2" and [f["data"] for f in c["result"]["frames"]] == codes
 
 
-def said(sent, wait=0.6e-3, held=False):
+def said(sent, wait=0.6e-3, held=False, at_once=None):
     """What is read of a port's bytes: `sent` a number from the device, (number,) from the host. held: the host holds
-    the clock low after each of the device's, as many do."""
+    the clock low after each of the device's, as many do; at_once: for 500 us, this long after its last clock's low."""
     clk, dat, t = gen.Wave(1), gen.Wave(1), 1e-3
     for x in sent:
         if isinstance(x, tuple):
@@ -64,6 +64,9 @@ def said(sent, wait=0.6e-3, held=False):
         if held:
             clk.set(t, 0)
             clk.set(t + 100e-6, 1)
+        if at_once is not None:
+            clk.set(clk.times[-1] + at_once, 0)
+            clk.set(clk.times[-1] + 500e-6, 1)
         t += 0.8e-3
     cap = gen.quantize({"CLK": clk, "DATA": dat}, 2e6, t + 1e-3, np.random.default_rng(1))
     (c,) = decode.export(decode.analyze(cap), cap)["claims"]
@@ -74,7 +77,7 @@ def said(sent, wait=0.6e-3, held=False):
     return [x["text"] for x in f if "text" in x]
 
 
-@pytest.mark.parametrize("how", [{}, {"held": True}, {"wait": 60e-6}, {"wait": 5e-3}])
+@pytest.mark.parametrize("how", [{}, {"held": True}, {"at_once": 0.7e-6}, {"wait": 60e-6}, {"wait": 5e-3}])
 def test_a_keyboard_and_the_host_s_bytes(how):
     """Caps Lock pressed and its LED set by the host, whose bytes are read at the clock's rises."""
     assert said([0x1C, 0xF0, 0x1C, 0x58, (0xED,), 0xFA, (0x04,), 0xFA, 0xF0, 0x58, 0xE0, 0x75, 0xE0, 0xF0, 0x75],

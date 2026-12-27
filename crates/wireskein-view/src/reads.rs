@@ -365,6 +365,9 @@ fn bits_of<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Vec<(&'a str, Bit
             .filter_map(|(_, l)| Some((l.as_str(), (scale_bits(doc, c, l, vp)?, vec![]))))
             .collect();
     }
+    if c.protocol == "microwire" {
+        return eeprom_bits(doc, c, vp).unwrap_or_default();
+    }
     let Some(name) = c.roles.iter().find(|(r, _)| r == "data").map(|(_, l)| l.as_str()) else {
         return vec![];
     };
@@ -652,6 +655,51 @@ fn scale_bits(doc: &Document, c: &Claim, line: &str, vp: &Viewport) -> Option<Ve
     Some(out)
 }
 
+/// An EEPROM's bits: the command's on DI, where the clock takes each, and what is read on DO (on DI where one line is
+/// both), at the clock's falls: the chip sets it after a rise, until the next one.
+fn eeprom_bits<'a>(doc: &Document, c: &'a Claim, vp: &Viewport) -> Option<Vec<(&'a str, Bits)>> {
+    const HEAD: usize = 3;
+    let role = |r: &str| c.roles.iter().find(|x| x.0 == r).map(|x| x.1.as_str());
+    let line = |l: &str| doc.line_index(l).map(|i| &doc.lines[i]);
+    let (di, clk) = (role("di")?, line(role("clk")?)?);
+    let said = role("do").unwrap_or(di);
+    let (from, to) = (line(di)?, line(said)?);
+    let width = |k: &str| c.params[k].as_u64().map(|n| n as usize);
+    let (head, word) = (HEAD + width("address_bits")?, width("data_bits")?);
+    let layer = c.layers.iter().find(|l| l.name == "transactions")?;
+    let (a, b) = span(vp);
+    let (mut sent, mut read) = (vec![], vec![]);
+    for i in layer.track.range(a, b) {
+        let (it, v) = (layer.track.item(i), layer.value(i));
+        let Some(op) = v["op"].as_str().filter(|op| *op != "BUSY") else {
+            continue;
+        };
+        let (reads, n) = (op == "READ", v["words"].as_u64().unwrap_or(0) as usize * word);
+        if !room((it.e - it.s) as f64 / (head + n) as f64, vp) {
+            return None;
+        }
+        let mut edges = vec![];
+        clk.src.edges_in(it.s, it.e + 1, 2 * (head + n) + 4, &mut edges);
+        let level = |l: &crate::document::DLine, t: Tick| (crate::measure::level_before(l, t) != 0) as u8;
+        for k in 0..(head + n).min(edges.len() / 2) {
+            let (rise, fall) = (edges[2 * k], edges[2 * k + 1]);
+            if k < head || !reads {
+                sent.push((rise as f64, level(from, rise + 1), What::Data));
+            } else if v["data"].is_string() {
+                let next = edges.get(2 * k + 2).copied().unwrap_or(it.e);
+                read.push((fall as f64, level(to, next), What::Data));
+            }
+        }
+    }
+    if said == di {
+        sent.append(&mut read);
+    }
+    let seen = |b: &Bit| (vp.t0..=vp.t1()).contains(&b.0);
+    sent.retain(seen);
+    read.retain(seen);
+    Some(vec![(di, (sent, vec![])), (said, (read, vec![]))])
+}
+
 /// What was read at `x` on lane `lane`, in words: of a clock's mark there, or of a data line's bit.
 pub fn said_at(scene: &crate::scene::Scene, lane: usize, x: f32) -> Option<&str> {
     let mark = mark_at(&scene.reads, lane, x, REACH_PX).map(|m| m.said.as_str());
@@ -864,6 +912,69 @@ mod tests {
         let down = arrow_rects(100.2, 50.0, false);
         assert_eq!(down[0], (100.0, 53.0, 101.0, 54.0));
         assert_eq!(down[3], (100.0, 46.0, 101.0, 51.0));
+    }
+
+    /// An EEPROM's: the command on DI at the clock's rises, what is read on DO at its falls, as it is until the next rise.
+    #[test]
+    fn an_eeprom_s_command_and_what_it_answers() {
+        let line = |name: &str, edges: Vec<Tick>| wireskein_io::Line {
+            name: name.into(),
+            initial: 0,
+            edges,
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        };
+        // seven clocks: a start, read, the address 01, then 10
+        let clk = (0..7).flat_map(|k| [1000 + 400 * k, 1200 + 400 * k]).collect();
+        let lines = vec![
+            line("SK", clk),
+            line("DI", vec![900, 1700, 2500, 2700]),
+            line("DO", vec![3050, 3450]),
+        ];
+        let part = wireskein_io::Part {
+            part: 0,
+            parts: None,
+            ticks: 5000,
+            tick0: Some(0),
+            meta: Default::default(),
+            lines,
+            events: vec![],
+            analog: vec![],
+            skipped: vec![],
+        };
+        let cap = wireskein_io::Capture {
+            kind: wireskein_io::Kind::WireSkein,
+            tick_hz: (1_000_000, 1),
+            id: None,
+            complete: true,
+            lost: vec![],
+            layout: "timeline".into(),
+            n_parts: 1,
+            meta: Default::default(),
+            parts: vec![part],
+        };
+        let source = crate::document::Source::Memory(std::sync::Arc::new(cap.clone()));
+        let doc = Document::from_capture(cap, "eeprom", source, 0, &[], &[]).unwrap();
+        let a = json!({"capture": {"tick_hz": [1_000_000, 1]}, "parts": [{"part": 0, "claims": [{
+            "protocol": "microwire", "verdict": "confirmed", "score": 1.0,
+            "params": {"address_bits": 2, "data_bits": 2},
+            "roles": {"clk": "SK", "cs": "CS", "di": "DI", "do": "DO"},
+            "layers": {"transactions": [
+                {"s": 1000, "e": 3900, "op": "READ", "addr": 1, "data": "2", "words": 1, "ok": true}]}}]}]});
+        let names = ["SK", "DI", "DO"].map(String::from);
+        let c = crate::analysis::from_document(&a, 0, &names).claims.remove(0);
+        let at = |tpp: f64| -> Vec<(String, Vec<(f64, u8)>)> {
+            (bits_of(&doc, &c, &Viewport::new(0.0, tpp, 1000.0)).into_iter())
+                .map(|(n, (b, _))| (n.to_string(), b.iter().map(|b| (b.0, b.1)).collect()))
+                .collect()
+        };
+        let di = [(1000.0, 1), (1400.0, 1), (1800.0, 0), (2200.0, 0), (2600.0, 1)];
+        let want = [("DI", di.to_vec()), ("DO", vec![(3200.0, 1), (3600.0, 0)])];
+        assert_eq!(at(10.0), want.map(|(n, b)| (n.to_string(), b)));
+        // (no room)
+        assert!(at(200.0).is_empty());
     }
 
     /// The bits told by a pulse's width, at the middle of each one's time: a remote's one by one though its pause begins

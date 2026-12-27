@@ -97,6 +97,8 @@ def _read_sr(path: Path) -> Capture:
             (n for n in z.namelist() if n == prefix or n.startswith(prefix + "-")),
             key=lambda n: int(n.rsplit("-", 1)[1]) if n != prefix else 0,
         )
+        if not chunks and anames and "total probes" not in dev:
+            total = 0        # (a scope's session: voltages and no logic lines, nor a word of how many)
         avals = {}
         for idx in anames:
             parts = sorted((n for n in z.namelist() if n.startswith(f"analog-1-{idx}-")), key=lambda n: int(n.rsplit("-", 1)[1]))

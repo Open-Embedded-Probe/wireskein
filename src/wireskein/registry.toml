@@ -226,6 +226,13 @@ layers = ["readings"]
 result = ["readings"]
 engines = ["main"]
 
+[protocols.microwire]
+kind = "bus"                     # a serial EEPROM (93C46 to 93C86 and those like them)
+roles = ["clk", "cs", "di", "do?"]
+layers = ["transactions"]
+result = ["transactions"]
+engines = ["main"]
+
 [protocols.hd44780]
 kind = "bus"                     # a character display (16 x 2, 20 x 4) on four data lines, or eight
 roles = ["e", "rs", "d4", "d5", "d6", "d7?", "d0?", "d1?", "d2?", "d3?", "rw?"]

@@ -17,7 +17,11 @@ use std::rc::Rc;
 pub const CLEAN: f64 = 0.3; // a run under this share of the clock's half period is noise
 pub const DATA_KEEPS: f64 = 0.5; // a data line keeps to the clock this well at least
 pub const DATA_KEEPS_FEW: f64 = 0.2; // ... and this well where the clock is of whole bytes, a few of them: few changes
+pub const DATA_BETWEEN: f64 = 0.75; // a line changing between the bytes keeps to it by Python's measure, this well ...
+pub const BETWEEN_MIN: usize = 16; // ... of this many changes or more
 pub const SCALE: f64 = 5.0; // the words of whole-byte windows counted as 1 - exp(-n / SCALE)
+pub const IDLE_WORD: i64 = 0xFF; // what fills a line that says nothing
+pub const SAID_SCALE: f64 = 16.0; // the words that are no filling counted as 1 - exp(-n / SAID_SCALE)
 pub const FRAMED_PART: f64 = 0.2; // a line left out this surely of the bus: the select's framing counts no words
 pub const CS_FEWER: usize = 8; // a select changes this many times less than the clock at least
 pub const SELECT_USED: f64 = 0.5; // a select's windows holding the clock, this share for a whole score
@@ -204,6 +208,8 @@ pub(crate) type Windows = (Vec<(i64, i64)>, Option<u8>);
 pub const BYTE_APART: f64 = 2.5; // a clock's rests between bytes, over this many half periods where none is longer ...
 pub const FEW_BYTES: usize = 16; // windows of whole bytes that are a few
 pub const BYTES_APART: usize = 3; // ... so many bytes at least, each of whole eights
+pub const BYTE_REST: f64 = 1.8; // ... a rest of less than a clock, where every byte has it ...
+pub const BYTES_REST: usize = 8; // ... so many at least, each of eight clocks
 
 /// `active`: the select's active level the hints give (`cs_active`), taken as it is.
 pub(crate) fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u8>) -> Option<Windows> {
@@ -268,6 +274,15 @@ pub(crate) fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u
             k > 0 && k.is_multiple_of(16)
         };
         if bytes.len() >= BYTES_APART && bytes.iter().all(whole) {
+            return Some((bytes, None));
+        }
+        // (and less than a clock after each of many: a controller that sends word by word)
+        let bytes = apart(BYTE_REST);
+        let one = |&&(a, b): &&(i64, i64)| ce.partition_point(|&x| x < b) - ce.partition_point(|&x| x < a) == 16;
+        if bytes.len() >= BYTES_REST
+            && bytes.iter().all(whole)
+            && bytes.iter().filter(one).count() * 10 >= bytes.len() * 9
+        {
             return Some((bytes, None));
         }
     }
@@ -1255,16 +1270,30 @@ fn read(
         once.iter().sum::<f64>() / once.len() as f64
     };
     let degenerate = {
-        let mut c = std::collections::HashMap::new();
-        for &v in &values {
-            *c.entry(v).or_insert(0usize) += 1;
-        }
-        let top = c.values().max().copied().unwrap_or(0) as f64 / values.len().max(1) as f64;
-        if values.len() < 4 || top <= 0.5 {
-            1.0
+        let most = |v: &[i64]| {
+            let mut c = std::collections::HashMap::new();
+            for &x in v {
+                *c.entry(x).or_insert(0usize) += 1;
+            }
+            c.into_values().max().unwrap_or(0)
+        };
+        let varied = |v: &[i64]| {
+            let top = most(v) as f64 / v.len().max(1) as f64;
+            if v.len() < 4 || top <= 0.5 {
+                1.0
+            } else {
+                (1.0 - (top - 0.5) / 0.5).max(0.05)
+            }
+        };
+        // (0xFF is what a line says that has nothing to say - an SD card's bus, a flash's while it is asked: what is
+        // said between counts, the more of it the more)
+        let idle = values.iter().filter(|&&v| v == IDLE_WORD).count();
+        let said: Vec<i64> = if 2 * idle > values.len() {
+            values.iter().copied().filter(|&v| v != IDLE_WORD).collect()
         } else {
-            (1.0 - (top - 0.5) / 0.5).max(0.05)
-        }
+            vec![]
+        };
+        varied(&values).max(varied(&said) * (1.0 - (-(said.len() as f64) / SAID_SCALE).exp()))
     };
     // a data line whose runs are of one length for each level is the clock divided (a counter's bit, a pulse train
     // in step with the clock: 0x33 in every byte), no data: the reading as sure as its least data line
@@ -1589,7 +1618,19 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
             let keeps = act
                 .iter()
                 .zip(&settled)
-                .map(|(c, e)| if c.name == clk.name { 0.0 } else { keeping(e, &cc) })
+                .map(|(c, e)| {
+                    if c.name == clk.name {
+                        return 0.0;
+                    }
+                    let k = keeping(e, &cc);
+                    // (a clock resting between its bytes, the line set there for the next one - an SD card asked, 0xFF
+                    // before and after: `keeping` counts the changes inside the clock's periods only)
+                    let between = k > 0.0
+                        && k < DATA_KEEPS
+                        && e.len() >= BETWEEN_MIN
+                        && crate::sync::pair_data(e, &cc) >= DATA_BETWEEN;
+                    if between { DATA_KEEPS } else { k }
+                })
                 .collect();
             seen.push(Seen {
                 how,

@@ -25,6 +25,8 @@ CLOSE = 0.03              # another order's marks this near: which it is, is not
 UNSURE = 0.8              # the score's part left then
 MANY = 24                 # so many orders as near: the lines say too little to be a display's
 BOTH = 0.04               # the share of the falls each data line is high at, and low at, at least
+MOVING = 4                # so many of eight data lines are, at least (letters and digits differ in their low bits):
+#                           lines that rest there while a clock beside them runs are other buses'
 SOON = 4.0                # a line is put to its level just before E rises, by about as long each time: so many times it
 STEPS = 2                 # a line is put to its next level once from one fall of E to the next, twice at most
 NEW = 0.25                # the share of the bytes that are not the one before again, and that are characters, at least
@@ -137,7 +139,7 @@ def _reading(e, others: list, given: list[dict]):
     given = [[g[r] for r in ROLES] for g in given if all(r in g for r in ROLES)]
     orders = [tuple(lines.index(n) for n in g) for g in given if all(n in lines for n in g)]
     if not orders:
-        both = [BOTH * m <= np.count_nonzero(x) <= (1 - BOTH) * m for x in level]
+        both = _at_both(level)
         orders = [p for of in combinations(index, 5) for p in permutations(of) if all(both[i] for i in p[1:])]
         if not orders:
             return None
@@ -172,6 +174,11 @@ def _reading(e, others: list, given: list[dict]):
     score = max(best, MAKES_SENSE) * (1 - 0.5 ** (new * BYTE_BITS / EVIDENCE_BITS))
     score *= UNSURE if len(near) > 1 else 1.0
     return score, {"bytes": n, "odd": odd, "orders": len(near)}, messages, dict(zip(ROLES, (lines[i] for i in order)))
+
+
+def _at_both(level: list) -> list[bool]:
+    """Of each line, whether it is high at some of the falls and low at some."""
+    return [BOTH * len(x) <= np.count_nonzero(x) <= (1 - BOTH) * len(x) for x in level]
 
 
 def _asks(level: list, rs: int, rw: int) -> bool:
@@ -221,7 +228,10 @@ def _on_eight(rise, fall, lines: list, level: list, changes: list, given: list[d
         got = said(o, LOOKED)
         got = [x for k, x in enumerate(got) if k == 0 or x[2] or x[2:] != got[k - 1][2:]]
         return _mark(got, USUAL_EIGHT) / len(got) if len(got) >= PULSES_EIGHT / 2 else 0.0
-    places = places or [o for o in _places(len(lines)) if "rw" not in o or _asks(level, o["rs"], o["rw"])]
+    both = _at_both(level)
+    places = places or [o for o in _places(len(lines))
+                        if sum(both[i] for r, i in o.items() if r not in ("rs", "rw")) >= MOVING
+                        and ("rw" not in o or _asks(level, o["rs"], o["rw"]))]
     marks = [(x, o) for o in places if (x := mark(o)) >= MAKES_SENSE]
     # (where a line is R/W as well as a data line, R/W: a row's start before every letter is no program's way)
     marks = [(x, o) for x, o in marks if "rw" in o] or marks

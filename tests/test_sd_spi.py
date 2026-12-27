@@ -1,6 +1,7 @@
 """SD commands in SPI mode on the bus between a host (the DUT) and a card."""
 
 import numpy as np
+import pytest
 
 from wireskein import verify
 from wireskein._engine import gen, periph
@@ -22,10 +23,10 @@ def _exchange(steps):
     return bytes(mo), bytes(mi)
 
 
-def _cap(steps):
+def _cap(steps, rest=0.0):
     clk, mosi, miso, cs = gen.Wave(0), gen.Wave(1), gen.Wave(1), gen.Wave(1)
     mo, mi = _exchange(steps)
-    end = gen.spi(clk, mosi, miso, cs, 5e-6, [(mo, mi)], 2e6)
+    end = gen.spi(clk, mosi, miso, cs, 5e-6, [(mo, mi)], 2e6, rest=rest)
     return gen.quantize({"SCK": clk, "MOSI": mosi, "MISO": miso, "CS": cs}, 20e6, end + 5e-6,
                         np.random.default_rng(0))
 
@@ -74,3 +75,24 @@ def test_analyze_reads_sd_commands_on_spi():
     fin = export.final_of(c.node, export.layers_of(c.node, c.upper), c.upper)
     assert [x["cmd"] for x in fin["sd"]] == ["CMD0", "CMD8", "CMD55", "ACMD41", "CMD58", "CMD17"]
     assert fin["sd"][-1]["blocks"][0]["crc_ok"] is True
+
+
+@pytest.mark.parametrize("rest", [0.0, 0.6e-6])
+def test_a_bus_that_says_little_between_its_idle_bytes(rest, monkeypatch):
+    """A command to a card and a block that is nearly all 0xFF: a public recording's CMD17, its two data lines one value
+    nine times in ten. With a rest between the bytes, most of MOSI's few changes come where the clock stands still."""
+    from wireskein import _engines, decode
+    rng = np.random.default_rng(3)
+    block = bytearray(b"\xff" * 512)
+    for i in rng.integers(0, 512, 16):
+        block[i] = int(rng.integers(0, 256))
+    cap = _cap([(bytes([0x51] + [0xFF, 0x00] * 10), b""), (b"\xff" * 2, b"\xff\x00"), (b"\xff" * 300, b""),
+                (b"\xff" * 513, b"\xfe" + bytes(block))], rest=rest)
+    for env in ({"WIRESKEIN_RUST": "none"}, {_engines.ENGINE_ENV: "rust"}):
+        for k in ("WIRESKEIN_RUST", _engines.ENGINE_ENV):
+            monkeypatch.delenv(k, raising=False)
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        (c,) = decode.export(decode.analyze(cap), cap)["claims"]
+        assert c["protocol"] == "spi" and c["verdict"] in ("confirmed", "likely"), c
+        assert set(c["roles"].values()) == {"SCK", "MOSI", "MISO", "CS"}

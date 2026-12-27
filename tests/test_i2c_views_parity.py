@@ -65,12 +65,10 @@ def two_speeds(tmp_path_factory):
 def test_a_view_by_width_keeps_a_fast_clock_where_a_slow_one_shares_the_capture(two_speeds, env):
     # a width of 4 over the whole capture took the fast clock out with its runs and left the 40 slow writes, every
     # frame fitting and every clock pulse of that view in them: confirmed, 60 of the 100 transactions gone. Taken out
-    # only where the clock is slow enough, the reads stay: the reading frames all 100 (some of the fast ones do not
-    # fit, sampled so slowly) and is held from confirmed by them
-    ((c, tx),) = _i2c(two_speeds, env)
-    reads = sum(1 for _, rw, _, _ in tx if rw == "read")
-    assert reads >= 30 and c["reading"]["framed"] >= 100
-    assert c["verdict"] != "confirmed"
+    # only where the clock is slow enough, the reads stay. And with SDA's changes in the sample SCL changes put where
+    # the bus had them, all 100 are read as sent (before, some of the fast ones fell in pieces)
+    ((_, tx),) = _i2c(two_speeds, env)
+    assert [(a, rw, ack) for a, rw, _, ack in tx] == ([(0x50, "write", False)] * 20 + [(0x50, "read", False)] * 30) * 2
 
 
 @pytest.mark.skipif(not HAS_CORE, reason="the Rust core is not built")

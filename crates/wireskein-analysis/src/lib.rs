@@ -39,7 +39,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
         "rvswd" | "swio" => &["dm", "dmi"],
         "sync_unknown" => &["transfers", "summary"],
         "swd" | "usb_pd" | "dcc" => &["packets"],
-        "swim" => &["transactions"],
+        "swim" | "microwire" => &["transactions"],
         "cec" | "sent" | "hd44780" => &["messages"],
         "lcd8080" => &["writes"],
         "parallel" => &["transfers"],

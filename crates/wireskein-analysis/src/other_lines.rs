@@ -322,10 +322,15 @@ fn i2s_clocks(bit: &Line, ws: &Line, f: f64, fs: f64, rate: f64) -> Option<u32> 
     (in_step(0) || in_step(1)).then_some(slot)
 }
 
+/// A signal of volts too small to be read as digital is told by its two ends from this swing on.
+const SMALL_SWING_V: f64 = 0.05;
+
 /// What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two.
 pub fn voltage(name: &str, unit: &str, low: f64, high: f64) -> Value {
     let round = |v: f64| (v * 100.0 + 0.5).floor() / 100.0;
-    if unit == "V" && high - low < LEAST_SWING_V {
+    // (a signal from zero up, too small to be read as digital: a probe's x10 that nobody told the scope of)
+    let small = low <= high / 3.0 && high - low >= SMALL_SWING_V;
+    if unit == "V" && high - low < LEAST_SWING_V && !small {
         json!({"line": name, "does": "still", "volts": round((low + high) / 2.0)})
     } else {
         json!({"line": name, "does": "voltage", "low": round(low), "high": round(high), "unit": unit})
@@ -832,6 +837,11 @@ mod tests {
         assert_eq!(
             voltage("A", "V", 3.28, 3.31),
             json!({"line": "A", "does": "still", "volts": 3.3})
+        );
+        // a supply that ripples is still; a signal of 80 mV from zero is not
+        assert_eq!(
+            voltage("A", "V", 0.0, 0.08),
+            json!({"line": "A", "does": "voltage", "low": 0.0, "high": 0.08, "unit": "V"})
         );
     }
 }

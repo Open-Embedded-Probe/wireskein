@@ -292,11 +292,16 @@ fn read(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
     let low = &ce[usize::from(clk.initial == 0).min(ce.len())..];
     let mut bursts: Vec<Vec<(i64, i64)>> = vec![];
     for p in low.as_chunks::<2>().0 {
+        let near = |b: &Vec<(i64, i64)>| (p[0] - b[b.len() - 1].1) as f64 <= 4.0 * half;
         if (p[1] - p[0]) as f64 > HELD * half {
+            // (a host that takes hold in the stop bit's low, or right at its end: the byte's eleventh clock)
+            if let Some(b) = bursts.last_mut().filter(|b| b.len() == 10 && near(b)) {
+                b.push((p[0], p[0] + half as i64));
+            }
             continue;
         }
         match bursts.last_mut() {
-            Some(b) if (p[0] - b[b.len() - 1].1) as f64 <= 4.0 * half => b.push((p[0], p[1])),
+            Some(b) if near(b) => b.push((p[0], p[1])),
             _ => bursts.push(vec![(p[0], p[1])]),
         }
     }

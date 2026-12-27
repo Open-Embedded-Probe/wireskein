@@ -29,6 +29,9 @@ const STEPS: usize = 2; // a line is put to its next level once from one fall of
 const NEW: f64 = 0.25; // the share of the bytes that are not the one before again, and that are characters, at least
 const SETTING_UP: usize = 16; // (so many bytes may be commands alone)
 const BOTH: f64 = 0.04; // the share of the falls each data line is high at, and low at, at least
+/// So many of eight data lines are, at least (letters and digits differ in their low bits): lines that rest there while
+/// a clock beside them runs are other buses'.
+const MOVING: usize = 4;
 /// A line is put to its level just before E rises, by about as long each time: so many times it.
 const SOON: f64 = 4.0;
 const COMMANDS: usize = 8; // ... or, of a setting up seen from its start, so many commands say enough
@@ -158,6 +161,15 @@ fn median(x: &mut [i64]) -> f64 {
     }
 }
 
+/// Of each of `n` lines, whether it is high at some of the falls and low at some.
+fn at_both(levels: &[Vec<u8>], n: usize) -> Vec<bool> {
+    let all = levels.len() as f64;
+    let high = |i: usize| levels.iter().filter(|l| l[i] != 0).count() as f64;
+    (0..n)
+        .map(|i| (BOTH * all..=(1.0 - BOTH) * all).contains(&high(i)))
+        .collect()
+}
+
 /// The lines a bus of the hints names, by their roles.
 type Roles = std::collections::BTreeMap<String, String>;
 
@@ -206,12 +218,7 @@ fn read(e: &Channel, view: &View, given: &[&Roles]) -> Option<Candidate> {
     };
     let mut tried: Vec<Order> = given.iter().copied().filter_map(place).collect();
     if tried.is_empty() {
-        let both = |i: &usize| {
-            let high = levels.iter().filter(|l| l[*i] != 0).count() as f64;
-            let n = levels.len() as f64;
-            (BOTH * n..=(1.0 - BOTH) * n).contains(&high)
-        };
-        let both: Vec<bool> = (0..lines.len()).map(|i| both(&i)).collect();
+        let both = at_both(&levels, lines.len());
         tried = orders(lines.len());
         tried.retain(|o| o[1..].iter().all(|&i| both[i]));
     }
@@ -359,7 +366,8 @@ fn read_eight(
     let mut places: Vec<Places> = given.iter().filter_map(|g| Places::given(g, lines)).collect();
     if places.is_empty() {
         places = Places::all(lines.len());
-        places.retain(|p| p.asks(levels));
+        let both = at_both(levels, lines.len());
+        places.retain(|p| p.data.iter().filter(|d| both[d.1]).count() >= MOVING && p.asks(levels));
     }
     let looked = &levels[..levels.len().min(LOOKED)];
     let marked = |p: Places| {

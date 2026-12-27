@@ -35,6 +35,7 @@ pub mod lcd;
 pub mod lcd8080;
 pub mod lcdbus;
 pub mod mdio;
+pub mod microwire;
 pub mod obd;
 mod oled;
 pub mod onewire;
@@ -304,10 +305,10 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
 /// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 29] = [
+pub const ALONE: [&str; 30] = [
     "mdio", "jtag", "sdmmc", "i2s", "usb", "cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand",
     "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can", "hx711", "dshot", "ook", "hd44780",
-    "lcd8080", "parallel",
+    "lcd8080", "parallel", "microwire",
 ];
 
 /// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
@@ -326,7 +327,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         } else {
             vec![]
         };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 30] = [
+        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 31] = [
             ("mdio", &|| mdio::candidates(view)),
             ("jtag", &|| jtag::candidates_of(&groups)),
             ("jtag", &|| cjtag::candidates(view)),
@@ -351,6 +352,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("ps2", &|| ps2::candidates(view)),
             ("swd", &|| swd::candidates(view)),
             ("hx711", &|| hx711::candidates(view, h)),
+            ("microwire", &|| microwire::candidates(view)),
             ("dshot", &|| pwmcode::dshot(view)),
             ("ook", &|| pwmcode::ook(view)),
             ("hd44780", &|| lcdbus::candidates(view, h)),
@@ -429,6 +431,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     own.extend(rvswd::candidates(view));
     own.extend(swio::candidates(view));
     own.extend(hx711::candidates(view, h));
+    own.extend(microwire::candidates(view));
     own.extend(pwmcode::dshot(view));
     own.extend(pwmcode::ook(view));
     let letters = lcdbus::candidates(view, h);

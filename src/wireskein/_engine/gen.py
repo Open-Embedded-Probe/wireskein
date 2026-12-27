@@ -137,8 +137,10 @@ def i2c(scl: Wave, sda: Wave, t: float, transactions: list[dict], freq: float,
 
 
 def spi(clk: Wave, mosi: Wave, miso: Wave | None, cs: Wave | None, t: float, frames: list[tuple[bytes, bytes]],
-        freq: float, mode: int = 0, bit_order="msb", cs_setup: float | None = None, gap: float = 20e-6) -> float:
-    """Each frame is (mosi_bytes, miso_bytes) sent in one CS assertion."""
+        freq: float, mode: int = 0, bit_order="msb", cs_setup: float | None = None, gap: float = 20e-6,
+        rest: float = 0.0) -> float:
+    """Each frame is (mosi_bytes, miso_bytes) sent in one CS assertion. rest: the clock's between bytes (modes 0 and 2),
+    the next byte's first bit set before it."""
     cpol, cpha = mode >> 1, mode & 1
     h = 0.5 / freq
     setup = cs_setup if cs_setup is not None else h
@@ -156,6 +158,8 @@ def spi(clk: Wave, mosi: Wave, miso: Wave | None, cs: Wave | None, t: float, fra
                     mosi.set(t, vo)
                     if miso:
                         miso.set(t, vi)
+                    if k == 0 and bi:
+                        t += rest
                     clk.set(t + h * 0.9, 1 - cpol)
                     clk.set(t + h * 1.9, cpol)
                 else:
@@ -747,6 +751,49 @@ def hx711(clk: Wave, dat: Wave, t: float, values: list[int], clocks: int | list[
             clk.set(x, 0)
             x += half
         t += every
+    return t
+
+
+def microwire(clk: Wave, cs: Wave, di: Wave, do: Wave | None, t: float, commands: list[tuple], freq: float = 250e3,
+              address_bits: int = 8, data_bits: int = 16, zeros: int = 0, more: int = 0, busy: float = 0.4e-3,
+              gap: float = 20e-6) -> float:
+    """A 93C46's (and the larger ones') commands, each (what it does, address, words): CS high around each, `zeros`
+    before the start bit, `more` clocks after a read's last bit; DI set as CLK falls, DO 0.2 us after it rises. After a write
+    the host raises CS and waits for DO, low for `busy`. do: None: the chip drives DI's own line."""
+    q = 0.25 / freq
+    head = {"READ": 0b110, "WRITE": 0b101, "ERASE": 0b111}
+    every = {"EWEN": 0b11, "EWDS": 0b00, "ERAL": 0b10, "WRAL": 0b01}
+    out = di if do is None else do
+    out.set(t, 1)
+    for op, address, words in commands:
+        cs.set(t, 1)
+        t += q
+        b = [0] * zeros + (_msb(head[op], 3) + _msb(address, address_bits) if op in head
+                           else [1, 0, 0] + _msb(every[op], 2) + [0] * (address_bits - 2))
+        said = [x for w in words for x in _msb(w, data_bits)]
+        read = op == "READ"
+        for k, x in enumerate(b + (said + [0] * more if read else said)):
+            if k < len(b) or not read:
+                di.set(t, x)
+            elif do is not None:
+                di.set(t, 0)
+            t += 2 * q
+            clk.set(t, 1)
+            if read and k >= len(b) - 1:
+                out.set(t + 0.2e-6, ([0] + said + [0] * more)[k - len(b) + 1])
+            t += 2 * q
+            clk.set(t, 0)
+        t += q
+        cs.set(t, 0)
+        out.set(t + 0.1e-6, 1 if do is not None else 0)
+        t += gap
+        if op in ("WRITE", "ERASE", "ERAL", "WRAL"):
+            cs.set(t, 1)
+            out.set(t + 0.1e-6, 0)
+            out.set(t + busy, 1)
+            cs.set(t + busy + 10e-6, 0)
+            t += busy + 10e-6 + gap
+    di.set(t, 0)
     return t
 
 

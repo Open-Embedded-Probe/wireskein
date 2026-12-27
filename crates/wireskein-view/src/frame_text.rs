@@ -366,6 +366,21 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         }
         "ook" => p.push(word(it, "value")?.into()),
         "hd44780" => p.push(word(it, "text")?.into()),
+        // an EEPROM's command, or the chip busy after one
+        "microwire" => {
+            // (a command that is none says that alone)
+            if let Some(op) = word(it, "op") {
+                let at = hex(it, "addr", 2);
+                let end = if it.get("data").is_some() { ":" } else { "" };
+                p.push(match &at {
+                    Some(a) => format!("{op} {a}{end}"),
+                    None => format!("{op}{end}"),
+                });
+                short = Some(at.map_or(op.into(), |a| format!("{} {a}", &op[..1])));
+                let words = num(it, "words").unwrap_or(1).max(1) as usize;
+                p.extend(word(it, "data").map(|d| some_words(d, (d.len() / 2 / words).max(1), "words")));
+            }
+        }
         // (a display's: a command, or what goes with it: a screen's pixels are many)
         "lcd8080" => {
             if let Some(v) = word(it, "value") {
@@ -718,6 +733,17 @@ mod tests {
             ("lcd8080", json!({"value": "2a", "command": true}), "CMD 2A"),
             ("lcd8080", json!({"value": "0d"}), "0d"),
             ("parallel", json!({"value": "1a5"}), "1a5"),
+            (
+                "microwire",
+                json!({"op": "READ", "addr": 5, "data": "4242cafe", "words": 2, "ok": true}),
+                "READ 0x05: 4242 cafe",
+            ),
+            (
+                "microwire",
+                json!({"op": "WRAL", "data": "00ff", "words": 1, "ok": true}),
+                "WRAL: 00ff",
+            ),
+            ("microwire", json!({"op": "BUSY", "ok": true}), "BUSY"),
             ("parallel", json!({"words": 2, "data": "01a50003"}), "01a5 0003"),
             (
                 "sdmmc",

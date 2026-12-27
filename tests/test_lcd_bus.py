@@ -85,6 +85,26 @@ def test_another_bus_whose_other_lines_rest_is_none(engine):
     assert "hd44780" not in [c["protocol"] for c in decode.export(decode.analyze(cap), cap)["claims"]]
 
 
+def test_other_buses_that_rest_while_a_clock_runs_are_none(engine):
+    """Two SPI, then an I2C: at each of SCL's clocks the SPI's five lines rest, a level each, which SDA and a slow PWM
+    made into digits (mixed-baudhop-13: "40004044", and all three buses gone)."""
+    rng = np.random.default_rng(13)
+    names = ("SCL", "MOSI0", "CS1", "CLK0", "MOSI1", "SDA", "CS0", "CLK1", "PWM")
+    lines = {n: gen.Wave(int(n not in ("CLK1", "MOSI0", "MOSI1"))) for n in names}
+    t = 1e-4
+    for k in range(2):
+        said = [(bytes(int(v) for v in rng.integers(0, 256, 4)), b"") for _ in range(6)]
+        t = gen.spi(lines[f"CLK{k}"], lines[f"MOSI{k}"], None, lines[f"CS{k}"], t, said, 2e6, mode=3 if k == 0 else 0)
+    lines["PWM"].set(t + 1e-4, 0)
+    reads = [{"addr": 0x48, "rw": "write", "bytes": [int(v) for v in rng.integers(0, 256, 4)]} for _ in range(4)]
+    end = gen.i2c(lines["SCL"], lines["SDA"], t + 2e-4, reads, 100e3)
+    lines["PWM"].set(t + (end - t) / 2, 1)
+    cap = gen.quantize(lines, 20e6, end + 1e-3, np.random.default_rng(1))
+    got = decode.export(decode.analyze(cap), cap)["claims"]
+    assert sorted((c["protocol"], c["verdict"]) for c in got) == [
+        ("i2c", "confirmed"), ("spi", "confirmed"), ("spi", "confirmed")]
+
+
 def test_a_text_scrolled_and_a_whole_font_shown(engine):
     """One command again and again after a short text; and characters no text has, after the setting up."""
     (c,) = _claims(BEGIN + _text("Hello, World!") + [(0, 0x18)] * 60)

@@ -1973,6 +1973,43 @@ def i2c_settled_view(cap, g, memo: dict):
     return Capture(cap.rate, cap.n_samples, chans) if changed else None
 
 
+BYTE_REST = 1.4           # from one byte's last clock to the next's first, this many clocks at least where every byte
+BYTES_REST = 8            # ... has a rest, so many at least (the Rust core's spi::BYTE_REST, in half periods)
+I2C_TOGETHER = 2          # SDA's changes in the very sample SCL changes, this many or more: a view for them
+I2C_TOGETHER_REST = 3.0   # an SCL high this many times the runs beside it is a rest: a STOP or a START there
+
+
+def i2c_together_view(cap, g):
+    """I2C's lines with SDA's changes in the very sample SCL rises put a sample earlier: a capture of a few samples a
+    clock shows SDA set up under a sample before the rise as moving with it, and read in the other order each is a
+    START or a STOP that is not there. Not a rise of SDA the clock then rests high after: a STOP. And a fall of SDA
+    with the fall of SCL that ends such a rest is the START before it. None where fewer than I2C_TOGETHER are. (The
+    Rust core's i2c::together_view.)"""
+    c, d = cap.channel(g.clock), cap.channel(g.data[0])
+    ce, de = np.asarray(c.edges, np.int64), np.asarray(d.edges, np.int64)
+    if c.step != 1 or d.step != 1 or len(ce) < 2 or not len(de):
+        return None
+    i = np.searchsorted(ce, de)
+    same = (i < len(ce)) & (ce[np.minimum(i, len(ce) - 1)] == de)
+    rises = i % 2 == (1 if c.initial == 1 else 0)
+    up = K.edge_levels(de, d.initial) == 1
+    # run[k]: from the change before change k to it (the capture's start counts as a rest, its end too)
+    end = np.iinfo(np.int64).max
+    run = np.concatenate(([end], np.diff(ce), [end] * 3))
+
+    def rests(high, a, b):
+        return run[high] > I2C_TOGETHER_REST * np.minimum(run[a], run[b])
+
+    k = np.minimum(i, len(ce) - 1)
+    stop = up & rests(k + 1, k, np.maximum(k - 1, 0))       # the high after it, beside the low and the high before
+    start = ~up & rests(k, k + 1, k + 2)                    # the high before it, beside the low and the high after
+    apart = np.concatenate(([True], np.diff(de) > 1))
+    move = same & apart & np.where(rises, ~stop, start)
+    if np.count_nonzero(move) < I2C_TOGETHER:
+        return None
+    return replace(cap, channels=[replace(x, edges=de - move) if x.name == d.name else x for x in cap.channels])
+
+
 def single_views(cap, sv, pin):
     """An async pin as is, plus a sibling with single-sample spikes removed when
     such spikes are rare and the bit time is long enough to keep real bits."""
@@ -2099,12 +2136,12 @@ UNKNOWN_FIT = 0.9         # a known word reading's length fit and check rate thi
 UNKNOWN_KNOWN_MIN = 0.5   # ... scoring this at least
 UNKNOWN_EVIDENCE = 16     # ... and against the unknown reading (frames of one length, nothing checked) these
 SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc", "hx711",
-                  "hd44780", "lcd8080", "parallel"}
+                  "microwire", "hd44780", "lcd8080", "parallel"}
 ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
 # the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
 # lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
 OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
-              "rvswd", "swio", "can", "hx711", "dshot", "ook", "hd44780", "lcd8080",
+              "rvswd", "swio", "can", "hx711", "microwire", "dshot", "ook", "hd44780", "lcd8080",
               "parallel"}
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
@@ -2731,12 +2768,19 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             settled = None if i2c_only else i2c_settled_view(cap, g, gv_memo)
             if settled is not None:
                 views.append((settled, "i2c_settled"))
+            # and SDA's changes in the sample SCL rises taken as before it
+            together = None if i2c_only else i2c_together_view(cap, g)
+            if together is not None:
+                views.append((together, "i2c_together"))
         # the edges the lines say in any view (a view with its short pulses left out may say the other), and the one
         # the spec (or a long capture's first piece) gives: every view read on each, so that the same reading is
         # there whatever the view (a piece of a long capture reads as the whole does)
         edges = []
         for view_cap, _ in views:
             edges += [e for e in typed.sample_edge_for(view_cap, g.clock, g.data) if e not in edges]
+        # (SDA moving with SCL's rises looks like data for its falls: I2C's own edge there)
+        if any(k == "i2c_together" for _, k in views) and "rise" not in edges:
+            edges.append("rise")
         # (and an SPI's mode the hints give its clock: its edge read whatever the lines say, the other one's readings
         # left out below)
         sg = spi_given(_given(settings, "spi", [g.clock]))
@@ -2805,6 +2849,12 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     streams.append(("frames.gap", g3))
                     if len(g18.bounds) != len(g3.bounds):
                         streams.append(("frames.gap", g18))
+                    # (and less than a clock after each byte of many: a controller that sends word by word)
+                    rests = typed.frames_gap(sb, BYTE_REST, view_cap.n_samples)
+                    lens = rests.bounds[:, 1] - rests.bounds[:, 0]
+                    if len(lens) >= BYTES_REST and len(lens) > len(g18.bounds) \
+                            and not (lens % 8).any() and np.mean(lens == 8) >= 0.9:
+                        streams.append(("frames.gap", rests))
                     streams.append(("frames.startstop", typed.frames_startstop(view_cap, sb)))
                 for kind, fr in streams:
                     for p in by_type.get(kind, []):
@@ -2815,7 +2865,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         # clock, and the input view keeps it). The other plugins every view but I2C's
                         if p.name == "i2c" and i2c_only and k != ("i2c_input" if i2c_view is not None else 0):
                             continue
-                        if p.name != "i2c" and k in ("i2c_input", "i2c_settled"):
+                        if p.name != "i2c" and k in ("i2c_input", "i2c_settled", "i2c_together"):
                             continue
                         if p.name == "i2c" and not i2c_lines:
                             continue
@@ -3021,6 +3071,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             bus = {n.roles["data"]: next((i for i, s in enumerate(named) if n.roles["data"] in s), -1) for n in of}
             for i in sorted(set(bus.values())):
                 roots += together([n for n in of if bus[n.roles["data"]] == i])
+    # an EEPROM on a clock with its select, high around each command
+    if run_sync and (not allowed or "microwire" in allowed):
+        from . import microwire
+        roots += microwire.nodes(cap)
     # a character display on four data lines, RS and E
     if run_sync and (not allowed or "hd44780" in allowed):
         from . import lcdbus

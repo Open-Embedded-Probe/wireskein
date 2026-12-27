@@ -120,7 +120,6 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("analog")?.parse::<usize>().ok()?, v.clone())))
         .collect();
-    let total = total_of(dev, unitsize)?;
     let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)
         .into_iter()
         .filter(|n| *n == prefix || n.starts_with(&format!("{prefix}-")))
@@ -134,6 +133,12 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         })
         .collect();
     chunks.sort();
+    // (a scope's session: voltages and no logic lines, nor a word of how many)
+    let total = if chunks.is_empty() && !analog.is_empty() && !dev.contains_key("total probes") {
+        0
+    } else {
+        total_of(dev, unitsize)?
+    };
     let extra = extra_of(&mut z)?;
     crate::own_names(names.values_mut().chain(analog.values_mut()), &extra);
     crate::distinct(names.values_mut().chain(analog.values_mut()));

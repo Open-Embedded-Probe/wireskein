@@ -107,3 +107,22 @@ def test_an_excerpt_keeps_its_own_first_sample_on_the_probe_clock(tmp_path):
     cli.convert(argparse.Namespace(input=p, output=out, part=None, from_s=2e-4, to_s=5e-4))
     part = capture.read(out).parts[0]
     assert part.meta["start_ns"] == 5_200_000 and part.meta["start_uncertainty_ns"] == 5000
+
+
+@pytest.mark.parametrize("rust", ["none", "io"])
+def test_a_scope_s_session_has_no_logic_lines(tmp_path, monkeypatch, rust):
+    # a .sr of voltages alone, nothing said of how many logic lines: eight that are not there were made, bit0 to bit7
+    import zipfile
+    import numpy as np
+    from wireskein import _rust
+    from wireskein.decode import _load as load
+    if rust == "io" and not _rust.built():
+        pytest.skip("no Rust core")
+    monkeypatch.setenv(_rust.RUST_ENV, rust)
+    p = tmp_path / "scope.sr"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("version", "1")
+        z.writestr("metadata", "[device 1]\nsamplerate=500 kHz\ntotal analog=1\nanalog1=CH1\n")
+        z.writestr("analog-1-1-1", np.tile(np.repeat([0.0, 3.3], 50), 20).astype("<f4").tobytes())
+    cap = load(p)
+    assert not cap.channels and [a.name for a in cap.analog] == ["CH1"] and cap.n_samples == 2000

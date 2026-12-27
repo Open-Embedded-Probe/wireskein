@@ -255,6 +255,58 @@ fn rests_high(scl: &Channel, n: i64) -> bool {
         .any(|(&l, &v)| v == 1 && l as f64 >= REST * med)
 }
 
+const WORD_AFTER_WORD: f64 = 0.9; // from one fall of SDA to the next, this share of them 9 clocks: a byte repeated
+
+/// Whether SDA falls once every 9 clocks: one byte (and its ACK) again and again (Python's
+/// `declarative.word_after_word`).
+fn word_after_word(scl: &Channel, sda: &Channel) -> bool {
+    let first = usize::from(sda.initial == 0);
+    let falls: Vec<i64> = sda.edges.iter().skip(first).step_by(2).copied().collect();
+    let clocks = |t: i64| {
+        let k = scl.edges.partition_point(|&x| x <= t);
+        (k + usize::from(scl.initial == 0)) / 2
+    };
+    let nine = falls.windows(2).filter(|w| clocks(w[1]) - clocks(w[0]) == 9).count();
+    falls.len() >= 4 && nine as f64 >= WORD_AFTER_WORD * (falls.len() - 1) as f64
+}
+
+pub const TOGETHER: usize = 2; // SDA's changes in the very sample SCL changes, this many or more: a view for them
+pub const TOGETHER_REST: f64 = 3.0; // an SCL high this many times the runs beside it is a rest: a STOP or a START there
+
+/// SDA with its changes in the very sample SCL rises put a sample earlier (Python's `staged.i2c_together_view`): a
+/// capture of a few samples a clock shows SDA set up under a sample before the rise as moving with it, and read in
+/// the other order each is a START or a STOP that is not there. Not a rise of SDA the clock then rests high after: a
+/// STOP. And a fall of SDA with the fall of SCL that ends such a rest is the START before it. None where fewer than
+/// TOGETHER are.
+fn together_view(scl: &Channel, sda: &Channel) -> Option<(i64, Vec<i64>, Vec<i64>)> {
+    let rise = usize::from(scl.initial == 1);
+    // (from the change before change i to it: the capture's start counts as a rest, its end too)
+    let run = |i: usize| match i {
+        0 => i64::MAX,
+        i if i < scl.edges.len() => scl.edges[i] - scl.edges[i - 1],
+        _ => i64::MAX,
+    };
+    let rests = |high: usize, a: usize, b: usize| run(high) as f64 > TOGETHER_REST * run(a).min(run(b)) as f64;
+    let mut out = sda.edges.to_vec();
+    let mut moved = 0;
+    for (j, &t) in sda.edges.iter().enumerate() {
+        let Ok(i) = scl.edges.binary_search(&t) else { continue };
+        let up = sda.initial ^ (((j + 1) & 1) as u8) == 1;
+        let before = if i % 2 == rise {
+            // (the high after it, beside the low and the high before)
+            !up || !rests(i + 1, i, i.saturating_sub(1))
+        } else {
+            // (the high before it, beside the low and the high after)
+            !up && rests(i, i + 1, i + 2)
+        };
+        if before && (j == 0 || out[j - 1] < t - 1) {
+            out[j] = t - 1;
+            moved += 1;
+        }
+    }
+    (moved >= TOGETHER).then(|| (0, scl.edges.to_vec(), out))
+}
+
 pub const SCL_WAIT: f64 = 4.0; // an SCL low longer than this many times the frame's median low is a wait
 
 /// A frame's rises as Python's frames hold their times (`fr.source.t[a:b]`): every rise, the extra clock before a STOP
@@ -673,7 +725,8 @@ fn read_frames(
     // probed again and again, unanswered, or a register polled, is read, as Python's, whose I2C has no `degenerate`)
     // and SDA no clock divided (its runs of one length for each level, a bit SCL's period inside the frames: Python's
     // declarative term `divided`, kernels::divided, rust plan notes §80)
-    let divided = if per.is_empty() {
+    // (one byte read again and again runs so too, each run of SDA's a word long: no counter divides a clock by 9)
+    let divided = if per.is_empty() || word_after_word(scl, sda) {
         1.0
     } else {
         crate::kernels::divided(sda.edges, median(&per), view.channel(sda.name).map(|c| c.edges))
@@ -1040,6 +1093,10 @@ pub fn candidates_named(
             // each change's bounces merged at its first change, where the clock is slow enough (Python's view of
             // that name, read after its input view)
             if let Some(w) = settled_view(a, b).filter(|_| !only) {
+                read_view(&mut best, w);
+            }
+            // SDA's changes in the sample SCL rises taken as before it
+            if let Some(w) = together_view(a, b).filter(|_| !only) {
                 read_view(&mut best, w);
             }
             // SCL rebuilt from its period, SDA's bounces merged (Python's rebuilt views of a group, SPI's here): a
