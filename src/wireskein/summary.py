@@ -191,6 +191,7 @@ FOUND = {
     "bad_character": "bad stop bit or parity", "break": "break",
     "error_frame": "error frame",
     "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
+    "led_paused": "paused in the middle", "led_timing": "LED pulse out of range",
     "id_no_answer": "no answer to 9F", "cs_each_byte": "CS let go after every byte",
     "odd_clocks": "clocks not in whole bytes",
     "low_high": "high level low", "high_low": "low level high", "slow_rise": "slow rise",

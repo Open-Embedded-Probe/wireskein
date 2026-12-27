@@ -162,6 +162,13 @@ def test_the_threshold_a_digital_signal_asks_for():
     select = np.where(np.arange(20_000) // 3000 == 2, 0.0, 3.3) + rng.normal(0, 0.03, 20_000)
     low, high = auto_threshold(select)                          # a chip select's one window: two changes
     assert 1.0 < low < high < 2.3
+    i = np.arange(20_000)                                       # the supply sags by 15 % now and then
+    for share in (0.05, 0.3):
+        up = np.where((i % 4000 < 4000 * share) & (i // 7 % 3 == 1), 0.0, 1.0)
+        low, high = auto_threshold(up * np.where(i // 2500 % 2, 2.8, 3.3) + rng.normal(0, 0.03, len(i)))
+        assert 0.8 < low < high < 2.4
+    low, high = auto_threshold(np.where(i // 1500 == 2, 0.0, np.where(i // 2500 % 2, 2.8, 3.3)))    # and a select
+    assert 0.8 < low < high < 2.4
 
 
 def test_what_is_no_digital_signal_gets_no_threshold():

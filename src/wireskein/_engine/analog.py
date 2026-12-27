@@ -142,6 +142,31 @@ _LEAST_CHANGES = 4
 _FEW_CHANGES = 2               # fewer are enough (a select's one window) for a line of two levels this plainly ...
 _FEW_LEVELS = 0.95
 _FEW_LOW = 1.0 / 3             # ... the low one this share of the high one or less (no supply that dips), in volts
+# a line seldom at one of its levels, the other wandering (its supply sags): the split the most alike within is through
+# the one that wanders. Two levels all the same where next to nothing is between them:
+_APART = (77, 179)             # the bins under the first and from the second on are the two (0.3 and 0.7 of the range)
+_APART_WANDERS = 0.1           # ... each this share of the way between them about its middle at most (its deviation),
+_APART_BETWEEN = 2             # ... and this many samples a change between them at most
+_APART_SWING = 0.6             # looked for where that split tells no two levels plainly, or two under this share of the range
+
+
+def _apart(v, bins, mid, lo: float, hi: float) -> tuple[float, float] | None:
+    """The two levels of a line seldom at one of them, the other wandering (_APART), in volts; else None."""
+    a, z = _APART
+    sides = []
+    for of in (slice(None, a), slice(z, None)):
+        n = float(bins[of].sum())
+        if not n:
+            return None
+        m = float((bins[of] * mid[of]).sum()) / n
+        sides.append((m, math.sqrt(max(float((bins[of] * mid[of] * mid[of]).sum()) / n - m * m, 0.0))))
+    (base, d0), (top, d1) = sides
+    if base > _FEW_LOW * top or max(d0, d1) > _APART_WANDERS * (top - base):
+        return None
+    x0, x1 = lo + (hi - lo) * a / _BINS, lo + (hi - lo) * z / _BINS
+    known = v[(v >= x1) | (v <= x0)] >= x1
+    changes = int(np.count_nonzero(known[1:] != known[:-1]))
+    return (base, top) if float(bins[a:z].sum()) <= _APART_BETWEEN * changes else None
 
 
 def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[float, float] | None:
@@ -173,16 +198,22 @@ def auto_threshold(v: np.ndarray, least_swing: float = LEAST_SWING_V) -> tuple[f
     between = n0 * n1 * (m1 - m0) ** 2 / (float(n) * n)
     k = int(np.argmax(between))
     base, top = float(m0[k]), float(m1[k])
-    swing = top - base
-    if swing < least_swing or swing <= 0:
-        return None
     share = float(between[k]) / spread
-    if share < _TWO_LEVELS:
+    swing = top - base
+    plain = swing >= least_swing and swing > 0
+    if plain and share < _TWO_LEVELS:
         w = min(max(math.ceil(0.05 * swing / width), 1), _BINS)
         c = np.concatenate([[0.0], np.cumsum(bins)])
         rest = float((c[w:] - c[:-w]).max()) / n
-        if not (share >= _TWO_LEVELS_RESTING and rest >= _REST
-                or share >= _TWO_LEVELS_ROUNDED and rest >= _REST_ROUNDED):
+        plain = (share >= _TWO_LEVELS_RESTING and rest >= _REST
+                 or share >= _TWO_LEVELS_ROUNDED and rest >= _REST_ROUNDED)
+    split = plain and swing >= _APART_SWING * (hi - lo)
+    if not split or share < _FEW_LEVELS:
+        two = _apart(v, bins, mid, lo, hi) if least_swing > 0 else None
+        if two:
+            (base, top), share = (base, top) if split else two, 1.0
+            swing = top - base
+        elif not plain:
             return None
     steps = np.bincount(np.minimum((np.abs(np.diff(v)) / swing * 2000.0).astype(np.int64), 2000), minlength=2001)
     median = int(np.argmax(2 * np.cumsum(steps) >= n - 1)) / 2000.0

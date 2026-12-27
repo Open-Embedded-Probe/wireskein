@@ -91,6 +91,24 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{clocks} clocks, not a multiple of {word}",
         "クロックが {clocks} 回（{word} の倍数でない）",
     ),
+    ("finding.led_paused", "Paused in the middle", "途中で途切れた"),
+    (
+        "finding.led_paused.n",
+        "Paused {time} at LED {led}",
+        "LED {led} で途切れた {time}",
+    ),
+    ("finding.led_0_long", "0's pulse too long", "0 のパルスが長い"),
+    (
+        "finding.led_0_long.n",
+        "0's pulse {high} (at most {limit})",
+        "0 のパルスが長い {high}（上限 {limit}）",
+    ),
+    ("finding.led_1_short", "1's pulse too short", "1 のパルスが短い"),
+    (
+        "finding.led_1_short.n",
+        "1's pulse {high} (at least {limit})",
+        "1 のパルスが短い {high}（下限 {limit}）",
+    ),
     ("finding.led_changed", "LED colour changed", "LED の色が変化"),
     (
         "finding.led_changed.n",

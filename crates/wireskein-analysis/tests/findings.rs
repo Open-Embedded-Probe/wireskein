@@ -222,6 +222,58 @@ fn a_line_whose_changes_come_late_one_way() {
     }
 }
 
+/// A string of LEDs: `frames` of bytes, a rest of `rest` ticks after each, the highs of a 0 and a 1 in ns; and a stop
+/// of so many ticks before bit `at` of a frame.
+fn leds(frames: &[&[u8]], rest: i64, (t0, t1): (i64, i64), stop: Option<(usize, usize, i64)>) -> Vec<Value> {
+    const NS: i64 = 20; // a tick
+    let (mut t, mut e) = (5000, vec![]);
+    for (n, data) in frames.iter().enumerate() {
+        for k in 0..8 * data.len() {
+            if let Some((_, _, d)) = stop.filter(|s| (s.0, s.1) == (n, k)) {
+                t += d;
+            }
+            let one = data[k / 8] >> (7 - k % 8) & 1 == 1;
+            e.extend([t, t + if one { t1 } else { t0 } / NS]);
+            t += 1260 / NS;
+        }
+        t += rest;
+    }
+    let lines = [line("DIN", 0, e)];
+    let shape = Shape::of("final");
+    let (claims, _, found) = analyze_found(&lines, &Default::default(), 50e6, t + 5000, &json!({}), &shape).unwrap();
+    assert_eq!(claims[0]["protocol"], "rgb_led", "{claims:?}");
+    found
+}
+
+#[test]
+fn a_string_of_leds_paused_and_one_out_of_its_times() {
+    let data: &[u8] = &[0x10, 0x80, 0x33, 0x40, 0x20, 0x01, 0x05, 0xf0, 0x5a, 0x0c, 0x22, 0x71];
+    let five = [data; 5];
+    let usual = (400, 800);
+    assert_eq!(leds(&five, 50_000, usual, None), Vec::<Value>::new());
+    // 20 us between the second LED and the third, 80 us inside the third's second byte (ticks of 20 ns)
+    for (at, stop, level, led) in [(48, 1000, "warn", 3), (59, 4000, "error", 3)] {
+        let f = leds(&five, 50_000, usual, Some((1, at, stop)));
+        assert_eq!(kinds(&f), ["led_paused"], "{f:?}");
+        assert_eq!(
+            (&f[0]["level"], &f[0]["led"], &f[0]["leds"]),
+            (&json!(level), &json!(led), &json!(4))
+        );
+        let long = f[0]["e"].as_i64().unwrap() - f[0]["s"].as_i64().unwrap();
+        assert!((long - stop).abs() < 60, "{f:?}");
+    }
+    // a rest the string always has is no pause, nor is a string of another length after it
+    assert_eq!(
+        leds(&[data, data, &data[..6], data], 50_000, usual, None),
+        Vec::<Value>::new()
+    );
+    let f = leds(&five, 50_000, (580, 940), None);
+    assert_eq!(kinds(&f), ["led_timing"], "{f:?}");
+    assert_eq!((&f[0]["bit"], &f[0]["high_ns"]), (&json!(0), &json!(580.0)));
+    let f = leds(&five, 50_000, (240, 480), None);
+    assert_eq!((kinds(&f), &f[0]["bit"]), (vec!["led_timing"], &json!(1)));
+}
+
 #[test]
 fn i2c_data_settling_too_late() {
     // (100 kHz: 250 ns, twenty-five samples of these)

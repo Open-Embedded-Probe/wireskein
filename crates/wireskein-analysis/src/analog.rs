@@ -271,6 +271,43 @@ const FEW_CHANGES: usize = 2;
 const FEW_LEVELS: f64 = 0.95;
 /// ... the low one this share of the high one or less (no supply that dips), in volts.
 const FEW_LOW: f64 = 1.0 / 3.0;
+/// A line seldom at one of its levels, the other wandering (its supply sags): the split the most alike within is
+/// through the one that wanders. Two levels all the same where next to nothing is between them: the bins under the
+/// first and from the second on are the two (0.3 and 0.7 of the range), ...
+const APART: (usize, usize) = (77, 179);
+/// ... each this share of the way between them about its middle at most (its deviation), ...
+const APART_WANDERS: f64 = 0.1;
+/// ... and this many samples a change between them at most.
+const APART_BETWEEN: u64 = 2;
+/// Looked for where that split tells no two levels plainly, or two under this share of the range apart.
+const APART_SWING: f64 = 0.6;
+
+/// The two levels of a line seldom at one of them, the other wandering (`APART`), in volts.
+fn apart(
+    v: impl Iterator<Item = f64>,
+    bins: &[u64; BINS],
+    mid_of: impl Fn(usize) -> f64,
+    (lo, hi): (f64, f64),
+) -> Option<(f64, f64)> {
+    let (a, z) = APART;
+    let side = |of: std::ops::Range<usize>| {
+        let n: f64 = of.clone().map(|k| bins[k] as f64).sum();
+        let m = of.clone().map(|k| bins[k] as f64 * mid_of(k)).sum::<f64>() / n;
+        let square = of.map(|k| bins[k] as f64 * mid_of(k) * mid_of(k)).sum::<f64>() / n;
+        (n > 0.0).then(|| (m, (square - m * m).max(0.0).sqrt()))
+    };
+    let ((base, d0), (top, d1)) = (side(0..a)?, side(z..BINS)?);
+    if base > FEW_LOW * top || d0.max(d1) > APART_WANDERS * (top - base) {
+        return None;
+    }
+    let at = |k: usize| lo + (hi - lo) * k as f64 / BINS as f64;
+    let (x0, x1) = (at(a), at(z));
+    let (mut level, mut changes) = (None, 0u64);
+    for x in v.filter(|&x| x >= x1 || x <= x0) {
+        changes += level.replace(x >= x1).is_some_and(|l| l != (x >= x1)) as u64;
+    }
+    (bins[a..z].iter().sum::<u64>() <= APART_BETWEEN * changes).then_some((base, top))
+}
 
 /// The threshold (low, high) an analog channel's samples ask for when they are a digital signal's, else None: the
 /// split into two sides the most alike within (Otsu's), the middle of their two levels with a hysteresis of four
@@ -312,17 +349,30 @@ pub fn auto_threshold(v: impl Iterator<Item = f64> + Clone, least_swing: f64) ->
             best = (between, m0, m1);
         }
     }
-    let (between, base, top) = best;
-    let swing = top - base;
-    if swing < least_swing || swing <= 0.0 || all <= 0.0 {
+    let (between, mut base, mut top) = best;
+    if all <= 0.0 {
         return None;
     }
-    let share = between / all;
-    if share < TWO_LEVELS {
+    let mut share = between / all;
+    let mut swing = top - base;
+    let mut plain = swing >= least_swing && swing > 0.0;
+    if plain && share < TWO_LEVELS {
         // resting at a level: the fullest 5 % of the swing
         let w = ((0.05 * swing / width).ceil() as usize).clamp(1, BINS);
         let rest = bins.windows(w).map(|b| b.iter().sum::<u64>()).max().unwrap_or(0) as f64 / n;
-        if !(share >= TWO_LEVELS_RESTING && rest >= REST || share >= TWO_LEVELS_ROUNDED && rest >= REST_ROUNDED) {
+        plain = share >= TWO_LEVELS_RESTING && rest >= REST || share >= TWO_LEVELS_ROUNDED && rest >= REST_ROUNDED;
+    }
+    let split = plain && swing >= APART_SWING * (hi - lo);
+    if !split || share < FEW_LEVELS {
+        if least_swing > 0.0
+            && let Some(two) = apart(fin.clone(), &bins, mid_of, (lo, hi))
+        {
+            share = 1.0;
+            if !split {
+                (base, top) = two;
+            }
+            swing = top - base;
+        } else if !plain {
             return None;
         }
     }
@@ -519,6 +569,25 @@ mod tests {
             .map(|i| if i / 3000 == 2 { 0.0 } else { 3.3 } + r.normal() * 0.03)
             .collect();
         inside(&v, 1.0, 2.3, "a select");
+        // its supply sagging by 15 % now and then, low for a twentieth or a third of the time
+        for (short, what) in [(1, "a word while the supply sags"), (6, "words while it does")] {
+            let v: Vec<f64> = (0..20_000)
+                .map(|i| {
+                    let up = if i % 4000 < 200 * short { b[i % 4000] } else { 1.0 };
+                    let top = if (i / 2500) % 2 == 1 { 2.8 } else { 3.3 };
+                    up * top + r.normal() * 0.03
+                })
+                .collect();
+            inside(&v, 0.8, 2.4, what);
+        }
+        let v: Vec<f64> = (0..20_000)
+            .map(|i| match (i / 1500, (i / 2500) % 2) {
+                (2, _) => 0.0,
+                (_, 1) => 2.8,
+                _ => 3.3,
+            })
+            .collect();
+        inside(&v, 0.8, 2.4, "a select while it does");
     }
 
     #[test]

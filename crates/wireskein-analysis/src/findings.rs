@@ -131,7 +131,7 @@ pub(crate) struct Pieces {
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 3] = ["speed_off", "inverted", "uneven_bits"];
+const OF_ALL: [&str; 4] = ["speed_off", "inverted", "uneven_bits", "led_timing"];
 
 impl Pieces {
     /// What one bus tells by itself, of `lines` of `n` ticks.
@@ -152,6 +152,10 @@ impl Pieces {
             "spi" => {
                 spi(b, &mut self.out);
                 clocks(b, lines, n, &mut self.out);
+            }
+            "rgb_led" => {
+                led_pauses(b, rate, &mut self.out);
+                led_times(b, lines, rate, &mut self.out);
             }
             _ => {}
         }
@@ -845,6 +849,119 @@ fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found
     }
 }
 
+/// The longest rest inside a string's data that is a pause of its sender (an interrupt, a radio's work), s: at more the
+/// LEDs have taken what they got as the whole, whatever kind they are (a WS2812B's reset is 280 us at the longest).
+const LED_PAUSE_S: f64 = 300e-6;
+/// ... and from here on every kind has, s (the data sheets' reset of the first ones); some do from 9 us.
+const LED_LATCHES_S: f64 = 50e-6;
+
+/// A string's data that stops for a while in the middle (`led_paused`): the LEDs take the pause for the end, those after
+/// it keep what they had, and what follows goes to the first ones again - the flicker of a sender whose interrupts or
+/// radio get in between. Told by the pieces: as long together as the string's data usually is (two frames so at
+/// least), or a piece that ends inside an LED with the rest of it in the next.
+fn led_pauses(b: &Bus, rate: f64, out: &mut Vec<Found>) {
+    let frames = items(b.lay, "frames");
+    let bits = |f: &Value| f["bits"].as_u64().unwrap_or(0);
+    let mut count: BTreeMap<u64, usize> = BTreeMap::new();
+    for f in frames {
+        *count.entry(bits(f)).or_default() += 1;
+    }
+    let usual = count
+        .iter()
+        .filter(|(l, c)| **c >= 2 && (l.is_multiple_of(24) || l.is_multiple_of(32)))
+        .max_by_key(|(l, c)| (**c, **l))
+        .map(|(l, _)| *l);
+    // (a string's LEDs are of 24 bits, or of 32: with a white one)
+    let led = |l: u64| if l.is_multiple_of(24) { 24 } else { 32 };
+    let line: Vec<String> = b.roles.values().cloned().collect();
+    let mut k = 0;
+    while k + 1 < frames.len() {
+        let (mut sum, mut z) = (bits(&frames[k]), k);
+        let whole = |sum: u64, z: usize| match usual {
+            Some(u) => sum == u,
+            None => z == k + 1 && !bits(&frames[k]).is_multiple_of(8) && sum.is_multiple_of(24),
+        };
+        while z + 1 < frames.len()
+            && !whole(sum, z)
+            && usual.is_none_or(|u| sum < u)
+            && ((tick(&frames[z + 1], "s") - tick(&frames[z], "e")) as f64) < LED_PAUSE_S * rate
+        {
+            z += 1;
+            sum += bits(&frames[z]);
+        }
+        if z == k || !whole(sum, z) {
+            k += 1;
+            continue;
+        }
+        let mut before = 0;
+        for i in k..z {
+            before += bits(&frames[i]);
+            let (s, e) = (tick(&frames[i], "e"), tick(&frames[i + 1], "s"));
+            let long = (e - s) as f64 >= LED_LATCHES_S * rate;
+            out.push(Found {
+                kind: "led_paused",
+                level: if long { ERROR } else { WARN },
+                claim: b.i,
+                lines: line.clone(),
+                s,
+                e,
+                more: json!({"led": before / led(sum) + 1, "leds": sum / led(sum)}),
+            });
+        }
+        k = z + 1;
+    }
+}
+
+/// A 0's high at most and a 1's at least, s: what a WS2812B's data sheet allows (0.35 and 0.7 us, 0.15 either way).
+const LED_0_MOST_S: f64 = 0.5e-6;
+const LED_1_LEAST_S: f64 = 0.55e-6;
+
+/// The high of a string's 0s too long or of its 1s too short for the LEDs (`led_timing`, once a bus): the sender's
+/// timing is off, and some LEDs read one for the other. Of a string at 800 kHz, sampled finely enough to tell.
+fn led_times(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
+    let bit = b.params.get("bit_s").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let line = b.roles.values().find_map(|x| lines.iter().find(|l| &l.name == x));
+    let (Some(l), true) = (line, (1e-6..1.6e-6).contains(&bit)) else {
+        return;
+    };
+    // (the highs by the bit each was read as, of the frames of whole bytes)
+    let mut highs: [Vec<f64>; 2] = [vec![], vec![]];
+    let frames = items(b.lay, "frames");
+    for f in frames {
+        let data = f["data"].as_str().unwrap_or("");
+        if f["bits"].as_u64() != Some(4 * data.len() as u64) {
+            continue;
+        }
+        let from = l.edges.partition_point(|&x| x < tick(f, "s"));
+        for (k, w) in l.edges[from..].chunks_exact(2).take(4 * data.len()).enumerate() {
+            let Some(d) = data.get(k / 4..k / 4 + 1).and_then(|x| u8::from_str_radix(x, 16).ok()) else {
+                break;
+            };
+            highs[(d >> (3 - k % 4) & 1) as usize].push((w[1] - w[0]) as f64);
+        }
+    }
+    let one = l.step.max(1) as f64;
+    let mid = |v: &mut Vec<f64>| (v.len() >= 8).then(|| crate::report::median(v));
+    let (t0, t1) = (mid(&mut highs[0]), mid(&mut highs[1]));
+    let mut add = |high: u8, ticks: f64, limit: f64| {
+        out.push(Found {
+            kind: "led_timing",
+            level: WARN,
+            claim: b.i,
+            lines: vec![l.name.clone()],
+            s: tick(&frames[0], "s"),
+            e: tick(&frames[frames.len() - 1], "e"),
+            more: json!({"bit": high, "high_ns": (ticks / rate * 1e9).round(), "limit_ns": (limit * 1e9).round()}),
+        })
+    };
+    // (past the limit by more than a sample: how finely the high is measured)
+    if let Some(t) = t0.filter(|t| t - one > LED_0_MOST_S * rate) {
+        add(0, t, LED_0_MOST_S);
+    } else if let Some(t) = t1.filter(|t| t + one < LED_1_LEAST_S * rate) {
+        add(1, t, LED_1_LEAST_S);
+    }
+}
+
 /// An LED's output beside its input: the first LED keeps three bytes and sends the rest on. Where what it sends is
 /// nearly what it was sent, the LEDs that get something else are named (the input read wrong).
 fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
@@ -895,7 +1012,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 28] = [
+pub const NAMES: [(&str, &str); 30] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -915,6 +1032,8 @@ pub const NAMES: [(&str, &str); 28] = [
     ("no_ack", "not acknowledged"),
     ("bad_frame", "broken frame"),
     ("led_changed", "LED colour changed"),
+    ("led_paused", "paused in the middle"),
+    ("led_timing", "LED pulse out of range"),
     ("id_no_answer", "no answer to 9F"),
     ("cs_each_byte", "CS let go after every byte"),
     ("odd_clocks", "clocks not in whole bytes"),
