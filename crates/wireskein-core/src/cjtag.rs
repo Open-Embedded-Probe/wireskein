@@ -3,11 +3,15 @@
 //! escapes, TMSC toggling while TCKC stays high (4-5 a deselection, 6-7 a selection, 8 or more a reset to the
 //! four-wire mode). A selection is followed by the online activation (OAC, EC, CP, 4 bits each, LSB first); an OAC of
 //! OScan1 starts its cycles. The TAP is walked as JTAG's over every JTAG cycle; the evidence is the OAC of OScan1
-//! after a selection and, as for JTAG, the IR scans' captures (1 then 0 on TDO) and IR scans of one length.
+//! after a selection and, as for JTAG, the IR scans' captures (1 then 0 on TDO) and IR scans of one length. A recording
+//! begun after the activation has the cycles alone (`running`): which of the three each clock is, and the state the TAP
+//! was in, are those whose scans hold.
 
 use crate::Candidate;
 use crate::clocked::keep_best;
-use crate::jtag::{CAPTURES, EVIDENCE_BITS, SCANS, mode, scan_items, scans, walk};
+use crate::jtag::{
+    CAPTURE_CHANCE, CAPTURES, EVIDENCE_BITS, SCANS, Scan, mode, past_chance, scan_items, scans, walk, walks,
+};
 use crate::spi::Clean;
 use crate::sync::edges_to;
 use crate::view::{Channel, View};
@@ -138,7 +142,101 @@ fn read_cjtag(ckc: &Channel, msc: &Channel, n: i64) -> Option<Cycles> {
     Some(out)
 }
 
+/// How many IR scans a session with no activation in the recording has at least, and scans that differ.
+const RUNNING: (usize, usize) = (3, 4);
+
+/// A session the recording began in, no escape in it: OScan1's cycles from each of the three clocks on, the TAP from
+/// each state it may have been in. Every IR scan's capture is 1 0 and all are of one length: a line of other bits walks
+/// the TAP too, and has neither.
+fn running(kc: &Channel, kd: &Channel, k: i64) -> Option<Candidate> {
+    let (rise, fall) = (edges_to(kc, 1), edges_to(kc, 0));
+    if rise.len() < 3 * 8 * RUNNING.0 || kd.edges.len() >= kc.edges.len() {
+        return None;
+    }
+    // (TMSC changes while TCKC is low: while it is high, an escape's)
+    let high =
+        |x: &i64| rise.partition_point(|r| r < x) + usize::from(kc.initial == 1) > fall.partition_point(|f| f <= x);
+    if kd.edges.iter().filter(|x| high(x)).count() as f64 > OTHER * kd.edges.len() as f64 {
+        return None;
+    }
+    let bit = crate::kernels::levels_at_sorted(kd, rise.iter().copied());
+    let mut best: Option<(f64, f64, usize, usize, Vec<Scan>)> = None;
+    for from in 0..3 {
+        let of = |q: usize| -> Vec<u8> { bit[from..].as_chunks::<3>().0.iter().map(|c| c[q]).collect() };
+        let (tdi, tms, tdo) = (of(0).iter().map(|b| 1 - b).collect::<Vec<u8>>(), of(1), of(2));
+        let t: Vec<i64> = rise[from..].as_chunks::<3>().0.iter().map(|c| c[0]).collect();
+        let ways = walks(&tms);
+        let open = (3.0 * ways.len() as f64).log2();
+        for st in ways {
+            let sc = scans(&st, &t, Some(&tdi), Some(&tdo), Some(&tms));
+            let ir: Vec<&Scan> = sc.iter().filter(|s| s.ir).collect();
+            let held = ir.iter().filter(|s| s.tdo.starts_with(&[1, 0])).count();
+            let lengths: Vec<usize> = ir.iter().map(|s| s.tdi.len()).collect();
+            let same = lengths.iter().filter(|&&x| Some(x) == mode(&lengths)).count();
+            let said: std::collections::BTreeSet<_> = sc.iter().map(|s| (&s.tdi, &s.tdo)).collect();
+            if held < RUNNING.0 || held < ir.len() || same < ir.len() || said.len() < RUNNING.1 {
+                continue;
+            }
+            let info = 2.0 * held as f64 + 3.0 * (same - 1) as f64 - open;
+            let score = (1.0 - 0.5f64.powf(info.max(0.0) / EVIDENCE_BITS))
+                * (1.0 - 0.5f64.powf(sc.len() as f64 / SCANS))
+                * past_chance(held, ir.len(), CAPTURE_CHANCE);
+            if best.as_ref().is_none_or(|b| score > b.0) {
+                best = Some((score, info, held, lengths[0], sc));
+            }
+        }
+    }
+    let (score, info, held, ir_len, sc) = best?;
+    let mut params = Map::new();
+    params.insert("sample_edge".into(), json!("rise"));
+    params.insert("cjtag".into(), json!("oscan1"));
+    params.insert("ir_bits".into(), json!(ir_len));
+    if k > 0 {
+        params.insert("deglitch".into(), json!(k));
+    }
+    let mut evidence = Map::new();
+    for (key, x) in [
+        ("scans", sc.len()),
+        ("ir_scans", held),
+        ("ir_bits", ir_len),
+        ("ir_same", held),
+        ("ir_capture_ok", held),
+        ("activations", 0),
+    ] {
+        evidence.insert(key.into(), json!(x));
+    }
+    evidence.insert("evidence_bits".into(), json!(info));
+    Some(claimed(kc, kd, score, params, evidence, &sc))
+}
+
+fn claimed(
+    kc: &Channel,
+    kd: &Channel,
+    score: f64,
+    params: Map<String, serde_json::Value>,
+    evidence: Map<String, serde_json::Value>,
+    sc: &[Scan],
+) -> Candidate {
+    Candidate {
+        protocol: "jtag".into(),
+        roles: [
+            ("tckc".to_string(), kc.name.to_string()),
+            ("tmsc".to_string(), kd.name.to_string()),
+        ]
+        .into(),
+        score,
+        alt: None,
+        params,
+        evidence,
+        layers: crate::claim::raw(serde_json::to_string(&json!({ "scans": scan_items(sc, true) })).unwrap()),
+    }
+}
+
 fn read(view: &View, kc: &Channel, kd: &Channel, k: i64) -> Option<Candidate> {
+    activated(view, kc, kd, k).or_else(|| running(kc, kd, k))
+}
+
+fn activated(view: &View, kc: &Channel, kd: &Channel, k: i64) -> Option<Candidate> {
     let r = read_cjtag(kc, kd, view.n_samples)?;
     if !r.oscan1.iter().any(|&x| x) {
         return None;
@@ -187,20 +285,7 @@ fn read(view: &View, kc: &Channel, kd: &Channel, k: i64) -> Option<Candidate> {
     evidence.insert("activations".into(), json!(r.activations.len()));
     evidence.insert("oscan1".into(), json!(n_osc));
     evidence.insert("evidence_bits".into(), json!(info));
-    let layers = crate::claim::raw(serde_json::to_string(&json!({ "scans": scan_items(&sc, true) })).unwrap());
-    Some(Candidate {
-        protocol: "jtag".into(),
-        roles: [
-            ("tckc".to_string(), kc.name.to_string()),
-            ("tmsc".to_string(), kd.name.to_string()),
-        ]
-        .into(),
-        score,
-        alt: None,
-        params,
-        evidence,
-        layers,
-    })
+    Some(claimed(kc, kd, score, params, evidence, &sc))
 }
 
 pub const MERGE: f64 = 0.15; // changes closer than this share of TCKC's half period are one change's bounces

@@ -72,6 +72,18 @@ def jtag(rng):
     return w, gen.jtag(w["TCK"], w["TMS"], w["TDI"], w["TDO"], 10e-6, scans, 1e6), 10e6
 
 
+def cjtag(rng):
+    """Two lines (IEEE 1149.7): its activation is before the cut."""
+    c, d = gen.Wave(1), gen.Wave(1)
+    scans = []
+    for _ in range(16):
+        scans.append({"type": "IR", "bits": 5, "tdi": int(rng.integers(0, 32)),
+                      "tdo": int(rng.integers(0, 8)) << 2 | 1})
+        scans.append({"type": "DR", "bits": 32, "tdi": int(rng.integers(0, 2 ** 32)),
+                      "tdo": int(rng.integers(0, 2 ** 32))})
+    return {"C": c, "D": d}, gen.cjtag(c, d, 10e-6, scans), 20e6
+
+
 def mdio(rng):
     c, d = gen.Wave(0), gen.Wave(1)
     frames = [{"clause": 22, "op": 1 + i % 2, "phy": 1, "reg": i, "data": int(rng.integers(0, 65536))}
@@ -162,8 +174,9 @@ def lin(rng):
     return {"D": w}, gen.lin(w, 1e-3, frames), 1e6
 
 
-BUSES = [uart, i2c, spi, swd, i2s, onewire, spdif, lin, dali, dcc, cec, ps2, usb_pd, wiegand, jtag, mdio, can, usb, sent,
-         j1850]
+NAMES = {"cjtag": "jtag"}
+BUSES = [uart, i2c, spi, swd, i2s, onewire, spdif, lin, dali, dcc, cec, ps2, usb_pd, wiegand, jtag, cjtag, mdio, can, usb,
+         sent, j1850]
 
 
 @pytest.mark.parametrize("bus", BUSES, ids=lambda b: b.__name__)
@@ -177,7 +190,7 @@ def test_what_the_ends_cut_is_no_error(bus):
         part = cut(cap, a, b)
         claims = decode.export(decode.analyze(part), part)["claims"]
         got = [(c["protocol"], c["verdict"], round(c["score"], 3)) for c in claims if c["verdict"] != "ambiguous"]
-        assert [g[:2] for g in got] == [(bus.__name__, "confirmed")], (a, b, got)
+        assert [g[:2] for g in got] == [(NAMES.get(bus.__name__, bus.__name__), "confirmed")], (a, b, got)
 
 
 def once():
