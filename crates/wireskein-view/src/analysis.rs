@@ -455,7 +455,26 @@ fn short_of(it: &Value, text: &str) -> String {
     }
     match word("read").or(word("write")) {
         Some(register) => register.into(),
-        None => text.chars().take(8).collect(),
+        // (cut, not at a comma; without whom it is of, the same in every message: "unit 1: ", "ch 1 ")
+        None => {
+            let of = ["unit", "channel"]
+                .iter()
+                .any(|k| it.get(k).is_some_and(|v| v.is_u64()));
+            let said = text.split_once(": ").filter(|_| of).map(|x| x.1);
+            let said = said.or(text
+                .strip_prefix("ch ")
+                .filter(|_| of)
+                .and_then(|t| Some(t.split_once(' ')?.1)));
+            let said = said.map_or(text, |t| t.split(',').next().unwrap_or(t));
+            let mut cut: String = said.chars().take(8).collect();
+            // (between words, where there is room for one)
+            if said.chars().nth(8).is_some_and(|c| c.is_alphanumeric())
+                && let Some(i) = cut.rfind(' ')
+            {
+                cut.truncate(i);
+            }
+            cut.trim_end_matches([' ', ',', ':']).into()
+        }
     }
 }
 
@@ -1288,7 +1307,17 @@ mod tests {
         );
         assert_eq!(
             short(json!({"command": "TEXT", "text": "\"Hello, World!\""})),
-            "\"Hello, "
+            "\"Hello"
+        );
+        // (whom it is of is in every message: left out)
+        assert_eq!(
+            short(json!({"unit": 1, "text": "unit 1: register 5 written"})),
+            "register"
+        );
+        assert_eq!(short(json!({"unit": 1, "text": "unit 1: read coils 1 to 9"})), "read");
+        assert_eq!(
+            short(json!({"channel": 1, "text": "ch 1 C4 on, velocity 100"})),
+            "C4 on"
         );
     }
 

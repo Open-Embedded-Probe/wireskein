@@ -1,0 +1,73 @@
+# Written by hand from the data sheet: a pressure, temperature, humidity and gas sensor (the BME688 gives the same identity).
+format = "wireskein-device/1"
+
+[device]
+name = "BME680 / BME688"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x76, 0x77]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xD0
+value = 0x61
+
+[[register]]
+address = 0x1D
+name = "meas_status_0"
+
+[[register]]
+address = 0x1F
+name = "press"
+
+[[register]]
+address = 0x22
+name = "temp"
+
+[[register]]
+address = 0x25
+name = "hum"
+
+[[register]]
+address = 0x5A
+name = "res_heat_0"
+
+[[register]]
+address = 0x64
+name = "gas_wait_0"
+
+[[register]]
+address = 0x70
+name = "ctrl_gas_0"
+
+[[register]]
+address = 0x71
+name = "ctrl_gas_1"
+
+[[register]]
+address = 0x72
+name = "ctrl_hum"
+
+[[register]]
+address = 0x74
+name = "ctrl_meas"
+
+[[register]]
+address = 0x75
+name = "config"
+
+[[register]]
+address = 0x89
+name = "calibration 1"
+
+[[register]]
+address = 0xD0
+name = "id"
+
+[[register]]
+address = 0xE0
+name = "reset"
+
+[[register]]
+address = 0xE1
+name = "calibration 2"

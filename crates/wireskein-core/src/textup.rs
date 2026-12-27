@@ -1,7 +1,8 @@
 //! Upper layers on a UART's bytes (Python's `_engine/analyzers/upper.py`, scored by `_engine/scoring.py`'s
 //! DefaultScorer): printable text split into lines (and the marker lines of the I2CDeviceDB experiments on them),
-//! NMEA sentences with their checksum, Modbus RTU messages split on silences with their CRC-16. Each a decoder and
-//! evidence for the bytes below: a passing checksum on random bytes is very unlikely, plain text weaker evidence.
+//! NMEA sentences with their checksum, Modbus RTU messages split on silences with their CRC-16, MIDI's messages at its
+//! speed (what each says: `serial`). Each a decoder and evidence for the bytes below: a passing checksum on random bytes
+//! is very unlikely, plain text weaker evidence.
 
 use serde_json::{Value, json};
 
@@ -124,7 +125,7 @@ fn lines(v: &[i64]) -> Option<Child> {
     })
 }
 
-fn nmea(v: &[i64]) -> Child {
+fn nmea(v: &[i64], st: &[i64], cs: f64) -> Child {
     let b: Vec<u8> = v.iter().map(|&x| (x & 0xFF) as u8).collect();
     let (mut ok, mut bad, mut covered) = (0usize, 0usize, 0usize);
     let mut msgs = vec![];
@@ -145,11 +146,14 @@ fn nmea(v: &[i64]) -> Child {
             && b[j] == b'*'
             && let (Some(h), Some(l)) = (hex(b[j + 1]), hex(b[j + 2]))
         {
-            let cs = (h * 16 + l) as u8;
-            if body.iter().fold(0u8, |a, &c| a ^ c) == cs {
+            let sum = (h * 16 + l) as u8;
+            if body.iter().fold(0u8, |a, &c| a ^ c) == sum {
                 ok += 1;
                 covered += j + 3 - i;
-                msgs.push(body.iter().map(|&c| c as char).collect::<String>());
+                let body: String = body.iter().map(|&c| c as char).collect();
+                let e = crate::serial::last(st[j + 2], cs);
+                let text = crate::serial::nmea(&body);
+                msgs.push(json!({"s": st[i], "e": e, "sentence": body, "text": text}));
             } else {
                 bad += 1;
             }
@@ -239,23 +243,38 @@ fn modbus(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
                 break;
             };
             ok += 1;
-            msgs.push(crate::pulse::hex(&vb[pos..pos + m]));
+            msgs.push((st[pos], crate::serial::last(st[pos + m - 1], cs), &vb[pos..pos + m]));
             pos = e;
         }
     }
     Some(Child {
         name: "modbus_rtu",
         total: combine(checked(ok, bad), 0.0),
-        items: json!(msgs),
+        items: crate::serial::modbus(&msgs).into(),
     })
 }
 
-/// The upper readings of a UART's bytes (values, their start ticks, a character's ticks).
-pub fn children(v: &[i64], st: &[i64], char_samples: f64) -> Vec<Child> {
+/// MIDI, where nearly all of the bytes are its messages.
+fn midi(v: &[i64], st: &[i64], cs: f64) -> Option<Child> {
+    let vb: Vec<u8> = v.iter().map(|&x| u8::try_from(x).ok()).collect::<Option<_>>()?;
+    let (msgs, bad) = crate::serial::midi(&vb, st, cs);
+    let ok = msgs.len();
+    (ok as f64 >= crate::serial::MIDI_LEAST * (ok + bad) as f64).then(|| Child {
+        name: "midi",
+        total: combine(checked(ok, bad), 0.0),
+        items: msgs.into(),
+    })
+}
+
+/// The upper readings of a UART's bytes (values, their start ticks, a character's ticks, the line's baud).
+pub fn children(v: &[i64], st: &[i64], char_samples: f64, baud: f64) -> Vec<Child> {
     let mut out = vec![];
     out.extend(lines(v));
-    out.push(nmea(v));
+    out.push(nmea(v, st, char_samples));
     out.extend(modbus(v, st, char_samples));
+    if crate::serial::is_midi(baud) {
+        out.extend(midi(v, st, char_samples));
+    }
     out
 }
 
@@ -268,7 +287,7 @@ mod tests {
         let s = b"$GPGGA,1*55\r\nhello world\r\n";
         let v: Vec<i64> = s.iter().map(|&c| c as i64).collect();
         let st: Vec<i64> = (0..v.len() as i64).map(|i| i * 10).collect();
-        let ch = children(&v, &st, 10.0);
+        let ch = children(&v, &st, 10.0, 9600.0);
         let l = ch.iter().find(|c| c.name == "lines").unwrap();
         assert_eq!(l.items, json!(["$GPGGA,1*55", "hello world"]));
         let n = ch.iter().find(|c| c.name == "nmea").unwrap();

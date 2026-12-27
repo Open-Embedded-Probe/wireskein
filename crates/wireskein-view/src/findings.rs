@@ -119,6 +119,11 @@ impl Finding {
         let hex = |k: &str| m[k].as_i64().map(|a| format!("0x{a:02x}")).unwrap_or_default();
         let int = |k: &str| m[k].as_i64().map(|a| a.to_string()).unwrap_or_default();
         let ns = |k: &str| short_time(m[k].as_f64().unwrap_or(0.0) * 1e-9);
+        let refusal = || {
+            let k = format!("modbus.error.{}", int("error"));
+            let t = tr(&k, lang);
+            if t == k { int("error") } else { t.to_string() }
+        };
         let hue = |k: &str| m[k].as_str().unwrap_or("").to_uppercase();
         fill(
             t,
@@ -144,6 +149,8 @@ impl Finding {
                 ("sent", hue("sent")),
                 ("got", hue("got")),
                 ("value", int("value")),
+                ("unit", int("unit")),
+                ("refusal", refusal()),
                 ("line", self.lines_shown(layout)),
                 (
                     "off",

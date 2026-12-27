@@ -1,0 +1,73 @@
+# Written by hand from the data sheet: a pressure sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "BMP388"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x76, 0x77]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x50
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "ERR_REG"
+
+[[register]]
+address = 0x03
+name = "STATUS"
+
+[[register]]
+address = 0x04
+name = "PRESS_DATA"
+
+[[register]]
+address = 0x07
+name = "TEMP_DATA"
+
+[[register]]
+address = 0x0C
+name = "SENSORTIME"
+
+[[register]]
+address = 0x10
+name = "EVENT"
+
+[[register]]
+address = 0x11
+name = "INT_STATUS"
+
+[[register]]
+address = 0x19
+name = "INT_CTRL"
+
+[[register]]
+address = 0x1B
+name = "PWR_CTRL"
+
+[[register]]
+address = 0x1C
+name = "OSR"
+
+[[register]]
+address = 0x1D
+name = "ODR"
+
+[[register]]
+address = 0x1F
+name = "CONFIG"
+
+[[register]]
+address = 0x31
+name = "calibration"
+
+[[register]]
+address = 0x7E
+name = "CMD"

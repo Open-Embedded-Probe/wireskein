@@ -198,6 +198,7 @@ FOUND = {
     "error_frame": "error frame",
     "no_ack": "not acknowledged", "bad_frame": "broken frame", "led_changed": "LED colour changed",
     "led_paused": "paused in the middle", "led_timing": "LED pulse out of range",
+    "modbus_refused": "Modbus request refused", "modbus_no_answer": "Modbus request not answered",
     "chip_off": "clock high too long, chip off", "out_of_range": "at the end of its range",
     "id_no_answer": "no answer to 9F", "cs_each_byte": "CS let go after every byte",
     "odd_clocks": "clocks not in whole bytes",

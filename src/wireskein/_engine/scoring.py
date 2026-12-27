@@ -124,6 +124,7 @@ class DefaultScorer:
 
     _nmea = _checked
     _modbus_rtu = _checked
+    _midi = _checked
 
     def _markers(self, m):
         return m["match_rate"] * (0.5 + 0.5 * m["balanced"]) if m.get("matched") else 0.0

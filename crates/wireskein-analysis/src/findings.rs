@@ -143,6 +143,7 @@ impl Pieces {
             }
             "uart" => {
                 uart(b, lines, rate, n, &mut self.out);
+                modbus(b, &mut self.out);
                 uneven(b, lines, "baud", rate, &mut self.out);
             }
             "can" => {
@@ -973,6 +974,39 @@ fn led_times(b: &Bus, lines: &[Line], rate: f64, out: &mut Vec<Found>) {
     }
 }
 
+/// Modbus RTU's requests that a device refused (`modbus_refused`), and those that none answered, on a line that carries
+/// answers too (`modbus_no_answer`; the last of a recording may still be answered after it, and unit 0 is everyone, who
+/// answer nothing).
+fn modbus(b: &Bus, out: &mut Vec<Found>) {
+    let ms = items(b.lay, "modbus_rtu");
+    let answered = ms.iter().any(|m| m["kind"] == "answer");
+    for (k, m) in ms.iter().enumerate() {
+        let next = ms.get(k + 1);
+        let (kind, more) = if m["error"].is_i64() || m["error"].is_u64() {
+            // (5: taken, and still at work)
+            if m["error"] == 5 {
+                continue;
+            }
+            let more = json!({"unit": m["unit"], "function": m["function"], "error": m["error"]});
+            ("modbus_refused", more)
+        } else if answered && m["kind"] == "request" && m["unit"] != 0 && next.is_some_and(|x| x["kind"] == "request") {
+            let more = json!({"unit": m["unit"], "function": m["function"]});
+            ("modbus_no_answer", more)
+        } else {
+            continue;
+        };
+        out.push(Found {
+            kind,
+            level: ERROR,
+            claim: b.i,
+            lines: b.roles.values().cloned().collect(),
+            s: tick(m, "s"),
+            e: tick(m, "e"),
+            more,
+        });
+    }
+}
+
 /// The ends of an HX711's 24 bits: what it gives for a voltage past them.
 const FULL: [i64; 2] = [-0x80_0000, 0x7f_ffff];
 
@@ -1071,7 +1105,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 32] = [
+pub const NAMES: [(&str, &str); 34] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1093,6 +1127,8 @@ pub const NAMES: [(&str, &str); 32] = [
     ("led_changed", "LED colour changed"),
     ("led_paused", "paused in the middle"),
     ("led_timing", "LED pulse out of range"),
+    ("modbus_refused", "Modbus request refused"),
+    ("modbus_no_answer", "Modbus request not answered"),
     ("chip_off", "clock high too long, chip off"),
     ("out_of_range", "at the end of its range"),
     ("id_no_answer", "no answer to 9F"),

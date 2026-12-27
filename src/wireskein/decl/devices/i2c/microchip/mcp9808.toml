@@ -1,0 +1,59 @@
+# Written by hand from the data sheet: a temperature sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "MCP9808"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x06
+value = 0x0054
+
+[[identify]]
+register = 0x07
+value = 0x0400
+
+[[register]]
+address = 0x01
+name = "CONFIG"
+
+[[register]]
+address = 0x02
+name = "T_UPPER"
+
+[[register]]
+address = 0x03
+name = "T_LOWER"
+
+[[register]]
+address = 0x04
+name = "T_CRIT"
+
+[[register]]
+address = 0x05
+name = "T_A"
+
+[[register]]
+address = 0x06
+name = "Manufacturer ID"
+
+[[register]]
+address = 0x07
+name = "Device ID"
+
+[[register]]
+address = 0x08
+name = "Resolution"
+
+[[value]]
+name = "temperature"
+of = [0x05]
+type = "s13"
+scale = 1
+per = 16
+unit = "°C"
+digits = 4

@@ -111,34 +111,48 @@ pub(crate) fn read(addr: i64, txs: &[Tx]) -> Option<Match> {
     let mut part: Option<(Value, u8, Vec<u8>)> = None; // a command whose values are still to come: its start, code, values
     for t in txs.iter().filter(|t| t.addr == addr && t.read == Some(false) && t.ack) {
         let mut b = &t.bytes[..];
+        let n = b.len();
+        // where its byte i starts, of bytes as long as each other after the address (the first with what is before), and
+        // where the bytes before i end
+        let of = |i: usize| match (t.s.as_i64(), t.e.as_i64()) {
+            (Some(s), Some(e)) if i > 0 => json!(s + (e - s) * (i as i64 + 1) / (n as i64 + 1)),
+            _ => t.s.clone(),
+        };
+        let to = |i: usize| match of(i).as_i64() {
+            Some(x) if i < n && t.e.is_i64() => json!(x - 1),
+            _ => t.e.clone(),
+        };
+        let mut done = 0; // (its bytes that are messages already)
         while let Some((&control, rest)) = b.split_first() {
             if control & 0x3F != 0 {
                 return None; // (no control byte: no such display)
             }
-            let n = if control & 0x80 != 0 {
+            let long = if control & 0x80 != 0 {
                 rest.len().min(1)
             } else {
                 rest.len()
             };
-            let (run, after) = rest.split_at(n);
+            let (run, after) = rest.split_at(long);
             b = after;
+            let end = n - after.len();
             if control & 0x40 != 0 && !run.is_empty() {
                 part = None;
                 pixels += run.len();
                 if out.last().is_none_or(|m| m["command"] != "PIXELS") {
                     run_of = 0;
-                    out.push(json!({"s": t.s, "command": "PIXELS"}));
+                    out.push(json!({"s": of(done), "command": "PIXELS"}));
                 }
                 run_of += run.len();
                 let last = out.last_mut().expect("just put in");
-                last["e"] = t.e.clone();
+                done = end;
+                last["e"] = to(end);
                 last["count"] = json!(run_of);
                 last["text"] = json!(format!("pixels, {run_of} bytes"));
                 continue;
             }
-            for &x in run {
+            for (i, &x) in (end - run.len()..).zip(run) {
                 let (at, c, a) = match part.take() {
-                    None => (t.s.clone(), x, vec![]),
+                    None => (of(done), x, vec![]),
                     Some((at, c, mut a)) => {
                         a.push(x);
                         (at, c, a)
@@ -148,19 +162,20 @@ pub(crate) fn read(addr: i64, txs: &[Tx]) -> Option<Match> {
                     part = Some((at, c, a));
                     continue;
                 }
+                done = i + 1;
                 match told(c, &a).filter(|_| a.first().is_none_or(|&x| fits(c, x))) {
                     None => {
                         unknown += 1;
                         let all: Vec<u8> = std::iter::once(c).chain(a).collect();
                         out.push(
-                            json!({"s": at, "e": t.e, "command": format!("0x{c:02x}"), "known": false,
+                            json!({"s": at, "e": to(done), "command": format!("0x{c:02x}"), "known": false,
                                         "text": hex(&all)}),
                         );
                     }
                     Some((command, text)) => {
                         known += 1;
                         sure += (codes.insert(c) && !a.is_empty() && telling(c)) as usize;
-                        out.push(json!({"s": at, "e": t.e, "command": command, "text": text}));
+                        out.push(json!({"s": at, "e": to(done), "command": command, "text": text}));
                     }
                 }
             }

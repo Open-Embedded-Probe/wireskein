@@ -1,0 +1,74 @@
+# Written by hand from the data sheet: a temperature and humidity sensor (an HTU21D and an SHT21 have the same commands).
+format = "wireskein-device/1"
+
+[device]
+name = "Si7021 / HTU21D / SHT21"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x40]
+command_bytes = 1
+crc = { poly = 0x31, init = 0x00, word = 2 }
+
+[[command]]
+code = 0xE3
+name = "measure temperature, clock stretched"
+args = 0
+response = 3
+
+[[command]]
+code = 0xF3
+name = "measure temperature"
+args = 0
+response = 3
+
+[[command]]
+code = 0xE5
+name = "measure humidity, clock stretched"
+args = 0
+response = 3
+
+[[command]]
+code = 0xF5
+name = "measure humidity"
+args = 0
+response = 3
+
+[[command]]
+code = 0xE0
+name = "read temperature of the last humidity"
+args = 0
+response = 2
+
+[[command]]
+code = 0xE6
+name = "write user register"
+args = 1
+
+[[command]]
+code = 0xE7
+name = "read user register"
+args = 0
+response = 1
+
+[[command]]
+code = 0xFE
+name = "reset"
+args = 0
+
+[[value]]
+name = "temperature"
+of = [0xE3, 0xF3, 0xE0]
+scale = 175.72
+per = 65536
+offset = -46.85
+unit = "°C"
+digits = 2
+
+[[value]]
+name = "humidity"
+of = [0xE5, 0xF5]
+scale = 125
+per = 65536
+offset = -6
+unit = "%RH"
+digits = 2

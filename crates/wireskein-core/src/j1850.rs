@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 const GLITCH_S: f64 = 10e-6;
 const SOF_S: (f64, f64) = (163e-6, 240e-6);
 const SYMBOL_S: (f64, f64) = (34e-6, 163e-6);
+const COVERED: f64 = 0.5; // of the line's changes, in frames at least: a UART's bytes hold one here and there
 
 pub fn crc8(data: &[u8]) -> u8 {
     let mut c = 0xFFu8;
@@ -69,11 +70,11 @@ fn split(x: &[f64]) -> f64 {
     (median(&lo) + median(&hi)) / 2.0
 }
 
-/// The frames on a line: {s, e, bytes, ok}.
-pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
+/// The frames on a line, {s, e, bytes, ok}, and how much of the line's changes they are.
+fn frames(ch: &Channel, n: i64, rate: f64) -> (Vec<Map<String, Value>>, f64) {
     let (d, v) = line_runs(ch, n, rate);
     if d.len() < 20 {
-        return vec![];
+        return (vec![], 0.0);
     }
     let sp: Vec<f64> = (0..2u8)
         .map(|l| {
@@ -87,14 +88,14 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
         starts.push(acc);
         acc += x;
     }
-    let mut out = vec![];
+    let (mut out, mut covered) = (vec![], 0);
     let mut i = 0usize;
     while i < d.len() {
         if !(v[i] == 1 && d[i] >= SOF_S.0 && d[i] <= SOF_S.1) {
             i += 1;
             continue;
         }
-        let s0 = starts[i];
+        let (s0, first) = (starts[i], i);
         let (mut bits, mut j) = (vec![], i + 1);
         while j < d.len() && d[j] >= SYMBOL_S.0 && d[j] <= SYMBOL_S.1 {
             let short = d[j] < sp[v[j] as usize];
@@ -105,6 +106,7 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
         if bits.len() < 16 || !bits.len().is_multiple_of(8) {
             continue;
         }
+        covered += j - first;
         let data: Vec<u8> = bits
             .chunks(8)
             .map(|c| c.iter().fold(0u8, |a, &b| (a << 1) | b))
@@ -116,13 +118,13 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
             ("ok", json!(crc8(&data[..data.len() - 1]) == data[data.len() - 1])),
         ]));
     }
-    out
+    (out, covered as f64 / d.len() as f64)
 }
 
 fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
-    let fr = frames(ch, n, rate);
+    let (fr, covered) = frames(ch, n, rate);
     let good = fr.iter().filter(|f| f["ok"] == json!(true)).count();
-    if good < 2 {
+    if good < 2 || covered < COVERED {
         return None;
     }
     // each frame's CRC8 and its SOF / symbols of VPW's lengths

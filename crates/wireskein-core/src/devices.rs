@@ -24,22 +24,41 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/analog/adxl345.toml",
     "i2c/aosong/aht20.toml",
     "i2c/bosch/bme280.toml",
+    "i2c/bosch/bme680.toml",
+    "i2c/bosch/bmp180.toml",
     "i2c/bosch/bmp280.toml",
+    "i2c/bosch/bmp388.toml",
+    "i2c/bosch/bmp390.toml",
+    "i2c/bosch/bno055.toml",
+    "i2c/broadcom/apds9960.toml",
     "i2c/hitachi/hd44780.toml",
+    "i2c/honeywell/hmc5883l.toml",
     "i2c/invensense/mpu6050.toml",
+    "i2c/invensense/mpu6500.toml",
+    "i2c/invensense/mpu9250.toml",
     "i2c/maxim/ds3231.toml",
     "i2c/maxim/max30102.toml",
+    "i2c/microchip/mcp9808.toml",
     "i2c/nxp/pcf8563.toml",
     "i2c/qst/qmp6988.toml",
+    "i2c/rohm/bh1750.toml",
     "i2c/sensirion/scd4x.toml",
     "i2c/sensirion/sgp30.toml",
     "i2c/sensirion/sht30.toml",
     "i2c/sensirion/sht4x.toml",
+    "i2c/sensirion/shtc3.toml",
+    "i2c/silabs/si7021.toml",
     "i2c/solomon/ssd1306.toml",
     "i2c/st/lis3dh.toml",
+    "i2c/st/lps22hb.toml",
+    "i2c/st/lsm6ds3.toml",
+    "i2c/st/lsm6dsl.toml",
+    "i2c/st/lsm6dso.toml",
     "i2c/st/vl53l0x.toml",
     "i2c/ti/ads1115.toml",
+    "i2c/ti/hdc1080.toml",
     "i2c/ti/ina226.toml",
+    "i2c/ti/tmp117.toml",
     "i2c/titan/tm1637.toml",
     "spi/flash/spi_nor.toml",
     "spi/radio/cc1101.toml",
@@ -410,6 +429,9 @@ fn raw(kind: &str, b: &[u8]) -> Option<i64> {
         // (twenty bits, at the top or at the bottom of three bytes)
         "u20" => be(b.get(..3)?) >> 4,
         "u20low" => be(b.get(..3)?) & 0xF_FFFF,
+        "u24le" => be(&[*b.get(2)?, b[1], b[0]]),
+        // (the lowest thirteen bits, signed)
+        "s13" => ((u16::from_be_bytes(two()?) << 3) as i16 >> 3) as i64,
         _ => return None,
     })
 }
@@ -494,7 +516,7 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
         .map(|c| (get_i(c, "code", -1), c))
         .collect();
     let crc = d.get("crc").and_then(|v| v.as_table());
-    let (mut known, mut unknown, mut passed, mut failed) = (0, 0, 0, 0);
+    let (mut known, mut unknown, mut passed, mut failed, mut again) = (0, 0, 0, 0, 0);
     let mut msgs = vec![];
     let mut pending: Option<&toml::Table> = None;
     for t in txs.iter().filter(|t| t.addr == addr) {
@@ -551,8 +573,10 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             } else {
                 values(p, get_i(c, "code", -1), b, None)
             };
-            // (else it was asked whether it is ready)
-            if !vals.is_empty() || checked || b.len() >= want {
+            // (it measures on: each read, one more answer; else it was asked whether it is ready)
+            if c.get("again").and_then(|v| v.as_bool()) == Some(true) {
+                again += usize::from(b.len() == want);
+            } else if !vals.is_empty() || checked || b.len() >= want {
                 pending = None;
             }
             let said = if vals.is_empty() { spaced(b) } else { said };
@@ -570,7 +594,7 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     }
     let level = if passed >= 2 && failed == 0 {
         "identified"
-    } else if (known >= 3 || passed > 0 && failed == 0) && known as f64 / (known + unknown) as f64 >= 0.8 {
+    } else if (known + again >= 3 || passed > 0 && failed == 0) && known as f64 / (known + unknown) as f64 >= 0.8 {
         "consistent"
     } else {
         "address_only"
@@ -643,8 +667,11 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
         {
             accesses += 1;
             for &(reg, val) in &ident {
-                if reg == pt {
-                    if b[0] as i64 == val {
+                // (its whole register: a maker's many parts begin alike)
+                if reg == pt
+                    && let Some(b) = b.get(..step as usize)
+                {
+                    if be(b) == val {
                         hits += 1;
                     } else {
                         misses += 1;
@@ -728,6 +755,19 @@ fn merge_indistinguishable(ms: Vec<Match>) -> Vec<Match> {
     keep
 }
 
+/// How much of what was asked at an address a part has (its registers, its commands); None: it is not this part, its
+/// identity was read and is another.
+fn fit(m: &Match) -> Option<f64> {
+    if m.evidence.get("identity_misses").and_then(|v| v.as_i64()).unwrap_or(0) > 0 {
+        return None;
+    }
+    let asked: Vec<&str> = (m.messages.iter())
+        .filter_map(|x| ["read", "write", "command"].iter().find_map(|k| x.get(k)?.as_str()))
+        .collect();
+    let has = asked.iter().filter(|n| !n.starts_with("0x")).count();
+    Some(has as f64 / asked.len().max(1) as f64)
+}
+
 /// The packs on an I2C bus's transactions: identified / consistent ones are claims; packs that only share an address
 /// one candidate list per address.
 pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
@@ -742,7 +782,7 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     }
     let seen: BTreeSet<i64> = txs.iter().filter(|t| t.ack).map(|t| t.addr).collect();
     let mut claims = vec![];
-    let mut cands: BTreeMap<i64, BTreeSet<String>> = seen.iter().map(|&a| (a, BTreeSet::new())).collect();
+    let mut cands: BTreeMap<i64, Vec<(f64, String)>> = BTreeMap::new();
     for p in packs.i2c(&seen) {
         let d = device(&p);
         let (kind, addrs) = (kind(&p), addresses(d));
@@ -757,7 +797,7 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
                     m.evidence.insert("pack".into(), json!(p["_file"].as_str()));
                     claims.push(m);
                 } else if kind == ADS1115 {
-                    cands.entry(a).or_default().insert(name(d));
+                    cands.entry(a).or_default().push((0.0, name(d)));
                 }
             }
             continue;
@@ -774,7 +814,9 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
             };
             let Some(mut m) = m else { continue };
             if m.level == "address_only" {
-                cands.entry(a).or_default().insert(m.device.clone());
+                if let Some(fit) = fit(&m) {
+                    cands.entry(a).or_default().push((fit, m.device.clone()));
+                }
                 continue;
             }
             m.evidence.insert("address".into(), json!(a));
@@ -786,7 +828,10 @@ pub fn match_i2c(txs: &[Tx], packs: &PackSet) -> Vec<Match> {
     let known: BTreeSet<Option<i64>> = out.iter().map(|m| m.evidence["address"].as_i64()).collect();
     // (what it is, is told: no list of what else has its address)
     for a in seen.into_iter().filter(|a| !known.contains(&Some(*a))) {
-        let names = &cands[&a];
+        // (what fits best first)
+        let mut names = cands.remove(&a).unwrap_or_default();
+        names.sort_by(|x, y| y.0.total_cmp(&x.0).then_with(|| x.1.cmp(&y.1)));
+        let names: Vec<String> = names.into_iter().map(|x| x.1).collect();
         if !names.is_empty() {
             out.push(Match {
                 device: "candidates".into(),

@@ -613,3 +613,43 @@ fn an_hx711_turned_off_by_its_clock_and_one_out_of_range() {
         "{f:?}"
     );
 }
+
+#[test]
+fn a_modbus_request_refused_and_one_nobody_answers() {
+    // 9600 baud, 6 ms of silence after each message
+    let sent = |ms: &[&[u8]]| {
+        let (mut e, mut t, mut level) = (vec![], 20_000.0f64, 1u8);
+        for m in ms {
+            let mut crc = 0xFFFFu16;
+            for &x in *m {
+                crc ^= x as u16;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xA001 } else { crc >> 1 };
+                }
+            }
+            for x in m.iter().copied().chain(crc.to_le_bytes()) {
+                for k in 0..10 {
+                    let l = if k == 0 { 0 } else { (x as u16 | 0x100) >> (k - 1) & 1 } as u8;
+                    if l != level {
+                        e.push(t.round() as i64);
+                        level = l;
+                    }
+                    t += HZ / 9600.0;
+                }
+            }
+            t += 60_000.0;
+        }
+        found(vec![line("RX", 1, e)], t as i64)
+    };
+    let (ask, told): (&[u8], &[u8]) = (&[1, 3, 0, 0, 0, 2], &[1, 3, 4, 0, 255, 1, 226]);
+    let (other, no): (&[u8], &[u8]) = (&[5, 3, 0, 10, 0, 1], &[5, 0x83, 2]);
+    assert_eq!(sent(&[ask, told, other]), Vec::<Value>::new());
+    // (a line of the master's own has no answers: none is missed)
+    assert_eq!(sent(&[ask, ask, other]), Vec::<Value>::new());
+    let f = sent(&[ask, told, other, no]);
+    assert_eq!(kinds(&f), ["modbus_refused"], "{f:?}");
+    assert_eq!((&f[0]["unit"], &f[0]["error"]), (&json!(5), &json!(2)));
+    let f = sent(&[ask, told, other, ask, told]);
+    assert_eq!(kinds(&f), ["modbus_no_answer"], "{f:?}");
+    assert_eq!((&f[0]["unit"], &f[0]["lines"]), (&json!(5), &json!(["RX"])));
+}

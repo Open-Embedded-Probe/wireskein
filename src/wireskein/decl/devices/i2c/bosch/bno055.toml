@@ -1,0 +1,121 @@
+# Written by hand from the data sheet: an orientation sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "BNO055"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x28, 0x29]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0xA0
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x07
+name = "PAGE_ID"
+
+[[register]]
+address = 0x08
+name = "ACC_DATA_X"
+
+[[register]]
+address = 0x0E
+name = "MAG_DATA_X"
+
+[[register]]
+address = 0x14
+name = "GYR_DATA_X"
+
+[[register]]
+address = 0x1A
+name = "EUL_HEADING"
+
+[[register]]
+address = 0x1C
+name = "EUL_ROLL"
+
+[[register]]
+address = 0x1E
+name = "EUL_PITCH"
+
+[[register]]
+address = 0x20
+name = "QUA_DATA_W"
+
+[[register]]
+address = 0x28
+name = "LIA_DATA_X"
+
+[[register]]
+address = 0x2E
+name = "GRV_DATA_X"
+
+[[register]]
+address = 0x34
+name = "TEMP"
+
+[[register]]
+address = 0x35
+name = "CALIB_STAT"
+
+[[register]]
+address = 0x39
+name = "SYS_STATUS"
+
+[[register]]
+address = 0x3A
+name = "SYS_ERR"
+
+[[register]]
+address = 0x3B
+name = "UNIT_SEL"
+
+[[register]]
+address = 0x3D
+name = "OPR_MODE"
+
+[[register]]
+address = 0x3E
+name = "PWR_MODE"
+
+[[register]]
+address = 0x3F
+name = "SYS_TRIGGER"
+
+[[value]]
+name = "w"
+of = [0x20]
+type = "s16le"
+scale = 1
+per = 16384
+digits = 4
+
+[[value]]
+name = "x"
+of = [0x22]
+type = "s16le"
+scale = 1
+per = 16384
+digits = 4
+
+[[value]]
+name = "y"
+of = [0x24]
+type = "s16le"
+scale = 1
+per = 16384
+digits = 4
+
+[[value]]
+name = "z"
+of = [0x26]
+type = "s16le"
+scale = 1
+per = 16384
+digits = 4

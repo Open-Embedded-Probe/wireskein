@@ -1,4 +1,4 @@
-# Written by hand from the data sheet: a current and power monitor (the first byte of its maker's number, 0x5449).
+# Written by hand from the data sheet: a current and power monitor (its maker's number, 0x5449, is an HDC1080's too).
 format = "wireskein-device/1"
 
 [device]
@@ -10,8 +10,8 @@ pointer_bytes = 1
 register_bytes = 2
 
 [[identify]]
-register = 0xFE
-value = 0x54
+register = 0xFF
+value = 0x2260
 
 [[register]]
 address = 0x00

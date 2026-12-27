@@ -35,7 +35,13 @@ def found(txs, every=False):
 
 ID = [("MPU-6050", 0x68, 0x75, [0x68]), ("BME280", 0x76, 0xD0, [0x60]), ("BMP280", 0x77, 0xD0, [0x58]),
       ("ADXL345", 0x53, 0x00, [0xE5]), ("VL53L0X", 0x29, 0xC0, [0xEE]), ("MAX30102", 0x57, 0xFF, [0x15]),
-      ("LIS3DH / LIS3DE", 0x18, 0x0F, [0x33]), ("INA226", 0x40, 0xFE, [0x54, 0x49])]
+      ("LIS3DH / LIS3DE", 0x18, 0x0F, [0x33]), ("INA226", 0x40, 0xFF, [0x22, 0x60]),
+      ("HDC1080", 0x40, 0xFF, [0x10, 0x50]), ("TMP117", 0x48, 0x0F, [0x01, 0x17]),
+      ("MCP9808", 0x18, 0x07, [0x04, 0x00]), ("MPU-6500", 0x68, 0x75, [0x70]), ("MPU-9250", 0x68, 0x75, [0x71]),
+      ("LSM6DS3", 0x6A, 0x0F, [0x69]), ("LSM6DSL / LSM6DS3TR-C", 0x6B, 0x0F, [0x6A]),
+      ("LSM6DSO / LSM6DSOX", 0x6B, 0x0F, [0x6C]), ("LPS22HB", 0x5D, 0x0F, [0xB1]), ("BNO055", 0x28, 0x00, [0xA0]),
+      ("BME680 / BME688", 0x77, 0xD0, [0x61]), ("BMP180 / BMP085", 0x77, 0xD0, [0x55]), ("BMP388", 0x76, 0x00, [0x50]),
+      ("BMP390", 0x77, 0x00, [0x60]), ("APDS-9960", 0x39, 0x92, [0xAB]), ("HMC5883L", 0x1E, 0x0A, [0x48, 0x34, 0x33])]
 
 
 @pytest.mark.parametrize("name,addr,reg,value", ID, ids=[x[0] for x in ID])
@@ -43,12 +49,14 @@ def test_a_part_by_its_identity(name, addr, reg, value):
     (d,) = found([W(addr, reg), R(addr, *value), W(addr, 0x20, 0x57), W(addr, reg), R(addr, *value)])
     assert (d["device"], d["level"]) == (name, "identified")
     # another value there is another part
-    assert not found([W(addr, reg), R(addr, value[0] ^ 1, *value[1:]), W(addr, 0x20, 0x57)])
+    assert not found([W(addr, reg), R(addr, value[0] ^ 0x80, *value[1:]), W(addr, 0x20, 0x57)])
 
 
 CRC = [("SHT4x", 0x44, [W(0x44, 0xFD), R(0x44, *words(0x6123, 0x8abc))], "measure, high precision"),
        ("SCD4x", 0x62, [W(0x62, 0x21, 0xB1), W(0x62, 0xEC, 0x05), R(0x62, *words(612, 0x6123, 0x8abc))],
         "read measurement"),
+       ("SHTC3 / SHTC1", 0x70, [W(0x70, 0x35, 0x17), W(0x70, 0x78, 0x66), R(0x70, *words(0x6123, 0x8abc)),
+                                W(0x70, 0xB0, 0x98)], "measure, temperature first"),
        ("SGP30", 0x58, [W(0x58, 0x20, 0x03), W(0x58, 0x20, 0x08), R(0x58, *words(400, 12))], "measure air quality"),
        ("SHT30 | SHT31", 0x44, [W(0x44, 0x24, 0x00), R(0x44, *words(0x6123, 0x8abc))], None)]
 
@@ -83,9 +91,45 @@ def test_what_an_answer_is_worth():
     assert [m["text"] for m in d["messages"]] == [
         "read WHO_AM_I: 68", "write PWR_MGMT_1: 00",
         f"read ACCEL_XOUT: {bytes(burst).hex(' ')} (temperature 28.34 \u00b0C)"]
-    (d,) = found([W(0x40, 0xFE), R(0x40, 0x54, 0x49), W(0x40, 1), R(0x40, 0xFF, 0x38), W(0x40, 2), R(0x40, 0x0A, 0x50)])
+    (d,) = found([W(0x40, 0xFF), R(0x40, 0x22, 0x60), W(0x40, 1), R(0x40, 0xFF, 0x38), W(0x40, 2), R(0x40, 0x0A, 0x50)])
     assert [m["text"] for m in d["messages"]][1:] == ["read Shunt Voltage: ff 38 (shunt voltage -0.5000 mV)",
                                                       "read Bus Voltage: 0a 50 (bus voltage 3.300 V)"]
+
+
+def test_a_maker_s_number_is_no_part_s():
+    """0x5449 is Texas Instruments', which an INA226 and an HDC1080 both give."""
+    assert not found([W(0x40, 0xFE), R(0x40, 0x54, 0x49), W(0x40, 0), R(0x40, 0x61, 0x23)])
+
+
+def test_a_sensor_s_values_each_in_its_own_way():
+    (d,) = found([W(0x18, 7), R(0x18, 4, 0), W(0x18, 5), R(0x18, 0xC1, 0x94), W(0x18, 5), R(0x18, 0x1F, 0xF8)])
+    assert [m["values"][0]["value"] for m in d["messages"][1:]] == [25.25, -0.5]         # (its flags on top)
+    (d,) = found([W(0x5C, 0x0F), R(0x5C, 0xB1), W(0x5C, 0x28), R(0x5C, 0x00, 0x50, 0x3F, 0xC4, 0x09)])
+    assert d["messages"][1]["text"].endswith("(pressure 1013.00 hPa, temperature 25.00 \u00b0C)")
+    (d,) = found([W(0x48, 0x0F), R(0x48, 1, 0x17), W(0x48, 0), R(0x48, 0x0C, 0x80), W(0x48, 0), R(0x48, 0xFF, 0x80)])
+    assert [m["values"][0]["value"] for m in d["messages"][1:]] == [25.0, -1.0]
+
+
+def test_an_si7021_with_its_checks_or_without():
+    def word(v):
+        w = v.to_bytes(2, "big")
+        return w + bytes([devices.crc8(w, 0x31, 0)])
+    (d,) = found([W(0x40, 0xF3), R(0x40, *word(0x683A)), W(0x40, 0xF5), R(0x40, *word(0x7C80))])
+    assert (d["device"], d["level"]) == ("Si7021 / HTU21D / SHT21", "identified")
+    assert [m["text"] for m in d["messages"] if "response_to" in m] == [
+        "measure temperature: temperature 24.69 \u00b0C", "measure humidity: humidity 54.79 %RH"]
+    (d,) = found([W(0x40, 0xF5), R(0x40, 0x7C, 0x80), W(0x40, 0xE0), R(0x40, 0x68, 0x3A)] * 2)
+    assert (d["level"], d["messages"][3]["values"][0]["value"]) == ("consistent", 24.69)
+
+
+def test_a_light_sensor_told_once_and_read_on_and_on():
+    (d,) = found([W(0x23, 0x01), W(0x23, 0x10)] + [R(0x23, 0x01, 0x2C)] * 3)
+    assert (d["device"], d["level"]) == ("BH1750", "consistent")
+    assert [m["text"] for m in d["messages"]] == ["power on", "measure continuously, 1 lx steps"] + [
+        "measure continuously, 1 lx steps: light 250.0 lx"] * 3
+    # a port expander there: its registers are none of these; one read is too little
+    assert not found([W(0x23, 0x00, 0xFF), W(0x23, 0x12), R(0x23, 0x01, 0x2C), W(0x23, 0x12), R(0x23, 0x01, 0x2C)])
+    assert not found([W(0x23, 0x10), R(0x23, 0x01, 0x2C)])
 
 
 def test_an_aht20_with_its_check_or_without():
@@ -125,7 +169,11 @@ def test_two_of_a_part_are_two():
                                                                                          ("SHT30", 0x45, 2)]
     named = [(d["evidence"]["address"], d["evidence"]["chips"])
              for d in found([*txs, W(0x76, 0xF7), R(0x76, 1)], every=True) if d["level"] == "address_only"]
-    assert named == [(0x76, ["BME280", "BMP280"])]
+    # (what has the register read first)
+    assert named == [(0x76, ["BME280", "BMP280", "BME680 / BME688", "BMP388", "BMP390"])]
+    # none whose identity was read and is another
+    named = [d["evidence"]["chips"] for d in found([W(0x76, 0xD0), R(0x76, 0x99)], every=True)]
+    assert named == [["BMP388", "BMP390"]]
 
 
 def test_a_clock_by_the_time_it_tells():
@@ -158,6 +206,12 @@ def test_an_oled_set_up_and_drawn(each):
         "drawn row by row", "right to left", "bottom to top", "row wiring 0x12", "contrast 207", "precharge 0xf1",
         "row level 0x40", "shows what is drawn", "not inverted", "scrolling off", "display on", "columns 0 to 127",
         "pages 0 to 7", "pixels, 64 bytes"]
+    # each where its own bytes are, none over another
+    ms = d["messages"]
+    assert all(a["s"] < a["e"] < b["s"] for a, b in zip(ms, ms[1:]))
+    if not each:
+        byte = 9 / 400e3 * 8e6
+        assert abs(ms[1]["e"] - ms[1]["s"] - 2 * byte) < 0.1 * byte and abs(ms[4]["e"] - ms[4]["s"] - byte) < 0.1 * byte
 
 
 def test_an_oled_drawn_a_page_at_a_time():

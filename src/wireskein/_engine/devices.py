@@ -182,7 +182,8 @@ def address_table() -> dict[int, list[str]]:
 # how a value of an answer is written ([[value]]'s `type`): its bytes, their order, whether it has a sign
 TYPES = {"u8": (1, "big", False), "s8": (1, "big", True), "u16": (2, "big", False), "s16": (2, "big", True),
          "u16le": (2, "little", False), "s16le": (2, "little", True), "u20": (3, "big", False),
-         "u20low": (3, "big", False)}               # (twenty bits, at the top or at the bottom of three bytes)
+         "u20low": (3, "big", False),               # (twenty bits, at the top or at the bottom of three bytes)
+         "u24le": (3, "little", False), "s13": (2, "big", False)}       # (s13: the lowest thirteen bits, signed)
 
 
 def _values(pack, of: int, b: bytes, step: int | None) -> list[dict]:
@@ -197,6 +198,7 @@ def _values(pack, of: int, b: bytes, step: int | None) -> list[dict]:
                 continue
             raw = int.from_bytes(b[at:at + size], order, signed=signed)
             raw = raw >> 4 if v.get("type") == "u20" else raw & 0xFFFFF if v.get("type") == "u20low" else raw
+            raw = ((raw & 0x1FFF) ^ 0x1000) - 0x1000 if v.get("type") == "s13" else raw
             got = raw * float(v.get("scale", 1)) / float(v.get("per", 1)) + float(v.get("offset", 0))
             out.append({"name": v["name"], "value": float(f"{got:.{int(v.get('digits', 0))}f}"),
                         "unit": v.get("unit", "")})
@@ -239,7 +241,7 @@ def _i2c_command_table(pack, txs) -> Match | None:
     cb = int(d.get("command_bytes", 2))
     table = {int(c["code"]): c for c in pack.get("command", [])}
     crc = d.get("crc")
-    known = unknown = passed = failed = 0
+    known = unknown = passed = failed = again = 0
     msgs = []
     pending = None
     for t in txs:
@@ -275,14 +277,16 @@ def _i2c_command_table(pack, txs) -> Match | None:
             text = f"{pending['name']}: {_said(pack, vals) or b.hex(' ')}{', wrong CRC' if crc_ok is False else ''}"
             msgs.append({**_span(t), "response_to": pending["name"], "bytes": b.hex(), "crc_ok": crc_ok,
                          **({"values": vals} if vals else {}), "text": text})
-            if vals or whole or len(b) >= int(pending["response"]):         # (else it was asked whether it is ready)
+            if pending.get("again"):                                        # (it measures on: each read, one more answer)
+                again += len(b) == int(pending["response"])
+            elif vals or whole or len(b) >= int(pending["response"]):       # (else it was asked whether it is ready)
                 pending = None
     if known + unknown == 0:
         return None
     ev = {"known_commands": known, "unknown_commands": unknown, "crc_passed": passed, "crc_failed": failed}
     if passed >= 2 and failed == 0:
         level = "identified"
-    elif (known >= 3 or passed and not failed) and known / (known + unknown) >= 0.8:
+    elif (known + again >= 3 or passed and not failed) and known / (known + unknown) >= 0.8:
         level = "consistent"
     else:
         level = "address_only"
@@ -324,8 +328,8 @@ def _i2c_register_map(pack, txs) -> Match | None:
         elif t["rw"] == "read" and b and ptr is not None:
             accesses += 1
             for reg, val in ident:
-                if reg == ptr:
-                    if b[0] == val:
+                if reg == ptr and len(b) >= step:                  # (its whole register: a maker's many parts begin alike)
+                    if int.from_bytes(b[:step], "big") == val:
                         hits += 1
                     else:
                         misses += 1
@@ -343,6 +347,15 @@ def _i2c_register_map(pack, txs) -> Match | None:
     return Match(d["name"], level, ev, msgs)
 
 
+def _fit(m: Match) -> float | None:
+    """How much of what was asked at an address a part has (its registers, its commands); None: it is not this part, its
+    identity was read and is another."""
+    if m.evidence.get("identity_misses"):
+        return None
+    asked = [x.get("read", x.get("write", x.get("command"))) for x in m.messages if "response_to" not in x]
+    return sum(not n.startswith("0x") for n in asked) / max(1, len(asked))
+
+
 def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> list[Match]:
     """Identified / consistent packs are claims; everything that only shares the bus
     address (packs without evidence, chip-DB names) is one candidate list per address."""
@@ -351,7 +364,7 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
         if p["device"]["kind"] == "tm1637" and (got := tm1637.read(txs)):
             return [Match(p["device"]["name"], "identified", got[0] | {"pack": p["_file"]}, got[1])]
     seen = sorted({t["addr"] for t in txs if t.get("addr_ack")})
-    claims, cands = [], {a: set() for a in seen}
+    claims, cands = [], {a: {} for a in seen}
     for p in packs.i2c(seen):
         kind = p["device"]["kind"]
         if kind == "tm1637":
@@ -368,7 +381,7 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
                     claims.append(Match(p["device"]["name"], "consistent", got[0] | {"address": a, "pack": p["_file"]},
                                         got[1]))
                 else:
-                    cands[a].add(p["device"]["name"])
+                    cands[a][p["device"]["name"]] = 0.0
             continue
         if kind == "oled":
             for a in sorted(set(p["device"]["addresses"]) & set(seen)):
@@ -382,14 +395,16 @@ def match_i2c(txs: list[dict], packs: PackSet, addr_db: dict | None = None) -> l
             if m is None:
                 continue
             if m.level == "address_only":
-                cands[a].add(m.device)
+                if (fit := _fit(m)) is not None:
+                    cands[a][m.device] = fit
                 continue
             m.evidence |= {"address": a, "pack": p["_file"]}
             claims.append(m)
     out = _merge_indistinguishable(claims)
     known = {m.evidence["address"] for m in out}
     for a in (a for a in seen if a not in known):          # (what it is, is told: no list of what else has its address)
-        names = sorted(cands[a] | set((addr_db or {}).get(a, [])))
+        fits = {n: 0.0 for n in (addr_db or {}).get(a, [])} | cands[a]
+        names = sorted(fits, key=lambda n: (-fits[n], n))           # (what fits best first)
         if names:
             out.append(Match("candidates", "address_only", {"address": a, "chips": names}))
     return out

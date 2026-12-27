@@ -264,6 +264,11 @@ kind = "upper"
 over = ["uart"]
 layers = ["modbus_rtu"]
 
+[protocols.midi]
+kind = "upper"
+over = ["uart"]
+layers = ["midi"]
+
 [protocols.markers]
 kind = "upper"
 over = ["uart"]

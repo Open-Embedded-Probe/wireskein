@@ -1,0 +1,103 @@
+# Written by hand from the data sheet: an accelerometer and gyroscope.
+format = "wireskein-device/1"
+
+[device]
+name = "LSM6DS3"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x6A, 0x6B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x69
+
+[[register]]
+address = 0x0D
+name = "INT1_CTRL"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "CTRL1_XL"
+
+[[register]]
+address = 0x11
+name = "CTRL2_G"
+
+[[register]]
+address = 0x12
+name = "CTRL3_C"
+
+[[register]]
+address = 0x13
+name = "CTRL4_C"
+
+[[register]]
+address = 0x14
+name = "CTRL5_C"
+
+[[register]]
+address = 0x15
+name = "CTRL6_C"
+
+[[register]]
+address = 0x16
+name = "CTRL7_G"
+
+[[register]]
+address = 0x17
+name = "CTRL8_XL"
+
+[[register]]
+address = 0x18
+name = "CTRL9_XL"
+
+[[register]]
+address = 0x19
+name = "CTRL10_C"
+
+[[register]]
+address = 0x1E
+name = "STATUS_REG"
+
+[[register]]
+address = 0x20
+name = "OUT_TEMP_L"
+
+[[register]]
+address = 0x22
+name = "OUTX_L_G"
+
+[[register]]
+address = 0x24
+name = "OUTY_L_G"
+
+[[register]]
+address = 0x26
+name = "OUTZ_L_G"
+
+[[register]]
+address = 0x28
+name = "OUTX_L_XL"
+
+[[register]]
+address = 0x2A
+name = "OUTY_L_XL"
+
+[[register]]
+address = 0x2C
+name = "OUTZ_L_XL"
+
+[[value]]
+name = "temperature"
+of = [0x20]
+type = "s16le"
+scale = 1
+per = 16
+offset = 25
+unit = "°C"
+digits = 2

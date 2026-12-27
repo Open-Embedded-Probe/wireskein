@@ -12,6 +12,7 @@ import re
 import numpy as np
 
 from ..stack import Stream
+from . import serial
 
 PRINTABLE = set(range(0x20, 0x7F)) | {0x09, 0x0A, 0x0D}
 
@@ -49,6 +50,29 @@ class Lines:
         return parent.roles, Stream("lines", complete), metrics
 
 
+def _ticks(parent) -> tuple[list[int], float]:
+    """Each byte's first tick, and how long a character is."""
+    return np.asarray(parent.output.items["start"]).tolist(), float(parent.output.meta["char_samples"])
+
+
+class Midi:
+    """MIDI's messages, at its own speed alone."""
+    name = "midi"
+    consumes = "bytes"
+    produces = "messages"
+
+    def propose(self, ctx, parent):
+        if serial.is_midi(parent.params.get("baud")):
+            yield {}
+
+    def run(self, ctx, parent, p):
+        st, cs = _ticks(parent)
+        v = _bytes(parent)
+        ok, bad, msgs = serial.midi((v & 0xFF).astype(np.uint8).tobytes(), st, cs)
+        whole = ok >= serial.MIDI_LEAST * (ok + bad) and (v < 0x100).all()
+        return parent.roles, Stream("messages", msgs), {"checks_passed": ok if whole else 0, "checks_failed": bad}
+
+
 class Nmea:
     name = "nmea"
     consumes = "bytes"
@@ -60,6 +84,7 @@ class Nmea:
     def run(self, ctx, parent, p):
         v = _bytes(parent)
         text = (np.asarray(v, np.int64) & 0xFF).astype(np.uint8).tobytes().decode("latin-1")
+        st, char = _ticks(parent)
         ok = bad = covered = 0
         msgs = []
         for m in re.finditer(r"\$([^$*\r\n]{1,80})\*([0-9A-Fa-f]{2})", text):
@@ -70,7 +95,8 @@ class Nmea:
             if x == cs:
                 ok += 1
                 covered += len(m.group(0))
-                msgs.append(body)
+                msgs.append({"s": st[m.start()], "e": int(st[m.end() - 1] + char) - 1, "sentence": body,
+                             "text": serial.nmea(body)})
             else:
                 bad += 1
         return parent.roles, Stream("messages", msgs), {
@@ -160,9 +186,9 @@ class ModbusRtu:
                 e, m = found
                 ok += 1
                 covered += m
-                msgs.append(vb[pos:pos + m].hex())
+                msgs.append((int(st[pos]), int(st[pos + m - 1] + cs) - 1, vb[pos:pos + m]))
                 pos = e
-        return parent.roles, Stream("messages", msgs), {
+        return parent.roles, Stream("messages", serial.modbus(msgs)), {
             "checks_passed": ok, "checks_failed": bad, "coverage": covered / len(v)}
 
 

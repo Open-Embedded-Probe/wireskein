@@ -1,0 +1,62 @@
+# Written by hand from the data sheet: a temperature sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "TMP117"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x48, 0x49, 0x4A, 0x4B]
+pointer_bytes = 1
+register_bytes = 2
+
+[[identify]]
+register = 0x0F
+value = 0x0117
+
+[[register]]
+address = 0x00
+name = "Temp_Result"
+
+[[register]]
+address = 0x01
+name = "Configuration"
+
+[[register]]
+address = 0x02
+name = "THigh_Limit"
+
+[[register]]
+address = 0x03
+name = "TLow_Limit"
+
+[[register]]
+address = 0x04
+name = "EEPROM_UL"
+
+[[register]]
+address = 0x05
+name = "EEPROM1"
+
+[[register]]
+address = 0x06
+name = "EEPROM2"
+
+[[register]]
+address = 0x07
+name = "Temp_Offset"
+
+[[register]]
+address = 0x08
+name = "EEPROM3"
+
+[[register]]
+address = 0x0F
+name = "Device_ID"
+
+[[value]]
+name = "temperature"
+of = [0x00]
+type = "s16"
+scale = 0.0078125
+unit = "°C"
+digits = 4

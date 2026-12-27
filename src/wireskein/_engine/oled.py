@@ -72,6 +72,14 @@ def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
             continue
         b, k = [int(x) for x in t["bytes"]], 0
         s, e = t.get("start", t.get("s")), t.get("end", t.get("e"))
+        done = 0                                 # (its bytes that are messages already)
+
+        def of(i: int, n: int = len(b), s=s, e=e):
+            """Where its byte i starts, of bytes as long as each other after the address; the first with what is before."""
+            return s if i == 0 or s is None or e is None else s + (e - s) * (i + 1) // (n + 1)
+
+        def to(i: int, n: int = len(b), e=e, of=of):
+            return e if i == n or e is None else of(i) - 1
         while k < len(b):
             if b[k] & 0x3F:                      # (no control byte: no such display)
                 return None
@@ -81,30 +89,31 @@ def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
             if data and run:
                 part, pixels = None, pixels + len(run)
                 if not out or out[-1]["command"] != "PIXELS":
-                    out.append({"s": s, "command": "PIXELS", "count": 0})
+                    out.append({"s": of(done), "command": "PIXELS", "count": 0})
                 last = out[-1]
-                last.update(e=e, count=last["count"] + len(run))
+                done = k
+                last.update(e=to(k), count=last["count"] + len(run))
                 last["text"] = f"pixels, {last['count']} bytes"
                 continue
-            for x in run:
+            for i, x in enumerate(run, k - len(run)):
                 if part is None:
-                    part = (s, x, [])
+                    part = (of(done), x, [])
                 else:
                     part[2].append(x)
                 at, c, a = part
                 if len(a) < takes(c):
                     continue
-                part = None
+                part, done = None, i + 1
                 m = told(c, a)
                 if m is None or a and not fits(c, a):
                     unknown += 1
-                    out.append({"s": at, "e": e, "command": f"0x{c:02x}", "known": False,
+                    out.append({"s": at, "e": to(done), "command": f"0x{c:02x}", "known": False,
                                 "text": " ".join(f"0x{v:02x}" for v in [c, *a])})
                     continue
                 known += 1
                 sure += bool(a) and c not in codes and len(SETTINGS[c][1]) < 128
                 codes.add(c)
-                out.append({"s": at, "e": e, **m})
+                out.append({"s": at, "e": to(done), **m})
     if known < COMMANDS or known < KNOWN * (known + unknown) or not (pixels or sure >= SURE):
         return None
     name = "SSD1306" if codes & {0x8D, 0x21, 0x22} else "SH1106" if 0xAD in codes else "SSD1306 / SH1106"

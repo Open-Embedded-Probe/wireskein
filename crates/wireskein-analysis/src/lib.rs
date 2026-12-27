@@ -33,7 +33,7 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
     match protocol {
         "i2c" => &["transactions"],
         "spi" => &["sd", "commands", "transfers"],
-        "uart" => &["nmea", "modbus_rtu", "lines", "bytes"],
+        "uart" => &["nmea", "modbus_rtu", "midi", "lines", "bytes"],
         "lin" => &["frames"],
         "dmx512" => &["packets"],
         "rvswd" | "swio" => &["dm", "dmi"],

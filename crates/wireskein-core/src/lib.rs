@@ -44,6 +44,7 @@ pub mod sampled;
 pub mod sdmmc;
 pub mod sdspi;
 pub mod sent;
+pub mod serial;
 pub mod slowat;
 pub mod spdif;
 pub mod spi;

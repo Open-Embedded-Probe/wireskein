@@ -1,0 +1,79 @@
+# Written by hand from the data sheet: a light sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "BH1750"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x23, 0x5C]
+command_bytes = 1
+
+[[command]]
+code = 0x00
+name = "power down"
+args = 0
+
+[[command]]
+code = 0x01
+name = "power on"
+args = 0
+
+[[command]]
+code = 0x07
+name = "reset"
+args = 0
+
+[[command]]
+code = 0x10
+name = "measure continuously, 1 lx steps"
+args = 0
+response = 2
+again = true
+
+[[command]]
+code = 0x11
+name = "measure continuously, 0.5 lx steps"
+args = 0
+response = 2
+again = true
+
+[[command]]
+code = 0x13
+name = "measure continuously, 4 lx steps"
+args = 0
+response = 2
+again = true
+
+[[command]]
+code = 0x20
+name = "measure once, 1 lx steps"
+args = 0
+response = 2
+
+[[command]]
+code = 0x21
+name = "measure once, 0.5 lx steps"
+args = 0
+response = 2
+
+[[command]]
+code = 0x23
+name = "measure once, 4 lx steps"
+args = 0
+response = 2
+
+[[value]]
+name = "light"
+of = [0x10, 0x13, 0x20, 0x23]
+scale = 1
+per = 1.2
+unit = "lx"
+digits = 1
+
+[[value]]
+name = "light"
+of = [0x11, 0x21]
+scale = 1
+per = 2.4
+unit = "lx"
+digits = 1

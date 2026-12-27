@@ -54,6 +54,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("layer.packets", "packets", "パケット"),
     ("layer.messages", "messages", "メッセージ"),
     ("layer.leds", "LEDs", "LED"),
+    ("layer.nmea", "GPS sentences", "GPS のセンテンス"),
+    ("layer.modbus_rtu", "Modbus messages", "Modbus のメッセージ"),
+    ("layer.midi", "MIDI messages", "MIDI のメッセージ"),
     (
         "layer_about.transactions",
         "Each exchange from a START to a STOP or a repeated START: R (read) or W (write), the address and the data bytes; NACK when the address was not acknowledged",
@@ -130,6 +133,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "layer_about.readings",
         "Each reading of the sensor",
         "センサーから読んだ値ごと",
+    ),
+    (
+        "layer_about.nmea",
+        "Each sentence whose checksum held: when, where, and how many satellites",
+        "チェックサムが合ったセンテンスごと。時刻、場所、受信の状態",
+    ),
+    (
+        "layer_about.modbus_rtu",
+        "Each message whose CRC held: what was asked of which unit, and what it answered",
+        "CRC が合ったメッセージごと。どの機器への問い合わせか、応答は何か",
+    ),
+    (
+        "layer_about.midi",
+        "Each message: its channel (ch), and the note, the control or the program",
+        "メッセージごと。チャンネル（ch）と、音、コントロール、プログラムの番号",
     ),
     // a lane's tip (`Session::lane_tip`)
     ("lane.items", "{n} items", "{n} 件"),

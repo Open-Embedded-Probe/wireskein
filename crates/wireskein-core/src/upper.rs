@@ -109,7 +109,7 @@ struct UartBytes {
     hex: String,
 }
 
-/// The best score of the upper readings on a UART's bytes (lines, NMEA, Modbus RTU), as `bytes_upper` raises the
+/// The best score of the upper readings on a UART's bytes (lines, NMEA, Modbus RTU, MIDI), as `bytes_upper` raises the
 /// claim by it (Python's `_upper._bytes_upper`'s `_support`); None where the claim has no bytes or baud.
 pub fn bytes_support(c: &Claim, rate: f64) -> Option<f64> {
     let Ok(UartLayers { bytes: Some(b) }) = serde_json::from_str::<UartLayers>(c.layers.get()) else {
@@ -120,11 +120,11 @@ pub fn bytes_support(c: &Claim, rate: f64) -> Option<f64> {
         .map(|i| i64::from_str_radix(&b.hex[2 * i..2 * i + 2], 16).unwrap_or(0))
         .collect();
     let l = c.params.get("L").and_then(|v| v.as_f64()).unwrap_or(10.0);
-    let ch = crate::textup::children(&v, &b.s, rate / baud * l);
+    let ch = crate::textup::children(&v, &b.s, rate / baud * l, baud);
     Some(ch.iter().map(|x| x.total).fold(0.0, f64::max))
 }
 
-/// Upper layers on a UART's bytes: lines, NMEA, Modbus RTU (markers on the lines); the score raised by the best.
+/// Upper layers on a UART's bytes: lines, NMEA, Modbus RTU, MIDI (markers on the lines); the score raised by the best.
 fn bytes_upper(c: &Claim, rate: f64, up: &mut Upper) -> Option<crate::duplex::Line> {
     let Ok(UartLayers { bytes: Some(b) }) = serde_json::from_str::<UartLayers>(c.layers.get()) else {
         return None;
@@ -135,7 +135,7 @@ fn bytes_upper(c: &Claim, rate: f64, up: &mut Upper) -> Option<crate::duplex::Li
         .collect();
     let l = c.params.get("L").and_then(|v| v.as_f64()).unwrap_or(10.0);
     let cs = rate / baud * l;
-    let ch = crate::textup::children(&v, &b.s, cs);
+    let ch = crate::textup::children(&v, &b.s, cs, baud);
     let best = ch.iter().map(|x| x.total).fold(0.0, f64::max);
     up.score = support(c.total, best, c.total);
     for x in ch {

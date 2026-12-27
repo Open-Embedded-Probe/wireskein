@@ -1,0 +1,45 @@
+# Written by hand from the data sheet: a magnetometer (the first letter of its identity, H43).
+format = "wireskein-device/1"
+
+[device]
+name = "HMC5883L"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1E]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0A
+value = 0x48
+
+[[register]]
+address = 0x00
+name = "Configuration A"
+
+[[register]]
+address = 0x01
+name = "Configuration B"
+
+[[register]]
+address = 0x02
+name = "Mode"
+
+[[register]]
+address = 0x03
+name = "Data X"
+
+[[register]]
+address = 0x05
+name = "Data Z"
+
+[[register]]
+address = 0x07
+name = "Data Y"
+
+[[register]]
+address = 0x09
+name = "Status"
+
+[[register]]
+address = 0x0A
+name = "Identification A"

@@ -1,0 +1,121 @@
+# Written by hand from the data sheet: a proximity, light, colour and gesture sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "APDS-9960"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x39]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x92
+value = 0xAB
+
+[[register]]
+address = 0x80
+name = "ENABLE"
+
+[[register]]
+address = 0x81
+name = "ATIME"
+
+[[register]]
+address = 0x83
+name = "WTIME"
+
+[[register]]
+address = 0x8E
+name = "PPULSE"
+
+[[register]]
+address = 0x8F
+name = "CONTROL"
+
+[[register]]
+address = 0x90
+name = "CONFIG2"
+
+[[register]]
+address = 0x92
+name = "ID"
+
+[[register]]
+address = 0x93
+name = "STATUS"
+
+[[register]]
+address = 0x94
+name = "CDATA"
+
+[[register]]
+address = 0x96
+name = "RDATA"
+
+[[register]]
+address = 0x98
+name = "GDATA"
+
+[[register]]
+address = 0x9A
+name = "BDATA"
+
+[[register]]
+address = 0x9C
+name = "PDATA"
+
+[[register]]
+address = 0xA0
+name = "GPENTH"
+
+[[register]]
+address = 0xA1
+name = "GEXTH"
+
+[[register]]
+address = 0xA2
+name = "GCONF1"
+
+[[register]]
+address = 0xA3
+name = "GCONF2"
+
+[[register]]
+address = 0xAB
+name = "GCONF4"
+
+[[register]]
+address = 0xAE
+name = "GFLVL"
+
+[[register]]
+address = 0xAF
+name = "GSTATUS"
+
+[[register]]
+address = 0xFC
+name = "GFIFO_U"
+
+[[value]]
+name = "clear"
+of = [0x94]
+type = "u16le"
+digits = 0
+
+[[value]]
+name = "red"
+of = [0x96]
+type = "u16le"
+digits = 0
+
+[[value]]
+name = "green"
+of = [0x98]
+type = "u16le"
+digits = 0
+
+[[value]]
+name = "blue"
+of = [0x9A]
+type = "u16le"
+digits = 0

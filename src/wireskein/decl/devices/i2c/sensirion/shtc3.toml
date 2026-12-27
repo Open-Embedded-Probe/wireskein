@@ -1,0 +1,105 @@
+# Written by hand from the data sheet: a temperature and humidity sensor (an SHTC1 has the same commands but sleep and wake up).
+format = "wireskein-device/1"
+
+[device]
+name = "SHTC3 / SHTC1"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x70]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x3517
+name = "wake up"
+
+[[command]]
+code = 0xB098
+name = "sleep"
+
+[[command]]
+code = 0x805D
+name = "soft reset"
+
+[[command]]
+code = 0xEFC8
+name = "read ID"
+response = 3
+
+[[command]]
+code = 0x7866
+name = "measure, temperature first"
+response = 6
+
+[[command]]
+code = 0x58E0
+name = "measure, humidity first"
+response = 6
+
+[[command]]
+code = 0x7CA2
+name = "measure, temperature first, clock stretched"
+response = 6
+
+[[command]]
+code = 0x5C24
+name = "measure, humidity first, clock stretched"
+response = 6
+
+[[command]]
+code = 0x609C
+name = "measure at low power, temperature first"
+response = 6
+
+[[command]]
+code = 0x401A
+name = "measure at low power, humidity first"
+response = 6
+
+[[command]]
+code = 0x6458
+name = "measure at low power, temperature first, clock stretched"
+response = 6
+
+[[command]]
+code = 0x44DE
+name = "measure at low power, humidity first, clock stretched"
+response = 6
+
+[[value]]
+name = "temperature"
+of = [0x7866, 0x7CA2, 0x609C, 0x6458]
+at = 0
+scale = 175
+per = 65536
+offset = -45
+unit = "°C"
+digits = 2
+
+[[value]]
+name = "temperature"
+of = [0x58E0, 0x5C24, 0x401A, 0x44DE]
+at = 3
+scale = 175
+per = 65536
+offset = -45
+unit = "°C"
+digits = 2
+
+[[value]]
+name = "humidity"
+of = [0x58E0, 0x5C24, 0x401A, 0x44DE]
+at = 0
+scale = 100
+per = 65536
+unit = "%RH"
+digits = 2
+
+[[value]]
+name = "humidity"
+of = [0x7866, 0x7CA2, 0x609C, 0x6458]
+at = 3
+scale = 100
+per = 65536
+unit = "%RH"
+digits = 2

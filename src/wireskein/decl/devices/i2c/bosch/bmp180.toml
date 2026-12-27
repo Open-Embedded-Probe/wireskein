@@ -1,0 +1,33 @@
+# Written by hand from the data sheet: a pressure sensor (the BMP085 gives the same identity).
+format = "wireskein-device/1"
+
+[device]
+name = "BMP180 / BMP085"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x77]
+pointer_bytes = 1
+
+[[identify]]
+register = 0xD0
+value = 0x55
+
+[[register]]
+address = 0xAA
+name = "calibration"
+
+[[register]]
+address = 0xD0
+name = "id"
+
+[[register]]
+address = 0xE0
+name = "soft reset"
+
+[[register]]
+address = 0xF4
+name = "ctrl_meas"
+
+[[register]]
+address = 0xF6
+name = "out"

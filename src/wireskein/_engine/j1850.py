@@ -14,6 +14,7 @@ GLITCH_S = 10e-6
 SOF_S = (163e-6, 240e-6)
 SYMBOL_S = (34e-6, 163e-6)
 EVIDENCE_BITS = 8
+COVERED = 0.5                # of the line's changes, in frames at least: a UART's bytes hold one here and there
 
 
 def crc8(data: bytes) -> int:
@@ -59,18 +60,19 @@ def _split(x: np.ndarray) -> float:
     return (float(np.median(lo)) + float(np.median(hi))) / 2
 
 
-def frames(ch, n: int, rate: float) -> list[dict]:
+def frames(ch, n: int, rate: float) -> tuple[list[dict], float]:
+    """The frames, and how much of the line's changes they are."""
     d, v = _runs(ch, n, rate)
     if len(d) < 20:
-        return []
+        return [], 0.0
     split = {lv: _split(d[v == lv]) for lv in (0, 1)}
-    out, i, pos = [], 0, 0.0
+    out, i, covered = [], 0, 0
     starts = np.concatenate([[0.0], np.cumsum(d)[:-1]])
     while i < len(d):
         if not (v[i] == 1 and SOF_S[0] <= d[i] <= SOF_S[1]):
             i += 1
             continue
-        s0 = starts[i]
+        s0, first = starts[i], i
         bits, j = [], i + 1
         while j < len(d) and SYMBOL_S[0] <= d[j] <= SYMBOL_S[1]:
             short = d[j] < split[int(v[j])]
@@ -79,10 +81,11 @@ def frames(ch, n: int, rate: float) -> list[dict]:
         i = j
         if len(bits) < 16 or len(bits) % 8:
             continue
+        covered += j - first
         data = bytes(int("".join(map(str, bits[k:k + 8])), 2) for k in range(0, len(bits), 8))
         out.append({"s": int(round(s0 * rate)), "e": int(round(starts[min(j, len(d) - 1)] * rate)),
                     "bytes": data.hex(), "ok": crc8(data[:-1]) == data[-1]})
-    return out
+    return out, covered / len(d)
 
 
 class J1850Plugin:
@@ -94,9 +97,9 @@ class J1850Plugin:
         rate = float(c.cap.rate)
         if rate < 100e3:
             return []
-        fr = frames(ch, c.cap.n_samples, rate)
+        fr, covered = frames(ch, c.cap.n_samples, rate)
         good = [f for f in fr if f["ok"]]
-        if len(good) < 2:
+        if len(good) < 2 or covered < COVERED:
             return []
         info = 10 * len(good)                       # each frame's CRC8 and its SOF / symbols of VPW's lengths
         score = (len(good) / len(fr)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
