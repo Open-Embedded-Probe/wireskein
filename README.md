@@ -15,6 +15,14 @@ WireSkein turns logic-analyzer captures into **tests and analysis** (MIT license
 
 **Try it now, with nothing to install**: open the [browser version](https://open-embedded-probe.github.io/wireskein/) and press *Try the demo* for the recording in this picture, or drop a `.wireskein`, `.sr`, `.vcd` or `.csv` of your own on it (the file stays in your browser). No protocol, pin or speed is set: they are found. What a fault looks like is in [sample waveforms, explained](https://open-embedded-probe.github.io/wireskein-samples/).
 
+| Where to begin | For whom |
+| --- | --- |
+| [Your first logic analyzer](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/tutorial.md) | You have never used one: once around with the demo, then choose a device and capture your own circuit |
+| [Sample waveforms, explained](https://open-embedded-probe.github.io/wireskein-samples/) | Something does not work: a sensor that does not answer, garbled text |
+| [Using the app](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/app.md) | You want to look up something on the screen |
+| [Advanced guide](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/guide-advanced.md) | You want capture to verdict automated, on the command line and in CI |
+| [WireSkein for AI agents](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/ai-guide.md) | You want an AI to capture and analyze (MCP) |
+
 Status: **beta**. Until version 1, breaking changes happen; see [Stability](#stability).
 
 ## Why WireSkein

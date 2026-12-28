@@ -15,6 +15,14 @@ WireSkein は、ロジックアナライザーの取り込みデータを**テ�
 
 **インストールなしで、すぐに試せます。** [ブラウザ版](https://open-embedded-probe.github.io/wireskein/)を開いて「デモで試す」を押すと、この絵の記録が出ます。手元の `.wireskein`・`.sr`・`.vcd`・`.csv` をドロップしても開けます（ファイルはブラウザの外に出ません）。プロトコル・ピン・速度は指定していません。自動で見つけたものです。おかしい波形の見え方は、[解説付きサンプル波形集](https://open-embedded-probe.github.io/wireskein-samples/README.ja.html)にあります。
 
+| はじめに読むもの | 向いている人 |
+| --- | --- |
+| [はじめてのロジックアナライザー](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/tutorial.ja.md) | ロジアナを使ったことがない。デモで 1 周してから、機材を選び、自分の回路を取り込む |
+| [解説付きサンプル波形集](https://open-embedded-probe.github.io/wireskein-samples/README.ja.html) | センサーが答えない、文字が化けるなど、困っている症状がある |
+| [アプリの使い方](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/app.ja.md) | 画面の操作を調べたい |
+| [上級者向けの手引き](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/guide-advanced.ja.md) | コマンドラインと CI で、取り込みから合否まで自動で回したい |
+| [AI エージェント向けのガイド](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/ai-guide.ja.md) | AI に取り込みと解析をさせたい（MCP） |
+
 ステータス: **ベータ版**です。バージョン 1 までは互換性のない変更が入ります。[安定性](#安定性)を参照してください。
 
 ## なぜ WireSkein か
