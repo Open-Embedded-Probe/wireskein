@@ -200,7 +200,7 @@ pub fn summary(args: &[String]) -> ExitCode {
         good &= match one(Path::new(target), &a, part, window, &ths) {
             Ok(good) => good,
             Err(e) => {
-                fail("summary", &e);
+                let _ = fail("summary", &e);
                 false
             }
         };

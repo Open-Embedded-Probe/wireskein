@@ -313,10 +313,10 @@ pub(crate) fn uwb(_: &toml::Table, f: &[Vec<u8>], r: &[Vec<u8>]) -> Option<Told>
     let told = Told::each(f, |i, b| {
         let (at, sub) = (b[0] & 0x3F, b[0] & 0x40 != 0);
         let name = NAMES.iter().chain(&LATER).find(|x| x.0 == at)?.1;
-        let (head, place) = match b {
+        let (head, place) = match *b {
             _ if !sub => (1, 0),
-            &[_, lo, hi, ..] if lo & 0x80 != 0 => (3, usize::from(lo & 0x7F) | usize::from(hi) << 7),
-            &[_, lo, ..] => (2, usize::from(lo)),
+            [_, lo, hi, ..] if lo & 0x80 != 0 => (3, usize::from(lo & 0x7F) | usize::from(hi) << 7),
+            [_, lo, ..] => (2, usize::from(lo)),
             _ => return None,
         };
         let place = if sub {
@@ -451,7 +451,7 @@ pub(crate) fn adc_frames(_: &toml::Table, f: &[Vec<u8>], r: &[Vec<u8>]) -> Optio
     let told = Told::each(f, |i, b| {
         let a = answer(r, i);
         let inputs = (a.len() / WORD).checked_sub(2)?;
-        if a.len() % WORD != 0 || !(1..=8).contains(&inputs) {
+        if !a.len().is_multiple_of(WORD) || !(1..=8).contains(&inputs) {
             return None;
         }
         let end = a.len() - WORD;
