@@ -75,6 +75,14 @@ def _log(*a: Any) -> None:
     print("wireskein mcp:", *a, file=sys.stderr, flush=True)
 
 
+def _why(p) -> str:
+    """Why a command failed, as it says it: a usage error without the usage before it."""
+    said = (p.stderr or p.stdout).strip()
+    if p.returncode == 2 and said.startswith("usage:"):
+        said = said.splitlines()[-1]
+    return said[-4000:] or f"exit {p.returncode}"
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # JSON schemas
 
@@ -803,7 +811,7 @@ class Server:
                 if p.returncode == 0:
                     raise ToolError("the command line's output is not JSON: " + p.stdout[:400]) from None
         if doc is None:
-            raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+            raise ToolError(_why(p))
         return doc, p.stdout, [ln for ln in p.stderr.splitlines() if ln.strip()]
 
     def _run_cli(self, args: list, a: dict) -> Any:
@@ -863,7 +871,7 @@ class Server:
         p = self._cli(["capture", "--list", *([f"--source={a['source']}"] if a.get("source") else [])],
                       float(a.get("timeout", 60)))
         if p.returncode:
-            raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+            raise ToolError(_why(p))
         rows = [ln.split("\t", 1) for ln in p.stdout.splitlines() if ln.strip()]
         notes = [ln for ln in p.stderr.splitlines() if ln.strip()]
         return {"devices": [{"source": r[0], "label": r[1] if len(r) > 1 else ""} for r in rows],
@@ -876,7 +884,7 @@ class Server:
             raise ToolError(f"{out} is there already: another path, or overwrite true")
         if not out.parent.is_dir():
             raise ToolError(f"no directory {out.parent}")
-        if not (a.get("channels") or a.get("analog") or str(a["source"]).startswith("demo:")):
+        if not (a.get("channels") or a.get("analog") or str(a["source"]).partition(":")[0] == "demo"):
             raise ToolError("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}")
         args = ["capture", f"--source={a['source']}", f"--output={out}"]
         for k in CAPTURE_OPTIONS:
@@ -894,7 +902,7 @@ class Server:
         said = [ln for ln in (p.stdout + "\n" + p.stderr).splitlines() if ln.strip()]
         lost = any(ln.startswith("INCOMPLETE") for ln in said)
         if p.returncode and not (lost and out.exists()):
-            raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+            raise ToolError(_why(p))
         r = {"path": str(out), "complete": not lost, "said": said}
         if a.get("summary", True):
             try:
@@ -915,7 +923,7 @@ class Server:
                 args += [f"--checks={json.dumps(a['checks'])}"]
             p = self._cli(args, float(a.get("timeout", 600)))
             if not out.exists():
-                raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+                raise ToolError(_why(p))
             rep = json.loads(out.read_text(encoding="utf-8"))
         s = rep.get("summary") or {}
         allow = bool(a.get("allow_unchecked"))
@@ -1605,7 +1613,7 @@ TOOLS: dict[str, dict] = {
               "summary": {"type": "boolean", "default": True},
               "timeout": {"type": "number", "default": 10, "description": "Seconds to wait for the trigger and the "
                                                                           "capture."}},
-             ["source", "path", "rate"], tab=False),
+             ["source", "path"], tab=False),
         Server.t_capture, {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}),
 }
 

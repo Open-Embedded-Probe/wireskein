@@ -286,7 +286,8 @@ def test_an_argument_mistyped_is_told(tmp_path):
                 ("read_items", {"path": "x", "claim": 3}, "claim 3: no bus was found in the part"),
                 ("survey_file", {"path": "x", "bins": 0}, "bins: 1 at least, not 0"),
                 ("decode_file", {"path": "x", "spec": [1]}, 'spec: an object, not [1]. {"buses": ['),
-                ("measure_file", {"path": "x", "setup": "gone.json"}, "gone.json: no such file")):
+                ("measure_file", {"path": "x", "setup": "gone.json"}, "gone.json: no such file"),
+                ("capture", {"source": "demo"}, "missing: path")):
             r = m.call(tool, **args)
             assert r["isError"] and said in r["content"][0]["text"], (tool, args, r)
         for args, opt, had in (
@@ -646,7 +647,7 @@ def test_recording_from_a_device(tmp_path):
         assert s["summary"]["format"] == "wireskein-summary/1"
         assert [c if isinstance(c, str) else c["name"] for c in s["summary"]["recording"]["channels"]] == [
             "A", "B", "C"]
-        r = m.call("capture", source="demo:buses", path=str(tmp_path / "b.wireskein"))["structuredContent"]
+        r = m.call("capture", source="demo:buses", path=str(tmp_path / "demo.wireskein"))["structuredContent"]
         assert {b["protocol"] for b in r["summary"]["buses"]} == {"uart", "i2c", "spi"}     # (its lines chosen)
         r = m.call("capture", source="oep:none", path=str(tmp_path / "c.wireskein"))
         assert r["isError"] and "channels" in r["content"][0]["text"]
@@ -655,11 +656,21 @@ def test_recording_from_a_device(tmp_path):
         assert r["isError"] and "overwrite" in r["content"][0]["text"] and f.read_bytes() == before
         r = m.call("capture", **want, overwrite=True, summary=False)
         assert not r["isError"] and "summary" not in r["structuredContent"]
-        # a line the device has not: its error names those it has; none given: said
+        # a line the device has not: its error names those it has
         r = m.call("capture", **{**want, "path": str(tmp_path / "b.wireskein"), "channels": ["nope"]})
         assert r["isError"] and "D7" in r["content"][0]["text"]
-        r = m.call("capture", **{**want, "path": str(tmp_path / "b.wireskein"), "channels": {}})
-        assert r["isError"] and "channels" in r["content"][0]["text"]
+    finally:
+        m.close()
+
+
+def test_a_command_s_usage_error_is_its_last_line():
+    """Its usage, a screen of it, is no use to an agent."""
+    m = Mcp()
+    try:
+        f = DATA / "examples" / "mixed-0.wireskein"
+        r = m.call("analyze_file", path=str(f), window=[0.2, 0.1])
+        assert r["isError"] and r["content"][0]["text"] == (
+            "wireskein analyze: error: argument --window: its end is not after its start: 0.2 0.1")
     finally:
         m.close()
 
