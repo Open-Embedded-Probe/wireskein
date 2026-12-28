@@ -152,6 +152,10 @@ impl Finding {
                 ("clocks", int("clocks")),
                 ("word", int("word")),
                 ("volts", m["volts"].as_f64().map(|v| v.to_string()).unwrap_or_default()),
+                (
+                    "usual_volts",
+                    m["usual_volts"].as_f64().map(|v| v.to_string()).unwrap_or_default(),
+                ),
                 ("rise", ns("rise_ns")),
                 ("late", ns("late_ns")),
                 ("high", ns("high_ns")),
@@ -228,6 +232,7 @@ impl Finding {
                     | "no_echo"
                     | "both_on"
                     | "odd_pulse"
+                    | "supply_dip"
             )
     }
     /// It is of the whole recording (a speed, a line resting low): listed, not framed.
@@ -454,13 +459,25 @@ pub fn shapes_in(
             many[i] = (all[0], all.iter().map(|&j| out[j].1.count).sum());
         }
     }
-    // their words: the worst first, none over another's nor over what was read
+    // their words: the worst first (of a supply's dips the deepest), none over another's nor over what was read
     let mut order: Vec<usize> = (0..out.len()).collect();
-    order.sort_by_key(|&i| (!out[i].1.current, std::cmp::Reverse(out[i].1.level)));
+    let deep = |f: &Finding| f.more["volts"].as_f64().filter(|_| f.key() == "supply_dip");
+    order.sort_by(|&i, &j| {
+        let of = |k: usize| (!out[k].1.current, std::cmp::Reverse(out[k].1.level));
+        let (a, b) = (deep(out[i].0), deep(out[j].0));
+        of(i).cmp(&of(j)).then(match (a, b) {
+            (Some(a), Some(b)) => a.total_cmp(&b),
+            _ => std::cmp::Ordering::Equal,
+        })
+    });
+    let frames: Vec<Frame> = out.iter().map(|(_, s)| (s.x0, s.x1, s.spans.clone())).collect();
     let mut taken: Vec<[f32; 4]> = vec![];
     for i in order {
         let (f, s) = &mut out[i];
-        let beside = matches!(f.key(), "ringing" | "spike" | "bounce" | "contact_bounce");
+        let beside = matches!(
+            f.key(),
+            "ringing" | "spike" | "bounce" | "contact_bounce" | "supply_dip"
+        );
         let title = f.title(lang);
         let words = f.words(doc.tick_hz, layout, lang);
         let texts = if s.count > 1 {
@@ -475,7 +492,7 @@ pub fn shapes_in(
             _ if s.current => texts,
             _ => continue,
         };
-        if let Some((k, at, w)) = place(s, beside, &texts, lanes, vp.width, &taken) {
+        if let Some((k, at, w)) = place(s, beside, &texts, lanes, vp.width, (&taken, &frames)) {
             taken.push([at.0, at.1 - LABEL_H / 2.0, at.0 + w, at.1 + LABEL_H / 2.0]);
             s.label = texts[k].clone();
             s.at = at;
@@ -534,16 +551,19 @@ fn spans_of(f: &Finding, doc: &Document, layout: &Layout, lanes: &[LaneScene]) -
     }
 }
 
+/// A frame's left, its right and the lanes it is around.
+type Frame = (f32, f32, Vec<(f32, f32)>);
+
 /// Where a frame's words go: which of `texts` (the longer first), its left and its middle's height, its width. Inside
 /// the frame where that has the room and nothing is written there, else right of it, else left; `beside`: inside last (it
-/// would cover the very shape the frame is around).
+/// would cover the very shape the frame is around). Over another frame only where neither text has a place beside it.
 fn place(
     s: &FindingShape,
     beside: bool,
     texts: &[String; 2],
     lanes: &[LaneScene],
     width: f32,
-    taken: &[[f32; 4]],
+    (taken, frames): (&[[f32; 4]], &[Frame]),
 ) -> Option<(usize, (f32, f32), f32)> {
     let clear = |x: f32, y: f32, w: f32, l: &LaneScene| {
         let (y0, y1) = (y - LABEL_H / 2.0, y + LABEL_H / 2.0);
@@ -557,6 +577,7 @@ fn place(
         .iter()
         .filter(|l| !l.lane.thin && s.spans.iter().any(|p| l.y >= p.0 - 0.5 && l.y < p.1 - 0.5))
         .collect();
+    let mut over_one = None;
     for (k, t) in texts.iter().enumerate() {
         let w = crate::paint::text_w(t, TEXT_PX) + 2.0 * LABEL_PAD;
         let (a, b) = (s.x0.max(0.0), s.x1.min(width));
@@ -564,16 +585,23 @@ fn place(
         if b - a >= w + 4.0 {
             xs.insert(if beside { 2 } else { 0 }, (a + b - w) / 2.0);
         }
-        for x in xs {
-            for l in &of {
-                let y = l.y + l.lane.height / 2.0;
-                if clear(x, y, w, l) {
-                    return Some((k, (x + LABEL_PAD, y), w));
+        let over = |x: f32, y: f32| {
+            (frames.iter().filter(|f| (f.0, f.1) != (s.x0, s.x1)))
+                .any(|f| f.0 < x + w && f.1 > x && f.2.iter().any(|p| y >= p.0 && y < p.1))
+        };
+        let places = xs.iter().flat_map(|&x| of.iter().map(move |l| (x, l)));
+        for (x, l) in places {
+            let y = l.y + l.lane.height / 2.0;
+            if clear(x, y, w, l) {
+                let at = Some((k, (x + LABEL_PAD, y), w));
+                if !over(x, y) {
+                    return at;
                 }
+                over_one = over_one.or(at);
             }
         }
     }
-    None
+    over_one
 }
 
 /// The finding whose frame (x, y) is in (y from the lanes' top): the narrowest.

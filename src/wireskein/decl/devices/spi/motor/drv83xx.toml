@@ -1,0 +1,8 @@
+# TI DRV8323, DRV8353, DRV8301 and DRV8303: gate drivers for motors of three phases. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spimotor.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "DRV8323 / DRV8301"
+bus = "spi"
+kind = "gate_driver"

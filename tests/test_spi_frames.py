@@ -256,6 +256,60 @@ def test_parts_by_their_tables():
     assert got["PMW3360"][0] == "identified" and "dx 6, dy -2" in got["PMW3360"][1][2]
 
 
+def test_a_stepper_driver_of_single_bytes():
+    """An L6470: the select goes up after every byte."""
+    said = [((0xD0, 0, 0), (0, 0x7E, 0x03)), ((0x07, 0x00, 0x20), ()), ((0x05, 0x00, 0x8A), ()), ((0x16, 0x07), ()),
+            ((0x51, 0x00, 0x34, 0x6E), ()), ((0xD0, 0, 0), (0, 0x7E, 0x70)), ((0x21, 0, 0, 0), (0, 0x3F, 0xFF, 0x9C)),
+            ((0x60, 0, 0x0C, 0x80), ()), ((0xB0,), ())]
+    each = [((x,), (a[k:k + 1] or (0,))) for b, a in said for k, x in enumerate(b)]
+    got = found(each, gap=5e-6)
+    assert list(got) == ["L6470 / L6472"]
+    assert got["L6470 / L6472"][1] == [
+        "status: stopped, bridges off", "write MAX_SPEED: 488.3 steps/s", "write ACC: 2008 steps/s\u00b2",
+        "write STEP_MODE: 128 microsteps", "run forward at 200.0 steps/s", "status: running forward",
+        "read ABS_POS: -100", "go to 3200", "slow down and stop"]
+    # a light that runs along a shift register's outputs, a counter's bytes, small numbers
+    small = np.random.default_rng(1).integers(0, 26, (20, 30)).tolist()
+    for k in ([1 << n % 8 for n in range(40)], range(64), *small):
+        assert found([((x,), ()) for x in k], gap=5e-6) == {}
+
+
+def test_gate_drivers():
+    def ask(a, v):
+        return (0x80 | a << 3, 0), (v >> 8, v & 0xFF)
+
+    def put(a, v):
+        return (a << 3 | v >> 8, v & 0xFF), ()
+    got = found([ask(3, 0x3FF), ask(4, 0x7FF), put(2, 0x20), ask(2, 0x20), put(5, 0x159), ask(5, 0x159), put(6, 0x2C0),
+                 ask(0, 0), ask(0, 0x620)])
+    assert list(got) == ["DRV8323 / DRV8353"]
+    level, texts = got["DRV8323 / DRV8353"]
+    assert level == "identified" and texts[2] == "write driver control: 020 (3 PWM inputs)"
+    assert texts[4] == "write overcurrent protection: 159 (dead time 100 ns)"
+    assert texts[-1] == "read fault status 1: 620 (fault, overcurrent, A high side)"
+    # the answer in the next transfer
+    asked, sent = None, []
+    has = {0: 0, 1: 1, 2: 0x00A, 3: 0x008}
+    for w in (0x100A, 0x1808, 0x8000, 0x8800, 0x9000, 0x9800, 0x8000):
+        a = 0 if asked is None else asked << 11 | has[asked]
+        sent.append(((w >> 8, w & 0xFF), (a >> 8, a & 0xFF)))
+        asked = w >> 11 & 15 if w >> 15 else None
+    got = found(sent)
+    assert list(got) == ["DRV8301 / DRV8303"]
+    assert got["DRV8301 / DRV8303"][1][-1] == "read status 1; control 2: 008 (gain 40)"
+
+
+def test_a_converter_that_tells_its_state():
+    said = [((0x78,), (0x17,)), ((0x79, 0, 0), (0x16, 0, 0x0F)), ((0x46, 0xE3, 0x0C), (0x16,)),
+            ((0x52, 0xF0), (0x16,)), ((0x5A, 0x01), (0x16,)), ((0x68,), (0x16,))]
+    said += [((0x41, *bytes(4)), (0x12, 0, 0x40, 0, k)) for k in range(3)]
+    level, texts = found(said)["MCP3564"]
+    assert level == "identified"
+    assert texts[:6] == ["reset", "read ID 000f (MCP3564)", "write CONFIG0 e3, CONFIG1 0c", "write CONFIG3 f0",
+                         "write MUX 01 (CH0 against CH1)", "start converting"]
+    assert texts[6] == "result of input 0 4194304 (50.000 % of the range)"
+
+
 def test_a_synthesizer():
     """433.92 MHz: 25 MHz * (138 + 1068 / 1250) / 8."""
     n, mod = divmod(433.92 * 8 / 25, 1)

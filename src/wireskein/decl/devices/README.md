@@ -80,6 +80,9 @@ There are five types, and forty-seven kinds of chip read by code of their own (b
 | `adc_frames` | SPI | a converter of 24 bits whose answers have a check (ADS131M04) | `spiextra.rs` |
 | `adc_body` | SPI | a converter for the body's signals (ADS1299) | `spiextra.rs` |
 | `battery_cells` | SPI | a monitor of a battery's cells (LTC6811) | `spiextra.rs` |
+| `stepper_commands` | SPI | a stepper motor driver told by commands (L6470) | `spimotor.rs` |
+| `gate_driver` | SPI | gate drivers for motors of three phases (DRV8323, DRV8301) | `spimotor.rs` |
+| `adc_status` | SPI | converters that answer each transfer with their state (MCP3564) | `spimotor.rs` |
 
 Those read by a `.rs` file are read by the Rust core alone (`crates/wireskein-core/src/`). Their definitions here hold no table: they let the part be chosen or left out.
 

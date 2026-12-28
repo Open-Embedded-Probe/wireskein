@@ -479,6 +479,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `no_echo` | warn | An ultrasonic sensor's echo (`other_lines` `ultrasonic`) of 25 ms or more: nothing came back, and the time is no distance | |
 | `both_on` | warn | Both halves of a bridge (`other_lines` `bridge`) are on at once: it shorts its supply for that long | |
 | `odd_pulse` | warn | One pulse of a servo's (`other_lines` `servo`) is of another length than the one before it and the one after it, which are alike: the servo twitches. An interrupt that had to wait does so | `usual_s` (the others' length) |
+| `supply_dip` | warn | A supply (an analog line in volts named as one: `3V3`, `+5V`, `VCC`, `VBAT` and the like) falls below 90 % of its usual voltage and comes back | `volts` (the lowest), `usual_volts` |
 
 ### 4.3 The lines in no bus (other_lines)
 

@@ -1,0 +1,8 @@
+# ST L6470 and L6472: stepper motor drivers told by commands, a byte a transfer. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spimotor.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "L6470 / L6472"
+bus = "spi"
+kind = "stepper_commands"

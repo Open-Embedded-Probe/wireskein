@@ -119,6 +119,7 @@ pub fn of(
         p.read(b, lines, rate, n);
         levels(b, lines, volts, rate, &mut p.out);
     }
+    p.supplies(volts);
     leds(&buses, rate, &mut p.out);
     p.end(window)
 }
@@ -130,6 +131,8 @@ pub(crate) struct Pieces {
     out: Vec<Found>,
     /// (claim, address) of the I2C addresses that answered at least once; (claim, `ANYBODY`) of a bus where one did
     answered: BTreeSet<(usize, i64)>,
+    /// where a supply falls: on no claim
+    dips: Vec<crate::volts::Dip>,
 }
 
 /// The kinds told once for the whole recording.
@@ -192,6 +195,11 @@ impl Pieces {
         levels(b, lines, volts, rate, &mut self.out);
     }
 
+    /// Where its supplies fall (of the whole part, in its own ticks).
+    pub fn supplies(&mut self, volts: &Volts) {
+        self.dips.clone_from(&volts.dips);
+    }
+
     /// A piece's, read from tick `at` of the part on: those that start in its own ticks `own`, in the part's.
     pub fn take(&mut self, piece: Pieces, at: i64, own: (i64, i64)) {
         self.answered.extend(piece.answered);
@@ -238,7 +246,18 @@ impl Pieces {
     /// All of them, in time order, as the document has them; only those inside `window`.
     pub fn end(mut self, window: Option<(i64, i64)>) -> Vec<Value> {
         self.judge();
-        listed(self.out, window)
+        let dips = std::mem::take(&mut self.dips);
+        let mut all = listed(self.out, window);
+        if !dips.is_empty() {
+            let inside = |d: &&crate::volts::Dip| window.is_none_or(|(a, b)| d.at.1 > a && d.at.0 < b);
+            let round = |v: f64| (v * 100.0).round() / 100.0;
+            all.extend(dips.iter().filter(inside).map(|d| {
+                json!({"kind": "supply_dip", "level": WARN, "claim": null, "lines": [d.line], "s": d.at.0, "e": d.at.1,
+                       "volts": round(d.volts), "usual_volts": round(d.usual)})
+            }));
+            all.sort_by_key(|f| (tick(f, "s"), tick(f, "e")));
+        }
+        all
     }
 
     /// Addresses nobody answered: many of them are a scan of the bus (one finding); one that answers elsewhere in the
@@ -314,7 +333,8 @@ fn listed(mut out: Vec<Found>, window: Option<(i64, i64)>) -> Vec<Value> {
 /// claim (`claim` null).
 pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec<Value>) {
     let before = found.len();
-    for d in does {
+    // (a line that stays: nothing to look at, and there may be thousands)
+    for d in does.iter().filter(|d| d["does"] != "still") {
         let Some(l) = lines.iter().find(|l| d["line"] == l.name.as_str()) else {
             continue;
         };
@@ -901,7 +921,7 @@ fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found
     };
     let round = |v: f64| (v * 100.0).round() / 100.0;
     for name in b.roles.values() {
-        let Some(f) = volts.get(name) else { continue };
+        let Some(f) = volts.lines.get(name) else { continue };
         let mut add = |kind, level, at: (i64, i64), more| {
             out.push(Found {
                 kind,
@@ -1358,7 +1378,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 47] = [
+pub const NAMES: [(&str, &str); 48] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1406,6 +1426,7 @@ pub const NAMES: [(&str, &str); 47] = [
     ("no_echo", "no echo came back"),
     ("both_on", "both halves of a bridge on at once"),
     ("odd_pulse", "a pulse unlike the others"),
+    ("supply_dip", "the supply falls"),
 ];
 
 /// A kind of finding in words ("thin pulse"; one of a later version: as it is).

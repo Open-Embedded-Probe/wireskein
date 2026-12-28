@@ -641,7 +641,7 @@ pub fn analyze_lines(
     hints: &Value,
     shape: &Shape,
 ) -> Result<(Vec<Value>, Vec<Value>), String> {
-    analyze_found(lines, &volts::Volts::new(), rate, n, hints, shape).map(|(c, r, _)| (c, r))
+    analyze_found(lines, &volts::Volts::default(), rate, n, hints, shape).map(|(c, r, _)| (c, r))
 }
 
 /// `analyze_lines` with what is worth a look beside the claims and the relations (`findings::of`; `volts`: what the

@@ -736,6 +736,7 @@ pub fn analyze(
         .collect();
     let used: Vec<&str> = used.iter().map(String::as_str).collect();
     let does = crate::other_lines::of(&tried[0].1, &[], None, &used, rate);
+    found.supplies(volts);
     for (p, w) in tried.into_iter().chain(&mut sp) {
         let mut here = crate::findings::Pieces::default();
         let mut d = decode::piece(&p, &w, rate, &spec, head, o.reanalyze, &edges, n, gf, Some(&mut here))?;

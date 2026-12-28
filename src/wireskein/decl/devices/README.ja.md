@@ -80,6 +80,9 @@
 | `adc_frames` | SPI | 返事に検査符号の付く 24 ビット A/D コンバーター（ADS131M04） | `spiextra.rs` |
 | `adc_body` | SPI | 生体信号用の A/D コンバーター（ADS1299） | `spiextra.rs` |
 | `battery_cells` | SPI | 電池のセルの監視 IC（LTC6811） | `spiextra.rs` |
+| `stepper_commands` | SPI | コマンドで動かすステッピングモーターのドライバー（L6470） | `spimotor.rs` |
+| `gate_driver` | SPI | 三相モーター用のゲートドライバー（DRV8323、DRV8301） | `spimotor.rs` |
+| `adc_status` | SPI | 転送のたびに状態を返す A/D コンバーター（MCP3564） | `spimotor.rs` |
 
 `.rs` のファイルで読むものは、Rust のコアだけが読めます（`crates/wireskein-core/src/`）。ここの定義に表はなく、使うかどうかを選ぶためのものです。
 

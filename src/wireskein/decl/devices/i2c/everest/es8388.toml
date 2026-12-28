@@ -1,0 +1,227 @@
+# Written by hand from the data sheet: an audio codec.
+format = "wireskein-device/1"
+
+[device]
+name = "ES8388"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x10, 0x11]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "CONTROL1"
+
+[[register]]
+address = 0x01
+name = "CONTROL2"
+
+[[register]]
+address = 0x02
+name = "CHIPPOWER"
+
+[[register]]
+address = 0x03
+name = "ADCPOWER"
+
+[[register]]
+address = 0x04
+name = "DACPOWER"
+
+[[register]]
+address = 0x05
+name = "CHIPLOPOW1"
+
+[[register]]
+address = 0x06
+name = "CHIPLOPOW2"
+
+[[register]]
+address = 0x07
+name = "ANAVOLMANAG"
+
+[[register]]
+address = 0x08
+name = "MASTERMODE"
+
+[[register]]
+address = 0x09
+name = "ADCCONTROL1"
+
+[[register]]
+address = 0x0A
+name = "ADCCONTROL2"
+
+[[register]]
+address = 0x0B
+name = "ADCCONTROL3"
+
+[[register]]
+address = 0x0C
+name = "ADCCONTROL4"
+
+[[register]]
+address = 0x0D
+name = "ADCCONTROL5"
+usual = ["02"]
+
+[[register]]
+address = 0x0E
+name = "ADCCONTROL6"
+
+[[register]]
+address = 0x0F
+name = "ADCCONTROL7"
+
+[[register]]
+address = 0x10
+name = "ADCCONTROL8"
+
+[[register]]
+address = 0x11
+name = "ADCCONTROL9"
+
+[[register]]
+address = 0x12
+name = "ADCCONTROL10"
+
+[[register]]
+address = 0x13
+name = "ADCCONTROL11"
+
+[[register]]
+address = 0x14
+name = "ADCCONTROL12"
+
+[[register]]
+address = 0x15
+name = "ADCCONTROL13"
+
+[[register]]
+address = 0x16
+name = "ADCCONTROL14"
+
+[[register]]
+address = 0x17
+name = "DACCONTROL1"
+usual = ["18"]
+
+[[register]]
+address = 0x18
+name = "DACCONTROL2"
+usual = ["02"]
+
+[[register]]
+address = 0x19
+name = "DACCONTROL3"
+
+[[register]]
+address = 0x1A
+name = "DACCONTROL4"
+
+[[register]]
+address = 0x1B
+name = "DACCONTROL5"
+
+[[register]]
+address = 0x1C
+name = "DACCONTROL6"
+
+[[register]]
+address = 0x1D
+name = "DACCONTROL7"
+
+[[register]]
+address = 0x1E
+name = "DACCONTROL8"
+
+[[register]]
+address = 0x1F
+name = "DACCONTROL9"
+
+[[register]]
+address = 0x20
+name = "DACCONTROL10"
+
+[[register]]
+address = 0x21
+name = "DACCONTROL11"
+
+[[register]]
+address = 0x22
+name = "DACCONTROL12"
+
+[[register]]
+address = 0x23
+name = "DACCONTROL13"
+
+[[register]]
+address = 0x24
+name = "DACCONTROL14"
+
+[[register]]
+address = 0x25
+name = "DACCONTROL15"
+
+[[register]]
+address = 0x26
+name = "DACCONTROL16"
+
+[[register]]
+address = 0x27
+name = "DACCONTROL17"
+usual = ["90", "b8"]
+
+[[register]]
+address = 0x28
+name = "DACCONTROL18"
+
+[[register]]
+address = 0x29
+name = "DACCONTROL19"
+
+[[register]]
+address = 0x2A
+name = "DACCONTROL20"
+usual = ["90", "b8"]
+
+[[register]]
+address = 0x2B
+name = "DACCONTROL21"
+usual = ["80"]
+
+[[register]]
+address = 0x2C
+name = "DACCONTROL22"
+
+[[register]]
+address = 0x2D
+name = "DACCONTROL23"
+
+[[register]]
+address = 0x2E
+name = "DACCONTROL24"
+
+[[register]]
+address = 0x2F
+name = "DACCONTROL25"
+
+[[register]]
+address = 0x30
+name = "DACCONTROL26"
+
+[[register]]
+address = 0x31
+name = "DACCONTROL27"
+
+[[register]]
+address = 0x32
+name = "DACCONTROL28"
+
+[[register]]
+address = 0x33
+name = "DACCONTROL29"
+
+[[register]]
+address = 0x34
+name = "DACCONTROL30"

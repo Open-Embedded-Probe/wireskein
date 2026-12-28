@@ -792,7 +792,7 @@ impl Document {
         };
         // (of the whole part: a range's lines keep their levels)
         let own = lines.len().saturating_sub(derived.len());
-        let volts = derived
+        let facts = derived
             .iter()
             .zip(&lines[own..])
             .filter_map(|(d, l)| {
@@ -801,6 +801,10 @@ impl Document {
                 Some((d.name.clone(), crate::derived::volts_of(a, l)?))
             })
             .collect();
+        let mut dips: Vec<_> = self.analog.iter().flat_map(crate::derived::dips_of).collect();
+        dips.retain(|d| range.is_none_or(|(a, b)| d.at.1 > a && d.at.0 < b));
+        dips.sort_by_key(|d| d.at);
+        let volts = wireskein_analysis::volts::Volts { lines: facts, dips };
         if let Some((a, b)) = range {
             lines = Arc::new(cut_lines(&lines, a, b));
         }

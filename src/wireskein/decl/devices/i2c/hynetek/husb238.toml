@@ -1,0 +1,58 @@
+# Written by hand from the data sheet: a USB power delivery sink: what the supply offers, and what is asked of it.
+format = "wireskein-device/1"
+
+[device]
+name = "HUSB238"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x08]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "PD_STATUS0"
+clear = "80"
+
+[[register]]
+address = 0x01
+name = "PD_STATUS1"
+
+[[register]]
+address = 0x02
+name = "SRC_PDO_5V"
+clear = "70"
+
+[[register]]
+address = 0x03
+name = "SRC_PDO_9V"
+clear = "70"
+
+[[register]]
+address = 0x04
+name = "SRC_PDO_12V"
+clear = "70"
+
+[[register]]
+address = 0x05
+name = "SRC_PDO_15V"
+clear = "70"
+
+[[register]]
+address = 0x06
+name = "SRC_PDO_18V"
+clear = "70"
+
+[[register]]
+address = 0x07
+name = "SRC_PDO_20V"
+clear = "70"
+
+[[register]]
+address = 0x08
+name = "SRC_PDO"
+clear = "0f"
+
+[[register]]
+address = 0x09
+name = "GO_COMMAND"
+clear = "e0"

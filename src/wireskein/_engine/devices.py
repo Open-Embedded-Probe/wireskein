@@ -514,12 +514,13 @@ def _merge_indistinguishable(ms: list[Match]) -> list[Match]:
 
 # ---------------- SPI ----------------
 
-# (read by the Rust core alone: max7219.rs, spiframes.rs, spichips.rs, spimore.rs, spiextra.rs)
+# (read by the Rust core alone: max7219.rs, spiframes.rs, spichips.rs, spimore.rs, spiextra.rs, spimotor.rs)
 SPI_FRAMED = ("max7219", "led_strip", "touch", "spi_ports", "digits_keys", "nfc_spi", "motor_driver", "rtd",
               "ethernet_banks", "game_pad", "clock_3wire", "spi_memory", "adc_ranges", "dac", "adjustable", "angle",
               "wave_generator", "thermocouple", "adc_registers", "adc_inputs", "clock_spi", "sound_decoder",
               "synthesizer", "avr_programming", "adjustable_registers", "sine_generator", "led_driver", "video_text",
-              "uwb", "can_fd", "adc_frames", "adc_body", "battery_cells")
+              "uwb", "can_fd", "adc_frames", "adc_body", "battery_cells", "stepper_commands",
+              "gate_driver", "adc_status")
 
 
 def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:

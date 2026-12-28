@@ -1,0 +1,8 @@
+# Microchip MCP3561, MCP3562, MCP3564 (24 bits) and MCP3461, MCP3462, MCP3464 (16): converters. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spimotor.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP3564"
+bus = "spi"
+kind = "adc_status"

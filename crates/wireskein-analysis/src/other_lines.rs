@@ -5,6 +5,7 @@
 use crate::analog::LEAST_SWING_V;
 use crate::{counter, drives, matrix};
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use wireskein_core::pdm;
 use wireskein_io::pyfmt::g;
 use wireskein_io::{Analog, Line};
@@ -765,14 +766,21 @@ pub fn late(d: &Value) -> Option<(String, bool)> {
 /// What the lines of a part that no claim has (`used`: those the claims have) do, one entry a line; `analog`: its voltages (those a line of
 /// `lines` was made of are told by it), of the channels `pins` alone where some are asked for.
 pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&str], rate: f64) -> Vec<Value> {
+    // (looked up by name, not searched for: a wide bus of a simulation is thousands of lines)
+    let mut by_name: HashMap<&str, &Line> = HashMap::with_capacity(lines.len());
+    for l in lines {
+        by_name.entry(l.name.as_str()).or_insert(l);
+    }
+    let line_of = |d: &Value| d["line"].as_str().and_then(|n| by_name.get(n).copied());
+    let taken: HashSet<&str> = used.iter().copied().collect();
     let mut out: Vec<Value> = lines
         .iter()
-        .filter(|l| !used.contains(&l.name.as_str()))
+        .filter(|l| !taken.contains(l.name.as_str()))
         .map(|l| same(l, lines, used, rate).unwrap_or_else(|| logic(l, rate)))
         .collect();
     let own = |out: &[Value], kinds: &[&str]| -> Vec<&Line> {
         (out.iter().filter(|d| kinds.iter().any(|k| d["does"] == *k)))
-            .filter_map(|d| lines.iter().find(|l| d["line"] == l.name.as_str()))
+            .filter_map(line_of)
             .collect()
     };
     let put = |out: &mut Vec<Value>, d: Value| {
@@ -790,15 +798,17 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
     for d in counter::find(&own(&out, &moving), rate) {
         put(&mut out, d);
     }
+    let free = |d: &Value| {
+        let duty = d["duty"].as_f64();
+        let may = d["does"] == "moves" || duty.is_some_and(|d| (EVEN.0..=EVEN.1).contains(&d));
+        line_of(d).filter(|_| may).map(|l| (l, duty.is_some()))
+    };
     for i in 0..out.len() {
         for j in i + 1..out.len() {
-            let free = |k: usize| {
-                let l = lines.iter().find(|l| out[k]["line"] == l.name.as_str());
-                let duty = out[k]["duty"].as_f64();
-                l.filter(|_| out[k]["does"] == "moves" || duty.is_some_and(|d| (EVEN.0..=EVEN.1).contains(&d)))
-                    .map(|l| (l, duty.is_some()))
+            let Some((a, x)) = free(&out[i]) else {
+                break;
             };
-            let (Some((a, x)), Some((b, y))) = (free(i), free(j)) else {
+            let Some((b, y)) = free(&out[j]) else {
                 continue;
             };
             if let Some((n, back)) = encoder(a, b, x && y) {
@@ -810,7 +820,6 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
             }
         }
     }
-    let line_of = |d: &Value| lines.iter().find(|l| d["line"] == l.name.as_str());
     let apart = |d: &Value| {
         ["pulses", "moves", "clock", "servo", "fast"]
             .iter()
@@ -820,7 +829,10 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
         for j in 0..out.len() {
             // (one trigger may be of several sensors)
             let shared = out[i]["part"] == "trigger";
-            let both = i != j && (shared || apart(&out[i])) && apart(&out[j]);
+            if !shared && !apart(&out[i]) {
+                break;
+            }
+            let both = i != j && apart(&out[j]);
             if let (true, Some(a), Some(b)) = (both, line_of(&out[i]), line_of(&out[j]))
                 && let Some(d) = ultrasonic(a, b, rate)
             {
@@ -872,8 +884,10 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
     let yet = |d: &Value| d["does"] == "moves" && d["as_uart"].is_null();
     for i in 0..out.len() {
         for j in i + 1..out.len() {
-            if yet(&out[i])
-                && yet(&out[j])
+            if !yet(&out[i]) {
+                break;
+            }
+            if yet(&out[j])
                 && let (Some(a), Some(b)) = (line_of(&out[i]), line_of(&out[j]))
                 && let Some(((n, back), bounce, _)) = bouncing_encoder(a, b, rate)
             {
@@ -906,8 +920,7 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
                 if out[i]["does"] != "clock" || out[j]["does"] != "clock" {
                     continue;
                 }
-                let of = |k: usize| lines.iter().find(|l| out[k]["line"] == l.name.as_str());
-                let (Some(a), Some(b)) = (of(i), of(j)) else {
+                let (Some(a), Some(b)) = (line_of(&out[i]), line_of(&out[j])) else {
                     continue;
                 };
                 let fs = hz(&out[j]);
@@ -921,7 +934,7 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
             }
         }
     }
-    let buses: Vec<&Line> = lines.iter().filter(|l| used.contains(&l.name.as_str())).collect();
+    let buses: Vec<&Line> = lines.iter().filter(|l| taken.contains(l.name.as_str())).collect();
     for d in crate::beside::find(&own(&out, &[&moving[..], &["contact", "tones"]].concat()), &buses, rate) {
         put(&mut out, d);
     }
@@ -929,7 +942,7 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
     for a in analog
         .iter()
         .filter(asked)
-        .filter(|a| !lines.iter().any(|l| l.name == a.name))
+        .filter(|a| !by_name.contains_key(a.name.as_str()))
     {
         if let Some(v) = a.volts().filter(|v| !v.is_empty()) {
             let (low, high) = v

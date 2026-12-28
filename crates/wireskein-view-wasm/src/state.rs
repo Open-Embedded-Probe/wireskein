@@ -466,15 +466,16 @@ fn summary(s: &Session) -> Value {
 /// The roles found for each channel ("SPI CLK"), or what a line in no bus does ("servo"), as said beside its name (a
 /// channel without one left out).
 fn tags(s: &Session) -> Value {
-    use wireskein_view::lane_info::{does_tag, roles_of, tag};
+    use wireskein_view::lane_info::{does_tag, moving_lines, roles_of, tag};
     let Some(a) = s.analysis() else { return json!({}) };
+    let moving = moving_lines(a);
     s.layout
         .channels
         .iter()
         .filter_map(|c| {
             let mut t = tag(&roles_of(a, &c.key), c.shown_name());
             if t.is_empty() {
-                t = does_tag(a, &c.key, s.lang).unwrap_or_default();
+                t = (moving.get(c.key.as_str()).and_then(|d| does_tag(d, s.lang))).unwrap_or_default();
             }
             let t = t.trim_matches(['(', ')']);
             (!t.is_empty()).then(|| (c.key.clone(), json!(t)))

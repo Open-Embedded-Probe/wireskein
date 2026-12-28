@@ -5,8 +5,99 @@
 use std::collections::BTreeMap;
 use wireskein_io::{Analog, Line};
 
-/// The facts of each line that has a voltage, by the line's name.
-pub type Volts = BTreeMap<String, Facts>;
+/// What a part's voltages tell.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Volts {
+    /// the facts of each line made of a voltage, by the line's name
+    pub lines: BTreeMap<String, Facts>,
+    /// where a supply falls and comes back, in time order
+    pub dips: Vec<Dip>,
+}
+
+/// A supply that falls for a while.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dip {
+    pub line: String,
+    /// from where it leaves its usual voltage to where it is back, in ticks
+    pub at: (i64, i64),
+    /// the lowest it gets, and what it is otherwise
+    pub volts: f64,
+    pub usual: f64,
+}
+
+/// A supply is back at this share of its usual voltage; fallen under the second (a chip of 3.3 V +-10 % is told to work
+/// down to there).
+const BACK: f64 = 0.96;
+const FALLEN: f64 = 0.9;
+/// The least a supply is, in volts; dips told of a line at most.
+const SUPPLY: f64 = 1.0;
+const DIPS: usize = 100;
+
+/// Whether a line is a supply by its name: `3V3`, `+5V`, `3.3V`, `VCC`, `VDD_IO`, `VBAT`, `A0 VCC` (nothing else in it: a
+/// `5V OUTPUT` is an output).
+pub fn a_supply(name: &str) -> bool {
+    let name = name.to_uppercase();
+    let volts = |w: &str| {
+        let w = w.trim_start_matches('+');
+        w.matches('V').count() == 1
+            && w.starts_with(|c: char| c.is_ascii_digit())
+            && w.chars().all(|c| c.is_ascii_digit() || c == 'V' || c == '.')
+    };
+    const RAILS: [&str; 13] = [
+        "VCC", "VDD", "VBAT", "VBUS", "VIN", "VSYS", "VMOT", "VM", "AVDD", "DVDD", "AVCC", "IOVDD", "SUPPLY",
+    ];
+    const BESIDE: [&str; 4] = ["RAIL", "IO", "CORE", "POWER"];
+    let input = |w: &str| {
+        let n = w.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        n.len() < w.len() && !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit())
+    };
+    let words = || {
+        name.split([' ', '_', '-', ':', '(', ')', '/'])
+            .filter(|w| !w.is_empty())
+    };
+    let rail = |w: &str| {
+        volts(w)
+            || RAILS
+                .iter()
+                .any(|r| w.strip_prefix(r).is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())))
+    };
+    words().any(rail) && words().all(|w| rail(w) || BESIDE.contains(&w) || input(w))
+}
+
+/// Where a supply falls and comes back. (One that never comes back was switched off, one not yet there on.)
+pub fn dips(line: &str, x: &Samples) -> Vec<Dip> {
+    let most = (0..x.n).map(x.at).filter(|v| v.is_finite()).fold(0.0, f64::max);
+    // (what it is while it is on, a sample of many)
+    let every = (x.n / SAMPLES).max(1);
+    let mut on: Vec<f64> = (0..x.n).step_by(every).map(x.at).filter(|&v| v > most / 2.0).collect();
+    let Some(usual) = median(&mut on).filter(|&u| u >= SUPPLY) else {
+        return vec![];
+    };
+    let tick = |i: usize| (x.t0 + i as f64 * x.per).round() as i64;
+    let (mut out, mut left, mut lowest): (Vec<Dip>, Option<usize>, f64) = (vec![], None, usual);
+    for i in 0..x.n {
+        let v = (x.at)(i);
+        if v >= BACK * usual {
+            if let Some(s) = left
+                && lowest < FALLEN * usual
+            {
+                out.push(Dip {
+                    line: line.to_string(),
+                    at: (tick(s), tick(i)),
+                    volts: lowest,
+                    usual,
+                });
+                if out.len() == DIPS {
+                    break;
+                }
+            }
+            (left, lowest) = (Some(i), usual);
+        } else {
+            lowest = lowest.min(v);
+        }
+    }
+    out
+}
 
 /// A line's samples: sample i at `t0 + i * per` ticks.
 pub struct Samples<'a> {
@@ -221,8 +312,23 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
 
 /// The facts of the lines made of a recording's voltages (`analog::to_logic`: by the channels' names), those in volts.
 pub fn of_lines(lines: &[Line], analog: &[Analog], tick_hz: (i64, i64)) -> Volts {
-    let mut out = Volts::new();
+    let mut out = Volts::default();
     for a in analog.iter().filter(|a| a.unit == "V") {
+        let per = crate::analog::ticks_per_sample(tick_hz, a);
+        let t0 = a.t0_ticks.0 as f64 / a.t0_ticks.1 as f64;
+        if a_supply(&a.name)
+            && let Some(v) = a.volts()
+        {
+            out.dips.extend(dips(
+                &a.name,
+                &Samples {
+                    n: v.len(),
+                    at: &|i| v[i],
+                    t0,
+                    per,
+                },
+            ));
+        }
         let Some(l) = lines
             .iter()
             .find(|l| l.name == a.name && l.acquisition.contains_key("threshold_v"))
@@ -233,19 +339,64 @@ pub fn of_lines(lines: &[Line], analog: &[Analog], tick_hz: (i64, i64)) -> Volts
         let x = Samples {
             n: v.len(),
             at: &|i| v[i],
-            t0: a.t0_ticks.0 as f64 / a.t0_ticks.1 as f64,
-            per: crate::analog::ticks_per_sample(tick_hz, a),
+            t0,
+            per,
         };
         if let Some(f) = facts(&x, l.initial, &l.edges) {
-            out.insert(l.name.clone(), f);
+            out.lines.insert(l.name.clone(), f);
         }
     }
+    out.dips.sort_by_key(|d| d.at);
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_supply_that_falls() {
+        for n in [
+            "3V3", "+5V", "3.3V", "VCC", "vdd_io", "A0 VCC", "VCC2", "VBAT", "5V RAIL", "CH1 12V",
+        ] {
+            assert!(a_supply(n), "{n}");
+        }
+        for n in [
+            "5V OUTPUT",
+            "V",
+            "VIDEO",
+            "VSYNC",
+            "3.3V PIN",
+            "OUT",
+            "A0",
+            "VOUT",
+            "SDA",
+            "WITH 1k + 2k",
+            "",
+        ] {
+            assert!(!a_supply(n), "{n}");
+        }
+        // on at sample 100; to 2.4 V, to 3.1 V (nothing), to 2.9 V; off at 900
+        let v = |i: usize| match i {
+            0..100 | 900.. => 0.0,
+            300..310 => 2.4,
+            400..410 => 3.1,
+            500..530 => 2.9,
+            _ => 3.3,
+        };
+        let x = Samples {
+            n: 1000,
+            at: &v,
+            t0: 5.0,
+            per: 2.0,
+        };
+        let d = dips("3V3", &x);
+        assert_eq!(
+            d.iter().map(|d| (d.at, d.volts)).collect::<Vec<_>>(),
+            [((603, 625), 2.4), ((1003, 1065), 2.9)]
+        );
+        assert_eq!(d[0].usual, 3.3);
+    }
 
     /// A square wave of 100 samples a level, `shape(k)` its way from one level to the other k samples after an edge
     /// (0: still at the last, 1: at the new).

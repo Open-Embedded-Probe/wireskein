@@ -154,6 +154,21 @@ pub fn volts_of(a: &AnalogLine, l: &wireskein_io::Line) -> Option<wireskein_anal
     wireskein_analysis::volts::facts(&x, l.initial, &l.edges)
 }
 
+/// Where the voltage of `a`, a supply by its name, falls and comes back (none: it is no supply).
+pub fn dips_of(a: &AnalogLine) -> Vec<wireskein_analysis::volts::Dip> {
+    if a.unit != "V" || !wireskein_analysis::volts::a_supply(&a.name) {
+        return vec![];
+    }
+    let (gain, offset) = a.map64;
+    let x = wireskein_analysis::volts::Samples {
+        n: a.values.len(),
+        at: &|i| a.values[i] as f64 * gain + offset,
+        t0: a.t0,
+        per: a.dt,
+    };
+    wireskein_analysis::volts::dips(&a.name, &x)
+}
+
 /// The derived lines a job's request carries (`"derived"`: the definitions on the samples as they are), none when
 /// it has none.
 pub fn of_request(request: &serde_json::Value) -> Vec<Derived> {

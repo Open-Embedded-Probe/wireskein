@@ -68,6 +68,13 @@ fn open(b: Bus) -> Session {
             })
             .collect()
     };
+    let s = open_volts(n, vec![("SCL", volts(&b.scl)), ("SDA", volts(&b.sda))]);
+    assert_eq!(s.analysis().expect("analysed").claims.len(), 1);
+    s
+}
+
+/// A recording of voltages alone, `n` ticks of a sample each, analysed.
+fn open_volts(n: Tick, channels: Vec<(&str, Vec<f32>)>) -> Session {
     let part = wireskein_io::Part {
         part: 0,
         parts: None,
@@ -91,15 +98,15 @@ fn open(b: Bus) -> Session {
         parts: vec![part],
     };
     let mut d = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
-    d.analog.push(AnalogLine::new("SCL", "V", 0.0, 1.0, volts(&b.scl)));
-    d.analog.push(AnalogLine::new("SDA", "V", 0.0, 1.0, volts(&b.sda)));
+    for (name, volts) in channels {
+        d.analog.push(AnalogLine::new(name, "V", 0.0, 1.0, volts));
+    }
     let mut s = Session::new();
     s.ask_unsaved = false;
     s.open(d);
     s.apply(Command::Resize { width: 1000.0 }).unwrap();
     s.apply(Command::Fit).unwrap();
     while s.step_jobs(1 << 14) {}
-    assert_eq!(s.analysis().expect("analysed").claims.len(), 1);
     s
 }
 
@@ -264,6 +271,26 @@ fn many_of_a_kind_side_by_side_are_said_once_with_how_many() {
     assert_eq!(said, ["Thin pulse ×4", "", "", ""]);
     // the pointer over any of them still says what it is
     assert!(sc.findings.iter().all(|f| f.said == "Thin pulse 300 ns"));
+}
+
+#[test]
+fn of_a_supply_s_dips_the_deepest_has_its_words_first_and_none_lie_over_a_frame_where_there_is_room() {
+    let volts = (0..20_000)
+        .map(|t| match t {
+            5000..5300 | 7000..7300 => 2.9,
+            9000..9600 => 2.4,
+            _ => 3.3,
+        })
+        .collect();
+    let mut s = open_volts(20_000, vec![("3V3", volts)]);
+    let sc = scene(&mut s);
+    let f = &sc.findings;
+    assert_eq!(f.len(), 3, "{f:?}");
+    assert_eq!(f[2].label, "Supply falls to 2.4 V (from 3.3 V)");
+    assert!(f[2].at.0 > f[2].x1);
+    // the first's left of it: right of it are the others
+    assert_eq!(f[0].label, "Supply falls to 2.9 V (from 3.3 V)");
+    assert!(f[0].at.0 < f[0].x0);
 }
 
 #[test]

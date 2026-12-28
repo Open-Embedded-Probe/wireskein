@@ -1,0 +1,85 @@
+# Written by hand from the data sheet: a driver of a red, green, blue and white LED.
+format = "wireskein-device/1"
+
+[device]
+name = "LP5562"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x30, 0x31, 0x32, 0x33]
+pointer_bytes = 1
+
+[[register]]
+address = 0x00
+name = "ENABLE"
+usual = ["40", "c0"]
+
+[[register]]
+address = 0x01
+name = "OP_MODE"
+clear = "c0"
+
+[[register]]
+address = 0x02
+name = "B_PWM"
+
+[[register]]
+address = 0x03
+name = "G_PWM"
+
+[[register]]
+address = 0x04
+name = "R_PWM"
+
+[[register]]
+address = 0x05
+name = "B_CURRENT"
+
+[[register]]
+address = 0x06
+name = "G_CURRENT"
+
+[[register]]
+address = 0x07
+name = "R_CURRENT"
+
+[[register]]
+address = 0x08
+name = "CONFIG"
+clear = "9c"
+
+[[register]]
+address = 0x09
+name = "ENG1_PC"
+
+[[register]]
+address = 0x0A
+name = "ENG2_PC"
+
+[[register]]
+address = 0x0B
+name = "ENG3_PC"
+
+[[register]]
+address = 0x0C
+name = "STATUS"
+
+[[register]]
+address = 0x0D
+name = "RESET"
+
+[[register]]
+address = 0x0E
+name = "W_PWM"
+
+[[register]]
+address = 0x0F
+name = "W_CURRENT"
+
+[[register]]
+address = 0x10
+name = "PROG_MEM"
+count = 96
+
+[[register]]
+address = 0x70
+name = "LED_MAP"

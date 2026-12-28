@@ -80,6 +80,7 @@ mod spichips;
 mod spiextra;
 mod spiframes;
 mod spimore;
+mod spimotor;
 mod spiparts;
 pub mod ssi;
 pub mod swd;

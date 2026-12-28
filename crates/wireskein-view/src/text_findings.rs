@@ -95,6 +95,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("finding.contact_bounce.n", "Bounces {time}", "ばたつき {time}"),
     ("finding.no_echo", "Nothing came back", "何も戻らず"),
     ("finding.both_on", "Both halves on", "両方が同時に ON"),
+    ("finding.supply_dip", "Supply falls", "電圧の低下"),
+    (
+        "finding.supply_dip.n",
+        "Supply falls to {volts} V (from {usual_volts} V)",
+        "電圧が {volts} V まで低下（通常 {usual_volts} V）",
+    ),
     ("finding.odd_pulse", "One pulse unlike the others", "1 つだけ違う長さ"),
     (
         "finding.odd_pulse.n",

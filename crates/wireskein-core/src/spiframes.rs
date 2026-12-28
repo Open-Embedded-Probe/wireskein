@@ -1,7 +1,7 @@
 //! Parts on SPI that are spoken to in words of their own, not a table's commands or plain registers: a strip of LEDs with
 //! a clock (APA102), a touch panel (XPT2046), a port expander (MCP23S17), LED digits with keys (TM1638), an NFC reader
 //! (PN532), stepper motor drivers (TMC2130, TMC5160), a platinum thermometer's converter (MAX31865) and an Ethernet
-//! controller (ENC28J60); more of them in `spichips`, `spimore` and `spiextra`. Each is told where every transfer is one
+//! controller (ENC28J60); more of them in `spichips`, `spimore`, `spiextra` and `spimotor`. Each is told where every transfer is one
 //! of its own; the Python engine has none of them.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use crate::devices::{Match, device, name as named};
 use crate::modules::{Said, val};
 use crate::pulse::hex;
 use crate::spiparts::Lines;
-use crate::{spichips, spiextra, spimore};
+use crate::{spichips, spiextra, spimore, spimotor};
 
 /// What the transfers are to a part: how sure, by what, and what each says (none: an empty one).
 pub(crate) struct Told {
@@ -20,6 +20,8 @@ pub(crate) struct Told {
     pub level: &'static str,
     pub evidence: Map<String, Value>,
     pub said: Vec<Option<(String, Vec<Value>)>>,
+    /// Those said of more transfers than one, by the first: the last.
+    pub last: BTreeMap<usize, usize>,
 }
 
 impl Told {
@@ -34,7 +36,19 @@ impl Told {
             level: "consistent",
             evidence: Map::new(),
             said,
+            last: BTreeMap::new(),
         })
+    }
+
+    /// A part by its own name, each transfer's words with it.
+    pub fn of(device: &'static str, said: Vec<Option<(String, Vec<Value>)>>) -> Self {
+        Told {
+            device: Some(device),
+            level: "consistent",
+            evidence: Map::new(),
+            said,
+            last: BTreeMap::new(),
+        }
     }
 
     pub fn identified(mut self, by: &str, what: Value) -> Self {
@@ -46,7 +60,7 @@ impl Told {
 
 type Reader = fn(&toml::Table, &[Vec<u8>], &[Vec<u8>]) -> Option<Told>;
 
-const READERS: [(&str, Reader); 32] = [
+const READERS: [(&str, Reader); 35] = [
     ("led_strip", led_strip),
     ("touch", touch),
     ("spi_ports", ports),
@@ -79,6 +93,9 @@ const READERS: [(&str, Reader); 32] = [
     ("adc_frames", spiextra::adc_frames),
     ("adc_body", spiextra::adc_body),
     ("battery_cells", spiextra::battery_cells),
+    ("stepper_commands", spimotor::stepper_commands),
+    ("gate_driver", spimotor::gate_driver),
+    ("adc_status", spimotor::adc_status),
 ];
 
 /// Whether packs of this kind are read here.
@@ -120,8 +137,9 @@ fn matched(told: Told, f: &[Vec<u8>], which: &str, pin: &str, p: &toml::Table, s
     let messages: Vec<Value> = (told.said.into_iter().enumerate())
         .filter_map(|(i, x)| {
             let (text, values) = x?;
-            let (s, e) = spans[i];
-            let mut m = json!({"s": s, "e": e, "frame": i, "value": hex(&f[i]), "text": text});
+            let last = told.last.get(&i).copied().unwrap_or(i);
+            let (s, e) = (spans[i].0, spans[last].1);
+            let mut m = json!({"s": s, "e": e, "frame": i, "value": hex(&f[i..=last].concat()), "text": text});
             if !values.is_empty() {
                 m["values"] = values.into();
             }

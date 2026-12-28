@@ -12,6 +12,7 @@ use crate::analysis::{Analysis, Claim, Verdict};
 use crate::layout::{Lane, LaneKind};
 use crate::text::{Lang, tr};
 use serde_json::Value;
+use std::collections::HashMap;
 use wireskein_analysis::findings;
 
 /// A reading of a line: a claim's protocol and the role the line plays in it.
@@ -231,10 +232,18 @@ pub fn label_lanes(
     }
 }
 
-/// What a line in no bus does (`other_lines`), short enough to stand where a bus's tag would: "(echo)", "(servo)".
-/// None: nothing that a word tells (it stays, it changes so often).
-pub fn does_tag(a: &Analysis, line: &str, lang: Lang) -> Option<String> {
-    let d = a.other_lines.iter().find(|d| d["line"] == line)?;
+/// The entries of the lines in no bus that move (`other_lines`), by the line's name: thousands of lines are not
+/// searched for one by one.
+pub fn moving_lines(a: &Analysis) -> HashMap<&str, &Value> {
+    (a.other_lines.iter().rev())
+        .filter(|d| d["does"] != "still")
+        .filter_map(|d| Some((d["line"].as_str()?, d)))
+        .collect()
+}
+
+/// What a line in no bus does (one of `moving_lines`), short enough to stand where a bus's tag would: "(echo)",
+/// "(servo)". None: nothing that a word tells (it changes so often).
+pub fn does_tag(d: &Value, lang: Lang) -> Option<String> {
     let key = match d["does"].as_str()? {
         "clock" if d["duty_range"].is_array() => "does_tag.pwm",
         "servo" => "does_tag.servo",
@@ -291,6 +300,7 @@ fn label_made_by(
     defs: &[crate::derived::Derived],
     lang: Lang,
 ) {
+    let moving = doc.analysis.as_ref().map(moving_lines).unwrap_or_default();
     // (the voltage whose lane, or whose digital line's, is the last above)
     let mut above: Option<&str> = None;
     for l in lanes {
@@ -312,7 +322,7 @@ fn label_made_by(
                 }
                 above = from;
                 if l.tag.is_empty()
-                    && let Some(t) = doc.analysis.as_ref().and_then(|a| does_tag(a, key, lang))
+                    && let Some(t) = moving.get(key).and_then(|d| does_tag(d, lang))
                 {
                     l.tag = t;
                 }
@@ -966,15 +976,17 @@ mod tests {
             segments: None,
             segment: None,
         };
-        assert_eq!(does_tag(&a, "D0", Lang::En).as_deref(), Some("(echo)"));
-        assert_eq!(does_tag(&a, "D1", Lang::Ja).as_deref(), Some("(トリガー)"));
-        assert_eq!(does_tag(&a, "D2", Lang::En).as_deref(), Some("(button)"));
-        assert_eq!(does_tag(&a, "D3", Lang::En).as_deref(), Some("(infrared?)"));
-        assert_eq!(does_tag(&a, "D7", Lang::En).as_deref(), Some("(PWM)"));
-        assert_eq!(does_tag(&a, "D8", Lang::Ja).as_deref(), Some("(メロディ)"));
-        assert_eq!(does_tag(&a, "D9", Lang::En).as_deref(), Some("(PDM microphone)"));
+        let moving = moving_lines(&a);
+        let tag_of = |line: &str, lang| moving.get(line).and_then(|d| does_tag(d, lang));
+        assert_eq!(tag_of("D0", Lang::En).as_deref(), Some("(echo)"));
+        assert_eq!(tag_of("D1", Lang::Ja).as_deref(), Some("(トリガー)"));
+        assert_eq!(tag_of("D2", Lang::En).as_deref(), Some("(button)"));
+        assert_eq!(tag_of("D3", Lang::En).as_deref(), Some("(infrared?)"));
+        assert_eq!(tag_of("D7", Lang::En).as_deref(), Some("(PWM)"));
+        assert_eq!(tag_of("D8", Lang::Ja).as_deref(), Some("(メロディ)"));
+        assert_eq!(tag_of("D9", Lang::En).as_deref(), Some("(PDM microphone)"));
         for none in ["D4", "D5", "D6"] {
-            assert_eq!(does_tag(&a, none, Lang::En), None);
+            assert_eq!(tag_of(none, Lang::En), None);
         }
     }
 

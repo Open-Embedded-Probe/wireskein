@@ -1,0 +1,198 @@
+# Written by hand from the data sheet: a keypad's controller of eight rows and ten columns.
+format = "wireskein-device/1"
+
+[device]
+name = "TCA8418"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x34]
+pointer_bytes = 1
+
+[[register]]
+address = 0x01
+name = "CFG"
+usual = ["03", "19"]
+
+[[register]]
+address = 0x02
+name = "INT_STAT"
+
+[[register]]
+address = 0x03
+name = "KEY_LCK_EC"
+clear = "80"
+
+[[register]]
+address = 0x04
+name = "KEY_EVENT_A"
+
+[[register]]
+address = 0x05
+name = "KEY_EVENT_B"
+
+[[register]]
+address = 0x06
+name = "KEY_EVENT_C"
+
+[[register]]
+address = 0x07
+name = "KEY_EVENT_D"
+
+[[register]]
+address = 0x08
+name = "KEY_EVENT_E"
+
+[[register]]
+address = 0x09
+name = "KEY_EVENT_F"
+
+[[register]]
+address = 0x0A
+name = "KEY_EVENT_G"
+
+[[register]]
+address = 0x0B
+name = "KEY_EVENT_H"
+
+[[register]]
+address = 0x0C
+name = "KEY_EVENT_I"
+
+[[register]]
+address = 0x0D
+name = "KEY_EVENT_J"
+
+[[register]]
+address = 0x0E
+name = "KP_LCK_TIMER"
+
+[[register]]
+address = 0x0F
+name = "UNLOCK1"
+
+[[register]]
+address = 0x10
+name = "UNLOCK2"
+
+[[register]]
+address = 0x11
+name = "GPIO_INT_STAT1"
+
+[[register]]
+address = 0x12
+name = "GPIO_INT_STAT2"
+
+[[register]]
+address = 0x13
+name = "GPIO_INT_STAT3"
+clear = "fc"
+
+[[register]]
+address = 0x14
+name = "GPIO_DAT_STAT1"
+
+[[register]]
+address = 0x15
+name = "GPIO_DAT_STAT2"
+
+[[register]]
+address = 0x16
+name = "GPIO_DAT_STAT3"
+clear = "fc"
+
+[[register]]
+address = 0x17
+name = "GPIO_DAT_OUT1"
+
+[[register]]
+address = 0x18
+name = "GPIO_DAT_OUT2"
+
+[[register]]
+address = 0x19
+name = "GPIO_DAT_OUT3"
+
+[[register]]
+address = 0x1A
+name = "GPIO_INT_EN1"
+
+[[register]]
+address = 0x1B
+name = "GPIO_INT_EN2"
+
+[[register]]
+address = 0x1C
+name = "GPIO_INT_EN3"
+
+[[register]]
+address = 0x1D
+name = "KP_GPIO1"
+
+[[register]]
+address = 0x1E
+name = "KP_GPIO2"
+
+[[register]]
+address = 0x1F
+name = "KP_GPIO3"
+clear = "fc"
+
+[[register]]
+address = 0x20
+name = "GPI_EM1"
+
+[[register]]
+address = 0x21
+name = "GPI_EM2"
+
+[[register]]
+address = 0x22
+name = "GPI_EM3"
+
+[[register]]
+address = 0x23
+name = "GPIO_DIR1"
+
+[[register]]
+address = 0x24
+name = "GPIO_DIR2"
+
+[[register]]
+address = 0x25
+name = "GPIO_DIR3"
+
+[[register]]
+address = 0x26
+name = "GPIO_INT_LVL1"
+
+[[register]]
+address = 0x27
+name = "GPIO_INT_LVL2"
+
+[[register]]
+address = 0x28
+name = "GPIO_INT_LVL3"
+
+[[register]]
+address = 0x29
+name = "DEBOUNCE_DIS1"
+
+[[register]]
+address = 0x2A
+name = "DEBOUNCE_DIS2"
+
+[[register]]
+address = 0x2B
+name = "DEBOUNCE_DIS3"
+
+[[register]]
+address = 0x2C
+name = "GPIO_PULL1"
+
+[[register]]
+address = 0x2D
+name = "GPIO_PULL2"
+
+[[register]]
+address = 0x2E
+name = "GPIO_PULL3"
