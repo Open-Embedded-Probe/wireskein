@@ -211,9 +211,9 @@ wireskein analyze buses.wireskein --out analysis.json
 ```text
 spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
-uart(data=RX) confirmed: 140 of 140 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
-10788 bytes -> analysis.json
+uart(data=RX) confirmed: 140 of 140 frames fit
+10836 bytes -> analysis.json
 ```
 
 Each bus found is a **claim** with a verdict: `confirmed`, `likely`, `ambiguous`. Only what the evidence carries is claimed; a capture of one short transfer may claim nothing (then use `decode`, §4.3). An SPI bus of a command or two is still read where its lines are named for it (`CLK`, `CS`, `MOSI`, `MISO`), and said to be read `by name`; so is a JTAG on `TCK`, `TMS`, `TDI`, `TDO` that sends no instruction.
@@ -258,6 +258,7 @@ wireskein decode buses.wireskein --spec @spec.json --out decoded.json
 ```text
 i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
 uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
+13390 bytes -> decoded.json
 ```
 
 Each bus in the document has `decoded`, `fit` (`score`, `claimed`, `verdict`: would analyze have claimed it), `result` and `uninterpreted` (the stretches with activity that did not decode). Lines the spec does not name but that moved are listed in the part's `undeclared`, so nothing on the wire goes unmentioned.
@@ -298,7 +299,7 @@ true
 # a decode: did each named bus decode, and how well
 $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|length)}' decoded.json
 {"protocol":"i2c","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
-{"protocol":"uart","decoded":true,"fit":{"score":0.9543,"claimed":true,"verdict":"confirmed"},"unread":0}
+{"protocol":"uart","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
 ```
 
 The keys each layer has are in [analysis format](analysis-format.md) §3 and in [analysis-format.fields.json](analysis-format.fields.json). Read keys, never the text lines: the documents are versioned (`format`), the lines for people are not.

@@ -211,9 +211,9 @@ wireskein analyze buses.wireskein --out analysis.json
 ```text
 spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
-uart(data=RX) confirmed: 140 of 140 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
-10788 bytes -> analysis.json
+uart(data=RX) confirmed: 140 of 140 frames fit
+10836 bytes -> analysis.json
 ```
 
 見つけたバスはそれぞれ**主張**（claim。アプリでは「検出したバス」）になり、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠が支えるものだけを主張するので、短い転送が 1 回だけの取り込みデータでは何も主張しないことがあります（そのときは `decode`、§4.3）。SPI は、コマンドが 1 つか 2 つだけでも、線に `CLK`、`CS`、`MOSI`、`MISO` のような名前が付いていれば読み、`by name`（線の名前から）と示します。命令が 1 つも流れない JTAG も、`TCK`、`TMS`、`TDI`、`TDO` と名前が付いていれば同じです。
@@ -258,6 +258,7 @@ wireskein decode buses.wireskein --spec @spec.json --out decoded.json
 ```text
 i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
 uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
+13390 bytes -> decoded.json
 ```
 
 文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら主張したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いたチャンネルは区画の `undeclared` に並ぶので、信号線の上の何かが黙って抜け落ちることはありません。
@@ -298,7 +299,7 @@ true
 # decode: 指定した各バスがデコードできたか、どれだけ合っているか
 $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|length)}' decoded.json
 {"protocol":"i2c","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
-{"protocol":"uart","decoded":true,"fit":{"score":0.9543,"claimed":true,"verdict":"confirmed"},"unread":0}
+{"protocol":"uart","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
 ```
 
 各層のキーは [解析結果の形式](analysis-format.ja.md) §3 と [analysis-format.fields.json](analysis-format.fields.json) にあります。人向けの行ではなく、キーを読んでください。文書には版（`format`）がありますが、人向けの行にはありません。

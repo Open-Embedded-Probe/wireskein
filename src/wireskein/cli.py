@@ -87,6 +87,11 @@ def parse_hint(text: str | None) -> dict | None:
     return {"protocols": names}
 
 
+def _said(e: BaseException) -> str:
+    """An error in words: a file that is not there without its number."""
+    return f"{e.filename}: no such file" if isinstance(e, FileNotFoundError) and e.filename else str(e)
+
+
 def load(path: Path):
     from .decode import _load
     return _load(path)
@@ -102,7 +107,7 @@ def states_cmd(args) -> None:
             doc = states.of_file(args.file, args.pin, args.part, args.tol, args.min_periods, args.max_odd or None,
                                  _thresholds(args.threshold))
         except ValueError as e:
-            sys.exit(f"wireskein states: {e}")
+            sys.exit(f"wireskein states: {_said(e)}")
         for p in doc["parts"]:
             _say_found(p, f"part {p['part']}: " if len(doc["parts"]) > 1 else "", True)
     print(json.dumps(doc, indent=1) if args.json else "\n".join(states.text(doc)))
@@ -323,7 +328,7 @@ def decode_cmd(args) -> None:
             spec = {**spec, "thresholds": {**(spec.get("thresholds") or {}), **_decode_thresholds(args.threshold)}}
         doc = decode_file(args.capture, spec, args.split, _pins(args.pins), args.items)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
-        sys.exit(f"wireskein decode: {e}")
+        sys.exit(f"wireskein decode: {_said(e)}")
     lost = _incomplete(args.capture, doc)
     _warn(doc, "buses")
     text = export.dumps(doc)
@@ -541,7 +546,7 @@ def survey_cmd(args) -> None:
         doc = survey.survey_file(args.capture, _pins(args.pins), args.bins, args.top,
                                  (args.split or True) if args.plan else None, args.part)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
-        sys.exit(f"wireskein survey: {e}")
+        sys.exit(f"wireskein survey: {_said(e)}")
     text = export.dumps(doc)
     if args.out:
         args.out.write_text(text, encoding="utf-8")
@@ -1334,7 +1339,7 @@ def verify_cmd(args) -> None:
         try:
             checks = _checks(args.checks)
         except ValueError as e:
-            sys.exit(f"wireskein verify: {e}")
+            sys.exit(f"wireskein verify: {_said(e)}")
         import tempfile
         with tempfile.TemporaryDirectory(prefix="wireskein-verify-") as d:
             rep = verify.as_capture(verify.verify(verify.checks_run(args.run, checks, d), mark=args.mark), args.run)
@@ -1745,17 +1750,17 @@ def _main() -> None:
                 raise
             what = "" if type(e) in (ValueError, FileNotFoundError, zipfile.BadZipFile) or isinstance(e, zipfile.BadZipFile) \
                 else f"{type(e).__name__}: "
-            sys.exit(f"wireskein {args.cmd}: {what}{e}")
+            sys.exit(f"wireskein {args.cmd}: {what}{_said(e)}")
     if args.cmd == "segments":
         try:
             return segments(args)
         except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
-            sys.exit(f"wireskein segments: {e}")
+            sys.exit(f"wireskein segments: {_said(e)}")
     if args.cmd == "verify":
         try:
             return verify_cmd(args)
         except (ValueError, FileNotFoundError, NotADirectoryError, zipfile.BadZipFile) as e:
-            sys.exit(f"wireskein verify: {e}")
+            sys.exit(f"wireskein verify: {_said(e)}")
     if args.cmd == "decode":
         return decode_cmd(args)
 
@@ -1770,7 +1775,7 @@ def _main() -> None:
                            _thresholds(getattr(args, "threshold", None)), args.part, args.split, _pins(args.pins),
                            args.items)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
-        sys.exit(f"wireskein analyze: {e}")
+        sys.exit(f"wireskein analyze: {_said(e)}")
     lost = _incomplete(args.capture, doc)
     _warn(doc, "claims")
     missing = _missing(doc, args.require or [])

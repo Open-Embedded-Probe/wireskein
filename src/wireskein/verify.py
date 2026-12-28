@@ -2557,7 +2557,7 @@ def _run_doc(run_dir: Path) -> dict:
         return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
         if not run_dir.is_dir():
-            raise
+            raise FileNotFoundError(f"{run_dir}: no such file") from None
         raise FileNotFoundError(f"{run_dir}: no run.json in it (a directory is read as a test run; for a recording, "
                                 "name its file)") from None
 

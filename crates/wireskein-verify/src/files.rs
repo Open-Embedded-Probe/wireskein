@@ -25,6 +25,7 @@ impl Files for Dir<'_> {
                 "{}: no run.json in it (a directory is read as a test run; for a recording, name its file)",
                 self.0.display()
             ),
+            std::io::ErrorKind::NotFound => format!("{}: no such file", self.0.display()),
             _ => format!("{}: {e}", self.0.display()),
         })
     }

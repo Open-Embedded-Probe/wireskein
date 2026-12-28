@@ -1294,14 +1294,43 @@ fn all(v: &[u8], reader: Reader) -> Vec<(usize, Said)> {
     out
 }
 
+/// Whether the bytes are all text (UTF-8, with the breaks and the escapes a terminal takes).
+fn is_text(v: &[u8]) -> bool {
+    let shown = |c: char| !c.is_control() || matches!(c, '\t' | '\r' | '\n' | '\u{1b}');
+    std::str::from_utf8(v).is_ok_and(|s| s.chars().all(shown))
+}
+
+/// Whether the frames of a kind whose check is weak are more than a chance. A line that says the same thing again and
+/// again says a chance again and again too, so how many there are is no measure: how many differ is, or one whose
+/// check is a good one.
+fn no_chance(module: &str, v: &[u8], got: &[(usize, Said)], least: usize) -> bool {
+    let differ = || {
+        let each: std::collections::BTreeSet<&[u8]> = got.iter().map(|(k, x)| &v[*k..k + x.0]).collect();
+        each.len() >= least
+    };
+    let any = |f: &dyn Fn(&str) -> bool| got.iter().any(|(_, x)| f(&x.1));
+    match module {
+        // (its data has an XOR alone: a command, itself and its complement, goes before each)
+        "STM32 bootloader" => 4 * got.iter().filter(|(_, x)| x.0 <= 2).count() >= got.len(),
+        // (a message not known here has no check)
+        "MAVLink" => any(&|t| !t.starts_with("message ")),
+        "Smart card" => differ() && any(&|t| t.starts_with("the card wakes") || t.contains(": ok")),
+        "Bluetooth HCI" | "UPDI" => differ(),
+        _ => true,
+    }
+}
+
 /// The frames in a line's bytes (`st`: their ticks, `cs`: a character's) of the module that says most of them; none
 /// where they hold few of the bytes.
 pub fn frames(v: &[u8], st: &[i64], cs: f64) -> Vec<Value> {
     let held = |x: &[(usize, Said)]| x.iter().map(|f| f.1.0).sum::<usize>();
+    let text = is_text(v);
     let best = READERS
         .iter()
+        .filter(|(module, ..)| !text || *module == "SDI-12") // (the only one that talks in text)
         .map(|(module, reader, least)| (module, all(v, *reader), least))
         .filter(|(_, x, least)| x.len() >= **least && held(x) as f64 >= SHARE * v.len() as f64)
+        .filter(|(module, x, least)| no_chance(module, v, x, **least))
         .reduce(|a, b| if held(&b.1) > held(&a.1) { b } else { a });
     let Some((module, got, _)) = best else { return vec![] };
     got.into_iter()
@@ -1421,5 +1450,50 @@ mod tests {
                 frames(&b, &vec![0; b.len()], 1.0);
             }
         }
+    }
+
+    /// How often a frame of no module at all, sent again and again, is taken for one.
+    #[test]
+    fn a_frame_of_no_module_sent_again_and_again() {
+        const FRAMES: u32 = 200;
+        let mut x = 0x1234_5678_9ABC_DEF1u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as u32
+        };
+        let mut n: std::collections::BTreeMap<(String, String), u32> = Default::default();
+        for kind in ["text", "binary", "counted", "small"] {
+            for _ in 0..FRAMES {
+                let len = 5 + next() as usize % 50;
+                let mut f: Vec<u8> = (0..len)
+                    .map(|_| match kind {
+                        "text" => b" etaoinshrdlu0123456789ETAOIN:=,."[next() as usize % 33],
+                        "small" => (next() % 16) as u8,
+                        _ => next() as u8,
+                    })
+                    .collect();
+                if kind == "text" {
+                    f.extend(b"\r\n");
+                }
+                let mut v = vec![];
+                for k in 0..12u8 {
+                    if kind == "counted" {
+                        f[2] = k;
+                    }
+                    v.extend(&f);
+                }
+                let st: Vec<i64> = (0..v.len() as i64).map(|k| 10 * k).collect();
+                if let Some(m) = frames(&v, &st, 10.0).first() {
+                    *n.entry((kind.into(), m["module"].as_str().unwrap().into()))
+                        .or_default() += 1;
+                }
+            }
+        }
+        assert!(!n.keys().any(|k| k.0 == "text"), "{n:?}");
+        assert!(n.values().sum::<u32>() <= FRAMES * 3 * 2 / 100, "{n:?}"); // (2 % of the binary ones at most)
+        let hello = b"Hello, wireskein!\r\n".repeat(200);
+        assert!(says(&hello).is_empty());
     }
 }

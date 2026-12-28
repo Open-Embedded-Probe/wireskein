@@ -55,10 +55,10 @@ claude mcp add wireskein -- wireskein mcp
 
 ```
 buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
-spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI  20 transfers, 0 errors
+spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI with SPI NOR flash  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
-uart  confirmed  data=RX 57598 baud  20 lines, 0 errors
 uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
+uart  confirmed  data=RX 57598 baud  20 lines, 0 errors
 quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
@@ -80,7 +80,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 - `quality`: `undersampled`（`bus`、`clock`、`rate_hz`、`least_rate_hz`、`best_rate_hz`）、`noisy`（`bus`、`line`、グリッチやリンギングの割合 `share`）、`stopped`（`bus`、`line`、`tick`: バスが動いているのに止まったチャンネル、または発振しているチャンネル）。
 - `verdict`: テスト実行のディレクトリでは件数（`ok`、`ng`、`unchecked`、`measured`、`notices`）と、不合格の結果の一覧 `failed`（`path`、`check`、`capture`、`reason`）。記録では null です。
 
-この記録で約 1.2 KB（1,170 バイト）です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
+この記録で約 1.2 KB（1,207 バイト）です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
 
 次の 2 つはほぼコストがかからないので、最初に見ます。
 
@@ -93,23 +93,23 @@ quality: the rate is enough for every clock, no noise, no line stopped
 
 | コマンド | 0.1 秒 | 1 秒 | トークンの目安（0.1 秒） |
 | --- | ---: | ---: | ---: |
-| `analyze --mode all` | 68,548 | 685,407 | 17,000 |
-| `analyze`（`--mode final`、既定） | 10,953 | 93,241 | 2,700 |
-| `analyze --depth frames` | 15,040 | 139,088 | 3,800 |
-| `analyze --depth transport` | 1,850 | 1,878 | 460 |
+| `analyze --mode all` | 70,031 | 699,092 | 17,500 |
+| `analyze`（`--mode final`、既定） | 11,006 | 93,295 | 2,800 |
+| `analyze --depth frames` | 15,033 | 139,081 | 3,800 |
+| `analyze --depth transport` | 1,843 | 1,871 | 460 |
 | `analyze --pins SCL,SDA` | 7,068 | 66,293 | 1,800 |
 | `analyze --select i2c.transactions` | 7,068 | 66,293 | 1,800 |
-| `analyze --select uart.lines` | 1,383 | 6,430 | 350 |
-| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,409 | 2,437 | 600 |
+| `analyze --select uart.lines` | 1,376 | 6,423 | 350 |
+| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,462 | 2,491 | 600 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | 921 | 230 |
 | `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | 357 | 90 |
 | `analyze` の stderr | 252 | 261 | 60 |
-| `survey`（テキスト） | 843 | 844 | 210 |
+| `survey`（テキスト） | 826 | 827 | 210 |
 | `survey --json`（既定の 1000 区切り） | 22,656 | 23,942 | 5,700 |
 | `survey --json --bins 10 --top 1` | 3,229 | 3,395 | 800 |
 | `states`（全チャンネル） | 57,717 | 579,726 | 14,000 |
 | `states --pin SCL` | 2,298 | 22,999 | 570 |
-| `info` | 1,841 | 1,873 | 460 |
+| `info` | 1,843 | 1,874 | 460 |
 | MCP `analyze_file`（要約、`max_items` 20） | 8,747 | 8,786 | 2,200 |
 | MCP `analyze_file`、`max_items: 3` | 3,220 | 3,259 | 800 |
 | MCP `analyze_file`、`max_items: 0` | 2,267 | 2,306 | 570 |
@@ -118,11 +118,11 @@ quality: the rate is enough for every clock, no noise, no line stopped
 それぞれの選択肢の働きは次のとおりです。
 
 - **`--mode final`**（既定）は各バスの最終的な読み（テキストの行、トランザクション、転送）を出します。**`--mode all`** は下位の層（文字、ビット、フレーム）とエンジンの根拠もすべて加え、6〜7 倍になります。`all` は読みがなぜそうなったかを見るときだけ、それも `--select` と `--window` で絞って使います。
-- **`--depth`** は読みをどの層で止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`（既定）、`device`（各バスに合うデバイス定義も当てる。デモでは SPI フラッシュの JEDEC ID が当たり、12,421 バイト）。
+- **`--depth`** は読みをどの層で止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`（既定）、`device`（各バスに合うデバイス定義も当てる。デモでは SPI フラッシュの JEDEC ID が当たり、13,915 バイト）。
 - **`--select PROTOCOL.LAYER`**（ワイルドカード可: `i2c.*`、`*.final`）は、指定した層と、それを名指すバスだけを出します。
 - **`--pins A,B`** はそのチャンネルだけを、**`--window FROM TO`**（区画の先頭からの秒）はその時間だけを、**`--part K`** は 1 つの区画を、**`--segment PATH`** はマーカーの 1 つの区間を読みます（[マーカー](markers.ja.md)）。時間窓を指定した出力の大きさは、記録の長さではなく時間窓の中身で決まります。
-- **`--hint`** は試すものを絞りますが（ここでは `--hint uart` で 1,398 バイト）、主張するものは変えません。読みは常に自分の根拠で立ちます（[解析結果の形式](analysis-format.ja.md) §4.1）。
-- **`decode --spec`** は配線がわかっているときに使います。探索せず、指定したバスだけを読みます（ここでは I2C だけで 10,086 バイト。全項目と、どれだけ合うかを含みます）。
+- **`--hint`** は試すものを絞りますが（ここでは `--hint uart` で 1,781 バイト）、主張するものは変えません。読みは常に自分の根拠で立ちます（[解析結果の形式](analysis-format.ja.md) §4.1）。
+- **`decode --spec`** は配線がわかっているときに使います。探索せず、指定したバスだけを読みます（ここでは I2C だけで 10,322 バイト。全項目と、どれだけ合うかを含みます）。
 - **`survey`** はどんな長さの記録も 1 回だけ読み、デコードせずに各チャンネルの動きを示します。テキストはどの長さでも 1 KB 未満です。`--json` は既定の 1000 区切りではなく、`--bins 10 --top 1` を付けて使います。
 - **`states --pin P`** を使い、長い記録で全チャンネルの `states` は取らないでください。レベルが続く範囲を 1 つ残らず並べます。
 - MCP の `analyze_file` は、`detail: "full"` を付けない限り要約を返します。`max_items` は層ごとに見せる項目数の上限です（既定 20。0 なら件数だけ）。大きさは記録の長さで増えません。`detail: "full"` は `max_chars`（既定 200,000 文字）で切られるので、`out` で文書をファイルに書き、必要な所だけ読みます。

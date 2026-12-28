@@ -302,7 +302,9 @@ The frames of the modules that join by a UART are read as `modules`, where the f
 line's bytes and their checks hold: `{"module": "PMS5003", "text": "PMS5003: PM1.0 5, PM2.5 12, PM10 14 ug/m3",
 "values": [{"name": "PM1.0", "value": 5.0, "unit": "ug/m3"}, ...], "s", "e"}`. What is asked of the module (on the other line) is read
 alike: `PMS5003: read`. The claim's `devices` names the module, and so does the summary. One read as something else
-(`nmea`, `modbus_rtu`, `midi`, `rc`) is not looked at. Read by the Rust core (the Python engine asks it).
+(`nmea`, `modbus_rtu`, `midi`, `rc`) is not looked at, nor is a line of text alone (but for SDI-12, which is text). A
+kind whose check is weak (the STM32 bootloader, smart cards, Bluetooth HCI, UPDI, MAVLink) is not told by the same frame
+sent again and again. Read by the Rust core (the Python engine asks it).
 
 | `module` | What it is | The names in `values` |
 | --- | --- | --- |

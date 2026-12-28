@@ -55,10 +55,10 @@ Every task starts with the summary: what the recording is, the buses found, how 
 
 ```
 buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
-spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI  20 transfers, 0 errors
+spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI with SPI NOR flash  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
-uart  confirmed  data=RX 57598 baud  20 lines, 0 errors
 uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
+uart  confirmed  data=RX 57598 baud  20 lines, 0 errors
 quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
@@ -80,7 +80,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 - `quality`: `undersampled` (`bus`, `clock`, `rate_hz`, `least_rate_hz`, `best_rate_hz`), `noisy` (`bus`, `line`, `share` of glitches or ringing), `stopped` (`bus`, `line`, `tick`: a line silent while the bus went on, or one oscillating).
 - `verdict`: for a run's directory, the counts (`ok`, `ng`, `unchecked`, `measured`, `notices`) and `failed`, each result that fails as `path`, `check`, `capture`, `reason`; null for a recording.
 
-About 1.2 KB (1,170 bytes) for this recording, and it does not grow with the recording's length: a bus is a line, whatever it carried. Read it, decide what to look at, then ask for only that (§2.2).
+About 1.2 KB (1,207 bytes) for this recording, and it does not grow with the recording's length: a bus is a line, whatever it carried. Read it, decide what to look at, then ask for only that (§2.2).
 
 Two more things cost nothing and come first:
 
@@ -93,23 +93,23 @@ Measured on the demo's recordings (bytes on stdout; the MCP rows: bytes of the a
 
 | Command | 0.1 s | 1 s | ≈ tokens (0.1 s) |
 | --- | ---: | ---: | ---: |
-| `analyze --mode all` | 68,548 | 685,407 | 17,000 |
-| `analyze` (`--mode final`, the default) | 10,953 | 93,241 | 2,700 |
-| `analyze --depth frames` | 15,040 | 139,088 | 3,800 |
-| `analyze --depth transport` | 1,850 | 1,878 | 460 |
+| `analyze --mode all` | 70,031 | 699,092 | 17,500 |
+| `analyze` (`--mode final`, the default) | 11,006 | 93,295 | 2,800 |
+| `analyze --depth frames` | 15,033 | 139,081 | 3,800 |
+| `analyze --depth transport` | 1,843 | 1,871 | 460 |
 | `analyze --pins SCL,SDA` | 7,068 | 66,293 | 1,800 |
 | `analyze --select i2c.transactions` | 7,068 | 66,293 | 1,800 |
-| `analyze --select uart.lines` | 1,383 | 6,430 | 350 |
-| `analyze --window 0 0.005` (one 5 ms scene) | 2,409 | 2,437 | 600 |
+| `analyze --select uart.lines` | 1,376 | 6,423 | 350 |
+| `analyze --window 0 0.005` (one 5 ms scene) | 2,462 | 2,491 | 600 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | 921 | 230 |
 | `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | 357 | 90 |
 | `analyze` stderr | 252 | 261 | 60 |
-| `survey` (text) | 843 | 844 | 210 |
+| `survey` (text) | 826 | 827 | 210 |
 | `survey --json` (1000 bins, the default) | 22,656 | 23,942 | 5,700 |
 | `survey --json --bins 10 --top 1` | 3,229 | 3,395 | 800 |
 | `states` (every line) | 57,717 | 579,726 | 14,000 |
 | `states --pin SCL` | 2,298 | 22,999 | 570 |
-| `info` | 1,841 | 1,873 | 460 |
+| `info` | 1,843 | 1,874 | 460 |
 | MCP `analyze_file` (summary, `max_items` 20) | 8,747 | 8,786 | 2,200 |
 | MCP `analyze_file`, `max_items: 3` | 3,220 | 3,259 | 800 |
 | MCP `analyze_file`, `max_items: 0` | 2,267 | 2,306 | 570 |
@@ -118,11 +118,11 @@ Measured on the demo's recordings (bytes on stdout; the MCP rows: bytes of the a
 What each choice does:
 
 - **`--mode final`** (the default) gives each bus's final reading (text lines, transactions, transfers); **`--mode all`** adds every lower layer (characters, bits, frames) and the engine's evidence: six to seven times larger. Ask for `all` only to see why a reading came out as it did, and then with `--select` and `--window`.
-- **`--depth`** stops the reading at a layer: `transport` (the bus's settings and how it read, no items: the size of a summary), `frames`, `protocol` (the default), `device` (device packs matched on each bus besides: on the demo the SPI flash's JEDEC id, 12,421 bytes).
+- **`--depth`** stops the reading at a layer: `transport` (the bus's settings and how it read, no items: the size of a summary), `frames`, `protocol` (the default), `device` (device packs matched on each bus besides: on the demo the SPI flash's JEDEC id, 13,915 bytes).
 - **`--select PROTOCOL.LAYER`** (wildcards: `i2c.*`, `*.final`) gives only those layers, and only the buses they name.
 - **`--pins A,B`** reads only those lines; **`--window FROM TO`** (seconds from the part's start) only that time; **`--part K`** one part; **`--segment PATH`** one marker segment ([markers](markers.md)). A window's output is as large as what the window holds, whatever the recording's length.
-- **`--hint`** narrows what is tried (`--hint uart`: 1,398 bytes here), never what is claimed: a reading still stands on its evidence ([analysis format](analysis-format.md) §4.1).
-- **`decode --spec`** when the wiring is known: exactly those buses, no search (10,086 bytes for the I2C bus alone here, with every item and how it fits).
+- **`--hint`** narrows what is tried (`--hint uart`: 1,781 bytes here), never what is claimed: a reading still stands on its evidence ([analysis format](analysis-format.md) §4.1).
+- **`decode --spec`** when the wiring is known: exactly those buses, no search (10,322 bytes for the I2C bus alone here, with every item and how it fits).
 - **`survey`** reads a recording of any length once, with no decoding: how each line moves. Its text is under a kilobyte at any length; ask for `--json` with `--bins 10 --top 1`, not the default 1000 bins.
 - **`states --pin P`**, never `states` over every line of a long recording: it lists every stretch.
 - MCP: `analyze_file` answers a summary unless `detail: "full"`; `max_items` caps the items shown a layer (20 by default; 0 gives the counts only). Its size does not grow with the recording. `detail: "full"` is cut at `max_chars` (200,000 characters by default): write the document with `out` and read parts of it instead.

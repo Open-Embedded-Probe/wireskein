@@ -384,6 +384,8 @@ def test_a_socket_s_power_and_its_numbers():
 def test_what_is_no_module():
     """Text, random bytes, and frames whose check fails."""
     rng = np.random.default_rng(5)
+    # (a line said again and again says a chance again and again: this one's bytes hold an XOR that fits)
+    assert list(_read([b"Hello, wireskein!\r\n"] * 200, 115200)["result"]) == ["lines"]
     assert "modules" not in _read([b"temperature 23.5 C, humidity 41 %\r\n"] * 5, 115200)["result"]
     for _ in range(5):
         assert "modules" not in _read([rng.bytes(24) for _ in range(20)], 115200)["result"]
