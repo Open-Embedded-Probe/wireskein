@@ -81,7 +81,7 @@ def _i2c(path, env):
 @pytest.fixture(scope="module")
 def i2c_bus(tmp_path_factory):
     """A 400 kHz I2C of 80 transactions (the repository's generator: a write of 2 bytes, a read of 3, by turns) taken
-    at 20 MS/s, and the same with each line's changes moved by a normal of 1.5 ticks, then taken every 9th tick
+    at 20 MS/s, and the same with each line's changes moved by a normal of 2.5 ticks, then taken every 9th tick
     (2.2 MS/s: SCL's half period under 3 samples)."""
     d = tmp_path_factory.mktemp("i2c")
     scl, sda = gen.Wave(1), gen.Wave(1)
@@ -91,7 +91,7 @@ def i2c_bus(tmp_path_factory):
     clean = fileio.save(d / "clean.wireskein", gen.quantize({"SCL": scl, "SDA": sda}, 20e6, t + 50e-6,
                                                             np.random.default_rng(0)))
     slow = d / "slow.wireskein"
-    degrade.main([str(clean), str(slow), "--pins", "SCL,SDA", "--jitter", "SCL:1.5", "--jitter", "SDA:1.5",
+    degrade.main([str(clean), str(slow), "--pins", "SCL,SDA", "--jitter", "SCL:2.5", "--jitter", "SDA:2.5",
                   "--every", "9", "--seed", "1"])
     return clean, slow
 

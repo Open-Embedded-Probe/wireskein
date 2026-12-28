@@ -13,7 +13,9 @@ PULSES = 16               # of the clock, at least
 FEW = 1.25                # a line changes this many times a clock at most
 CHANGES = 3               # and so many times in all, at least
 LINES = (8, 32)           # so many lines
-BUSY = (5, 16.0)          # so many of them change once in so many clocks or more (an SPI's selects and resets do not)
+# So many of them change once in so many clocks or more while the clock runs (an SPI's selects and resets do not, nor
+# the lines of other buses, which move in its rests).
+BUSY = (5, 16.0)
 ODD = 0.02                # the share of a line's changes that may be anywhere
 FREE = 0.25               # the part of the clock's period, about its edge, that they all keep clear of, at least
 EVIDENCE_BITS = 8.0
@@ -29,6 +31,13 @@ def _margins(x: np.ndarray, t: np.ndarray) -> tuple[int, int] | None:
         return None
     k = int(ODD * len(x))
     return int(np.sort(t[j] - x)[k]), int(np.sort(x - t[j - 1])[k])
+
+
+def _running(x: np.ndarray, t: np.ndarray, period: float) -> int:
+    """How many of a line's changes are where the clock runs: between two of its edges `t` no rest is between."""
+    j = np.searchsorted(t, x, "right")
+    j = j[(j > 0) & (j < len(t))]
+    return int(np.count_nonzero(t[j] - t[j - 1] <= GAP * period))
 
 
 def _in_order(names: list[str]) -> list[int]:
@@ -105,12 +114,14 @@ def _found(clk, others: list) -> Node | None:
     if best is None:
         return None
     _, rise, kept, free, select, n = best
-    if free < FREE or sum(len(c.edges) * BUSY[1] >= n for c in kept) < BUSY[0]:
+    t = e[(np.arange(len(e)) + int(clk.initial)) % 2 == (0 if rise else 1)]
+    period = float(np.median(np.diff(t)))
+    often = [_running(np.asarray(c.edges, np.int64), t, period) * BUSY[1] >= n for c in kept]
+    if free < FREE or sum(often) < BUSY[0]:
         return None
     changes = sum(len(c.edges) for c in kept)
     score = SURE * (1 - 0.5 ** (-np.log2(1 - min(free, 0.9)) * changes / EVIDENCE_BITS / len(kept)))
     if select is None:                                 # (a select may change twice a recording)
-        t = e[(np.arange(len(e)) + int(clk.initial)) % 2 == (0 if rise else 1)]
         select = next((c for c in others if 0 < len(c.edges) < CHANGES and not _sampled(c, t).any()), None)
     order = _in_order([c.name for c in kept])
     return _node(clk, [kept[i] for i in order], rise, select, float(score),

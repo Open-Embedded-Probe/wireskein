@@ -1,5 +1,7 @@
 """What the lines in no bus do, alike in both engines, and the words the command lines say."""
 import math
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -7,6 +9,24 @@ import pytest
 from wireskein import _engines, decode, summary
 from wireskein._engine import other_lines
 from wireskein._engine.model import AnalogTrace, Capture, Channel
+
+
+@pytest.fixture(autouse=True)
+def _each_key_has_its_place(monkeypatch):
+    """Whatever a test here makes of a line has keys of `ORDER` alone, in its order."""
+    of = other_lines.of
+
+    def checked(*args):
+        does = of(*args)
+        assert all(list(d) == [k for k in other_lines.ORDER if k in d] for d in does), does
+        return does
+    monkeypatch.setattr(other_lines, "of", checked)
+
+
+def test_the_keys_order_is_the_rust_core_s():
+    rs = (Path(__file__).parent.parent / "crates/wireskein-analysis/src/order.rs").read_text("utf-8")
+    (table,) = re.findall(r"OTHER_LINES: &\[&str\] = &\[(.*?)\];", rs, re.S)
+    assert re.findall(r'"(\w+)"', table) == other_lines.ORDER
 
 
 def _cap(channels, analog=(), rate=1e6):

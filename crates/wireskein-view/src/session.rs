@@ -4426,7 +4426,12 @@ impl Session {
                 let i = *l.track.item(it.row);
                 let name = l.track.text(it.row).to_string();
                 let line = (l.name == crate::findings::LAYER)
-                    .then(|| a.findings.iter().filter(|f| f.claim == Some(it.claim)).nth(i.id as usize))
+                    .then(|| {
+                        a.findings
+                            .iter()
+                            .filter(|f| f.claim == Some(it.claim))
+                            .nth(i.id as usize)
+                    })
                     .flatten()
                     .and_then(|f| f.channel(&self.layout));
                 let d = self.doc_mut()?;

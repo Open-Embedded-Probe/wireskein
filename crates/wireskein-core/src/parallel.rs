@@ -11,7 +11,8 @@ const PULSES: usize = 16; // of the clock, at least
 const FEW: f64 = 1.25; // a line changes this many times a clock at most
 const CHANGES: usize = 3; // and so many times in all, at least
 const LINES: (usize, usize) = (8, 32); // so many lines
-/// So many of them change once in so many clocks or more (an SPI's selects and resets do not).
+/// So many of them change once in so many clocks or more while the clock runs (an SPI's selects and resets do not, nor
+/// the lines of other buses, which move in its rests).
 const BUSY: (usize, usize) = (5, 16);
 const ODD: f64 = 0.02; // the share of a line's changes that may be anywhere
 const FREE: f64 = 0.25; // the part of the clock's period, about its edge, that they all keep clear of, at least
@@ -49,6 +50,17 @@ fn margins(x: &[i64], t: &[i64]) -> Option<[i64; 2]> {
     before.sort_unstable();
     after.sort_unstable();
     Some([*before.get(k)?, *after.get(k)?])
+}
+
+/// How many of a line's changes are where the clock runs: between two of its edges `t` no rest is between.
+fn running(x: &[i64], t: &[i64], period: f64) -> usize {
+    let mut j = 0;
+    x.iter()
+        .filter(|&&x| {
+            j += t[j..].partition_point(|&t| t <= x);
+            j > 0 && j < t.len() && (t[j] - t[j - 1]) as f64 <= GAP * period
+        })
+        .count()
 }
 
 fn median(mut x: Vec<i64>) -> f64 {
@@ -208,14 +220,16 @@ fn found(clk: &Channel, others: &[&Channel]) -> Option<Candidate> {
         }
         (u, d) => u.or(d)?,
     };
-    let busy = k.lines.iter().filter(|c| c.edges.len() * BUSY.1 >= k.words).count();
+    let t = ticks(clk, k.rise);
+    let period = median(steps(&t));
+    let often = |c: &&&Channel| running(c.edges, &t, period) * BUSY.1 >= k.words;
+    let busy = k.lines.iter().filter(often).count();
     if k.free < FREE || busy < BUSY.0 {
         return None;
     }
     let changes: usize = k.lines.iter().map(|c| c.edges.len()).sum();
     let told = -(1.0 - k.free.min(0.9)).log2() * changes as f64 / k.lines.len() as f64;
     // (a select may change twice a recording)
-    let t = ticks(clk, k.rise);
     let quiet = |c: &&&Channel| c.edges.len() < CHANGES && !sampled(c, &t).contains(&true);
     let select = k.select.or_else(|| others.iter().find(quiet).copied());
     in_order(&mut k.lines);

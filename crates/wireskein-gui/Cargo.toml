@@ -18,6 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 wireskein-view = { path = "../wireskein-view" }
+# what a file is, and a shot's files a channel each made one
+wireskein-io = { path = "../wireskein-io" }
 # the capture panel's kinds of device (the demo and OEP) and the demo alone for the tests
 wireskein-sources = { path = "../wireskein-sources" }
 wireskein-capture = { path = "../wireskein-capture" }
@@ -54,5 +56,3 @@ objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder"] }
 
 [dev-dependencies]
 egui_kittest = "0.38"
-# recordings written for a test (a UART pair's text for the terminal)
-wireskein-io = { path = "../wireskein-io" }

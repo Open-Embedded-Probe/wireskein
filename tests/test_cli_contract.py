@@ -36,7 +36,10 @@ def test_help_is_exit_0_on_stdout(cli):
 
 @pytest.mark.parametrize("cli", CLIS)
 def test_usage_errors_are_exit_2_on_stderr(cli):
-    for args in ((), ("info", "--no-such-option"), ("capture", "--source", "demo:counter")):
+    # (nothing given: where to start)
+    code, out, err = run(cli)
+    assert code == 2 and out == "" and err.startswith(("usage:", "Start here:", "error:")), (code, out[:200], err)
+    for args in (("info", "--no-such-option"), ("capture", "--source", "demo:counter")):
         code, out, err = run(cli, *args)
         assert code == 2 and out == "" and "error:" in err, (args, code, out[:200], err)
 

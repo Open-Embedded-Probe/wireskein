@@ -1380,7 +1380,10 @@ mod tests {
         let i3c = |kind: &str, rw: &str, text: &str| json!({"kind": kind, "addr": 8, "rw": rw, "text": text});
         assert_eq!(short(i3c("transfer", "read", "0x08 read 12 34")), "R 0x08");
         assert_eq!(short(i3c("transfer", "write", "0x08 write 12")), "W 0x08");
-        assert_eq!(short(i3c("give", "read", "0x09 is given to 0123, BCR 00, DCR 00")), "give 0x09");
+        assert_eq!(
+            short(i3c("give", "read", "0x09 is given to 0123, BCR 00, DCR 00")),
+            "give 0x09"
+        );
         let values = json!([{"name": "CO2", "value": 612.5, "unit": "ppm"}]);
         assert_eq!(
             short(json!({"response_to": "read", "values": values, "text": "read: CO2 612.5 ppm"})),

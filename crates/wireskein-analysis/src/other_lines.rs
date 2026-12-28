@@ -938,6 +938,11 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
             out.push(voltage(&a.name, &a.unit, low, high));
         }
     }
+    debug_assert!(
+        (out.iter().filter_map(|d| d.as_object()).flat_map(|d| d.keys()))
+            .all(|k| crate::order::OTHER_LINES.contains(&k.as_str())),
+        "a key with no place in order::OTHER_LINES: {out:?}"
+    );
     out
 }
 

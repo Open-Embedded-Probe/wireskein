@@ -3145,7 +3145,17 @@ await section('3x', async () => {
     };
     // every file asked for: the names chosen, or null (the dialog closed)
     const closed = () => Promise.reject(new DOMException('', 'AbortError'));
-    window.__files = { put, open: null, save: null, asked: 0, read: async (n) => (await (await file(n)).getFile()).text() };
+    // (a file taken just as the app puts what it saved in its place is there no longer: taken again)
+    const read = async (n, tries = 5) => {
+      try {
+        return await (await (await file(n)).getFile()).text();
+      } catch (e) {
+        if (!tries || !['NotFoundError', 'NotReadableError'].includes(e.name)) throw e;
+        await new Promise((r) => setTimeout(r, 50));
+        return read(n, tries - 1);
+      }
+    };
+    window.__files = { put, open: null, save: null, asked: 0, read };
     window.showOpenFilePicker = async () => (window.__files.open ? Promise.all(window.__files.open.map(file)) : closed());
     window.showSaveFilePicker = async () => (window.__files.asked++, window.__files.save ? file(window.__files.save) : closed());
     await put('kept.wireskein', await (await fetch('files/examples/mixed-1.wireskein')).arrayBuffer());
