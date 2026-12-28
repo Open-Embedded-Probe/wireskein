@@ -2,7 +2,7 @@
 
 [日本語](devices.ja.md)
 
-WireSkein captures from a device through a **driver**, one for each kind of device. A source names its kind first: `wireskein capture --source oep:oep://30eda0ea068b` uses the `oep` driver, `--source demo:counter` the demo device's. The drivers are WireSkein's own: a new kind of device is a driver added to WireSkein (nothing is plugged in from outside), written in Rust against one interface, `crates/wireskein-capture`. Everything after the device - the budget the received bytes wait in, putting them together, losses, the files - is shared, so a driver only speaks to its device.
+WireSkein captures from a device through a **driver**, one for each kind of device. A source names its kind first: `wireskein capture --source oep:oep://30eda0123456` uses the `oep` driver, `--source demo:counter` the demo device's. The drivers are WireSkein's own: a new kind of device is a driver added to WireSkein (nothing is plugged in from outside), written in Rust against one interface, `crates/wireskein-capture`. Everything after the device - the budget the received bytes wait in, putting them together, losses, the files - is shared, so a driver only speaks to its device.
 
 This document says what the interface is (§1), how to add a driver, taking the demo device as the example (§2), what a device that keeps its samples in its own memory and a device that needs its firmware sent each time do differently (§3), and how to write a device's protocol by watching it, without reading code whose licence WireSkein cannot take (§4).
 

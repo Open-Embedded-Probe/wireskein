@@ -1309,12 +1309,12 @@ mod port_names {
         v.sort_by(|a, b| port_order(a, b));
         assert_eq!(v, ["COM1", "COM2", "COM10"]);
         assert_eq!(
-            windows_instance_id("30eda0ea068b"),
-            r"USB\VID_1209&PID_4F45\30EDA0EA068B"
+            windows_instance_id("30eda0123456"),
+            r"USB\VID_1209&PID_4F45\30EDA0123456"
         );
-        assert!(is_the_probe(0x1209, 0x4f45, "30EDA0EA068B", "30eda0ea068b"));
-        assert!(!is_the_probe(0x303a, 0x1001, "30EDA0EA068B", "30eda0ea068b"));
-        assert!(!is_the_probe(0x1209, 0x4f45, "30EDA0EA068C", "30eda0ea068b"));
+        assert!(is_the_probe(0x1209, 0x4f45, "30EDA0123456", "30eda0123456"));
+        assert!(!is_the_probe(0x303a, 0x1001, "30EDA0123456", "30eda0123456"));
+        assert!(!is_the_probe(0x1209, 0x4f45, "30EDA0123457", "30eda0123456"));
     }
 
     /// The DCB bits (winbase.h's order): fBinary 0, fParity 1, fOutxCtsFlow 2, fOutxDsrFlow 3, fDtrControl 4-5,
@@ -1347,7 +1347,7 @@ mod tests {
             let d = root.join("devices").join(dev);
             let intf = d.join(format!("{dev}:1.2"));
             std::fs::create_dir_all(&intf).unwrap();
-            std::fs::write(d.join("serial"), "30EDA0EA068B\n").unwrap();
+            std::fs::write(d.join("serial"), "30EDA0123456\n").unwrap();
             std::fs::write(d.join("idVendor"), format!("{vid}\n")).unwrap();
             std::fs::write(d.join("idProduct"), format!("{pid}\n")).unwrap();
             let t = root.join("class/tty").join(tty);
@@ -1357,7 +1357,7 @@ mod tests {
         mk("3-1", "1209", "4f45", "ttyACM3");
         mk("3-2", "303a", "1001", "ttyACM4");
         std::fs::create_dir_all(root.join("class/tty/ttyS0")).unwrap();
-        assert_eq!(cdc_ports_in(&root, "30eda0ea068b"), vec!["/dev/ttyACM3".to_string()]);
+        assert_eq!(cdc_ports_in(&root, "30eda0123456"), vec!["/dev/ttyACM3".to_string()]);
         assert!(cdc_ports_in(&root, "fafe00000003").is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }

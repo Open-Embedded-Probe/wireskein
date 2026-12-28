@@ -183,7 +183,7 @@ UTF-8 の JSON オブジェクトです。
 | `trigger_tick` | トリガー位置を tick で表したもの（整数）。OEP では、ロジックのセクションの `trigger_index`（tick 0 がセクションのサンプル 0 なので、そのまま tick になる）。トリガーがない場合はキー自体を省く。アナログのトラックのトリガー位置は、そのチャンネルの `acquisition.trigger_index`（そのチャンネルのサンプル番号） |
 | `time_base_slipped` | `true`: サンプルの時刻が遅れたことをプローブが把握している（OEP のセクションの flags の bit 2）。遅れがない場合はキー自体を省く |
 | `boot_id` | `start_ns` の時刻のもとになったプローブの起動（OEP core §7.7）。`probe.clock` がないときに、プローブ時刻の行（[テスト実行の形式](run-format.ja.md) §2.4）と照合するため |
-| `source` | 取り込み元（例: `"oep:oep://30eda0ea068b?via=usb"`） |
+| `source` | 取り込み元（例: `"oep:oep://30eda0123456?via=usb"`） |
 | `probe` | 取り込んだデバイスの情報（オブジェクト）。キーはどれも省略可。WireSkein が意味を定めているのは次のもの: `address`（プローブの場所。経路を除いた OEP のアドレスで、run-format §2.4 がプローブの行の照合に使う）、`model`、`firmware`（プローブ）、`chip`、`chip_revision`（取り込み元の MCU）、`clock`（取り込みの前後に読んだプローブ時刻とホスト時刻の対応、OEP core §7.7: `before` / `after` に `host_ns`（ホストの単調時計。往復の中点）、`uptime_ns`、`boot_id`、`uncertainty_ns`（往復時間の半分）、`unix_ns`（省略可。その時点のホストの実時刻で、Unix エポックからの ns。取り込んだ日時をビューアが表示できる）。boot_id が同じなら `rate_ppm`（ホストに対するプローブの時計の速さのずれ）と `rate_ppm_uncertainty`）、`generation`（OEP v1 の取り込みの世代: `{"logic": n, "analog": n}`。どの開始による取り込みかを追跡するため）、`calibration`（工場出荷時の校正値。`scheme` に方式名、`raw` に生の値を、適用せずにそのまま入れる。例: ESP32 の eFuse の ADC 校正値） |
 
 大きな情報や後から追加する情報は、`meta` ではなく添付かメモに入れます（§5）。

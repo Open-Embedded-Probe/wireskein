@@ -58,38 +58,38 @@ def test_none_never_imports_the_core(clean):
     _no_core(clean)
     clean.setenv(_rust.RUST_ENV, "none")
     req = sources.Request([("A", "GPIO30")], 1_000_000, 100)
-    assert not _rust.captures("oep://30eda0ea068b", req)
+    assert not _rust.captures("oep://30eda0123456", req)
 
 
 def test_what_the_rust_client_takes(clean):
     clean.setenv(_rust.RUST_ENV, "capture")
     logic = sources.Request([("A", "GPIO30")], 1_000_000, 100)
-    assert _rust.captures("oep://30eda0ea068b", logic)
-    assert _rust.captures("oep://30eda0ea068b?via=usb", logic) and _rust.captures("tcp://127.0.0.1:7450", logic)
-    assert _rust.captures("oep://30eda0ea068b?via=tcp:10.0.0.2:7450", logic)
+    assert _rust.captures("oep://30eda0123456", logic)
+    assert _rust.captures("oep://30eda0123456?via=usb", logic) and _rust.captures("tcp://127.0.0.1:7450", logic)
+    assert _rust.captures("oep://30eda0123456?via=tcp:10.0.0.2:7450", logic)
     # a serial port, its link raised by port_speed (the default, the record's) or at its boot speed
     for fast in (None, [], [921_600]):
         serial = sources.Request([("A", "GPIO30")], 1_000_000, 100, fast=fast)
         assert _rust.captures("/dev/ttyACM0", serial)
-        assert _rust.captures("oep://30eda0ea068b?via=tty:/dev/ttyACM0", serial)
-    assert _rust.captures("oep://30eda0ea068b?via=net", logic) and _rust.captures("oep://30eda0ea068b?via=bulk", logic)
+        assert _rust.captures("oep://30eda0123456?via=tty:/dev/ttyACM0", serial)
+    assert _rust.captures("oep://30eda0123456?via=net", logic) and _rust.captures("oep://30eda0123456?via=bulk", logic)
     on_linux = sys.platform.startswith("linux")
-    for target in ("oep://30eda0ea068b?via=hid", "oep://30eda0ea068b?via=cdc"):
+    for target in ("oep://30eda0123456?via=hid", "oep://30eda0123456?via=cdc"):
         assert _rust.captures(target, logic) == on_linux, target
     # the short forms (§48): tcp://HOST without a port (DNS-SD finds it), a bare usb, any other text a serial port's
     # path (COM3 too, on POSIX: the path as given)
     assert _rust.captures("tcp://host", logic) and _rust.captures("usb", logic)
     assert _rust.captures("COM3", logic) == (sys.platform != "win32")
-    for target in ("", "tcp:host:7450", "usb:1209:4f45", "oep://30eda0ea068b?via=smoke"):
+    for target in ("", "tcp:host:7450", "usb:1209:4f45", "oep://30eda0123456?via=smoke"):
         assert not _rust.captures(target, logic), target
     analog = sources.Request([("A", "GPIO30")], 1_000_000, 100, analog=[("V", "GPIO17", None)],
                              trigger=("V", "rise", 1.0))
-    assert _rust.captures("oep://30eda0ea068b", analog)
+    assert _rust.captures("oep://30eda0123456", analog)
     label = sources.Request([("A", "x035.swdio")], 1_000_000, 100)
     alabel = sources.Request([], 1_000_000, 100, analog=[("V", "x035.vdd", None)])
-    assert _rust.captures("oep://30eda0ea068b", label) and _rust.captures("oep://30eda0ea068b", alabel)
+    assert _rust.captures("oep://30eda0123456", label) and _rust.captures("oep://30eda0123456", alabel)
     clean.setenv("OEP_BROKER", "127.0.0.1:7460")
-    assert not _rust.captures("oep://30eda0ea068b", logic)
+    assert not _rust.captures("oep://30eda0123456", logic)
 
 
 # ---------------- a stream's pushes put together ----------------

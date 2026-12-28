@@ -144,7 +144,7 @@ of the device's own; a device that keeps its samples in its memory has no stream
 ```
 wireskein-rs capture --source demo:?lines=8 --channels A=D3,B=D6 --rate 1M \
     --soft-trigger 'A=rise,B=1' --pretrigger 20us --post 100 --segments 3 --duration 10s -o t.wireskein
-wireskein capture --source oep:oep://30eda0ea068b --channels RX=GPIO30 --rate 10M \
+wireskein capture --source oep:oep://30eda0123456 --channels RX=GPIO30 --rate 10M \
     --soft-trigger 'uart(RX,115200)=0x55' --pretrigger 1ms --post 5ms -o byte.wireskein
 ```
 

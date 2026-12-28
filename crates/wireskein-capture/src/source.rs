@@ -1,4 +1,4 @@
-//! A source by its kind: `<kind>:<address>` (`oep:oep://30eda0ea068b`, `demo:counter?lines=8`), the kind choosing the
+//! A source by its kind: `<kind>:<address>` (`oep:oep://30eda0123456`, `demo:counter?lines=8`), the kind choosing the
 //! driver, the address what that driver opens.
 
 use crate::driver::{self, Ctl, Device, Driver, Found, Open};

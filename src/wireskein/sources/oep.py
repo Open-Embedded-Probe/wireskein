@@ -6,7 +6,7 @@ one to one: `Bits` as samples (`bits`; a line taken by capture format 1's sample
 intervals (`any_high`, `any_low`, `change_latch`), `Analog` as raw values (`analog`). A part's length is the probe's
 (Part.samples) when the client gives it, else that of a line of every sample, else the latest channel end (a
 reduced line's last interval may run past the part's end by less than an interval).
-<address> is what the client opens (an OEP address such as oep://30eda0ea068b?via=usb, or a short form: a serial
+<address> is what the client opens (an OEP address such as oep://30eda0123456?via=usb, or a short form: a serial
 port, tcp://HOST:PORT); the rates a UART link is raised to are this source's own option (Request.fast).
 With WIRESKEIN_RUST=capture (wireskein._rust) a capture from a probe on USB (vendor bulk, HID, CDC), TCP, DNS-SD or a
 serial port (its link raised as Request.fast asks) is wireskein-oep's (the Rust client) in place of oep-client-python's

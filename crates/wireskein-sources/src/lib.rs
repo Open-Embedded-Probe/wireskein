@@ -1,5 +1,5 @@
 //! WireSkein's built-in kinds of capture device (bench/notes/2026-11-24-rust-plan.ja.md §45): each kind is a driver of
-//! wireskein-capture's interface, chosen by a source's `<kind>:` (`oep:oep://30eda0ea068b`, `demo:counter`, `sigrok:fx2lafw`). The
+//! wireskein-capture's interface, chosen by a source's `<kind>:` (`oep:oep://30eda0123456`, `demo:counter`, `sigrok:fx2lafw`). The
 //! kinds are WireSkein's own: a new one is a driver added here (docs/devices.md).
 //!
 //! ```no_run

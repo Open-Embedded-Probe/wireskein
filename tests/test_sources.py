@@ -154,14 +154,14 @@ def test_oep_source_writes_the_clients_result_one_to_one(tmp_path, monkeypatch):
     monkeypatch.setattr(oep_client, "acquire", sys.modules["oep_client.acquire"], raising=False)
     req = sources.Request([("SDA", "47"), ("SCL", "48")], 20_000_000, 5, trigger=("SCL", "fall"), pretrigger=3,
                           analog=[("VBUS", "17", None)], fast=[])
-    out = sources.capture("oep:oep://30eda0ea068b?via=usb", req, tmp_path / "o.wireskein")
+    out = sources.capture("oep:oep://30eda0123456?via=usb", req, tmp_path / "o.wireskein")
     (address, areq, fast, owner), = calls
-    assert address == "oep://30eda0ea068b?via=usb" and fast == [] and owner == "wireskein capture"
+    assert address == "oep://30eda0123456?via=usb" and fast == [] and owner == "wireskein capture"
     assert (areq.channels, areq.trigger, areq.pretrigger, areq.analog) == (req.channels, req.trigger, 3, req.analog)
     cap = capture.read(out)
     assert cap.tick_hz == 20_000_000 and cap.lost[0]["ticks"] == 30 and [p.tick0 for p in cap.parts] == [0, 40]
     p0 = cap.parts[0]
-    assert p0.meta["start_ns"] == 123_000 and cap.meta["source"] == "oep:oep://30eda0ea068b?via=usb"
+    assert p0.meta["start_ns"] == 123_000 and cap.meta["source"] == "oep:oep://30eda0123456?via=usb"
     sda, scl, vbus = p0.channels
     assert isinstance(sda, capture.Channel) and sda.changes()[1].tolist() == [1, 3, 4] and sda.acquisition["pin"] == 47
     assert isinstance(scl, capture.Reduced) and scl.encoding == "change_latch" and scl.values().tolist() == [3, 2, 0]

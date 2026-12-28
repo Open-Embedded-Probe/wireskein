@@ -23,7 +23,7 @@
 //!
 //! ```no_run
 //! let req = wireskein_oep::Request::new(vec![("A".into(), "GPIO30".into())], 20_000_000, 100_000);
-//! let got = wireskein_oep::capture_at("oep://30eda0ea068b", &req, "wireskein capture")?;
+//! let got = wireskein_oep::capture_at("oep://30eda0123456", &req, "wireskein capture")?;
 //! # Ok::<(), wireskein_oep::Error>(())
 //! ```
 

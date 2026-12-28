@@ -21,7 +21,7 @@ use std::time::Duration;
 
 /// A kind of device.
 pub trait Driver: Send + Sync {
-    /// the kind's name, the source's prefix (`oep` in `oep:oep://30eda0ea068b`)
+    /// the kind's name, the source's prefix (`oep` in `oep:oep://30eda0123456`)
     fn kind(&self) -> &'static str;
     /// one line: what it is and the address forms it opens
     fn about(&self) -> &'static str;

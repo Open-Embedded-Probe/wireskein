@@ -1659,7 +1659,7 @@ fn a_probe_s_tasks_run_apart_and_the_demo_s_in_place() {
     impl Page for Given {
         fn list(&self) -> wireskein_oep::Result<Vec<WebProbe>> {
             Ok(vec![WebProbe {
-                serial: "30EDA0EA068B".into(),
+                serial: "30EDA0123456".into(),
                 product: Some("a probe".into()),
                 vid: 0x1209,
                 pid: 0x4F45,
@@ -1685,12 +1685,12 @@ fn a_probe_s_tasks_run_apart_and_the_demo_s_in_place() {
         "one task at a time, and the core says it goes on"
     );
     // (a press meanwhile is taken, its task after this one)
-    capture(&mut c, serde_json::json!({"OpenDevice": "oep:oep://30eda0ea068b"}));
+    capture(&mut c, serde_json::json!({"OpenDevice": "oep:oep://30eda0123456"}));
     assert!(!c.capture_held());
     t.run();
     c.finish_held(t);
     let all = sources(&c);
-    assert!(all.contains(&"oep:oep://30eda0ea068b".to_string()), "{all:?}");
+    assert!(all.contains(&"oep:oep://30eda0123456".to_string()), "{all:?}");
     assert!(all.iter().any(|s| s.starts_with("demo:")), "{all:?}");
     assert!(c.capture_held() && c.capture_apart(), "the probe opened, apart too");
     let mut t = c.take_held().unwrap();
@@ -1699,7 +1699,7 @@ fn a_probe_s_tasks_run_apart_and_the_demo_s_in_place() {
     let e = c.s.capture.open_error.clone().unwrap();
     assert!(e.contains("unplugged"), "{e}");
     // one whose call never came back is ended as failed, and the next goes on
-    capture(&mut c, serde_json::json!({"OpenDevice": "oep:oep://30eda0ea068b"}));
+    capture(&mut c, serde_json::json!({"OpenDevice": "oep:oep://30eda0123456"}));
     assert!(c.capture_held());
     let lost = c.take_held().unwrap();
     c.lost_held("unreachable");
