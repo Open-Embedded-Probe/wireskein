@@ -12,6 +12,14 @@ pointer_bytes = 1
 register = 0x75
 value = 0x19
 
+# (its accelerometer, thermometer and gyroscope give 0 until its SLEEP bit is cleared)
+[asleep]
+register = 0x6B
+bits = 0x40
+value = 0x40
+first = 0x3B
+last = 0x48
+
 [[register]]
 address = 0x19
 name = "SMPLRT_DIV"

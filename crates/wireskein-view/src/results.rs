@@ -439,6 +439,9 @@ fn headline(s: &Session, sum: &Summary, n_buses: usize) -> (Level, String) {
     if sum.buses.is_none() {
         return (Level::Dim, t("summary.not_analysed").into());
     }
+    if let Some(n) = sum.lines_known() {
+        return (Level::Ok, said("results.lines", "n", n.to_string()));
+    }
     if n_buses == 0 {
         return (Level::Warn, t("summary.no_buses").into());
     }

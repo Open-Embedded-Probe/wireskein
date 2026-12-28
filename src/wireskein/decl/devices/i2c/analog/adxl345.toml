@@ -12,6 +12,14 @@ pointer_bytes = 1
 register = 0x00
 value = 0xE5
 
+# (it measures nothing until its Measure bit is set)
+[asleep]
+register = 0x2D
+bits = 0x08
+value = 0x00
+first = 0x32
+last = 0x37
+
 [[register]]
 address = 0x00
 name = "DEVID"

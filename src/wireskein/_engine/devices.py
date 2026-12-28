@@ -284,6 +284,8 @@ def _i2c_command_table(pack, txs) -> Match | None:
     return Match(d["name"], level, ev, msgs)
 
 
+ASLEEP = ", all 0: still asleep"
+STOPPED = ", the clock had stopped: not the right time"
 FIXED_BITS = 16   # a part with no identity: so many bits of its registers as they must be, at least
 
 
@@ -353,6 +355,20 @@ def _i2c_register_map(pack, txs) -> Match | None:
         got = _time(b[at:], clock["order"])
         times, strange = times + (got is not None), strange + (got is None)
         return {"time": got, "text": f"{what}: {got}"} if got else {}
+
+    # (a part that measures nothing until it is told to: the register that wakes it, and where its measurements are)
+    sleeps, woken = pack.get("asleep"), False
+
+    def wakes(reg: int, b: bytes) -> bool:
+        at = sleeps["register"] - reg if sleeps else -1
+        return b[at] & sleeps["bits"] != sleeps["value"] if 0 <= at < len(b) else woken
+
+    def had_stopped(reg: int, b: bytes) -> bool:
+        """A bit of its registers says it had stopped since it was set: no battery, say. (Set here, it is only not
+        cleared yet)"""
+        if any("write" in m and "time" in m for m in msgs):
+            return False
+        return any(0 <= r - reg < len(b) and b[r - reg] & mask for r, mask in (clock or {}).get("stopped", []))
     for t in txs:
         if t["addr"] not in d["addresses"]:
             continue
@@ -370,6 +386,7 @@ def _i2c_register_map(pack, txs) -> Match | None:
             msgs.append({**_span(t), "write": name, "value": whole[pb:].hex(), **({"values": vals} if vals else {}),
                          "text": f"write {name}: {whole[pb:].hex(' ')}" + (f" ({said(pack, vals)})" if vals else ""),
                          **told(reg, b[pb:], "set the time")})
+            woken = wakes(reg, b[pb:])
         elif t["rw"] == "read" and len(b) > skip and ptr is not None:
             b = b[skip:]
             accesses += 1
@@ -388,6 +405,12 @@ def _i2c_register_map(pack, txs) -> Match | None:
             msgs.append({**_span(t), "read": name, "value": b.hex(), **({"values": vals} if vals else {}),
                          "text": f"read {name}: {b.hex(' ')}" + (f" ({said(pack, vals)})" if vals else ""),
                          **told(ptr, b, "read the time")})
+            woken = wakes(ptr, b)
+            measured = sleeps and sleeps["first"] <= ptr and ptr + len(b) - 1 <= sleeps["last"] and len(b) >= 6
+            if measured and not woken and not any(b):
+                msgs[-1] |= {"text": msgs[-1]["text"] + ASLEEP, "asleep": True}
+            if had_stopped(ptr, b):
+                msgs[-1] |= {"text": msgs[-1]["text"] + STOPPED, "stopped": True}
             ptr = ptr if stays else None
     if accesses == 0:
         return None

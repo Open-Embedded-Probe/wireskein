@@ -164,6 +164,7 @@ impl Pieces {
                 ten_bits(b, &mut self.out);
                 self.checked(b);
                 memory(b, &mut self.out);
+                part_says(b, &mut self.out);
                 setup(b, lines, rate, &mut self.out);
             }
             "uart" => {
@@ -1325,6 +1326,37 @@ fn crossed(b: &Bus, n: i64, out: &mut Vec<Found>) {
     });
 }
 
+/// What a known part tells of itself: a clock, that it had stopped since it was set (`time_lost`: the time it tells is
+/// not the right one), and a sensor whose every value is 0, that it was not woken (`asleep`). Each once for the part,
+/// until it is written to.
+fn part_says(b: &Bus, out: &mut Vec<Found>) {
+    for d in items(b.lay, "devices") {
+        let mut told: Option<&str> = None;
+        for m in d["messages"].as_array().into_iter().flatten() {
+            if !m["write"].is_null() {
+                told = None;
+            }
+            let kind = match m {
+                m if m["stopped"] == json!(true) => "time_lost",
+                m if m["asleep"] == json!(true) => "asleep",
+                _ => continue,
+            };
+            if told.replace(kind) == Some(kind) {
+                continue;
+            }
+            out.push(Found {
+                kind,
+                level: WARN,
+                claim: b.i,
+                lines: b.roles.values().cloned().collect(),
+                s: tick(m, "s"),
+                e: tick(m, "e"),
+                more: json!({"device": d["device"], "addr": d["evidence"]["address"]}),
+            });
+        }
+    }
+}
+
 /// Of a memory on I2C: the writings that went past the end of its page (`page_wrap`), as what is read back tells, and
 /// the addresses not answered while it wrote.
 fn memory(b: &Bus, out: &mut Vec<Found>) {
@@ -1563,7 +1595,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 54] = [
+pub const NAMES: [(&str, &str); 56] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1592,6 +1624,8 @@ pub const NAMES: [(&str, &str); 54] = [
     ("bad_checksum", "checksum wrong"),
     ("never_right", "every checksum wrong: two parts of one address?"),
     ("page_wrap", "written past the end of a memory's page"),
+    ("time_lost", "a clock that had stopped: its time is not right"),
+    ("asleep", "every value 0: a sensor not woken yet"),
     ("names_crossed", "lines read in other roles than their names say"),
     ("ten_bit_address", "perhaps an address of ten bits"),
     ("no_device", "no device answers the reset"),

@@ -94,6 +94,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Passed: {n} buses read",
         "合格です。{n} 個のバスを読めました",
     ),
+    (
+        "results.lines",
+        "{n} lines read (no bus)",
+        "{n} 本の線の動きを読めました（バスなし）",
+    ),
     ("results.read", "{n} buses read", "{n} 個のバスを読めました"),
     (
         "results.unsure",

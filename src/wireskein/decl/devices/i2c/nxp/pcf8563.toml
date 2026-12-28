@@ -11,6 +11,7 @@ pointer_bytes = 1
 [clock]
 first = 0x02
 order = ["second", "minute", "hour", "day", "weekday", "month", "year"]
+stopped = [[0x02, 0x80]]    # (VL)
 
 [[register]]
 address = 0x00

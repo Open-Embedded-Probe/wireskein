@@ -952,6 +952,8 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     })
 }
 
+const ASLEEP: &str = ", all 0: still asleep";
+const STOPPED: &str = ", the clock had stopped: not the right time";
 const FIXED_BITS: u32 = 16; // a part with no identity: so many bits of its registers as they must be, at least
 
 /// A register of a map, its name (those told once for `count` of them, every `every`, each by itself).
@@ -1080,6 +1082,29 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             None => strange += 1,
         }
     };
+    // (the bits of its registers that say it had stopped since it was set: no battery, say. Set here, they are only not
+    // cleared yet)
+    let mut set = false;
+    let stopped: Vec<(i64, i64)> = (clock.and_then(|c| c.get("stopped")?.as_array()).into_iter().flatten())
+        .filter_map(|x| Some((x.get(0)?.as_integer()?, x.get(1)?.as_integer()?)))
+        .collect();
+    let had_stopped = |reg: i64, b: &[u8]| {
+        let bits = |r: i64| {
+            usize::try_from(r - reg)
+                .ok()
+                .and_then(|k| b.get(k))
+                .map_or(0, |&x| x as i64)
+        };
+        stopped.iter().any(|&(r, mask)| bits(r) & mask != 0)
+    };
+    // (a part that measures nothing until it is told to: the register that wakes it, and where its measurements are)
+    let sleeps = p.get("asleep").and_then(|v| v.as_table());
+    let mut woken = false;
+    let wakes = |reg: i64, b: &[u8]| {
+        let z = sleeps?;
+        let at = usize::try_from(get_i(z, "register", -1) - reg).ok()?;
+        Some(*b.get(at)? as i64 & get_i(z, "bits", 0) != get_i(z, "value", 0))
+    };
     let reg_name = |r: i64| {
         regs.get(&r)
             .map(|r| r.0.clone())
@@ -1114,6 +1139,8 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
                 m["values"] = vals.into();
             }
             told(&mut m, reg, b, "set the time");
+            set |= m.get("time").is_some();
+            woken = wakes(reg, b).unwrap_or(woken);
             msgs.push(m);
         } else if t.read == Some(true)
             && let Some(b) = b.get(skip..).filter(|b| !b.is_empty())
@@ -1149,6 +1176,17 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
                 m["values"] = vals.into();
             }
             told(&mut m, pt, b, "read the time");
+            woken = wakes(pt, b).unwrap_or(woken);
+            let of = |k: &str| sleeps.map_or(-1, |z| get_i(z, k, -1));
+            let measured = of("first") <= pt && pt + b.len() as i64 - 1 <= of("last") && b.len() >= 6;
+            if !woken && measured && b.iter().all(|&x| x == 0) {
+                m["text"] = format!("{}{ASLEEP}", m["text"].as_str().unwrap_or("")).into();
+                m["asleep"] = true.into();
+            }
+            if !set && had_stopped(pt, b) {
+                m["text"] = format!("{}{STOPPED}", m["text"].as_str().unwrap_or("")).into();
+                m["stopped"] = true.into();
+            }
             msgs.push(m);
             ptr = ptr.filter(|_| stays);
         }

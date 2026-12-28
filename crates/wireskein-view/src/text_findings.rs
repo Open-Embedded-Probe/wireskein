@@ -220,6 +220,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Past the page's end: {past} bytes written at {at}",
         "ページの終わりを過ぎた: {past} バイトが {at} に書かれた",
     ),
+    (
+        "finding.time_lost",
+        "The clock had stopped: not the right time",
+        "時計が止まっていた: 正しい時刻ではない",
+    ),
+    (
+        "finding.asleep",
+        "All 0: the sensor is still asleep",
+        "すべて 0: センサーがまだスリープ中",
+    ),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (
         "finding.power_on_value",

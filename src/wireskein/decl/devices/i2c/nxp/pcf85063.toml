@@ -11,6 +11,7 @@ pointer_bytes = 1
 [clock]
 first = 0x04
 order = ["second", "minute", "hour", "day", "weekday", "month", "year"]
+stopped = [[0x04, 0x80]]    # (OS)
 
 [[register]]
 address = 0x00

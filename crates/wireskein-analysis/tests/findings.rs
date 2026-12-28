@@ -914,6 +914,40 @@ fn a_memory_that_is_writing_does_not_answer() {
 }
 
 #[test]
+fn a_clock_that_had_stopped() {
+    // a DS3231 asked for its status and the time before it is set (told once), and after
+    let mut b = Bus::new();
+    let (first, now) = ([5, 0, 0, 1, 1, 1, 0], [5, 0x31, 0x15, 1, 0x28, 0x12, 0x26]);
+    for (status, time) in [(0x88, first), (0x88, first), (0x08, now)] {
+        b.write(0x68, &[0x0F], 0);
+        b.read(0x68, &[status], 0);
+        b.write(0x68, &[0], 0);
+        b.read(0x68, &time, 0);
+    }
+    let f = b.found();
+    assert_eq!(kinds(&f), ["time_lost"], "{f:?}");
+    assert_eq!((&f[0]["addr"], &f[0]["level"]), (&json!(0x68), &json!("warn")));
+}
+
+#[test]
+fn a_sensor_nobody_woke() {
+    // an MPU-6050 read twice before its SLEEP bit is cleared (told once), and after
+    let mut b = Bus::new();
+    b.write(0x68, &[0x75], 0);
+    b.read(0x68, &[0x68], 0);
+    for (wake, value) in [(false, 0), (false, 0), (true, 7)] {
+        if wake {
+            b.write(0x68, &[0x6B, 0], 0);
+        }
+        b.write(0x68, &[0x3B], 0);
+        b.read(0x68, &[value; 14], 0);
+    }
+    let f = b.found();
+    assert_eq!(kinds(&f), ["asleep"], "{f:?}");
+    assert_eq!(f[0]["device"], json!("MPU-6050"));
+}
+
+#[test]
 fn two_sensors_of_one_address_answer_at_once() {
     // two SHT40 at 0x44: a bit is low where either has it low, and no checksum holds
     let one: [[u8; 6]; 2] = [

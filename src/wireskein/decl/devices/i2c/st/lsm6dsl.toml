@@ -12,6 +12,14 @@ pointer_bytes = 1
 register = 0x0F
 value = 0x6A
 
+# (it measures nothing until it is given a rate)
+[asleep]
+register = 0x10
+bits = 0xF0
+value = 0x00
+first = 0x22
+last = 0x2D
+
 [[register]]
 address = 0x0D
 name = "INT1_CTRL"

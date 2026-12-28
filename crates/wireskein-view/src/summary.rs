@@ -1163,6 +1163,37 @@ impl Summary {
         }
     }
 
+    /// Where no bus is read and none is meant: how many lines do something known (a motor's steps, a servo's pulses, a
+    /// button), where every other rests. None: a line that moves is not understood.
+    pub fn lines_known(&self) -> Option<usize> {
+        const KNOWN: [&str; 20] = [
+            "bridge",
+            "bursts",
+            "clock",
+            "contact",
+            "counter",
+            "digits",
+            "dimmer",
+            "encoder",
+            "flow",
+            "halls",
+            "keys",
+            "latch",
+            "pdm",
+            "phases",
+            "ppm",
+            "radio_clock",
+            "servo",
+            "steps",
+            "tones",
+            "ultrasonic",
+        ];
+        let does = |d: &Value| d["does"].as_str().unwrap_or("").to_string();
+        let moving: Vec<String> = self.other_lines.iter().map(does).filter(|d| d != "still").collect();
+        let no_bus = self.buses.as_ref().is_some_and(|b| b.is_empty());
+        (no_bus && !moving.is_empty() && moving.iter().all(|d| KNOWN.contains(&d.as_str()))).then_some(moving.len())
+    }
+
     /// Whether no bus was found because no line moves.
     pub fn nothing_moves(&self) -> bool {
         let none = self.buses.as_ref().is_none_or(|b| b.is_empty());
@@ -1278,7 +1309,12 @@ impl Summary {
                 } else {
                     "summary.no_buses"
                 };
-                out.push(row(S::Buses, Level::Warn, t(why).into(), None));
+                let level = if self.lines_known().is_some() {
+                    Level::Dim
+                } else {
+                    Level::Warn
+                };
+                out.push(row(S::Buses, level, t(why).into(), None));
                 self.other_rows(lang, &mut out);
             }
             Some(bs) if bs.is_empty() => out.push(row(S::Buses, Level::Warn, t("summary.no_buses").into(), None)),

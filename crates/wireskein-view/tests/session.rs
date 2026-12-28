@@ -278,6 +278,9 @@ fn what_lines_in_no_bus_tell_is_framed_on_them() {
     let lines = vec![line("B", 1, button), line("T", 0, trigger), line("E", 0, echo)];
     let mut s = open(capture(650_000, lines));
     run_jobs(&mut s);
+    // (no bus is meant here: what each line does was read)
+    let r = wireskein_view::results::Results::of(&s);
+    assert_eq!(r.headline, "3 lines read (no bus)");
     let mut framed = |t0: f64, t1: f64| -> Vec<(String, usize)> {
         s.apply(Command::ShowRange { t0, t1 }).unwrap();
         let sc = s.scene(V, 7.0).unwrap();

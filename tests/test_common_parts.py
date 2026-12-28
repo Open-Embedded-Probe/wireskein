@@ -502,6 +502,30 @@ def test_a_bit_that_is_never_set_there_is_another_part():
     assert not found(ir(6, 14800) + [W(0x5A, 7), R(0x5A, 0x8C, 0x3C, 0xF9)])
 
 
+def test_a_clock_that_had_stopped():
+    """It says so by a bit of its own: the DS3231 in its status, others in the seconds; written, the bit says nothing."""
+    first, now = [0, 0, 0, 1, 1, 1, 0], [0x05, 0x31, 0x15, 0x01, 0x27, 0x12, 0x26]
+    (d,) = found([W(0x68, 0x0F), R(0x68, 0x88), W(0x68, 0), R(0x68, *first), W(0x68, 0, *now), W(0x68, 0x0F),
+                  R(0x68, 0x88), W(0x68, 0x0F, 0x08), W(0x68, 0x0F), R(0x68, 0x08), W(0x68, 0), R(0x68, *now)])
+    assert [m.get("stopped", False) for m in d["messages"]] == [True] + [False] * 6
+    assert d["messages"][0]["text"] == "read Status: 88, the clock had stopped: not the right time"
+    (d,) = found([W(0x68, 0), R(0x68, 0x80, *first[1:])])                  # (a DS1307)
+    assert d["messages"][0]["text"] == "read the time: 2000-01-01 00:00:00, the clock had stopped: not the right time"
+    (d,) = found([W(0x51, 2), R(0x51, 0x85, 0x31, 0x15, 0x27, 0x00, 0x12, 0x26)])
+    assert (d["device"], d["messages"][0]["stopped"]) == ("PCF8563 / RTC-8564", True)
+
+
+def test_a_sensor_not_woken():
+    """All its values are 0 until it is told to measure; after that a 0 is a value like another."""
+    who, ask, none = [W(0x68, 0x75), R(0x68, 0x68)], W(0x68, 0x3B), R(0x68, *[0] * 14)
+    (d,) = found([*who, ask, none, W(0x68, 0x6B, 0), ask, none, ask, R(0x68, *[0, 9] * 7)])
+    assert (d["device"], [m.get("asleep", False) for m in d["messages"]]) == ("MPU-6050", [False, True] + [False] * 3)
+    assert d["messages"][1]["text"].endswith(", all 0: still asleep")
+    (d,) = found([W(0x53, 0), R(0x53, 0xE5), W(0x53, 0x32), R(0x53, *[0] * 6), W(0x53, 0x2D, 8), W(0x53, 0x32),
+                  R(0x53, *[0] * 6)])
+    assert (d["device"], [m.get("asleep", False) for m in d["messages"]]) == ("ADXL345", [False, True, False, False])
+
+
 TEXT = b"wireskein!"
 MONITOR = bytearray(128)
 MONITOR[:10] = bytes.fromhex("00ffffffffffff0010ac")
