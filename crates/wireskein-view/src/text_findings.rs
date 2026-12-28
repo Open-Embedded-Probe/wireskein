@@ -245,6 +245,52 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "All 0: the sensor is still asleep",
         "すべて 0: センサーがまだスリープ中",
     ),
+    (
+        "finding.not_measured",
+        "Not measured yet: the value it starts with",
+        "まだ測っていない: 起動直後の値",
+    ),
+    (
+        "finding.not_measured.n",
+        "{addr}: not measured yet, the value it starts with",
+        "{addr}: まだ測っていない（起動直後の値）",
+    ),
+    (
+        "finding.not_asked_for",
+        "Read, but not set to be measured",
+        "測る設定になっていない値の読み出し",
+    ),
+    (
+        "finding.not_calibrated",
+        "Current 0: the calibration is not written",
+        "電流が 0: CALIBRATION が書かれていない",
+    ),
+    (
+        "finding.not_calibrated.n",
+        "{addr}: current 0, the calibration is not written",
+        "{addr}: 電流が 0（CALIBRATION が書かれていない）",
+    ),
+    ("finding.still_off", "Used while turned off", "オフのまま使っている"),
+    (
+        "finding.still_off.n",
+        "{addr} is still turned off",
+        "{addr} がオフのまま",
+    ),
+    (
+        "finding.pump_off",
+        "Display on, its charge pump off: dark?",
+        "表示はオン、チャージポンプはオフ: 何も出ない？",
+    ),
+    (
+        "finding.no_line_end",
+        "AT command without its line end (CR LF)",
+        "AT コマンドの終わりに改行（CR LF）がない",
+    ),
+    (
+        "finding.only_lf",
+        "AT command ended by LF alone, not CR LF",
+        "AT コマンドの改行が LF だけ（CR LF ではない）",
+    ),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (
         "finding.power_on_value",

@@ -97,6 +97,9 @@ impl Finding {
             "uneven_bits" => "late_rise",
             "led_timing" if self.more["bit"] == 1 => "led_1_short",
             "led_timing" => "led_0_long",
+            "not_measured" if self.more["what"] != "all" => "not_asked_for",
+            "still_off" if self.more["why"] == "pump" => "pump_off",
+            "no_line_end" if self.more["ends"] == "LF" => "only_lf",
             k => k,
         }
     }

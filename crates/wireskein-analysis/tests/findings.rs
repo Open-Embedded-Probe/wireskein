@@ -99,9 +99,14 @@ impl Bus {
 }
 
 fn found(lines: Vec<Line>, n: i64) -> Vec<Value> {
+    found_of(lines, n, 1)
+}
+
+/// Of a recording that `buses` are read of.
+fn found_of(lines: Vec<Line>, n: i64, buses: usize) -> Vec<Value> {
     let (claims, _, found) =
         analyze_found(&lines, &Default::default(), HZ, n, &json!({}), &Shape::of("final")).unwrap();
-    assert_eq!(claims.len(), 1, "{claims:?}");
+    assert_eq!(claims.len(), buses, "{claims:?}");
     found
 }
 
@@ -988,6 +993,234 @@ fn a_sensor_nobody_woke() {
     let f = b.found();
     assert_eq!(kinds(&f), ["asleep"], "{f:?}");
     assert_eq!(f[0]["device"], json!("MPU-6050"));
+}
+
+#[test]
+fn a_barometer_that_never_measured() {
+    // a BME280 read twice before it is told to measure (told once), and after: without its humidity, then with it
+    let mut b = Bus::new();
+    b.write(0x76, &[0xD0], 0);
+    b.read(0x76, &[0x60], 0);
+    let none = [0x80, 0, 0, 0x80, 0, 0, 0x80, 0];
+    let (dry, all) = (
+        [0x65, 0x5A, 0xC0, 0x7E, 0xED, 0, 0x80, 0],
+        [0x65, 0x5A, 0xC0, 0x7E, 0xED, 0, 0x6A, 0x21],
+    );
+    for (set, value) in [(None, none), (None, none), (Some(0xF4), dry), (Some(0xF2), all)] {
+        if let Some(register) = set {
+            b.write(0x76, &[register, 0x27], 0);
+        }
+        b.write(0x76, &[0xF7], 0);
+        b.read(0x76, &value, 0);
+    }
+    let f = b.found();
+    assert_eq!(kinds(&f), ["not_measured"; 2], "{f:?}");
+    let of = |k: usize| (f[k]["what"].as_str().unwrap(), f[k]["level"].as_str().unwrap());
+    assert_eq!((of(0), of(1)), (("all", "warn"), ("humidity", "note")));
+}
+
+#[test]
+fn a_current_monitor_without_its_calibration() {
+    // an INA219: the current read while 10 mV are across its shunt
+    let of = |calibration: Option<u16>, currents: &[u16]| {
+        let mut b = Bus::new();
+        b.write(0x40, &[0, 0x39, 0x9F], 0);
+        if let Some(c) = calibration {
+            b.write(0x40, &[&[5], &c.to_be_bytes()[..]].concat(), 0);
+        }
+        for i in currents {
+            for (register, value) in [(1u8, 1000u16), (2, 0x1F42), (4, *i)] {
+                b.write(0x40, &[register], 0);
+                b.read(0x40, &value.to_be_bytes(), 0);
+            }
+        }
+        b.found()
+    };
+    assert_eq!(of(Some(4096), &[1000, 1001]), Vec::<Value>::new());
+    // (one 0 alone: the load was off just then)
+    assert_eq!(of(Some(4096), &[1000, 0, 1000]), Vec::<Value>::new());
+    assert_eq!(kinds(&of(None, &[0, 0])), ["not_calibrated"]);
+    assert_eq!(kinds(&of(Some(4096), &[1000, 0, 0])), ["not_calibrated"]);
+}
+
+#[test]
+fn displays_and_drivers_never_turned_on() {
+    // an OLED set up and drawn on, turned on or not, then 0.3 s of nothing
+    let oled = |last: &[u8], rest: i64| {
+        let mut b = Bus::new();
+        for c in [
+            &[0xAEu8][..],
+            &[0xA8, 0x3F],
+            &[0xD3, 0],
+            &[0x8D, 0x14],
+            &[0x20, 0],
+            &[0xDA, 0x12],
+        ] {
+            b.write(0x3C, &[&[0], c].concat(), 0);
+        }
+        b.write(0x3C, &[&[0], last].concat(), 0);
+        for _ in 0..4 {
+            b.write(0x3C, &[&[0x40u8][..], &[0x5A; 16]].concat(), 0);
+        }
+        b.t += rest;
+        b.found()
+    };
+    assert_eq!(oled(&[0xAF], 3_000_000), Vec::<Value>::new());
+    assert_eq!(oled(&[0xA6], 100_000), Vec::<Value>::new());
+    let f = oled(&[0xA6], 3_000_000);
+    assert_eq!(kinds(&f), ["still_off"], "{f:?}");
+    let f = oled(&[0x8D, 0x10, 0xAF], 0);
+    assert_eq!((kinds(&f), &f[0]["why"]), (vec!["still_off"], &json!("pump")));
+
+    // a colour display with a D/C line, reset by its command: woken and turned on, or only one of the two
+    let colours = |told: &[u8]| {
+        let (mut sent, mut dc) = (vec![], vec![]);
+        for (c, with) in [
+            (0x01u8, &[][..]),
+            (0x3A, &[0x55]),
+            (0x36, &[0]),
+            (0x2A, &[0, 0, 0, 7]),
+            (0x2B, &[0, 0, 0, 7]),
+        ]
+        .into_iter()
+        .chain(told.iter().map(|c| (*c, &[][..])))
+        .chain([(0x2C, &[0xF8, 0, 7, 0xE0, 0, 0x1F, 0xFF, 0xFF][..])])
+        {
+            sent.push(vec![c]);
+            dc.push(false);
+            if !with.is_empty() {
+                sent.push(with.to_vec());
+                dc.push(true);
+            }
+        }
+        let idle = [0xFFu8; 8];
+        let ts: Vec<(&[u8], &[u8])> = sent.iter().map(|b| (&b[..], &idle[..b.len()])).collect();
+        let (mut all, n) = spi_lines(&ts);
+        let select = all.iter().find(|l| l.name == "CS").unwrap().edges.clone();
+        let (mut e, mut was) = (vec![], 0u8);
+        for (k, data) in dc.iter().enumerate() {
+            if *data as u8 != was {
+                was ^= 1;
+                e.push(select[2 * k] - 20);
+            }
+        }
+        all.push(line("DC", 0, e));
+        all.retain(|l| l.name != "MISO");
+        found(all, n + 3_000_000)
+    };
+    assert_eq!(colours(&[0x11, 0x29]), Vec::<Value>::new());
+    assert_eq!(kinds(&colours(&[0x11])), ["still_off"]);
+    assert_eq!(kinds(&colours(&[0x29])), ["still_off"]);
+
+    // sixteen servos' driver: its clock set while it sleeps, then its outputs, woken or not
+    let servos = |mode: u8| {
+        let mut b = Bus::new();
+        b.write(0x40, &[0, 0x10], 0);
+        b.write(0x40, &[0xFE, 0x79], 0);
+        b.write(0x40, &[0, mode], 0);
+        for k in 0..6u8 {
+            b.write(0x40, &[6 + 4 * k, 0, 0, 0x33, 1], 0);
+        }
+        b.t += 3_000_000;
+        b.found()
+    };
+    assert_eq!(servos(0x20), Vec::<Value>::new());
+    assert_eq!(kinds(&servos(0x10)), ["still_off"]);
+
+    // eight digits: set up, shut down as at power-on, or turned on
+    let digits = |power: &[u8]| {
+        let mut sent = vec![[0x0F, 0], [0x0B, 7], [0x09, 0], [0x0A, 8]];
+        sent.extend(power.iter().map(|p| [0x0C, *p]));
+        sent.extend((1..=8).map(|d| [d, 0x3C ^ d]));
+        let ts: Vec<(&[u8], &[u8])> = sent.iter().map(|b| (&b[..], &[0xFFu8, 0xFF][..])).collect();
+        let (all, n) = spi_lines(&ts);
+        found(all, n + 3_000_000)
+    };
+    assert_eq!(digits(&[1]), Vec::<Value>::new());
+    assert_eq!(kinds(&digits(&[])), ["still_off"]);
+    assert_eq!(kinds(&digits(&[1, 0])), ["still_off"]);
+}
+
+#[test]
+fn a_humidity_sensor_asked_again_too_soon() {
+    let of = |every: f64| {
+        let (mut t, mut e) = (10_000i64, vec![]);
+        for _ in 0..3 {
+            let from = t;
+            let mut put = |us: i64| {
+                e.push(t);
+                t += us * 10;
+            };
+            [1100, 30, 80, 80].into_iter().for_each(&mut put);
+            for byte in [0x02u8, 0x4B, 0x00, 0xF1, 0x3E] {
+                for k in (0..8).rev() {
+                    put(50);
+                    put(if byte >> k & 1 == 1 { 70 } else { 26 });
+                }
+            }
+            put(50);
+            e.push(t);
+            t = from + (every * HZ) as i64;
+        }
+        found(vec![line("DATA", 1, e)], t)
+    };
+    assert_eq!(of(2.0), Vec::<Value>::new());
+    let f = of(0.5);
+    assert_eq!(kinds(&f), ["too_early"], "{f:?}");
+    assert_eq!((&f[0]["device"], &f[0]["takes_s"]), (&json!("DHT22"), &json!(2.0)));
+}
+
+#[test]
+fn a_command_without_its_line_end() {
+    // what a terminal sends to a radio module, a second and a half apart; what the module says 20 ms after each
+    let bit = HZ / 9600.0;
+    let chars = |all: &[(i64, &str)]| {
+        let (mut e, mut was) = (vec![], 1u8);
+        for (at, text) in all {
+            let mut t = *at as f64;
+            for c in text.bytes() {
+                for v in std::iter::once(0).chain((0..8).map(|k| c >> k & 1)).chain([1]) {
+                    if v != was {
+                        e.push(t as i64);
+                        was = v;
+                    }
+                    t += bit;
+                }
+            }
+        }
+        e
+    };
+    let of = |end: &str, answer: &str| {
+        let at = |k: usize| 100_000 + 15_000_000 * k as i64;
+        let sent: Vec<(i64, String)> = ["AT", "AT+VERSION?", "AT+NAME?", "AT+UART?"]
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (at(k), format!("{c}{end}")))
+            .collect();
+        let sent: Vec<(i64, &str)> = sent.iter().map(|(t, c)| (*t, &c[..])).collect();
+        let mut all = vec![line("TX", 1, chars(&sent))];
+        if !answer.is_empty() {
+            let said: Vec<(i64, &str)> = (0..4).map(|k| (at(k) + 400_000, answer)).collect();
+            all.push(line("RX", 1, chars(&said)));
+        }
+        found_of(all, at(4), 1 + !answer.is_empty() as usize)
+    };
+    assert_eq!(of("\r\n", "OK\r\n"), Vec::<Value>::new());
+    assert_eq!(of("\r\n", ""), Vec::<Value>::new());
+    // (a module that goes by the pause)
+    assert_eq!(of("", "OK+done\r\n"), Vec::<Value>::new());
+    let f = of("", "");
+    assert_eq!(
+        (kinds(&f), &f[0]["level"]),
+        (vec!["no_line_end"; 4], &json!("warn")),
+        "{f:?}"
+    );
+    let f = of("\n", "");
+    assert_eq!(
+        (kinds(&f), &f[0]["ends"]),
+        (vec!["no_line_end"; 4], &json!("LF")),
+        "{f:?}"
+    );
 }
 
 #[test]

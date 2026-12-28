@@ -956,6 +956,46 @@ fn text_lines(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option
     (!rows.is_empty()).then_some(rows)
 }
 
+/// A UART's text sent without line ends (`print("T=25.4 ")`, a command typed), as rows like `text_lines`': what is sent
+/// in one go each, up to a pause or a line's end. None where not all of it is text, or too little of it to say so.
+fn unended_text(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option<f64>) -> Option<Vec<Value>> {
+    const PAUSE: f64 = 5.0; // characters
+    let bytes = lay.get("bytes").filter(|b| b.is_object())?;
+    let starts: Vec<i64> = bytes["s"].as_array()?.iter().filter_map(|x| x.as_i64()).collect();
+    let hex = bytes["hex"].as_str()?.as_bytes().as_chunks::<2>().0;
+    let text: Vec<u8> = (hex.iter())
+        .filter_map(|x| u8::from_str_radix(std::str::from_utf8(x).ok()?, 16).ok())
+        .collect();
+    let plain = |c: &u8| matches!(c, 0x20..0x7F | b'\t' | b'\r' | b'\n');
+    if text.len() != starts.len() || !text.iter().all(plain) {
+        return None;
+    }
+    let words: usize = (text.split(|c| !c.is_ascii_alphabetic()).map(<[u8]>::len))
+        .filter(|n| *n >= 3)
+        .sum();
+    let values = text.iter().collect::<std::collections::BTreeSet<_>>().len();
+    if !(text.len() >= 16 && values >= 6 || text.len() >= 8 && words * 10 >= text.len() * 3) {
+        return None;
+    }
+    let baud = params["baud"].as_f64().filter(|b| *b > 0.0)?;
+    let frame = params["L"].as_f64().filter(|l| *l > 0.0).unwrap_or(10.0) * rate? / baud;
+    let mut rows = vec![];
+    let mut from = 0;
+    for k in 1..=text.len() {
+        let goes_on = k < text.len()
+            && ((starts[k] - starts[k - 1]) as f64) < (1.0 + PAUSE) * frame
+            && !(text[k - 1] == b'\n' || text[k - 1] == b'\r' && text[k] != b'\n');
+        if goes_on {
+            continue;
+        }
+        let said: String = text[from..k].iter().map(|c| *c as char).collect();
+        let end = starts[k - 1] + (frame.round() as i64 - 1).max(0);
+        rows.push(serde_json::json!({"s": starts[from], "e": end, "text": said.trim_end_matches(['\r', '\n'])}));
+        from = k;
+    }
+    Some(rows)
+}
+
 /// An LED strip's LEDs as rows of their own, from its sendings (`frames`, docs/analysis-format.md §3.2): {"s", "e",
 /// "led": its place on the strip, 0 first, "data": its bytes in the order sent}. A sending of no whole number of LEDs
 /// has none; None: no sending has.
@@ -1094,6 +1134,12 @@ fn claim_of(
                         }
                     }
                 }
+            }
+            if protocol == "uart"
+                && !["lines", "devices"].iter().any(|k| o.contains_key(*k))
+                && let Some(rows) = unended_text(o, &c["params"], rate)
+            {
+                layers.push((layer_rank(protocol, "lines"), layer_of("lines", rows)));
             }
             if protocol == "rgb_led"
                 && let Some(rows) = led_rows(o, &c["params"], rate)

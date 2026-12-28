@@ -6,6 +6,8 @@
 //! Made from the claims after their verdicts, by rules anyone can check on the waveform. A rule keeps silent where the
 //! recording cannot tell (too few samples in a bit); a claim that is only ambiguous is not looked at.
 
+mod misused;
+
 use crate::beside;
 use crate::drives;
 use crate::order;
@@ -123,6 +125,7 @@ pub fn of(
     where_it_talks(&buses, &mut p.out);
     p.supplies(volts);
     leds(&buses, rate, &mut p.out);
+    misused::at_commands(&buses, rate, n, &mut p.out);
     p.end(window)
 }
 
@@ -141,7 +144,7 @@ pub(crate) struct Pieces {
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 8] = [
+const OF_ALL: [&str; 10] = [
     "speed_off",
     "inverted",
     "uneven_bits",
@@ -150,6 +153,8 @@ const OF_ALL: [&str; 8] = [
     "names_crossed",
     "ten_bit_address",
     "never_right",
+    "not_calibrated",
+    "still_off",
 ];
 
 /// Somebody on the bus, whatever the address.
@@ -166,6 +171,7 @@ impl Pieces {
                 memory(b, &mut self.out);
                 part_says(b, &mut self.out);
                 too_early(b, rate, &mut self.out);
+                misused::parts(b, rate, n, &mut self.out);
                 setup(b, lines, rate, &mut self.out);
             }
             "uart" => {
@@ -181,6 +187,7 @@ impl Pieces {
             }
             "spi" => {
                 spi(b, &mut self.out);
+                misused::parts(b, rate, n, &mut self.out);
                 nobody(b, "sd", self);
                 clocks(b, lines, n, &mut self.out);
             }
@@ -190,6 +197,7 @@ impl Pieces {
             }
             "hx711" => scale(b, lines, rate, &mut self.out),
             "onewire" => onewire(b, &mut self.out),
+            "dht" => misused::dht(b, rate, &mut self.out),
             "lin" => lin(b, &mut self.out),
             "mdio" | "sdmmc" => nobody(b, "frames", self),
             "swd" => nobody(b, "packets", self),
@@ -1661,7 +1669,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 58] = [
+pub const NAMES: [(&str, &str); 62] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1694,6 +1702,13 @@ pub const NAMES: [(&str, &str); 58] = [
     ("too_early", "read before the measurement was over"),
     ("time_lost", "a clock that had stopped: its time is not right"),
     ("asleep", "every value 0: a sensor not woken yet"),
+    ("not_measured", "a value from before the first measurement"),
+    (
+        "not_calibrated",
+        "current 0 with a voltage across the shunt: no calibration",
+    ),
+    ("still_off", "used while it is turned off"),
+    ("no_line_end", "AT command without its line end"),
     ("names_crossed", "lines read in other roles than their names say"),
     ("ten_bit_address", "perhaps an address of ten bits"),
     ("no_device", "no device answers the reset"),

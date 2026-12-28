@@ -977,6 +977,44 @@ mod tests {
     }
 
     #[test]
+    fn a_uart_s_text_with_no_line_ends_is_text_too() {
+        // three commands with nothing after them, each sent in one go
+        let doc = |said: &[&str]| {
+            let (mut s, mut hex, mut chars) = (vec![], String::new(), vec![]);
+            for (k, t) in said.iter().enumerate() {
+                for (i, b) in t.bytes().enumerate() {
+                    let at = (k * 5000 + i * 100) as i64;
+                    s.push(at);
+                    hex += &format!("{b:02x}");
+                    chars.push(json!({"s": at, "value": b, "ok": true}));
+                }
+            }
+            json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{
+                "protocol": "uart", "verdict": "confirmed", "score": 1.0, "roles": {"data": "TX"},
+                "params": {"baud": 1000.0, "L": 10},
+                "layers": {"bytes": {"s": s, "hex": hex}, "chars": chars,
+                           "blocks": [{"s": 0, "e": 9000, "unit_samples": 10.0}]}
+            }]}]})
+        };
+        let of = |said: &[&str]| {
+            crate::analysis::from_document(&doc(said), 0, &["TX".into()])
+                .claims
+                .remove(0)
+        };
+        let c = of(&["AT", "AT+VERSION?", "AT+NAME?"]);
+        let l = c.layers.iter().find(|l| l.name == "lines").expect("its text");
+        assert_eq!(
+            (0..l.len()).map(|i| l.track.text(i)).collect::<Vec<_>>(),
+            ["AT", "AT+VERSION?", "AT+NAME?"]
+        );
+        assert_eq!((l.track.items()[1].s, l.track.items()[1].e), (5000, 6100));
+        // (too little to tell, and what is no text)
+        for few in [&["AT"][..], &["AT+VERSION?", "\u{1}"]] {
+            assert!(of(few).layers.iter().all(|l| l.name != "lines"), "{few:?}");
+        }
+    }
+
+    #[test]
     fn a_uart_s_line_end_is_written_on_its_row() {
         let c = prompt();
         let m = merges_of(&c)[0];
