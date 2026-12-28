@@ -2034,6 +2034,25 @@ def cut_stubs(length, level, idle) -> int:
     return int(stubs.max()) + 1 if len(stubs) else 0
 
 
+ASYNC_LEAST = 0.2           # a line with this much of an async line's is read as one, however like a clock it looks too
+
+
+def _maybe_async(cap, sv, pin) -> bool:
+    """A line with an async line's runs that the survey took for something else: a few characters like a clock's
+    beat ("EVU"), or a bit time taken from its bounces (pulses under BOUNCE_TICKS) - looked at again without them."""
+    from .features import channel_features
+    f, ch = sv.features[pin], cap.channel(pin)
+    if f.scores.get("async", 0.0) >= ASYNC_LEAST:
+        return True
+    kb = BOUNCE_TICKS * ch.step
+    if not f.units or f.units[0].samples >= kb:
+        return False
+    e = V.spikes_out(ch.edges, kb)
+    if len(e) < 16 or np.quantile(np.diff(np.asarray(e, np.int64)), 0.1) < 2 * kb:
+        return False
+    return channel_features(cap, replace(ch, edges=e)).scores.get("async", 0.0) >= ASYNC_LEAST
+
+
 def single_views(cap, sv, pin):
     """An async pin as is, plus a sibling with single-sample spikes removed when
     such spikes are rare and the bit time is long enough to keep real bits."""
@@ -2993,7 +3012,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         if k:
                             n.params["deglitch"] = k
                         roots.append(n)
-        if not ({"data", "sparse"} & set(pc.candidates)) and g.pin not in async_pins:
+        if (not ({"data", "sparse"} & set(pc.candidates)) and g.pin not in async_pins
+                and not (run_async and _maybe_async(cap, c.sv, g.pin))):
             # (a DMX512 line of slots of one value is a train of like pulses to the survey: a "clock")
             if run_async and not _clocks_a_bus(c.sv, g.pin):
                 runs += dmx_at_rate(c, cap, g.pin, 0, None, by_type, roots)

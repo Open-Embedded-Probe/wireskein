@@ -12,6 +12,8 @@ const CHANGES: usize = 16;
 /// Times it is held at least, the other line busy this share of them (the middle one).
 const HELD: usize = 3;
 const BUSY: f64 = 0.5;
+/// Once is enough of a line named an enable, over so many changes of a data line each time.
+const HELD_NAMED: usize = 8;
 /// A character is so many of the data's shortest runs; so many more may come when told to wait, or before it goes on.
 const CHAR: i64 = 12;
 const LATE: i64 = 3;
@@ -65,11 +67,12 @@ pub(crate) fn let_go(l: &Line, busy: &Line, low: bool) -> Vec<(i64, i64)> {
 /// A line at one level whenever another is busy, and only then: how many times, which level, and how often it is let go
 /// before the other is done (`let_go`).
 fn enable(l: &Line, busy: &Line) -> Option<Value> {
-    if l.edges.len() < 2 * HELD || l.edges.len() > busy.edges.len() / 2 {
+    if l.edges.len() < 2 || l.edges.len() > busy.edges.len() / 2 {
         return None;
     }
     let first = l.edges[0];
     let short = shortest(busy);
+    let few = short.is_some() && named_an_enable(&l.name);
     // (its level after its first change held, or the one after its second)
     let held = |from: usize| -> Option<usize> {
         let w: Vec<(i64, i64)> = (l.edges[from..].as_chunks::<2>().0.iter())
@@ -96,11 +99,12 @@ fn enable(l: &Line, busy: &Line) -> Option<Value> {
         let longest = |x: &&[i64]| x.windows(2).map(|r| r[1] - r[0]).max().unwrap_or(0) as f64;
         let rest = |g: &[&[i64]]| Some((g[1].first()? - g[0].last()?) as f64);
         let rests: Vec<f64> = inside.windows(2).filter_map(rest).collect();
-        let fits = w.len() >= HELD
+        let enough = w.len() >= HELD || few && inside.iter().all(|x| x.len() >= HELD_NAMED);
+        let fits = enough
             && all == within(&busy.edges, if from == 0 { i64::MIN } else { start }, end).len()
             && shares.iter().all(|s| *s > 0.0)
             && middle(shares) >= BUSY
-            && middle(rests) > middle(inside.iter().map(longest).collect());
+            && (rests.is_empty() || middle(rests) > middle(inside.iter().map(longest).collect()));
         fits.then_some(w.len())
     };
     let (from, times) = [0, 1].into_iter().find_map(|k| Some((k, held(k)?)))?;
@@ -215,6 +219,21 @@ mod tests {
         let early = de(7_050);
         assert_eq!((&told(&early)["count"], &told(&early)["early"]), (&json!(6), &json!(6)));
         assert_eq!(let_go(&early, &tx, false)[0].0, at(0) + 7_050);
+        // (one request only: a line called so, and no other)
+        let one = line("TX", 1, tx.edges.iter().copied().filter(|&e| e < at(1)).collect());
+        let once = |name: &str| find(&[&line(name, 0, vec![at(0) - 50, at(0) + 7_050])], &[&one], 1e6);
+        assert_eq!(
+            (&once("RS485_DE")[0]["count"], &once("RS485_DE")[0]["early"]),
+            (&json!(1), &json!(1))
+        );
+        assert!(once("LED").is_empty());
+        // (and the stub it leaves on the bus is told as that, no thin pulse of its own)
+        let lines = [line("RS485_DE", 0, vec![at(0) - 50, at(0) + 7_050]), one];
+        let spike = |s: i64| json!({"kind": "spike", "s": s, "e": s + 15});
+        let mut found = vec![spike(at(0) + 3_000), spike(at(0) + 7_035)];
+        crate::findings::of_other_lines(&find(&[&lines[0]], &[&lines[1]], 1e6), &lines, 1e6, &mut found);
+        let kinds: Vec<_> = found.iter().map(|f| f["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["spike", "enable_early"]);
         // (let go two characters before the end: no enable of this line)
         assert_eq!(told(&de(5_050)), Value::Null);
     }

@@ -8,6 +8,7 @@ CHANGES = 16        # changes of the clock in each (a byte's)
 REST = 4            # a rest this many times the clock's middle run ends a transfer
 PULSE = 0.5         # the pulse takes this share of the rest at most
 HELD = 3            # times it is held at least ...
+HELD_NAMED = 8      # ... once is enough of a line named an enable, over so many changes of a data line each time
 BUSY = 0.5          # ... the other line busy this share of them (the middle one)
 CHAR = 12           # a character is so many of the data's shortest runs
 LATE = 3            # so many characters more may come when told to wait, or before it goes on
@@ -98,13 +99,16 @@ def _enable(c, busy) -> dict | None:
     """A line at one level whenever another is busy, and only then: how many times, which level, and how often it is let
     go before the other is done (`let_go`)."""
     e, other = np.asarray(c.edges, dtype=np.int64), np.asarray(busy.edges, dtype=np.int64)
-    if not 2 * HELD <= len(e) <= len(other) // 2:
+    if not 2 <= len(e) <= len(other) // 2:
         return None
     short = _shortest(busy)
+    few = short is not None and _named_an_enable(c.name)
     for k in (0, 1):
         w = [(int(a), int(b)) for a, b in zip(e[k::2], e[k + 1::2])]
         inside = [_within(other, a, b) for a, b in w]
-        if len(w) < HELD or any(len(x) < 2 for x in inside):
+        if not w or any(len(x) < 2 for x in inside):
+            continue
+        if len(w) < HELD and not (few and all(len(x) >= HELD_NAMED for x in inside)):
             continue
         start = 0 if k == 0 else min(w[0][0], int(e[0]) + CHAR * (short or 0))
         # (after the last change it is let go, or held on to the capture's end)
@@ -117,7 +121,7 @@ def _enable(c, busy) -> dict | None:
         # (between the times it rests longer than it does while busy: no clock's own beat)
         rests = [int(y[0]) - int(x[-1]) for x, y in zip(inside, inside[1:])]
         if (sum(map(len, inside)) + after == len(_within(other, start, end)) and _middle(shares) >= BUSY
-                and _middle(rests) > _middle([int(np.diff(x).max()) for x in inside])):
+                and (not rests or _middle(rests) > _middle([int(np.diff(x).max()) for x in inside]))):
             low = (int(c.initial) == 1) == (k == 0)
             early = len(let_go(c, busy, low))
             return {"line": c.name, "does": "enable", "with": busy.name, "count": len(w), "low": low,

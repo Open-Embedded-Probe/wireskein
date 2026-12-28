@@ -548,6 +548,44 @@ def test_a_driver_let_go_before_the_last_character_is_out():
             "the last character is out, 6 times"], cut
 
 
+def test_one_request_is_enough_of_a_line_named_an_enable():
+    """One request only: DE's hold is told by its name, and the stub it leaves, a fifth of a bit, is no bit time."""
+    tx, t, level = [], 2100, 1
+    for x in (0x01, 0x03, 0x00, 0x00, 0x00, 0x02, 0xC4, 0x0B):
+        for b in [0, *(x >> i & 1 for i in range(8)), 1]:
+            if b != level:
+                tx.append(t)
+                level = b
+            t += 104
+    off = tx[-4] + 20                           # (let go a fifth of a bit after a fall in the last character)
+    bus = [*tx[:-3], off]
+    for name, does in (("DE", "enable"), ("LED", "moves")):
+        claims, told = _read(_cap([("BUS", 1, bus), ("TX", 1, tx), (name, 0, [2000, off])]))
+        assert [c["roles"]["data"] for c in claims if c["protocol"] == "uart"] == ["BUS", "TX"]
+        assert [d["does"] for d in told if d["line"] == name] == [does]
+
+
+@pytest.mark.parametrize("how, text", [("spike", b"Hello"), ("bounces", b"Hello"), ("clean", b"'\"EVU")])
+def test_a_few_characters_with_a_spike_or_bounces_are_a_uart(how, text):
+    """The bit time of a short line is taken as the spike or the bounces are out: theirs is no bit. A word that looks
+    like a clock's beat is one too."""
+    e, t, level = [], 3000, 1
+    for x in text:
+        for b in [0, *(x >> i & 1 for i in range(8)), 1]:
+            if b != level:
+                e.append(t)
+                level = b
+            t += 104
+    if how == "spike":
+        got = sorted([*e, e[5] + 52, e[5] + 53])
+    elif how == "clean":
+        got = e
+    else:
+        got = [y for i, x in enumerate(e) for y in ([x, x + 2, x + 4] if i % 3 == 0 else [x])]
+    claims, _ = _read(_cap([("RX", 1, got)]))
+    assert [(c["protocol"], round(c["params"]["baud"], -2)) for c in claims] == [("uart", 9600)]
+
+
 def test_a_line_that_makes_a_uart_wait():
     tx, cts, t = [], [], 5000
     for k in range(200):

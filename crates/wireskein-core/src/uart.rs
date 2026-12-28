@@ -991,7 +991,9 @@ fn read(
     let spans: Vec<(i64, i64, f64)> = if let Some(u) = given {
         vec![(0, n, u)]
     } else if inner < 40 {
-        vec![(0, n, f.units.first()?.samples)]
+        // (of the line as this view has it: what the view took out - bounces, a stub - may be what the estimate is of)
+        let own = (k > 0 && ch.edges.len() != f.n_edges).then(|| features(ch, n));
+        vec![(0, n, own.as_ref().unwrap_or(f).units.first()?.samples)]
     } else {
         let runs = crate::uartrates::Runs {
             start: &start,

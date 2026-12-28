@@ -427,6 +427,16 @@ pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec
         }
     }
     if found.len() > before {
+        // (the stub of a bit left where a driver is let go is told as that, not as a thin pulse too)
+        let let_go: Vec<i64> = found
+            .iter()
+            .filter(|f| f["kind"] == "enable_early")
+            .map(|f| tick(f, "s"))
+            .collect();
+        found.retain(|f| {
+            let (s, e) = (tick(f, "s"), tick(f, "e"));
+            f["kind"] != "spike" || !let_go.iter().any(|&t| s <= t && (e - t).abs() < e - s)
+        });
         found.sort_by_key(|f| (tick(f, "s"), tick(f, "e")));
     }
 }

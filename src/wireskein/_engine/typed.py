@@ -585,12 +585,15 @@ def async_segments(cap, sv: Survey, pin: str, half: int = 10, change: float = 1.
     placed in the longest idle run near it. Each segment's unit is then
     estimated from all of its runs. Returns [(start_sample, end_sample, unit)]."""
     from numpy.lib.stride_tricks import sliding_window_view
-    from .features import estimate_units
+    from .features import channel_features, estimate_units
     ch = cap.channel(pin)
     start, length, level = ch.runs(cap.n_samples)
     inner = length[1:-1].astype(np.float64)
     f = sv.features[pin]
     if len(inner) < 4 * half:
+        if len(ch.edges) != f.n_edges:
+            # (of the line as this view has it: what the view took out - bounces, a stub - may be what the estimate is of)
+            f = channel_features(cap, ch)
         return [(0, cap.n_samples, f.units[0].samples)] if f.units else []
     x = np.where(inner > ch.step, inner, np.inf)  # 1-sample spikes are not bits
     w = 2 * half + 1
