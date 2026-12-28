@@ -2,25 +2,30 @@
 
     python tools/ci_failed.py LOG
 
-A failed Rust test's own words, a compiler's or a lint's error, a file rustfmt would write otherwise, pytest's line of
-each failed test; ten at most (GitHub keeps ten a step)."""
+A failed Rust test's own words, a test program that crashed with the last it said, a compiler's or a lint's error, a file
+rustfmt would write otherwise, pytest's line of each failed test; ten at most (GitHub keeps ten a step). None of these:
+the output's last lines."""
 
 import re
 import sys
 from pathlib import Path
 
 MOST = 10
+LAST = 15           # lines of the output's end, where nothing in it is known
 
 
 def failures(text: str) -> list[tuple[str, str]]:
     """(what, its words) of each failure in a step's output."""
     out = []
     # cargo test: "---- NAME stdout ----", what it said, up to the next one or the list of failures
-    for m in re.finditer(r"^---- (\S+) stdout ----\n(.*?)(?=^---- |^failures:$|\Z)", text, re.M | re.S):
+    for m in re.finditer(r"^---- (.+?) stdout ----\n(.*?)(?=^---- |^failures:$|\Z)", text, re.M | re.S):
         said = [x for x in m[2].strip().splitlines() if not x.startswith("note: run with")]
         # (where it panicked, whatever it printed before)
         at = next((i for i, x in enumerate(said) if " panicked at " in x), 0)
         out.append((m[1], "\n".join(said[at:])))
+    # a test program ended by a signal, not by a test that failed: the last lines before cargo says so
+    for m in re.finditer(r"process didn't exit successfully: .*\((?!exit status: 101\)).*\)", text):
+        out.append(("crashed", "\n".join([m[0], *text[:m.start()].strip().splitlines()[-LAST:]])))
     # rustc and clippy: "error: ..." with its place, up to an empty line or the next one
     for m in re.finditer(r"^error(?:\[\w+\])?: .*?(?=\n\n|\nerror|\Z)", text, re.M | re.S):
         if not re.match(r"error: (could not compile|test failed|\d+ targets? failed|process didn't exit)", m[0]):
@@ -41,7 +46,10 @@ if __name__ == "__main__":
     log = Path(sys.argv[1])
     # (none: it failed before anything was run)
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
-    found = failures(re.sub(r"\x1b\[[0-9;]*m", "", text))
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    found = failures(text)
+    if not found and text.strip():
+        found = [("the output's end", "\n".join(text.strip().splitlines()[-LAST:]))]
     for what, said in found[:MOST - (len(found) > MOST)]:
         print(annotation(what, said))
     if len(found) > MOST:
