@@ -212,6 +212,9 @@ pub struct Session {
     pub marker_anchor: Option<crate::markers::MarkerId>,
     /// the range asked to be opened in a new tab, until the frontend takes it (`take_tab`)
     pub(crate) tab_range: Option<(Tick, Tick)>,
+    /// each wave view's room for its lanes as last drawn, and the `fit_lanes` call that said so (`fit_calls`)
+    fit_rooms: Vec<(ViewId, f32, u64)>,
+    fit_calls: u64,
     /// the item chosen, and the list it was chosen in
     pub item: Option<ItemRef>,
     pub item_from: Option<ListId>,
@@ -388,6 +391,8 @@ impl Session {
             markers_hidden: false,
             marker_anchor: None,
             tab_range: None,
+            fit_rooms: vec![],
+            fit_calls: 0,
             cursors: [None, None],
             selection: None,
             item: None,
@@ -492,25 +497,40 @@ impl Session {
         self.views.iter().find(|v| v.id == id)
     }
 
-    /// How far a view's lanes can scroll down when the frontend shows them `room` high (the last lane's bottom
-    /// with 20 pixels below it).
+    /// How far a view's lanes can scroll down when the frontend shows them `room` high: to the last lane's bottom with
+    /// 20 pixels below it; not at all when they are all in sight.
     pub(crate) fn lanes_scroll_max(&self, room: f32) -> f32 {
         let total: f32 = self
             .doc
             .as_ref()
             .map(|_| self.lanes().iter().map(|l| l.height).sum())
             .unwrap_or(0.0);
-        (total - room + 20.0).max(0.0)
+        if total <= room + 0.5 { 0.0 } else { total - room + 20.0 }
     }
 
-    /// The lanes fitted to a view `room` pixels high, while their scale is not set by hand (`Layout::lane_scale`
+    /// The lanes fitted to view `id`, `room` pixels high, while their scale is not set by hand (`Layout::lane_scale`
     /// None): taller, up to `layout::FIT_MAX` times their own heights, while they leave room below; never lower
     /// than their own (more lanes than fit scroll). A frontend calls it as it draws the view, with the lanes' room;
-    /// nothing is undone or kept for it. True when the scale changed (draw again).
-    pub fn fit_lanes(&mut self, room: f32) -> bool {
+    /// nothing is undone or kept for it. True when the scale changed (draw again). Of several views side by side or
+    /// one above the other the lowest is fitted: they share the scale, and each would undo the other's.
+    pub fn fit_lanes(&mut self, id: ViewId, room: f32) -> bool {
         if self.layout.lane_scale.is_some() || room <= 0.0 {
             return false;
         }
+        // (a view not drawn any more, behind another tab, does not count: it did not call since the others did twice)
+        self.fit_calls += 1;
+        let now = self.fit_calls;
+        let views = &self.views;
+        let late = 2 * views.len() as u64;
+        self.fit_rooms
+            .retain(|(v, _, at)| *v != id && now - at < late && views.iter().any(|w| w.id == *v));
+        self.fit_rooms.push((id, room, now));
+        let room = self.fit_rooms.iter().map(|r| r.1).fold(room, f32::min);
+        self.fit_lanes_to(room)
+    }
+
+    /// The lanes fitted to `room` pixels (`fit_lanes`, whatever other views there are).
+    pub(crate) fn fit_lanes_to(&mut self, room: f32) -> bool {
         let Some(d) = self.doc.as_ref() else { return false };
         // (the hidden channels' thin lanes keep their height: the room they take is not the others')
         let lanes = self.layout.lanes_at_one(d);
@@ -519,9 +539,18 @@ impl Session {
         if total <= 0.0 {
             return false;
         }
-        // a little room left below the last lane, so the view does not scroll by a pixel
-        let k = ((room - 8.0 - thin) / total).clamp(1.0, crate::layout::FIT_MAX);
-        let k = (k * 20.0).floor() / 20.0;
+        // a little room left below the last lane; the heights as drawn, each rounded to a pixel (`Layout::lanes`):
+        // many lanes rounded up together are higher than the scale says
+        let room = room - 8.0 - thin;
+        let drawn = |n: i32| -> f32 {
+            let k = n as f32 / 20.0;
+            lanes.iter().filter(|l| !l.thin).map(|l| (l.height * k).round()).sum()
+        };
+        let mut n = ((room / total).clamp(1.0, crate::layout::FIT_MAX) * 20.0).floor() as i32;
+        while n > 20 && drawn(n) > room {
+            n -= 1;
+        }
+        let k = n as f32 / 20.0;
         if (k - self.layout.fit_scale).abs() < 1e-3 {
             return false;
         }
@@ -1295,10 +1324,10 @@ impl Session {
             "view.zoom_out" => Command::ZoomOut,
             "view.fit" => Command::Fit,
             "view.lanes_taller" => Command::SetLaneScale {
-                scale: Some(self.layout.scale() * crate::layout::LANE_STEP),
+                scale: Some(crate::layout::lane_step(self.layout.scale(), true)),
             },
             "view.lanes_shorter" => Command::SetLaneScale {
-                scale: Some(self.layout.scale() / crate::layout::LANE_STEP),
+                scale: Some(crate::layout::lane_step(self.layout.scale(), false)),
             },
             "view.lanes_fit" => Command::SetLaneScale { scale: None },
             "view.hidden_out" => Command::OmitHidden(!self.layout.omit_hidden),

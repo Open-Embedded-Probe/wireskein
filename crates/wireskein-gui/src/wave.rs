@@ -581,7 +581,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let plot = Rect::from_min_max(pos2(plot_l, lanes_top), rect.max);
     let mut st = cx.t.waves.remove(&view.0).unwrap_or_default();
     // the lanes as tall as the view leaves room for, while their height is not set by hand
-    if cx.s.fit_lanes(plot.height()) {
+    if cx.s.fit_lanes(view, plot.height()) {
         ui.ctx().request_repaint();
     }
 

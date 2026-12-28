@@ -1393,6 +1393,9 @@ fn the_frame_says_the_lanes_out_of_sight() {
     // (the frame's height decides whether all fit: both ways are the core's to say)
     let below = m["below"].as_u64().unwrap();
     if below == 0 {
+        // all in sight: nothing to scroll, not by a pixel
+        c.apply_json(&json!({"ScrollLanes": {"view": 1, "dy": 1e6, "room": room}}).to_string());
+        assert_eq!(frame(&mut c).1["scroll"], json!(0.0));
         assert_eq!((m["below_text"].clone(), m["thumb"].clone()), (json!(""), Value::Null));
         // taller lanes: more than the view holds
         assert_eq!(c.apply_json(r#"{"SetLaneScale":{"scale":5.0}}"#)["ok"], json!(true));

@@ -965,9 +965,9 @@ mod tests {
         s.apply(c[0].clone()).unwrap();
         let m = s.lane_height();
         assert_eq!((m.typed[0].value.as_deref(), m.choices[0].on), (Some("1.75"), true));
-        // a step from the fitted scale leaves "Auto" at the scale next to it
+        // a step from the fitted scale leaves "Auto" at the round scale next to it
         s.apply(s.command_for("view.lanes_taller").unwrap()).unwrap();
-        assert!(!s.lane_height().choices[0].on && s.layout.lane_scale == Some(1.75 * 1.25));
+        assert!(!s.lane_height().choices[0].on && s.layout.lane_scale == Some(2.0));
         s.apply(Command::SetLaneScale { scale: None }).unwrap();
         assert_eq!(s.typed_command("LaneScale", "tall"), None);
         // a number typed where one is wanted, and what is no number

@@ -63,10 +63,23 @@ pub const BUS_H: f32 = 28.0;
 pub const THIN_H: f32 = 18.0;
 /// The lanes' scale as fitted to a view's height (`Layout::lane_scale` None): never below 1, at most this.
 pub const FIT_MAX: f32 = 2.5;
-/// The lanes' scale set by hand: from `LANE_MIN` to `LANE_MAX`, a step `LANE_STEP`.
+/// The lanes' scale set by hand: from `LANE_MIN` to `LANE_MAX`.
 pub const LANE_MIN: f32 = 0.5;
 pub const LANE_MAX: f32 = 5.0;
-pub const LANE_STEP: f32 = 1.25;
+/// The scales a step (− / +) stops at, whatever scale it starts from (a fitted 1.85 goes to 1.75 or 2): round ones,
+/// 1 among them.
+pub const LANE_STEPS: [f32; 16] = [
+    LANE_MIN, 0.6, 0.7, 0.8, 0.9, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, LANE_MAX,
+];
+
+/// The next of `LANE_STEPS` above or below `now`.
+pub fn lane_step(now: f32, taller: bool) -> f32 {
+    if taller {
+        LANE_STEPS.into_iter().find(|k| *k > now + 0.005).unwrap_or(LANE_MAX)
+    } else {
+        LANE_STEPS.into_iter().rfind(|k| *k < now - 0.005).unwrap_or(LANE_MIN)
+    }
+}
 
 /// How values are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

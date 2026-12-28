@@ -216,7 +216,7 @@ fn draw(s: &mut Session, (t0, t1): (f64, f64), w: f32, height: Option<f32>) -> R
     let has_run = !s.run_sections().is_empty();
     let top = Areas::picture(w, 0.0, label_w, has_run).lanes_top;
     if let Some(h) = height {
-        s.fit_lanes(h - top);
+        s.fit_lanes_to(h - top);
     }
     let h = height.unwrap_or_else(|| (top + s.lanes().iter().map(|l| l.height).sum::<f32>() + 4.0).min(SIDE.1));
     let a = Areas::picture(w, h, label_w, has_run);

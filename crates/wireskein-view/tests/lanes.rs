@@ -409,6 +409,78 @@ fn a_hidden_channel_is_a_thin_lane_and_is_never_gone_without_a_word() {
     assert!(j.get("omit_hidden").is_none());
 }
 
+/// "Auto" fits the lanes to the view whatever its height: none out of sight, and nothing to scroll by, not a pixel;
+/// two views of different heights share one scale, the lower one's, and do not undo each other's.
+#[test]
+fn fitted_lanes_do_not_scroll() {
+    let mut s = demo();
+    let view = s.focus;
+    let own: f32 = s.lanes().iter().map(|l| l.height).sum();
+    let high = |s: &Session| s.lanes().iter().map(|l| l.height).sum::<f32>();
+    let mut scales = vec![];
+    for room in (own.ceil() as i32..(own * 2.8) as i32).step_by(3).map(|r| r as f32) {
+        s.fit_lanes(view, room);
+        assert!(!s.fit_lanes(view, room), "fitted once is fitted");
+        scales.push(s.layout.scale());
+        assert!(high(&s) <= room, "{} lanes high in {room}", high(&s));
+        s.apply(Command::ScrollLanes { view, dy: 1e6, room }).unwrap();
+        assert_eq!(
+            s.lanes_scroll(view, room),
+            0.0,
+            "room {room}, scale {}",
+            s.layout.scale()
+        );
+        assert_eq!(s.lanes_more(view, room).thumb, None);
+    }
+    assert!(
+        scales[0] == 1.0 && *scales.last().unwrap() > 2.0 && scales.is_sorted(),
+        "{scales:?}"
+    );
+
+    s.apply(Command::AddView).unwrap();
+    let other = s.focus;
+    let (tall, low) = (own * 2.0, own * 1.5);
+    for _ in 0..4 {
+        s.fit_lanes(view, tall);
+        s.fit_lanes(other, low);
+    }
+    let both = s.layout.scale();
+    assert!(!s.fit_lanes(view, tall) && !s.fit_lanes(other, low) && high(&s) <= low);
+    // the lower one behind another tab, not drawn any more: the other has its height again
+    for _ in 0..6 {
+        s.fit_lanes(view, tall);
+    }
+    assert!(s.layout.scale() > both && high(&s) <= tall);
+}
+
+/// − and + stop at round scales, 1 among them, from whatever scale "Auto" came to.
+#[test]
+fn steps_of_the_lanes_height_are_round() {
+    let mut s = demo();
+    s.layout.fit_scale = 1.85;
+    let mut walk = |id: &str| {
+        let mut out = vec![];
+        loop {
+            s.apply(s.command_for(id).unwrap()).unwrap();
+            let k = s.layout.scale();
+            if out.last() == Some(&k) {
+                return out;
+            }
+            out.push(k);
+        }
+    };
+    assert_eq!(
+        walk("view.lanes_shorter"),
+        [1.75, 1.5, 1.25, 1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+    );
+    assert_eq!(
+        walk("view.lanes_taller"),
+        [
+            0.6, 0.7, 0.8, 0.9, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0
+        ]
+    );
+}
+
 /// More lanes than the view holds: how many are above and below is counted, a press scrolls a view's height, and
 /// where the view is among them is a scroll bar's thumb.
 #[test]

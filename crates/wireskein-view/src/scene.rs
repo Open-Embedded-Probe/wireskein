@@ -1018,8 +1018,7 @@ impl Session {
         // all that scrolls: the lanes and the room kept below the last one (`lanes_scroll_max`)
         let max = self.lanes_scroll_max(room);
         let all = (max + room).max(1.0);
-        // (lanes that fit still move by the room kept below them: no bar for that, unless they are moved)
-        let scrolls = room > 0.0 && (max > 20.5 || scroll > 0.5);
+        let scrolls = room > 0.0 && max > 0.0;
         LanesMore {
             above,
             below,
