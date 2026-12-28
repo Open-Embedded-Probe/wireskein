@@ -227,9 +227,9 @@ def parse_fast(text: str | None) -> list[int] | None:
 
 
 def parse_count(text: str) -> int:
-    """"20M", "250k", "1000" -> int, a rate's unit after it or not ("20MHz", "20 MS/s"). Only k / K, M and G: a
+    """"20M", "250k", "1000", "1e3" -> int, a rate's unit after it or not ("20MHz", "20 MS/s"). Only k / K, M and G: a
     lowercase m would read as milli."""
-    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]?)(?:Hz|S/s|Sps)?\s*", text)
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?(?:[eE]\d+)?)\s*([a-zA-Z]?)(?:Hz|S/s|Sps)?\s*", text)
     if not m or m.group(2) not in _SUFFIX:
         hint = " (M for mega)" if m and m.group(2) == "m" else ""
         raise ValueError(f"not a count: {text!r}{hint}; use a number with k, M or G")

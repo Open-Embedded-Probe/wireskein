@@ -179,14 +179,9 @@ pub fn summary(args: &[String]) -> ExitCode {
         Some(Ok(k)) => Some(k),
         Some(Err(_)) => return usage_error("summary", "argument --part: invalid int value"),
     };
-    let window = match a.list("--window") {
-        None => None,
-        Some(w) => match (crate::time_of(&w[0]), crate::time_of(&w[1])) {
-            (Some(x), Some(y)) => Some((x, y)),
-            _ => {
-                return usage_error("summary", &format!("argument --window: not a time: {}", w.join(" ")));
-            }
-        },
+    let window = match crate::window_of(&a) {
+        Ok(w) => w,
+        Err(e) => return usage_error("summary", &e),
     };
     let ths = match thresholds(&a.all("--threshold")) {
         Ok(t) => t,

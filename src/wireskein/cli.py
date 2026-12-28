@@ -48,6 +48,7 @@ Hints restrict what is tried; the result is still scored by the plugins' checks:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -98,6 +99,26 @@ def _said(e: BaseException) -> str:
     return str(e)
 
 
+def _no_place(path) -> str | None:
+    """Why no file can be written there, told before the work and not after it; None: one can."""
+    folder = Path(path).parent
+    return (None if str(path) == "-" else f"{path}: there is no folder {folder}" if not folder.is_dir()
+            else f"{path}: a directory, not a file" if Path(path).is_dir() else None)
+
+
+def _bins(text: str) -> int:
+    if (n := int(text)) < 1:
+        raise argparse.ArgumentTypeError("at least 1")
+    return n
+
+
+def _out(text: str) -> Path:
+    """An option's file to write."""
+    if why := _no_place(text):
+        raise argparse.ArgumentTypeError(why)
+    return Path(text)
+
+
 def load(path: Path):
     from .decode import _load
     return _load(path)
@@ -130,7 +151,7 @@ def measure_cmd(args) -> None:
                                                  sys.executable, args.all, args.sections, args.section,
                                                  None if args.setup is None else str(args.setup), args.save)
     out = js if args.json or args.all else text
-    if args.out and args.out != "-":
+    if args.out:
         Path(args.out).write_text(out, encoding="utf-8")
     else:
         sys.stdout.write(out)
@@ -152,7 +173,7 @@ def image_cmd(args) -> None:
                                         args.width, args.height, args.theme, args.lang)
     except ValueError as e:
         raise SystemExit(f"wireskein image: {e}") from None
-    if args.out == "-":
+    if str(args.out) == "-":
         sys.stdout.write(svg)
     else:
         Path(args.out).write_bytes(svg.encode("utf-8"))
@@ -259,18 +280,41 @@ def _meta_notes(meta: dict, tick) -> list[str]:
     return out
 
 
-def note_cmd(args) -> None:
+@contextlib.contextmanager
+def _added_to(file):
+    """Something stored in a WireSkein file: one that is none, or may not be written, said in words."""
     from . import _fileformat as fileformat
+    if fileformat.sniff(file) is None:
+        raise ValueError(f"{file}: {fileformat.not_known(file)}")
+    try:
+        yield fileformat
+    except FileExistsError as e:
+        raise ValueError(str(e).replace("exists (replace=True to overwrite)",
+                                        "is there already (--replace puts the new one in its place)")) from None
+    except OSError as e:
+        if "[Errno 13]" in str(e):
+            raise ValueError(f"{file}: not allowed to write it") from None
+        raise
+    except zipfile.BadZipFile:
+        raise ValueError(f"{file}: not a WireSkein file (no {fileformat.IDENT})") from None
+
+
+def note_cmd(args) -> None:
     content = json.loads(args.text) if args.json else args.text
-    print(fileformat.note(args.file, content, **({"kind": args.kind} if args.kind else {})))
+    with _added_to(args.file) as fileformat:
+        print(fileformat.note(args.file, content, **({"kind": args.kind} if args.kind else {})))
 
 
 def attach_cmd(args) -> None:
-    from . import _fileformat as fileformat
     if (args.src is None) == (args.text is None):
         sys.exit("give SRC (a file) or --text")
-    data = args.src.read_bytes() if args.src else args.text
-    fileformat.attach(args.file, args.name, data, replace=args.replace)
+    from . import _fileformat
+    try:
+        data = args.src.read_bytes() if args.src else args.text
+    except OSError:
+        raise ValueError(f"{args.src}: {_fileformat.not_known(args.src)}") from None
+    with _added_to(args.file) as fileformat:
+        fileformat.attach(args.file, args.name, data, replace=args.replace)
 
 
 def _probe_errors() -> tuple:
@@ -296,7 +340,10 @@ def _thresholds(items: list[str] | None) -> dict:
         if v == "off":
             out[name] = None
             continue
-        vals = [float(x) for x in v.split(",")]
+        try:
+            vals = [float(x) for x in v.split(",")]
+        except ValueError:
+            raise ValueError(f"--threshold {it!r}: give NAME=V, NAME=LOW,HIGH, NAME=off or off") from None
         out[name] = vals[0] if len(vals) == 1 else tuple(vals)
     return out
 
@@ -367,6 +414,10 @@ def _require(text: str) -> tuple[str, list]:
         if not sep or not re.fullmatch(r"\w+", k.strip()) or not v.strip():
             raise bad
         roles.append((k.strip(), v.strip()))
+    try:
+        given.known_protocols([m.group(1)], "")
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e).removeprefix(": ")) from None
     return m.group(1), roles
 
 
@@ -895,6 +946,8 @@ def _demo_filled(args) -> None:
 
 def capture_cmd(args) -> None:
     from . import _rust, sources
+    if args.source == "demo" and not args.list:
+        args.source = "demo:"
     preset = None
     by_rust = False                  # a preset's form made into its request by the Rust core
     if args.preset and not args.list:
@@ -930,9 +983,16 @@ def capture_cmd(args) -> None:
         raise SystemExit(_usage_error("capture", "the following arguments are required: "
                                       + ", ".join(n for n, v in (("--source", args.source), ("-o/--output", args.output))
                                                   if not v)))
-    folder = Path(args.output).parent
-    if not folder.is_dir():         # told before the probe is opened, not after the capture
-        raise ValueError(f"{args.output}: there is no folder {folder}")
+    if why := _no_place(args.output):       # told before the probe is opened, not after the capture
+        raise ValueError(why)
+    kind, sep, _ = args.source.partition(":")
+    if not sep:
+        raise ValueError(f"{args.source}: a source is KIND:ADDRESS (oep:oep://UNIT_ID, demo:counter)")
+    if kind not in sources.BUILTIN:
+        raise ValueError(f"unknown source {kind!r} (known: {', '.join(sorted(sources.BUILTIN))})")
+    for opt in ("rate", "samples", "analog_rate", "analog_samples"):
+        if (v := getattr(args, opt)) and not sources.parse_count(v):
+            raise ValueError(f"--{opt.replace('_', '-')} {v}: more than 0 is needed")
     if by_rust:
         fast = sources.parse_fast(args.fast)
         return _capture_by_rust(args, {"channels": [], "rate_hz": 0, "timeout_s": float(args.timeout),
@@ -1226,11 +1286,20 @@ def _fewer(raw: dict, req) -> None:
                 print(f"note: {name}: covers {end} of the {req.samples} samples asked (the probe's limit)")
 
 
+def convert_cmd(args) -> None:
+    convert(args)
+    kind = Path(args.output).suffix.lower()
+    if kind not in (".wireskein", ".sr", ".vcd", ".csv"):
+        print(f"note: {args.output} is a WireSkein file: OUT.sr, OUT.vcd or OUT.csv writes one of those")
+
+
 def convert(args) -> None:
     from .decode import _load as load_file, _save as save
     from .summary import fmt_rate
     inputs = getattr(args, "inputs", None) or [args.input]
     args.input, said = inputs[0], ", ".join(map(str, inputs))
+    if why := _no_place(args.output):
+        raise ValueError(why)
     part = getattr(args, "part", None)
     every = getattr(args, "every", None)
     if every is not None and Path(args.output).suffix.lower() != ".csv":
@@ -1506,7 +1575,7 @@ def _parser():
                    help="how far up the interpretation goes in final mode")
     a.add_argument("--devices", nargs="*", default=None, metavar="PATTERN",
                    help='device packs to use, paths under decl/devices: "i2c/**" "i2c/sensirion/*" "!spi/**"')
-    a.add_argument("--out", type=Path, default=None, help=OUT_HELP)
+    a.add_argument("--out", type=_out, default=None, help=OUT_HELP)
     a.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")
@@ -1517,7 +1586,7 @@ def _parser():
     a.add_argument("--markers", default=None, metavar="JSON",
                    help='marker source: {"pin": "D6", "dialect": "heading"} (default: found automatically)')
     a.add_argument("--split", default=None, help=SPLIT_HELP)
-    a.add_argument("--items", type=Path, default=None,
+    a.add_argument("--items", type=_out, default=None,
                    help="a capture read in pieces: write the decoded items here as they are read (ndjson)")
     a.add_argument("--pins", default=None, help=PINS_HELP)
     a.add_argument("--part", type=int, default=None, help="only this part (from 0) of a capture in parts; needed for "
@@ -1532,9 +1601,9 @@ def _parser():
     dc.add_argument("capture", type=Path)
     dc.add_argument("--spec", required=True, metavar="JSON",
                     help='{"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]}; @FILE or a file path')
-    dc.add_argument("--out", type=Path, default=None, help=OUT_HELP)
+    dc.add_argument("--out", type=_out, default=None, help=OUT_HELP)
     dc.add_argument("--split", default=None, help=SPLIT_HELP)
-    dc.add_argument("--items", type=Path, default=None,
+    dc.add_argument("--items", type=_out, default=None,
                     help="write the decoded items to this file as they are read (one JSON object a line: bus, layer, "
                          "the item), the document giving their counts: a capture whose items are more than memory")
     dc.add_argument("--pins", default=None, help=PINS_HELP)
@@ -1551,7 +1620,7 @@ def _parser():
                     help='marker source: {"pin": "D6", "dialect": "heading"} (default: found automatically)')
     sg.add_argument("--results", action="store_true", help="include the decoded items of each segment")
     sg.add_argument("--events", action="store_true", help="include text lines (commands, responses, child markers) as events")
-    sg.add_argument("--out", type=Path, default=None, help=OUT_HELP)
+    sg.add_argument("--out", type=_out, default=None, help=OUT_HELP)
     vf = sub.add_parser("verify", help="check a recorded test run, or one capture (--checks), against what should be there: OK / NG")
     vf.add_argument("run", type=Path, help="run directory with run.json, or a capture file with --checks")
     vf.add_argument("--checks", default=None, metavar="JSON|FILE",
@@ -1560,8 +1629,8 @@ def _parser():
     vf.add_argument("-q", "--quiet", action="store_true", help="only the results that are not OK, and the summary line")
     vf.add_argument("--suite", default=None, metavar="NAME",
                     help="the JUnit test suite's name (default: wireskein verify and the run's own name)")
-    vf.add_argument("--junit", type=Path, default=None, help="also write JUnit XML; - for stdout")
-    vf.add_argument("--json", type=Path, default=None, help="write the full report (with measured values); - for stdout")
+    vf.add_argument("--junit", type=_out, default=None, help="also write JUnit XML; - for stdout")
+    vf.add_argument("--json", type=_out, default=None, help="write the full report (with measured values); - for stdout")
     vf.add_argument("--log", action="store_true", help="include the host log (markers, commands, replies) in --json")
     vf.add_argument("--allow-unchecked", action="store_true",
                     help="checks that could not be made (a pin not captured, ...) do not fail the run")
@@ -1574,12 +1643,12 @@ def _parser():
     sv.add_argument("capture", type=Path)
     sv.add_argument("--part", type=int, default=None, help="the part surveyed (a capture of several parts needs it)")
     sv.add_argument("--pins", default=None, help=PINS_HELP)
-    sv.add_argument("--bins", type=int, default=1000, help="activity bins over the time")
+    sv.add_argument("--bins", type=_bins, default=1000, help="activity bins over the time")
     sv.add_argument("--top", type=int, default=10, help="longest stills kept")
     sv.add_argument("--plan", action="store_true", help="also the pieces a long capture is cut into")
     sv.add_argument("--split", default=None, help="with --plan: " + SPLIT_HELP)
     sv.add_argument("--json", action="store_true", help="the document (default: lines to read)")
-    sv.add_argument("--out", type=Path, default=None, help="write the document here")
+    sv.add_argument("--out", type=_out, default=None, help="write the document here")
     cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr / .vcd / .csv, else WireSkein)")
     cv.add_argument("inputs", type=Path, nargs="+", metavar="input",
                     help="a recording; or CSVs saved at one time, a file a channel (an oscilloscope's), made one")
@@ -1702,12 +1771,12 @@ def _parser():
                          "recording's view/measures.json (as unzip -p FILE view/measures.json gives it)")
     ms.add_argument("--save", action="store_true", help="write the --setup into the recording (view/measures.json)")
     ms.set_defaults(parser=ms)
-    ms.add_argument("--out", default=None, help="write it to this file")
+    ms.add_argument("--out", type=_out, default=None, help="write it to this file")
     im = sub.add_parser("image", help="a recording's waveform alone as a picture (SVG): the ruler, the lanes, the "
                                       "buses read; in color on white or black, or black and greys for print")
     im.set_defaults(parser=im)
     im.add_argument("file", type=Path)
-    im.add_argument("-o", "--output", dest="out", required=True, metavar="OUT.svg", help="- for stdout")
+    im.add_argument("-o", "--output", dest="out", type=_out, required=True, metavar="OUT.svg", help="- for stdout")
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
     im.add_argument("--to", dest="end", default=None, metavar="T", help="to this time (default: the end)")
@@ -1786,10 +1855,16 @@ def _main() -> None:
             plugins.load_environment()
         except ValueError as e:
             sys.exit(f"wireskein: {e}")
+    if (w := getattr(args, "window", None)) and w[1] <= w[0]:
+        sub.choices[args.cmd].error(f"argument --window: its end is not after its start: {w[0]:g} {w[1]:g}")
+    if args.cmd in ("analyze", "decode", "segments", "survey", "measure") and str(args.out) == "-":
+        args.out = None                                 # stdout, where the document goes without it
+        if args.cmd == "survey":                        # (its lines to read do)
+            args.json = True
     if args.cmd == "mcp":
         from . import mcp
         return mcp.main(args=args)
-    files = {"survey": survey_cmd, "info": info, "note": note_cmd, "attach": attach_cmd, "convert": convert, "capture": capture_cmd,
+    files = {"survey": survey_cmd, "info": info, "note": note_cmd, "attach": attach_cmd, "convert": convert_cmd, "capture": capture_cmd,
              "gui": gui_cmd, "align": align_cmd, "annotate": annotate_cmd, "states": states_cmd,
              "measure": measure_cmd, "image": image_cmd, "summary": summary_cmd}
     if args.cmd in files:
@@ -1818,8 +1893,10 @@ def _main() -> None:
     from .decode import analyze_file
     try:
         hints = hint_or_saved(args.hint, args.capture) if args.hint else None
+        given.lines(hints, args.capture)
         if args.devices is not None:
             hints = (hints or {}) | {"devices": args.devices}
+        given.devices(hints)
         given.select(args.select or [])
         doc = analyze_file(args.capture, hints, args.mode, args.select, args.alternatives, args.depth, args.window,
                            args.segment, json.loads(args.markers) if args.markers else None, args.events,

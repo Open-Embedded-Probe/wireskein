@@ -36,7 +36,9 @@ pub fn parse_fast(text: Option<&str>) -> Result<Option<Vec<u32>>, String> {
 pub fn parse_count(text: &str) -> Result<u64, String> {
     let t = text.trim();
     let t = ["Hz", "S/s", "Sps"].iter().find_map(|u| t.strip_suffix(u)).unwrap_or(t);
-    let (num, suf) = match t.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+    // ("1e3": the e of a power is no unit)
+    let power = |i: usize, c: char| "eE".contains(c) && t[i + 1..].starts_with(|c: char| c.is_ascii_digit());
+    let (num, suf) = match t.char_indices().find(|&(i, c)| c.is_ascii_alphabetic() && !power(i, c)) {
         Some((i, _)) => (t[..i].trim(), t[i..].trim()),
         None => (t, ""),
     };
@@ -56,7 +58,7 @@ pub fn parse_count(text: &str) -> Result<u64, String> {
     let v: f64 = num
         .parse()
         .ok()
-        .filter(|_| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .filter(|_| !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || ".eE".contains(c)))
         .ok_or_else(|| {
             format!(
                 "not a count: {}; use a number with k, M or G",
@@ -158,7 +160,7 @@ pub fn capture(args: &[String]) -> ExitCode {
         flags: &["--list"],
         lists: &[],
     };
-    let a = match Args::parse(args, &takes) {
+    let mut a = match Args::parse(args, &takes) {
         Ok(a) => a,
         Err(e) => return usage_error("capture", &e),
     };
@@ -167,6 +169,9 @@ pub fn capture(args: &[String]) -> ExitCode {
     }
     if a.has("--list") {
         return list(a.get("--source"));
+    }
+    for (_, v) in a.vals.iter_mut().filter(|(k, v)| k == "--source" && v == "demo") {
+        v.push(':');
     }
     if a.get("--preset-name").is_some() && a.get("--preset").is_none() {
         return usage_error("capture", "argument --preset-name: with --preset");
@@ -207,12 +212,8 @@ pub fn capture(args: &[String]) -> ExitCode {
         return usage_error("capture", "the following arguments are required: -o/--output");
     };
     // told before the probe is opened, not after the capture
-    let folder = match Path::new(output).parent() {
-        Some(d) if !d.as_os_str().is_empty() => d,
-        _ => Path::new("."),
-    };
-    if !folder.is_dir() {
-        return fail(&format!("{output}: there is no folder {}", folder.display()));
+    if let Some(why) = crate::no_place(output) {
+        return fail(&why);
     }
     for (opt, choices) in [
         ("--mode", &["oneshot", "stream", "repeat"][..]),
@@ -240,13 +241,17 @@ pub fn capture(args: &[String]) -> ExitCode {
     }) {
         Ok(x) => x,
         Err(e) => {
-            return fail(&format!(
-                "{source}: {}; other sources (a broker) are `wireskein capture`'s",
-                err_text(&e)
-            ));
+            return fail(&err_text(&e));
         }
     };
     let _ = (kind, address);
+    for o in ["--rate", "--samples", "--analog-rate", "--analog-samples"] {
+        if let Some(v) = a.get(o)
+            && parse_count(v) == Ok(0)
+        {
+            return fail(&format!("{o} {v}: more than 0 is needed"));
+        }
+    }
     match run(&a, source, &registry, Path::new(output), preset.as_ref()) {
         Ok(code) => code,
         Err(e) => fail(&e),
@@ -656,6 +661,8 @@ mod tests {
     fn counts_and_times_read_as_python_reads_them() {
         assert_eq!(parse_count("20M"), Ok(20_000_000));
         assert_eq!(parse_count("2.5k"), Ok(2500));
+        assert_eq!((parse_count("1e3"), parse_count("2E6 Hz")), (Ok(1000), Ok(2_000_000)));
+        assert!(parse_count("e3").is_err() && parse_count("1e").is_err());
         assert!(parse_count("20m").unwrap_err().contains("M for mega"));
         assert_eq!(seconds("500ms"), Ok(0.5));
         assert_eq!(seconds("2"), Ok(2.0));

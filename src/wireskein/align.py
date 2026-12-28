@@ -75,7 +75,9 @@ def find(cap: Capture, reference: str, via: str, threshold, window_ticks: float 
     than the window: then give a smaller window (--max-offset), or use a marker pulse)."""
     tick_hz = cap.meta.get("tick_hz", cap.rate)
     tick = float(tick_hz)
-    ref = cap.channel(reference)
+    ref = next((c for c in cap.channels if c.name == reference), None)
+    if ref is None:
+        raise ValueError(f"{reference}: not a logic channel in this capture")
     trace = next((a for a in cap.analog if a.name == via), None)
     if trace is None:
         raise ValueError(f"{via}: not an analog channel in this capture")

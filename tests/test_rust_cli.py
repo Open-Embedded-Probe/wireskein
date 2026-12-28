@@ -775,16 +775,24 @@ def test_note_and_attach(tmp_path):
     shutil.copy(EXAMPLES[0], b)
     src = tmp_path / "blob.bin"
     src.write_bytes(bytes(range(256)) * 3)
+    vcd = tmp_path / "x.vcd"
+    vcd.write_text("$timescale 1 us $end\n$scope module x $end\n$var wire 1 ! A $end\n$upscope $end\n"
+                   "$enddefinitions $end\n#0\n0!\n#5\n1!\n#9\n")
     for args in (["note", "F", "first note"], ["note", "F", '{"x": [1, 2.5, "\u00e9"], "y": null}', "--json"],
                  ["note", "F", "set up", "--kind", "setup"], ["note", "F", "no kind", "--kind", ""],
                  ["attach", "F", "readme.txt", "--text", "hello \u00e9"], ["attach", "F", "readme.txt", "--text", "again"],
                  ["attach", "F", "readme.txt", "--text", "replaced", "--replace"], ["attach", "F", "d/blob.bin", src],
                  ["attach", "F", "../up", "--text", "x"], ["attach", "F", "", "--text", "x"], ["attach", "F", "x"],
                  ["attach", "F", "x", src, "--text", "y"], ["attach", "F", "x", tmp_path / "missing"],
-                 ["note", tmp_path / "missing.wireskein", "x"], ["note", src, "x"]):
+                 ["note", tmp_path / "missing.wireskein", "x"], ["note", src, "x"], ["attach", "F", "x", tmp_path],
+                 ["note", tmp_path, "x"], ["note", vcd, "x"], ["attach", vcd, "x", "--text", "y"]):
         p = py(*[a if x == "F" else x for x in args])
         r = rs(*[b if x == "F" else x for x in args])
         assert (p[0], p[1].replace(str(a), "F"), p[2]) == (r[0], r[1].replace(str(b), "F"), r[2]), (args, p, r)
+        assert "Errno" not in p[1] and "Error" not in p[1], p[1]
+    said = py("attach", a, "readme.txt", "--text", "again")[1]
+    assert said.endswith(f" attach: {a}: attach/readme.txt is there already "
+                         "(--replace puts the new one in its place)\n")
     ea, eb = _entries(a), _entries(b)
     assert ea == eb
     assert len([n for n in ea if n.startswith("notes/")]) == 4
@@ -794,6 +802,35 @@ def test_note_and_attach(tmp_path):
     # the notes' times too: the two are written one after the other, at times in different seconds
     assert [(n, TIME.sub('"time": "T"', str(v))) for n, v in vb[5]] == \
         [(n, TIME.sub('"time": "T"', str(v))) for n, v in va[5]]
+
+
+def test_values_mistyped_are_told_alike(tmp_path):
+    """What stops, by both in the same words; hints that name another recording's lines go on, with a note."""
+    f, o = EXAMPLES[0], tmp_path / "o.wireskein"
+    demo = ("capture", "--source", "demo:buses", "-o", o)
+    for args, why, stops in (
+            (("analyze", f, "--threshold", "TX=abc"), "--threshold 'TX=abc': give NAME=V", 1),
+            (("analyze", f, "--window", "0.2", "0.1"), "its end is not after its start: 0.2 0.1", 2),
+            (("analyze", f, "--require", "i2x"), "argument --require: no protocol i2x, did you mean i2c?", 2),
+            (("analyze", f, "--hint", '{"pins": {"NOPE": {"protocol": "uart"}}}'),
+             "note: --hint: lines not in the capture: NOPE (those there are: ", 0),
+            (("analyze", f, "--devices", "BME280", "i2c/**"), "note: --devices: no device definition at BME280 (", 0),
+            ((*demo, "--rate", "0"), "--rate 0: more than 0 is needed", 1),
+            ((*demo, "--samples", "0"), "--samples 0: more than 0 is needed", 1),
+            (("capture", "--source", "nope:x", "-o", o), "unknown source 'nope' (known: demo, oep, sigrok)", 1),
+            (("capture", "--source", "oep", "-o", o), "oep: a source is KIND:ADDRESS", 1)):
+        p, r = py(*args), rs(*args)
+        assert p[2] == r[2] == stops and why in p[1] and why in r[1], (args, p[1:], r[1:])
+        assert stops == 2 or p[1] == r[1], args
+    same("capture", "--source", "demo", "--rate", "1MHz", "--samples", "1e3", "-o", o)
+
+
+def test_states_of_a_line_or_a_part_that_is_not_there():
+    """Nothing was said, and the exit was 0."""
+    f = EXAMPLES[0]
+    for args, why in ((("--pin", "NOPE"), "(those there are: "), (("--part", "9"), "no part 9 (its parts: 0")):
+        _, err, code = same("states", f, *args)
+        assert code == 1 and why in err, err
 
 
 @engine

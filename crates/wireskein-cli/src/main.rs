@@ -279,6 +279,12 @@ impl Args {
                         v.clone()
                     }
                 };
+                // (a file to write, told before the work and not after it)
+                if ["--out", "--items", "--junit", "--json"].contains(&name.as_str())
+                    && let Some(why) = no_place(&v)
+                {
+                    return Err(format!("argument {name}: {why}"));
+                }
                 out.vals.push((name, v));
             } else if let Some((_, n)) = takes.lists.iter().find(|(k, _)| *k == name) {
                 let mut vs: Vec<String> = inline.into_iter().collect();
@@ -329,6 +335,21 @@ fn print_usage() {
     }
 }
 
+/// Why no file can be written there; None: one can (Python's `cli._no_place`).
+pub fn no_place(path: &str) -> Option<String> {
+    let p = std::path::Path::new(path);
+    let folder = match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => std::path::Path::new("."),
+    };
+    match () {
+        _ if path == "-" => None,
+        _ if !folder.is_dir() => Some(format!("{path}: there is no folder {}", folder.display())),
+        _ if p.is_dir() => Some(format!("{path}: a directory, not a file")),
+        _ => None,
+    }
+}
+
 /// A usage error (argparse's): exit 2.
 pub fn usage_error(cmd: &str, msg: &str) -> ExitCode {
     let at = if cmd.is_empty() {
@@ -351,7 +372,7 @@ pub fn fail(cmd: &str, msg: &str) -> ExitCode {
 
 /// A document written to FILE (its length in characters said on stderr, as Python's) or printed.
 pub fn emit(text: &str, out: Option<&str>) -> Result<(), String> {
-    match out {
+    match out.filter(|f| *f != "-") {
         Some(f) => {
             std::fs::write(f, text).map_err(|e| format!("[Errno] {e}: {f:?}"))?;
             eprintln!("{} bytes -> {f}", text.chars().count());
@@ -388,6 +409,12 @@ pub fn thresholds(items: &[&str]) -> Result<wireskein_analysis::analog::Cuts, St
         if v == "off" {
             out.off.push(name.to_string());
             continue;
+        }
+        if v.split(',').any(|x| x.trim().parse::<f64>().is_err()) {
+            return Err(format!(
+                "--threshold {}: give NAME=V, NAME=LOW,HIGH, NAME=off or off",
+                wireskein_io::j::py_str_repr(it)
+            ));
         }
         let (lo, hi) = wireskein_analysis::analog::threshold_of(v)?;
         out.at.push((name.to_string(), lo, hi));
@@ -646,6 +673,18 @@ fn stdout_closed(e: &(dyn std::any::Any + Send)) -> bool {
     };
     e.downcast_ref::<String>()
         .is_some_and(|s| s.starts_with("failed printing to stdout") && codes.iter().any(|c| s.ends_with(c)))
+}
+
+/// `--window FROM TO` in seconds, its end after its start (Python's `cli.main`).
+fn window_of(a: &Args) -> Result<Option<(f64, f64)>, String> {
+    let Some(w) = a.list("--window") else {
+        return Ok(None);
+    };
+    match (time_of(&w[0]), time_of(&w[1])) {
+        (Some(x), Some(y)) if y > x => Ok(Some((x, y))),
+        (Some(x), Some(y)) => Err(format!("argument --window: its end is not after its start: {x} {y}")),
+        _ => Err(format!("argument --window: not a time: {}", w.join(" "))),
+    }
 }
 
 /// A time of the command line, in seconds: a number, or one with its unit ("1.5ms", "300us"; Python's `cli._time`).

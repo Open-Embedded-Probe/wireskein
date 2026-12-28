@@ -63,6 +63,31 @@ def test_verify_writes_dash_to_stdout(cli, tmp_path):
 
 
 @pytest.mark.parametrize("cli", CLIS)
+def test_a_file_that_cannot_be_written_is_told_before_the_work(cli, tmp_path):
+    """The folder is not there, or it is one: nothing is read first, and no lines of a result come before it."""
+    f, gone = tmp_path / "a.wireskein", tmp_path / "gone"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "20k", "-o", f)[0] == 0
+    spec = '{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]}'
+    for args in (["analyze", f, "--out"], ["analyze", f, "--split", "workers=1", "--items"],
+                 ["decode", f, "--spec", spec, "--out"], ["survey", f, "--out"], ["verify", f, "--junit"],
+                 ["measure", f, "--out"], ["image", f, "-o"], ["convert", f], ["capture", "--source", "demo:buses", "-o"]):
+        code, out, err = run(cli, *args, gone / "x.svg")
+        last = err.splitlines()[-1]
+        assert code in (1, 2) and out == "" and "Traceback" not in err, (args, code, out[:200], err)
+        assert last.endswith(f"{gone / 'x.svg'}: there is no folder {gone}"), err
+        assert run(cli, *args, tmp_path)[2].rstrip().endswith(f"{tmp_path}: a directory, not a file"), args
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_out_dash_is_stdout(cli, tmp_path):
+    f = tmp_path / "a.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "20k", "-o", f)[0] == 0
+    for args in (["analyze", f], ["survey", f]):
+        code, out, _ = run(cli, *args, "--out", "-")
+        assert code == 0 and "wireskein" in json.loads(out) and not Path("-").exists(), args
+
+
+@pytest.mark.parametrize("cli", CLIS)
 def test_capture_list_and_threshold(cli, tmp_path):
     code, out, _ = run(cli, "capture", "--list", "--source", "demo")
     assert code == 0 and out.splitlines() == ["demo:counter\tthe demo device (a counter, no hardware)",

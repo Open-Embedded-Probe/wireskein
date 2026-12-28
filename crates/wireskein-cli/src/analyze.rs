@@ -479,7 +479,12 @@ pub fn analyze(args: &[String]) -> ExitCode {
     let mut required = vec![];
     for r in a.all("--require") {
         match require_of(r) {
-            Some(x) => required.push(x),
+            Some(x) => {
+                if let Err(e) = crate::given::known_protocols(std::iter::once(x.0.as_str()), "argument --require") {
+                    return usage_error("analyze", &e);
+                }
+                required.push(x)
+            }
             None => {
                 return usage_error(
                     "analyze",
@@ -509,19 +514,15 @@ pub fn analyze(args: &[String]) -> ExitCode {
         Some(Ok(k)) => Some(k),
         Some(Err(_)) => return usage_error("analyze", "argument --part: invalid int value"),
     };
-    let window = match a.list("--window") {
-        None => None,
-        Some(w) => match (crate::time_of(&w[0]), crate::time_of(&w[1])) {
-            (Some(x), Some(y)) => Some((x, y)),
-            _ => {
-                return usage_error("analyze", &format!("argument --window: not a time: {}", w.join(" ")));
-            }
-        },
+    let window = match crate::window_of(&a) {
+        Ok(w) => w,
+        Err(e) => return usage_error("analyze", &e),
     };
     let mut hints = match crate::hint_or_saved(a.get("--hint"), Path::new(file)) {
         Ok(h) => h,
         Err(e) => return fail("analyze", &e),
     };
+    crate::given::lines(&hints, Path::new(file), "--hint");
     // --devices PATTERN ...: the device packs used (Python's `(hints or {}) | {"devices": args.devices}`; none
     // given, every pack)
     let mut hints_doc = hint_j(a.get("--hint"), &hints);
@@ -538,6 +539,7 @@ pub fn analyze(args: &[String]) -> ExitCode {
         }
         hints_doc.set("devices", wireskein_io::write::j_of(&json!(d)));
     }
+    crate::given::devices(&hints, "--devices");
     let ths = match thresholds(&a.all("--threshold")) {
         Ok(t) => t,
         Err(e) => return fail("analyze", &e),

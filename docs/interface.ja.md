@@ -66,11 +66,12 @@
 **標準出力と標準エラー出力**（S）:
 
 - サブコマンドの結果は標準出力に出します: JSON の文書（`analyze`、`decode`、`segments`、`survey --json`、`states --json`）か、人が読むための行です。
-- `--out FILE` を付けると文書は代わりにファイルに書き、標準エラー出力に `N bytes -> FILE`（N は文字数）を出します。
+- `--out FILE` を付けると文書は代わりにファイルに書き、標準エラー出力に `N bytes -> FILE`（N は文字数）を出します。`-` は標準出力です。
+- 指定した場所にファイルを書けないとき（フォルダがない、同じ名前のフォルダがある）は、処理を終えた後ではなく、始める前にエラーにします。
 - エラー、警告、注意は標準エラー出力に出します（`note: ...`、取り込みデータの欠落、サンプリングレートが足りない可能性のあるチャンネル）。
 - `analyze` と `decode` は標準エラー出力にバスごとに 1 行出します: `PROTOCOL(ROLE=LINE, ...) VERDICT: ...`（`N of M frames fit`、または `N frames read, K ok` と読めなかった所。区画が複数ある記録や分けて読んだときは行頭に `part K: `。`--window` では窓の中の数、続けて `over the part:` で区画全体の数）。
 - 人が読むための行（`info`、`--json` なしの `survey` と `states`、`verify` の結果の行とまとめ、`capture` の概要、`--save` なしの `annotate`）は形式として定めたものではなく、体裁は変わることがあります（P）。プログラムからは JSON の文書を読んでください。JSON の形式には版の番号があり（`wireskein-analysis/1`、`wireskein-report/1`、`wireskein-annotations/1` など）、読む側は知らない番号を受け付けません。
-- ファイルは名前ではなく中身で判別します（[ファイル形式](wireskein-format.ja.md) §2.3）。出力は、名前が `.sr` や VCD の拡張子で終わればその形式で、それ以外は WireSkein のファイルとして書きます。
+- ファイルは名前ではなく中身で判別します（[ファイル形式](wireskein-format.ja.md) §2.3）。出力は、名前が `.sr` や VCD の拡張子で終わればその形式で、それ以外は WireSkein のファイルとして書きます。どの拡張子でもない名前のときは、`convert` がそのことを表示します。
 - `capture` はストリーミングの途中のファイルを出力の横に置き、終わったら消します（記録を書けても、失敗しても）。1 回目の Ctrl-C はアプリの停止と同じく取り込みを止めます（ストリーミングはそこで終わり、届いた分を書く。欠落がなければ終了コード 0）。2 回目でプログラムをすぐ終えます。
 
 **ストリーミングの集計**（`capture --mode stream --keep losses -o FILE.json`、P）: 長いストリーミングでデバイスとリンクを確かめたいが、データそのものは要らないとき用です。流している間は何も書かず、届いたプッシュを位置で数え、`-o` に JSON の文書を 1 つ書きます: `wireskein_tally`（1）、`complete`、`tick_hz`、`channels`、`received`（`bytes`、`ticks`、`runs`、`stretches`: 途切れのない範囲の数。記録でいう区画）、`lost`（記録と同じ形の欠落ごと - `after_part`、`reason`、`stopped`、分かれば `ticks` - と、始まりの位置 `at_tick`）、`lost_total`（`count`、`ticks`、`without_length`）、`meta`（取り込みの meta: `probe.link` の `usb`・`flow` の数と `keepalive`、`stream`、`source`）。終了コードと標準エラー出力は `capture` と同じです（何か欠ければ 1）。ストリーミングのロジックの線だけ（アナログの線・ソフトウェアトリガーは不可）で、集計できないドライバーは断ります。指定の `--keep` は、`all` と `losses` のほかの残し方（一部の線だけ、チェックの時間窓だけなど）を後から足せる形です。

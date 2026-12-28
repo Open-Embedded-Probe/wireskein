@@ -25,6 +25,9 @@ pub fn image(args: &[String]) -> ExitCode {
     let Some(out) = a.get("-o").or(a.get("--output")) else {
         return usage_error("image", "the following arguments are required: -o/--output");
     };
+    if let Some(why) = crate::no_place(out) {
+        return usage_error("image", &format!("argument -o/--output: {why}"));
+    }
     if let Some(kind) = other_picture(out) {
         return usage_error(
             "image",

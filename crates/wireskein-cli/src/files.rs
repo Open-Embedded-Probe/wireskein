@@ -423,6 +423,9 @@ pub fn convert(args: &[String]) -> ExitCode {
     let Some((output, inputs)) = a.pos.split_last().filter(|(_, i)| !i.is_empty()) else {
         return usage_error("convert", "give IN and OUT");
     };
+    if let Some(why) = crate::no_place(output) {
+        return fail("convert", &why);
+    }
     let inputs: Vec<&Path> = inputs.iter().map(Path::new).collect();
     let num = |k: &str| -> Result<Option<f64>, ExitCode> {
         match a.get(k).map(|v| (v, crate::time_of(v))) {
@@ -441,7 +444,15 @@ pub fn convert(args: &[String]) -> ExitCode {
         Some(Err(_)) => return usage_error("convert", "argument --part: invalid int value"),
     };
     match convert_file(&inputs, Path::new(output), t0, t1, names(a.get("--pins")), part, every) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            let kind = Path::new(output)
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase());
+            if !["wireskein", "sr", "vcd", "csv"].contains(&kind.as_deref().unwrap_or("")) {
+                println!("note: {output} is a WireSkein file: OUT.sr, OUT.vcd or OUT.csv writes one of those");
+            }
+            ExitCode::SUCCESS
+        }
         Err(e) => fail("convert", &e),
     }
 }

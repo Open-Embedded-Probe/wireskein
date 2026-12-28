@@ -145,6 +145,9 @@ pub fn survey(args: &[String]) -> ExitCode {
         (Ok(b), Ok(t)) => (b, t),
         (Err(c), _) | (_, Err(c)) => return c,
     };
+    if bins < 1 {
+        return usage_error("survey", "argument --bins: at least 1");
+    }
     let part = match a.get("--part").map(|_| int("--part", 0)) {
         None => None,
         Some(Ok(k)) => Some(k),
@@ -173,12 +176,13 @@ pub fn survey(args: &[String]) -> ExitCode {
     doc.set("wireskein", crate::VERSION);
     doc.set("capture", cap);
     let text = doc.dumps();
-    if let Some(f) = a.get("--out")
+    let out = a.get("--out");
+    if let Some(f) = out.filter(|f| *f != "-")
         && let Err(e) = emit(&text, Some(f))
     {
         return fail("survey", &e);
     }
-    if a.has("--json") {
+    if a.has("--json") || out == Some("-") {
         println!("{text}");
     } else {
         println!("{}", survey_text(&doc).join("\n"));
@@ -361,6 +365,24 @@ pub fn states(args: &[String]) -> ExitCode {
             Ok(c) => c,
             Err(e) => return fail("states", &e),
         };
+        if let Some(k) = part.filter(|k| *k >= cap.parts.len()) {
+            let why = wireskein_io::no_part(k, cap.parts.len());
+            return fail("states", &format!("{file}: {why}"));
+        }
+        let there: Vec<&str> = cap
+            .parts
+            .iter()
+            .flat_map(|p| {
+                let lines = p.lines.iter().map(|l| l.name.as_str());
+                let kept = p.events.iter().map(|e| e.name.as_str());
+                lines.chain(kept).chain(p.analog.iter().map(|a| a.name.as_str()))
+            })
+            .collect();
+        let miss: Vec<&str> = pins.iter().copied().filter(|p| !there.contains(p)).collect();
+        if !miss.is_empty() {
+            let why = wireskein_io::not_there("pins", &miss, &there);
+            return fail("states", &format!("{file}: {why}"));
+        }
         let rate = cap.rate();
         let mut parts = vec![];
         for (k, p) in cap.parts.iter().enumerate() {
@@ -669,7 +691,7 @@ fn align_file(path: &Path, reference: &str, via: &str, a: &Args, max_ppm: f64) -
         .lines
         .iter()
         .find(|l| l.name == reference)
-        .ok_or_else(|| J::from(reference).repr())?;
+        .ok_or_else(|| format!("{reference}: not a logic channel in this capture"))?;
     let tr = p
         .analog
         .iter()

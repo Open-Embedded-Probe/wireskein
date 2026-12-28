@@ -42,6 +42,32 @@ def not_there(what: str, miss, there) -> str:
     return f"{what} not in the capture: {', '.join(miss)} (those there are: {', '.join(dict.fromkeys(there))})"
 
 
+def lines(hints: dict | None, path, given: str = "--hint") -> None:
+    """Told on stderr: lines the hints name that a WireSkein file does not hold (they pick nothing: a name mistyped, or
+    another recording's hints)."""
+    from . import _fileformat as fileformat
+    h = hints if isinstance(hints, dict) else {}
+    of = [*(h.get("pins") or {}), *(p for b in h.get("buses") or [] for p in (b.get("pins") or {}).values())]
+    if not of or fileformat.sniff(path) != "wireskein":
+        return
+    there = [c["name"] for p in fileformat.read_header(path)["parts"] for c in p["channels"]]
+    if miss := [p for p in dict.fromkeys(of) if isinstance(p, str) and p not in there]:
+        print(f"note: {given}: {not_there('lines', miss, there)}", file=sys.stderr)
+
+
+def devices(hints: dict | None, given: str = "--devices") -> None:
+    """Told on stderr: a pattern of device definitions that is none's path (it picks nothing)."""
+    from . import plugins
+    from ._engine.devices import HERE, PackSet
+    of = (hints.get("devices") if isinstance(hints, dict) else None) or []
+    for x in of:
+        if isinstance(x, str) and not x.startswith("!") and not any(
+                len(PackSet([x], root)) for root in (HERE, *(d / "devices" for d in plugins.definitions()))
+                if root.is_dir()):
+            print(f"note: {given}: no device definition at {x} (their paths: i2c/bosch/bme280.toml, i2c/**, "
+                  f"**/bme280.toml ...)", file=sys.stderr)
+
+
 def no_part(k: int, n: int) -> str:
     """A part asked for that a recording has not, with those it has."""
     return f"no part {k} (its parts: {'0' if n == 1 else f'0 to {n - 1}'})"

@@ -122,7 +122,8 @@ def option_slip(words):
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
-def test_the_code_a_page_shows_is_right_as_it_stands(page):
+def test_the_code_a_page_shows_is_right_as_it_stands(page, monkeypatch):
+    monkeypatch.setattr(cli, "_no_place", lambda path: None)        # (the folders a page writes to are the reader's)
     slips, known, made = [], {}, set()
     for at, text in blocks(page, "python"):
         try:

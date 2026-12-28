@@ -152,6 +152,56 @@ pub fn hints(doc: &Value, given: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Told on stderr: lines the hints name that a WireSkein file does not hold (they pick nothing: a name mistyped, or
+/// another recording's hints).
+pub fn lines(hints: &Value, path: &std::path::Path, given: &str) {
+    let of_pins = hints["pins"]
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.keys().map(String::as_str));
+    let buses = hints["buses"].as_array().into_iter().flatten();
+    let of_buses = buses.flat_map(|b| {
+        let pins = b["pins"].as_object().into_iter();
+        pins.flat_map(|p| p.values()).filter_map(Value::as_str)
+    });
+    let of: Vec<&str> = of_pins.chain(of_buses).collect();
+    if of.is_empty() || wireskein_io::sniff_path(path) != Some(wireskein_io::Kind::WireSkein) {
+        return;
+    }
+    let Ok(head) = wireskein_io::markers::read_header(path) else {
+        return;
+    };
+    let lines = head.get("parts").list().iter().flat_map(|p| p.get("channels").list());
+    let names: Vec<String> = lines.map(|c| wireskein_io::j::py_str(c.get("name"))).collect();
+    let there: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut miss: Vec<&str> = vec![];
+    for x in of {
+        if !there.contains(&x) && !miss.contains(&x) {
+            miss.push(x);
+        }
+    }
+    if !miss.is_empty() {
+        eprintln!("note: {given}: {}", wireskein_io::not_there("lines", &miss, &there));
+    }
+}
+
+/// Told on stderr: a pattern of device definitions that is none's path (it picks nothing).
+pub fn devices(hints: &Value, given: &str) {
+    let of = hints["devices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    for x in of.filter(|x| !x.starts_with('!')) {
+        if wireskein_core::devices::PackSet::chosen(&[x.to_string()], crate::device_dirs()).is_empty() {
+            eprintln!(
+                "note: {given}: no device definition at {x} (their paths: i2c/bosch/bme280.toml, i2c/**, \
+                 **/bme280.toml ...)"
+            );
+        }
+    }
+}
+
 /// A decode's spec as written (analysis-format §1).
 pub fn spec(doc: &Value, given: &str) -> Result<(), String> {
     let look = format!("{{\"buses\": [{A_BUS}]}}");

@@ -184,9 +184,17 @@ def of_file(path: str | Path, pins: list[str] | None = None, part: int | None = 
             min_periods: int = 3, max_odd: int | None = 3, thresholds: dict | None = None) -> dict:
     """{"tick_hz", "parts": [{"part", "ticks", "lines": {pin: [stretches]}}]} of a capture's logic lines, and of its
     analog channels that are digital signals (thresholds: as decode.analyze_file takes them)."""
+    from . import _fileformat as fileformat, given
     from ._engine import analog, fileio
     from .decode import _with_analog
+    if fileformat.sniff(path) is None:
+        raise ValueError(f"{path}: {fileformat.not_known(path)}")
     caps = fileio.load_runs(Path(path))                # parts that follow on without a gap, as one
+    if part is not None and not 0 <= part < len(caps):
+        raise ValueError(f"{path}: {given.no_part(part, len(caps))}")
+    there = [c.name for cap in caps for c in (*cap.channels, *cap.analog)]
+    if miss := [p for p in pins or [] if p not in there]:
+        raise ValueError(f"{path}: {given.not_there('pins', miss, there)}")
     out = {"file": str(path), "tick_hz": float(caps[0].rate) if caps else None, "parts": []}
     for k, cap in enumerate(caps):
         if part is not None and k != part:
