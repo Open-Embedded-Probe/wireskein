@@ -577,13 +577,16 @@ def _unfold(runs: np.ndarray, unit: float) -> float:
         unit *= 2
 
 
-def async_segments(cap, sv: Survey, pin: str, half: int = 10, change: float = 1.5) -> list[tuple[int, int, float]]:
+def async_segments(cap, sv: Survey, pin: str, half: int = 10, change: float = 1.5,
+                   least: float = 0.0) -> list[tuple[int, int, float]]:
     """Split an async line where its bit time changes (e.g. a bootloader that
     switches baud rate mid-stream). The local bit time is the shortest run among
     the neighbouring runs (a character almost always contains a 1-bit run);
     a jump by `change` or more between neighbouring runs is a switch point,
     placed in the longest idle run near it. Each segment's unit is then
-    estimated from all of its runs. Returns [(start_sample, end_sample, unit)]."""
+    estimated from all of its runs. Returns [(start_sample, end_sample, unit)].
+    least: no bit is shorter (of a view with the pulses under it taken out: what the bounces moved the edges by divides
+    every run, and is no bit time)."""
     from numpy.lib.stride_tricks import sliding_window_view
     from .features import channel_features, estimate_units
     ch = cap.channel(pin)
@@ -594,7 +597,8 @@ def async_segments(cap, sv: Survey, pin: str, half: int = 10, change: float = 1.
         if len(ch.edges) != f.n_edges:
             # (of the line as this view has it: what the view took out - bounces, a stub - may be what the estimate is of)
             f = channel_features(cap, ch)
-        return [(0, cap.n_samples, f.units[0].samples)] if f.units else []
+        units = [u for u in f.units if u.samples >= least] or f.units
+        return [(0, cap.n_samples, units[0].samples)] if units else []
     x = np.where(inner > ch.step, inner, np.inf)  # 1-sample spikes are not bits
     w = 2 * half + 1
     loc = np.min(sliding_window_view(np.pad(x, (half, half), mode="edge"), w), axis=1)
@@ -638,6 +642,7 @@ def async_segments(cap, sv: Survey, pin: str, half: int = 10, change: float = 1.
         act[0] = act[-1] = False
         runs = length[act] if act.sum() >= 12 else (length[sel][1:-1] if sel.sum() > 2 else length[sel])
         cands = estimate_units(runs, top=8)
+        cands = [c for c in cands if c.samples >= least] or cands
         if not cands:
             return None
         # A character almost always has a 1-bit run, so the unit is about the
@@ -713,9 +718,10 @@ def async_symbols_segment(cap, sv: Survey, pin: str, s0: int, s1: int, unit: flo
     return AsyncSymbols(pin, unit, idle, level[sel].astype(np.int8), units, start[sel])
 
 
-def rate_blocks(cap, sv: Survey, pin: str, idle: int | None = None) -> RateBlocks:
+def rate_blocks(cap, sv: Survey, pin: str, idle: int | None = None, least: float = 0.0) -> RateBlocks:
     """The line's rate segments under its idle level (the survey's, or the one given)."""
-    return RateBlocks(pin, sv.features[pin].idle_level if idle is None else idle, async_segments(cap, sv, pin))
+    idle = sv.features[pin].idle_level if idle is None else idle
+    return RateBlocks(pin, idle, async_segments(cap, sv, pin, least=least))
 
 
 def clock_rate_segments(sb: SyncBits, change: float = 1.5) -> RateSegments:

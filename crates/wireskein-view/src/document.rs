@@ -792,19 +792,21 @@ impl Document {
         };
         // (of the whole part: a range's lines keep their levels)
         let own = lines.len().saturating_sub(derived.len());
-        let facts = derived
-            .iter()
-            .zip(&lines[own..])
-            .filter_map(|(d, l)| {
-                let mut all = extra.iter().chain(&self.analog);
-                let a = all.find(|a| a.name == d.from).filter(|a| a.unit == "V")?;
-                Some((d.name.clone(), crate::derived::volts_of(a, l)?))
-            })
-            .collect();
-        let mut dips: Vec<_> = self.analog.iter().flat_map(crate::derived::dips_of).collect();
-        dips.retain(|d| range.is_none_or(|(a, b)| d.at.1 > a && d.at.0 < b));
-        dips.sort_by_key(|d| d.at);
-        let volts = wireskein_analysis::volts::Volts { lines: facts, dips };
+        let mut volts = wireskein_analysis::volts::Volts::default();
+        for (d, l) in derived.iter().zip(&lines[own..]) {
+            let mut all = extra.iter().chain(&self.analog);
+            if let Some(a) = all.find(|a| a.name == d.from).filter(|a| a.unit == "V") {
+                let (facts, hums) = crate::derived::volts_of(a, l, self.tick_hz);
+                volts.lines.extend(facts.map(|f| (d.name.clone(), f)));
+                volts.hums.extend(hums);
+            }
+        }
+        volts.dips = self.analog.iter().flat_map(crate::derived::dips_of).collect();
+        let seen = |at: (Tick, Tick)| range.is_none_or(|(a, b)| at.1 > a && at.0 < b);
+        volts.dips.retain(|d| seen(d.at));
+        volts.hums.retain(|h| seen(h.at));
+        volts.dips.sort_by_key(|d| d.at);
+        volts.hums.sort_by_key(|h| h.at);
         if let Some((a, b)) = range {
             lines = Arc::new(cut_lines(&lines, a, b));
         }

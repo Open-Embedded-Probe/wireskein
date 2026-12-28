@@ -586,6 +586,27 @@ def test_a_few_characters_with_a_spike_or_bounces_are_a_uart(how, text):
     assert [(c["protocol"], round(c["params"]["baud"], -2)) for c in claims] == [("uart", 9600)]
 
 
+@pytest.mark.parametrize("bit", [8.0, 8.68])
+@pytest.mark.parametrize("how", ["spike", "bounces"])
+def test_a_uart_of_few_samples_a_bit_with_a_spike_or_bounces(how, bit):
+    """115200 baud at 1 MS/s, its edges bouncing for two samples: merged where they are, not moved; and a spike that cuts
+    a bit in two is no bounce."""
+    e, t, level = [], 3000.0, 1
+    for x in b"ready\r\n":
+        for b in [0, *(x >> i & 1 for i in range(8)), 1]:
+            if b != level:
+                e.append(round(t))
+                level = b
+            t += bit
+    if how == "spike":
+        got = sorted([*e, e[4] + 4, e[4] + 5])
+    else:
+        got = [y for i, x in enumerate(e) for y in ([x, x + 1, x + 2] if i % 3 == 0 else [x])]
+    claims, _ = _read(_cap([("RX", 1, got)]))
+    assert [c["protocol"] for c in claims] == ["uart"]
+    assert claims[0]["params"]["baud"] == pytest.approx(1e6 / bit, rel=0.03)
+
+
 def test_a_line_that_makes_a_uart_wait():
     tx, cts, t = [], [], 5000
     for k in range(200):

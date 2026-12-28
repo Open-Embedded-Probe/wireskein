@@ -1733,6 +1733,29 @@ mod tests {
                 "  X_DIR: which way a stepper motor's driver is told to step (its steps: X_STEP)",
             ]
         );
+        // (DIR changing 200 ns, 3 us and 10 us before a step, of one that steps as STEP rises and of one as it falls)
+        for rest in [0, 1] {
+            let step = line(
+                "STEP",
+                rest,
+                (0..30).flat_map(|k| [100_000 * k + 1000, 100_000 * k + 1500]).collect(),
+            );
+            let way = line("DIR", 0, vec![500_980, 1_000_700, 1_500_000]);
+            let mut found = vec![];
+            let lines = [step, way];
+            crate::findings::of_other_lines(&of(&lines, &[], None, &[], 1e8), &lines, 1e8, &mut found);
+            let told: Vec<_> = (found.iter())
+                .map(|f| {
+                    (
+                        f["kind"].as_str().unwrap(),
+                        f["level"].as_str().unwrap(),
+                        f["setup_s"].as_f64().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(told, [("dir_late", "warn", 2e-7), ("dir_late", "note", 3e-6)]);
+            assert_eq!((&found[0]["s"], &found[0]["e"]), (&json!(500_980), &json!(501_000)));
+        }
     }
 
     #[test]

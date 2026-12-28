@@ -991,9 +991,12 @@ fn read(
     let spans: Vec<(i64, i64, f64)> = if let Some(u) = given {
         vec![(0, n, u)]
     } else if inner < 40 {
-        // (of the line as this view has it: what the view took out - bounces, a stub - may be what the estimate is of)
+        // (of the line as this view has it: what the view took out - bounces, a stub - may be what the estimate is of;
+        // and no bit is shorter than what was taken out)
         let own = (k > 0 && ch.edges.len() != f.n_edges).then(|| features(ch, n));
-        vec![(0, n, own.as_ref().unwrap_or(f).units.first()?.samples)]
+        let units = &own.as_ref().unwrap_or(f).units;
+        let unit = units.iter().find(|u| u.samples >= k as f64).or(units.first())?;
+        vec![(0, n, unit.samples)]
     } else {
         let runs = crate::uartrates::Runs {
             start: &start,
@@ -1608,7 +1611,6 @@ fn dmx_idles(view: &View, ch: &Channel) -> Vec<u8> {
 
 pub const BOUNCE_TICKS: i64 = 4;
 pub const BOUNCE_MERGE_WIDE: i64 = 2 * BOUNCE_TICKS;
-pub const BOUNCE_PAIRED: f64 = 0.5;
 pub const UART_VIEW_CLOCK: f64 = 0.4;
 pub const UART_RAW_CLOCK: f64 = 0.9;
 pub const EQUIVALENT_BAUD: f64 = 0.03;
@@ -1652,28 +1654,32 @@ pub(crate) fn views(ch: &Channel, f: &Features, n: i64) -> Vec<(Vec<i64>, i64)> 
     let kb = BOUNCE_TICKS;
     let mut bounced = None;
     if inner.len() >= 16 && !ks.contains(&kb) && inner.iter().any(|&r| r < kb) {
+        let paired = crate::pulsecode::bounces_paired(inner, kb);
+        // (changes within `w` of each other are one, at the first: where the line left keeps runs of `least` or more,
+        // and is no clock with bounces, whose edges would read as 0x55 characters)
+        let merged = |w: i64, least: i64| {
+            let d = debounce(ch.edges, w);
+            let mut runs: Vec<f64> = d.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+            let med = median(&runs);
+            let steady =
+                runs.iter().filter(|&&x| (x / med - 1.0).abs() <= 0.15).count() as f64 / runs.len().max(1) as f64;
+            runs.sort_by(f64::total_cmp);
+            (runs.len() >= 16 && quantile(&runs, 0.1) >= least as f64 && steady < 0.7).then_some(d)
+        };
         let e = deglitch(ch.edges, kb);
         let mut left: Vec<f64> = e.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
         left.sort_by(|a, b| a.partial_cmp(b).unwrap());
         if left.len() >= 16 && quantile(&left, 0.1) >= 2.0 * kb as f64 {
             ks = vec![kb];
-            let short: Vec<bool> = inner.iter().map(|&r| r < kb).collect();
-            let pairs = short.windows(2).filter(|w| w[0] && w[1]).count() as f64;
-            let n_short = short.iter().filter(|&&x| x).count() as f64;
-            if n_short > 0.0 && pairs * 2.0 >= BOUNCE_PAIRED * n_short {
-                let d = debounce(ch.edges, BOUNCE_MERGE_WIDE);
-                let dl: Vec<f64> = d.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
-                let med = median(&dl);
-                let steady = if dl.is_empty() {
-                    1.0
-                } else {
-                    dl.iter().filter(|&&x| (x / med - 1.0).abs() <= 0.15).count() as f64 / dl.len() as f64
-                };
-                let mut sl = dl.clone();
-                sl.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                if dl.len() >= 16 && quantile(&sl, 0.1) >= 3.0 * kb as f64 && steady < 0.7 {
-                    bounced = Some(d);
-                }
+            if paired {
+                // (bits of two bounces or three: merged no wider than a bounce, nor than the half of a bit a spike cuts)
+                bounced = merged(BOUNCE_MERGE_WIDE, 3 * kb).or_else(|| merged(kb - 1, 2 * kb));
+            }
+        } else if paired {
+            // (taking the pulses out moves such a bit's edges by half of it; merged, they stay where they were)
+            bounced = merged(kb - 1, 2 * kb);
+            if bounced.is_some() {
+                ks = vec![kb];
             }
         }
     }

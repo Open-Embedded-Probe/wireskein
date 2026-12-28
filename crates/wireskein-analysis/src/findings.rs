@@ -133,8 +133,9 @@ pub(crate) struct Pieces {
     out: Vec<Found>,
     /// (claim, address) of the I2C addresses that answered at least once; (claim, `ANYBODY`) of a bus where one did
     answered: BTreeSet<(usize, i64)>,
-    /// where a supply falls: on no claim
+    /// where a supply falls, and where a line moves with the mains: on no claim
     dips: Vec<crate::volts::Dip>,
+    hums: Vec<crate::volts::Hum>,
     /// (claim, address) of the I2C parts one of whose answers at least had its check right
     right: BTreeSet<(usize, i64)>,
 }
@@ -202,9 +203,10 @@ impl Pieces {
         levels(b, lines, volts, rate, &mut self.out);
     }
 
-    /// Where its supplies fall (of the whole part, in its own ticks).
+    /// Where its supplies fall, and where a line moves with the mains (of the whole part, in its own ticks).
     pub fn supplies(&mut self, volts: &Volts) {
         self.dips.clone_from(&volts.dips);
+        self.hums.clone_from(&volts.hums);
     }
 
     /// A piece's, read from tick `at` of the part on: those that start in its own ticks `own`, in the part's.
@@ -287,10 +289,15 @@ impl Pieces {
     /// All of them, in time order, as the document has them; only those inside `window`.
     pub fn end(mut self, window: Option<(i64, i64)>) -> Vec<Value> {
         self.judge();
-        let dips = std::mem::take(&mut self.dips);
+        let (dips, hums) = (std::mem::take(&mut self.dips), std::mem::take(&mut self.hums));
         let mut all = listed(self.out, window);
-        if !dips.is_empty() {
-            let inside = |d: &&crate::volts::Dip| window.is_none_or(|(a, b)| d.at.1 > a && d.at.0 < b);
+        if !dips.is_empty() || !hums.is_empty() {
+            let seen = |at: (i64, i64)| window.is_none_or(|(a, b)| at.1 > a && at.0 < b);
+            let inside = |d: &&crate::volts::Dip| seen(d.at);
+            all.extend(hums.iter().filter(|h| seen(h.at)).map(|h| {
+                json!({"kind": "floating", "level": WARN, "claim": null, "lines": [h.line], "s": h.at.0, "e": h.at.1,
+                       "hz": h.hz})
+            }));
             let round = |v: f64| (v * 100.0).round() / 100.0;
             all.extend(dips.iter().filter(inside).map(|d| {
                 json!({"kind": "supply_dip", "level": WARN, "claim": null, "lines": [d.line], "s": d.at.0, "e": d.at.1,
@@ -400,6 +407,13 @@ pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec
             found.extend(early.into_iter().take(MOST).map(|(s, e)| {
                 json!({"kind": "enable_early", "level": ERROR, "claim": null, "lines": [l.name, d["with"]], "s": s,
                        "e": e, "with": d["with"]})
+            }));
+        } else if d["does"] == "steps" && d["part"] == "dir" {
+            let late = other().map_or(vec![], |step| drives::turned_late(step, l, rate));
+            found.extend(late.into_iter().take(MOST).map(|(s, e, k)| {
+                json!({"kind": "dir_late", "level": ([WARN, NOTE][k]), "claim": null, "lines": [l.name, d["with"]],
+                       "s": s, "e": e, "setup_s": other_lines::secs((e - s) as f64, rate),
+                       "limit_s": drives::DIR_STILL[k]})
             }));
         } else if d["does"] == "servo" {
             found.extend(other_lines::odd_pulses(l, rate).take(MOST).map(|(s, e, usual)| {
@@ -1475,7 +1489,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 50] = [
+pub const NAMES: [(&str, &str); 52] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1525,7 +1539,9 @@ pub const NAMES: [(&str, &str); 50] = [
     ("both_on", "both halves of a bridge on at once"),
     ("odd_pulse", "a pulse unlike the others"),
     ("enable_early", "a driver let go before the last character is out"),
+    ("dir_late", "DIR changes just before a step"),
     ("supply_dip", "the supply falls"),
+    ("floating", "moves with the mains: driven by nothing?"),
 ];
 
 /// A kind of finding in words ("thin pulse"; one of a later version: as it is).

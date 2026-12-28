@@ -224,7 +224,8 @@ FOUND = {
     "contact_bounce": "bouncing contact", "no_echo": "no echo came back",
     "both_on": "both halves of a bridge on at once", "odd_pulse": "a pulse unlike the others",
     "enable_early": "a driver let go before the last character is out",
-    "supply_dip": "the supply falls",
+    "dir_late": "DIR changes just before a step", "supply_dip": "the supply falls",
+    "floating": "moves with the mains: driven by nothing?",
     "names_crossed": "lines read in other roles than their names say",
     "ten_bit_address": "perhaps an address of ten bits",
 }

@@ -142,8 +142,16 @@ pub fn threshold_line(a: &AnalogLine, d: &Derived, n_ticks: Tick) -> wireskein_i
     }
 }
 
-/// What the voltage of `a` tells beside the bits of `l`, the digital line made of it.
-pub fn volts_of(a: &AnalogLine, l: &wireskein_io::Line) -> Option<wireskein_analysis::volts::Facts> {
+/// What the voltage of `a` tells beside the bits of `l`, the digital line made of it, and where it moves with the
+/// mains.
+pub fn volts_of(
+    a: &AnalogLine,
+    l: &wireskein_io::Line,
+    tick_hz: f64,
+) -> (
+    Option<wireskein_analysis::volts::Facts>,
+    Vec<wireskein_analysis::volts::Hum>,
+) {
     let (gain, offset) = a.map64;
     let x = wireskein_analysis::volts::Samples {
         n: a.values.len(),
@@ -151,7 +159,10 @@ pub fn volts_of(a: &AnalogLine, l: &wireskein_io::Line) -> Option<wireskein_anal
         t0: a.t0,
         per: a.dt,
     };
-    wireskein_analysis::volts::facts(&x, l.initial, &l.edges)
+    (
+        wireskein_analysis::volts::facts(&x, l.initial, &l.edges),
+        wireskein_analysis::volts::hums(&l.name, &x, l.initial, &l.edges, tick_hz),
+    )
 }
 
 /// Where the voltage of `a`, a supply by its name, falls and comes back (none: it is no supply).

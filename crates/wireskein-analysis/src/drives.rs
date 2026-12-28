@@ -177,6 +177,27 @@ fn step_and_dir(step: &Line, way: &Line, rate: f64) -> Option<Value> {
                 "most_hz": rate / d[d.len() / 50].max(1) as f64}))
 }
 
+/// How long DIR is to be still before a step: the chips on the small boards (DRV8825 650 ns, A4988 200 ns), and the
+/// drivers in a case, with optocouplers at their inputs (DM542 5 us).
+pub(crate) const DIR_STILL: [f64; 2] = [650e-9, 5e-6];
+
+/// Where DIR changes so shortly before a step that a driver may take the step the other way: (the change, the step,
+/// which of `DIR_STILL` is not kept). A step is the edge away from the level STEP rests at.
+pub(crate) fn turned_late(step: &Line, way: &Line, rate: f64) -> Vec<(i64, i64, usize)> {
+    let e = edges(step);
+    let rests_high = step.initial & 1 == 1 && e.len().is_multiple_of(2);
+    let skip = usize::from(step.initial & 1 == 1 && !rests_high);
+    let steps: Vec<i64> = e.iter().skip(skip).step_by(2).copied().collect();
+    // (a time of under five samples says nothing)
+    let told = DIR_STILL.map(|s| (s * rate) as i64 >= 5 * step.step.max(way.step).max(1));
+    let late = |&d: &i64| {
+        let at = *steps.get(steps.partition_point(|&x| x < d))?;
+        let k = (0..2).find(|&k| told[k] && ((at - d) as f64) < DIR_STILL[k] * rate)?;
+        Some((d, at, k))
+    };
+    edges(way).iter().filter_map(late).collect()
+}
+
 /// Whether a line's name is a fan's tacho.
 pub(crate) fn a_tacho(name: &str) -> bool {
     let name = name.to_lowercase();

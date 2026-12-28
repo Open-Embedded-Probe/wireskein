@@ -2073,6 +2073,16 @@ def single_views(cap, sv, pin):
     kb = BOUNCE_TICKS * ch.step
     bounced = None
     if len(inner) >= 16 and kb not in ks and np.any(inner < kb):
+        paired = V.bounces_paired(inner, kb)
+
+        def merged(w, least):
+            """Changes within `w` of each other are one, at the first: where the line left keeps runs of `least` or
+            more, and is no clock with bounces (its cleaned edges read as 0x55 characters; UARTs keep 0.64 at most)."""
+            d = V.bounces_merged(ch.edges, w)
+            dl = np.diff(np.asarray(d, np.int64))
+            steady = float(np.mean(np.abs(dl / np.median(dl) - 1) <= 0.15)) if len(dl) else 1.0
+            return d if len(dl) >= 16 and np.quantile(dl, 0.1) >= least and steady < 0.7 else None
+
         e = V.spikes_out(ch.edges, kb)
         left = np.diff(np.asarray(e, np.int64))
         if len(left) >= 16 and np.quantile(left, 0.1) >= 2 * kb:
@@ -2080,13 +2090,14 @@ def single_views(cap, sv, pin):
             # bounces come as two short runs side by side (a gap after the edge, the pulse back), a spike as one
             # amid long runs: pairing a bounce with the edge before it moves the edge by the bounce, so bounces are
             # merged at their first change instead (where the line crossed); spikes stay paired off
-            if V.bounces_paired(inner, kb):
-                d = V.bounces_merged(ch.edges, V.BOUNCE_MERGE_WIDE * ch.step)
-                dl = np.diff(np.asarray(d, np.int64))
-                steady = float(np.mean(np.abs(dl / np.median(dl) - 1) <= 0.15)) if len(dl) else 1.0
-                # (not on a clock with bounces: its cleaned edges read as 0x55 characters; UARTs keep 0.64 at most)
-                if len(dl) >= 16 and np.quantile(dl, 0.1) >= 3 * kb and steady < 0.7:
-                    bounced = d
+            if paired:
+                # (bits of two bounces or three: merged no wider than a bounce, nor than the half of a bit a spike cuts)
+                bounced = merged(V.BOUNCE_MERGE_WIDE * ch.step, 3 * kb)
+                if bounced is None:
+                    bounced = merged(kb - ch.step, 2 * kb)
+        elif paired and (bounced := merged(kb - ch.step, 2 * kb)) is not None:
+            # (taking the pulses out moves such a bit's edges by half of it; merged, they stay where they were)
+            ks = {kb}
     # the stub a driver let go too soon leaves of its last character, before each pause (RS-485's DE)
     if len(inner) >= 16 and (k := cut_stubs(length, ch.runs(cap.n_samples)[2], f.idle_level)) > 4 * ch.step:
         ks.add(k)
@@ -3046,9 +3057,9 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                 rb = typed.RateBlocks(g.pin, ug.get("idle", c.sv.features[g.pin].idle_level),
                                       [(0, cap.n_samples, cap.rate / baud)])
             elif "idle" in ug:
-                rb = typed.rate_blocks(view_cap, c.sv, g.pin, idle=ug["idle"])
+                rb = typed.rate_blocks(view_cap, c.sv, g.pin, idle=ug["idle"], least=k)
             else:
-                rb = typed.rate_blocks(view_cap, c.sv, g.pin)
+                rb = typed.rate_blocks(view_cap, c.sv, g.pin, least=k)
             if not rb.blocks:
                 continue
             rb.given = ug or None
@@ -3062,7 +3073,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                 # the idle level the survey took is the line's level most of the time: a line undriven between
                 # transmissions (RS-485 floating low, sigrok-dumps' wizmodbus) rests at the other between its
                 # characters; where its characters frame poorly, read under the other too (the checks choose)
-                rb2 = typed.rate_blocks(view_cap, c.sv, g.pin, idle=1 - rb.idle)
+                rb2 = typed.rate_blocks(view_cap, c.sv, g.pin, idle=1 - rb.idle, least=k)
                 if rb2.blocks:
                     rb2.given = ug or None
                     runs += _async_at(c, view_cap, g, k, rb2, by_type, roots)

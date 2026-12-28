@@ -480,8 +480,10 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `no_echo` | warn | An ultrasonic sensor's echo (`other_lines` `ultrasonic`) of 25 ms or more: nothing came back, and the time is no distance | |
 | `both_on` | warn | Both halves of a bridge (`other_lines` `bridge`) are on at once: it shorts its supply for that long | |
 | `enable_early` | error | An enable (`other_lines` `enable`: an RS-485 driver's DE) is let go while its data line still sends: the last character does not go out whole. From there to the data's last change | `with` (the data line) |
+| `dir_late` | warn / note | A stepper driver's DIR (`other_lines` `steps`) changes so shortly before a step that the driver may take the step the other way: from the change to the step. warn: under the 650 ns a DRV8825 asks for (an A4988: 200 ns); note: under the 5 us of the drivers in a case with optocouplers at their inputs (DM542), enough for the small boards. Not looked for where that time is under five samples | `setup_s`, `limit_s` |
 | `odd_pulse` | warn | One pulse of a servo's (`other_lines` `servo`) is of another length than the one before it and the one after it, which are alike: the servo twitches. An interrupt that had to wait does so | `usual_s` (the others' length) |
 | `supply_dip` | warn | A supply (an analog line in volts named as one: `3V3`, `+5V`, `VCC`, `VBAT` and the like) falls below 90 % of its usual voltage and comes back | `volts` (the lowest), `usual_volts` |
+| `floating` | warn | A line made of a voltage goes up and down slowly, as a wave does and no output, at the 50 or 60 Hz of the mains: nothing drives it (a button without a pull-up, a wire that is off), and the field of the wires around moves it. From the first wave to the last; four at least, and never below -0.6 V (the mains itself, measured, does) | `hz` (50 or 60) |
 
 ### 4.3 The lines in no bus (other_lines)
 

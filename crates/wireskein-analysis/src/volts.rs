@@ -12,6 +12,59 @@ pub struct Volts {
     pub lines: BTreeMap<String, Facts>,
     /// where a supply falls and comes back, in time order
     pub dips: Vec<Dip>,
+    /// where a line goes up and down with the mains, in time order
+    pub hums: Vec<Hum>,
+}
+
+/// A line that nobody drives, moved by the mains' field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hum {
+    pub line: String,
+    pub at: (i64, i64),
+    /// 50 or 60
+    pub hz: u32,
+}
+
+/// The mains, this near; so many waves of it at least, each this near the others.
+const MAINS: ([u32; 2], f64, usize, f64) = ([50, 60], 0.02, 4, 0.15);
+/// A wave is this share of the time in the middle three fifths of its swing, or more (a sine 0.41, a square wave of an
+/// output 0), and none of an alternating voltage's own: it stays above this many volts.
+const WAVE: (f64, f64) = (0.15, -0.6);
+
+/// Where a line's voltage goes up and down with the mains, and slowly: a pin that nothing drives.
+pub fn hums(line: &str, x: &Samples, initial: u8, edges: &[i64], tick_hz: f64) -> Vec<Hum> {
+    let rises: Vec<i64> = edges.iter().skip((initial & 1) as usize).step_by(2).copied().collect();
+    let near = |w: &[i64], hz: u32, by: f64| ((w[1] - w[0]) as f64 * hz as f64 / tick_hz - 1.0).abs() <= by;
+    let mut out: Vec<Hum> = vec![];
+    let mut i = 0;
+    while i + MAINS.2 < rises.len() && out.len() < DIPS {
+        let found = MAINS.0.into_iter().find_map(|hz| {
+            let n = rises[i..].windows(2).take_while(|w| near(w, hz, MAINS.3)).count();
+            let whole = [0, (rises[i + n] - rises[i]) / n.max(1) as i64];
+            (n >= MAINS.2 && near(&whole, hz, MAINS.1)).then_some((hz, n))
+        });
+        let Some((hz, n)) = found else {
+            i += 1;
+            continue;
+        };
+        let at = (rises[i], rises[i + n]);
+        let of = |t: i64| (((t as f64 - x.t0) / x.per).round().max(0.0) as usize).min(x.n);
+        let every = ((of(at.1) - of(at.0)) / SAMPLES).max(1);
+        let mut v: Vec<f64> = (of(at.0)..of(at.1)).step_by(every).map(x.at).collect();
+        v.sort_by(f64::total_cmp);
+        if let [low, .., high] = v[..] {
+            let share = |a: f64| v.partition_point(|&y| y < low + a * (high - low));
+            if (share(0.8) - share(0.2)) as f64 >= WAVE.0 * v.len() as f64 && low > WAVE.1 {
+                out.push(Hum {
+                    line: line.to_string(),
+                    at,
+                    hz,
+                });
+            }
+        }
+        i += n;
+    }
+    out
 }
 
 /// A supply that falls for a while.
@@ -411,11 +464,14 @@ pub fn of_lines(lines: &[Line], analog: &[Analog], tick_hz: (i64, i64)) -> Volts
             t0,
             per,
         };
+        let rate = tick_hz.0 as f64 / tick_hz.1 as f64;
+        out.hums.extend(hums(&l.name, &x, l.initial, &l.edges, rate));
         if let Some(f) = facts(&x, l.initial, &l.edges) {
             out.lines.insert(l.name.clone(), f);
         }
     }
     out.dips.sort_by_key(|d| d.at);
+    out.hums.sort_by_key(|h| h.at);
     out
 }
 
@@ -465,6 +521,30 @@ mod tests {
             [((603, 625), 2.4), ((1003, 1065), 2.9)]
         );
         assert_eq!(d[0].usual, 3.3);
+    }
+
+    #[test]
+    fn a_pin_that_nothing_drives() {
+        // (1 kHz: 50 Hz for 10 waves, then held low)
+        let wave = |i: usize| (i as f64 / 1000.0 * 50.0 * std::f64::consts::TAU).sin();
+        let of = |v: &dyn Fn(usize) -> f64| {
+            let up = |i: usize| v(i) > 1.6;
+            let edges: Vec<i64> = (1..300).filter(|&i| up(i) != up(i - 1)).map(|i| i as i64).collect();
+            let x = Samples {
+                n: 300,
+                at: v,
+                t0: 0.0,
+                per: 1.0,
+            };
+            hums("BUTTON", &x, up(0) as u8, &edges, 1000.0)
+        };
+        let loose = of(&|i| if i < 200 { 1.65 + 1.3 * wave(i) } else { 0.0 });
+        assert_eq!((loose.len(), loose[0].hz), (1, 50));
+        assert!(loose[0].at.0 < 25 && loose[0].at.1 > 175, "{loose:?}");
+        // a servo's pulses, a square wave of 50 Hz, the mains itself
+        assert!(of(&|i| if i % 20 < 2 { 3.3 } else { 0.0 }).is_empty());
+        assert!(of(&|i| if i % 20 < 10 { 3.3 } else { 0.0 }).is_empty());
+        assert!(of(&|i| 5.0 * wave(i)).is_empty());
     }
 
     /// A square wave of 100 samples a level, `shape(k)` its way from one level to the other k samples after an edge

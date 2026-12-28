@@ -150,6 +150,7 @@ impl Finding {
                 ("n", int("silent")),
                 ("led", int("led")),
                 ("clocks", int("clocks")),
+                ("hz", int("hz")),
                 ("word", int("word")),
                 ("volts", m["volts"].as_f64().map(|v| v.to_string()).unwrap_or_default()),
                 (
@@ -234,6 +235,8 @@ impl Finding {
                     | "both_on"
                     | "odd_pulse"
                     | "enable_early"
+                    | "dir_late"
+                    | "floating"
                     | "supply_dip"
             )
     }

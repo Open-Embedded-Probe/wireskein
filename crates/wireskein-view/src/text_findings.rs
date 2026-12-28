@@ -101,6 +101,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Supply falls to {volts} V (from {usual_volts} V)",
         "電圧が {volts} V まで低下（通常 {usual_volts} V）",
     ),
+    ("finding.floating", "Floating?", "フローティング？"),
+    (
+        "finding.floating.n",
+        "Floating? Moves at {hz} Hz",
+        "フローティング？ {hz} Hz の動き",
+    ),
     ("finding.odd_pulse", "One pulse unlike the others", "1 つだけ違う長さ"),
     (
         "finding.odd_pulse.n",
@@ -112,6 +118,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "finding.enable_early.n",
         "Switched off while {with} still sends",
         "{with} が送り終える前に無効",
+    ),
+    (
+        "finding.dir_late",
+        "DIR changes just before a step",
+        "DIR がステップの直前に変化",
+    ),
+    (
+        "finding.dir_late.n",
+        "DIR changes {time} before a step",
+        "DIR がステップの {time} 前に変化",
     ),
     ("finding.led_paused", "Paused in the middle", "途中で途切れた"),
     (
