@@ -24,6 +24,31 @@ def test_a_counter_is_no_bus():
         assert sure(counter(lines)) == [], lines
 
 
+def test_a_counter_alone_is_told_before_any_bus_is_looked_for():
+    """One changing line beside it, or a line left out: the first is looked at as ever, the second is a counter still
+    (`halved`; ten milliseconds of demo:counter took over a minute)."""
+    from wireskein._engine.halved import one_counter
+    bits = tuple(range(12))
+    n = 5000
+
+    def of(lines, number):
+        v = number(np.arange(n, dtype=np.int64))
+        level = [(v >> k) & 1 for k in lines]
+        return [Channel(f"D{k}", int(x[0]), np.flatnonzero(np.diff(x)) + 1) for k, x in zip(lines, level)]
+
+    for start in (0, 1, 777, 65_000):
+        assert one_counter(of(bits, lambda t: t + start)), start
+        assert one_counter(of((7, 0, 1, 3, 9, 4), lambda t: t + start)), start
+        assert one_counter(of(bits, lambda t: 200_000 - t - start)), start
+    assert one_counter(of((0, 1, 2), lambda t: t))
+    assert not one_counter(of((0, 1), lambda t: t))
+    assert not one_counter(of((0, 2, 7), lambda t: t))      # as an I2S's clocks
+    assert not one_counter(of(bits[:5], lambda t: t ^ t >> 1))
+    assert not one_counter(of(bits[:4], lambda t: t % 10))
+    assert not one_counter(of(bits[:4], lambda t: t // 40 * 16 + np.minimum(t % 40, 16)))
+    assert not one_counter([*of(bits, lambda t: t), Channel("RX", 1, np.array([1001, 1010, 1022]))])
+
+
 def test_a_counter_beside_a_bus_leaves_the_bus():
     """A real SWD bus and I2S bus read as before beside a counter's lines."""
     rng = np.random.default_rng(79)

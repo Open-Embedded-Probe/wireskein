@@ -1089,7 +1089,11 @@ fn part_found(
         return Err(format!("lines not in the capture: {}", miss.join(", ")));
     }
     let view = split::view_of(lines, rate, n)?;
-    let groups = apart(&spec.buses);
+    // (a piece of a long part no bus was found in: nothing to read, and what else it holds is not asked of a piece)
+    let groups = match strict && spec.buses.is_empty() {
+        true => vec![],
+        false => apart(&spec.buses),
+    };
     let packs = spec.packs();
     let mut reads = vec![];
     let mut of = vec![0usize; spec.buses.len()];
@@ -1166,9 +1170,8 @@ fn part_found(
         rest.push(json!({"pin": l.name, "edges": l.edges.len(), "s": l.edges[0], "e": l.edges[l.edges.len() - 1], "bursts": bs.len()}));
     }
     out.insert("undeclared".into(), json!(rest));
-    let others: Vec<Value> = reads[0]
-        .up
-        .iter()
+    let others: Vec<Value> = (reads.iter().take(1))
+        .flat_map(|r| &r.up)
         .filter(|c| c.roles.values().all(|p| !named.contains(p.as_str())))
         .map(|c| {
             let mut d = crate::claim_doc(c, "final", lines, rate, n, None, false);

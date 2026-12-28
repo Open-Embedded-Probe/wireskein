@@ -1060,7 +1060,8 @@ def _part(cap: Capture, spec: dict, head: dict, strict: bool = False) -> dict:
         raise ValueError(f"lines not in the capture: {', '.join(miss)}")
     # a pin named by buses of two protocols (one line read as RVSWD and as SWIO) is hinted once a reading: each set
     # of buses that names no pin under two protocols is analyzed on its own
-    groups = _apart(spec["buses"])
+    # (a piece of a long part no bus was found in: nothing to read, and what else it holds is not asked of a piece)
+    groups = _apart(spec["buses"]) if spec["buses"] or not strict else []
     if _engines.engine() == "rust" and _python_spec(spec):
         # RVSWD's and SWIO's buses are told from the Python engine's layers (SWIO's pulses, the Debug Module's
         # accesses as frames); buses sharing lines from its targets of one bus (shared_buses)
@@ -1070,7 +1071,6 @@ def _part(cap: Capture, spec: dict, head: dict, strict: bool = False) -> dict:
         engine = lambda c_, h_: _engines.analyze(c_, h_, readings=True)    # noqa: E731
     reads = [engine(cap, _hints({**spec, "buses": g}, strict, [c.name for c in cap.channels])) for g in groups]
     res_of = {id(b): r for g, r in zip(groups, reads) for b in g}
-    res = reads[0]
     out = {"part": head.get("part", 0), "ticks": cap.n_samples,
            **({"tick0": head["tick0"]} if "tick0" in head else {}),
            **{k: head["meta"][k] for k in ("start_ns", "start_uncertainty_ns", "boot_id") if k in head.get("meta", {})},
@@ -1089,7 +1089,7 @@ def _part(cap: Capture, spec: dict, head: dict, strict: bool = False) -> dict:
         rest.append({"pin": c.name, "edges": int(len(c.edges)), "s": int(bs[0][0]), "e": int(bs[-1][-1]),
                      "bursts": len(bs)})
     out["undeclared"] = rest
-    others = [c for c in res.claims if not set(c.roles.values()) & named]
+    others = [c for r in reads[:1] for c in r.claims if not set(c.roles.values()) & named]
     if others:
         out["claims"] = _exp.export(SimpleNamespace(claims=others), cap)["claims"]
     return out

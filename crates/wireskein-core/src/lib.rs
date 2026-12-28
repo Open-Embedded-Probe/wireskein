@@ -24,6 +24,7 @@ mod eeprom;
 pub mod features;
 pub mod flash;
 mod glcd;
+pub mod halved;
 pub mod hub75;
 pub mod hx711;
 pub mod i2c;
@@ -1041,10 +1042,22 @@ pub fn analyze_with_packs(
 /// The engine's claims under the hints, before the upper stage (for a caller with an upper stage of its own:
 /// Python's, with its device packs and definitions directories).
 pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
+    if only_a_counter(view, hints) {
+        return vec![];
+    }
     let read = |v: &View| read_once(v, hints);
     let mut claims = copies::settle(view, hints, read(view), read);
     named::add(view, hints, &mut claims);
     claims
+}
+
+/// Whether the lines are a counter's bits and nothing else (`halved`), and the hints name nothing to be read of them.
+fn only_a_counter(view: &View, hints: &serde_json::Value) -> bool {
+    let h = Hints::from_json(hints);
+    let named = !(h.protocols.is_empty() && h.pins.is_empty() && h.buses.is_empty() && h.groups.is_empty());
+    let mut of = view.clone();
+    of.channels.retain(|c| !h.exclude.contains(c.name));
+    !named && halved::one_counter(&of)
 }
 
 fn read_once(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
