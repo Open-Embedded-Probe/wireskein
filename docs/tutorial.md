@@ -203,6 +203,7 @@ WireSkein does not fill in with a guess: it says what it could not read, and why
 | **No line moves** | If all are at the level they rest at, nothing was sent meanwhile: capture longer, or use a trigger. If a line of an I2C or a UART stays low, it lacks a supply, GND or a pull-up, or a wire is off |
 | ***RX: stays high*** | The other side sent nothing on that line |
 | **The rate fell short** | It gives the rate needed. *Capture again at this rate* puts it in the settings |
+| **No bus found, though a line moves** | One character, or the same one again and again, is too little to tell a bus by. Send something longer, or press *Add a bus* and give the protocol, the lines and the speed: it is read as you say |
 | **Much noise** | Shorten the wires, and connect GND close to the signals |
 | **Data lost** | The capture lost data on the way. What came is kept. Take fewer lines or a lower rate, and capture again |
 | **An SPI or an I2S read as a UART** | Its clock was not captured. A data line alone looks much like a UART. Capture the clock with it, and CS if there is one |

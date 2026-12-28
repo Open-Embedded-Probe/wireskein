@@ -140,6 +140,9 @@ def select(paths: list, given: str = "--select") -> None:
                   f"{', '.join(there)})", file=sys.stderr)
 
 
+UART_NOT_READ = "too little on it to tell its settings by, or not as given (params: baud, data_bits, parity, idle)"
+
+
 def roles(protocol: str, pins: dict) -> str | None:
     """What is wrong with the roles a bus was given, when it was not read: one its protocol has not, or one missing."""
     from . import plugins
@@ -158,4 +161,6 @@ def roles(protocol: str, pins: dict) -> str | None:
     lacks = min(([x.rstrip("+") for x in s if not x.endswith("?") and not any(r.startswith(x.rstrip("+"))
                                                                               for r in pins)]
                  for s, f in zip(sets, fits) if not f), key=len)
-    return f"{protocol} needs {', '.join(lacks)} too" if lacks else None
+    if lacks:
+        return f"{protocol} needs {', '.join(lacks)} too"
+    return UART_NOT_READ if protocol == "uart" else None

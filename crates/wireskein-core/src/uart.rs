@@ -2011,15 +2011,36 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
     out
 }
 
-/// A line read under the settings the hints give it whole (a baud and a character's length: its data bits and
-/// parity; its idle level, else the line's): its characters however few, where its own evidence is too little for a
-/// reading of it - a lone character, the first of a stream - as a decode with the user's settings, or a trigger on a
-/// decoded value, reads them. No claim (`reading_only`): what the hints say is no evidence that it is a UART.
+/// A line read as 8N1 because its baud alone is given: how much of it has to be characters, and how many of the changes
+/// in them at a bit's end, this near (in bits, and half a sample).
+const FIXED_FITS: (f64, f64) = (0.9, 0.2);
+
+/// Whether the changes inside the characters are at their bits' ends: another baud's are anywhere.
+fn on_bits(ch: &Channel, chs: &Chars, u: f64) -> bool {
+    let near = FIXED_FITS.1 + 0.5 / u;
+    let (mut fit, mut all, mut i) = (0usize, 0usize, 0usize);
+    for &s in &chs.start {
+        i += ch.edges[i..].partition_point(|&e| e <= s);
+        let inside = |e: &&i64| ((**e - s) as f64) < (chs.bits as f64 - 0.5) * u;
+        for e in ch.edges[i..].iter().take_while(inside) {
+            let at = (e - s) as f64 / u;
+            fit += ((at - at.round()).abs() <= near) as usize;
+            all += 1;
+        }
+    }
+    fit as f64 >= FIXED_FITS.0 * all as f64
+}
+
+/// A line read under the settings the hints give it (a baud; its character's data bits and parity, else 8 and none, and
+/// then only where its characters are framed so; its idle level, else the line's): its characters however few, where its
+/// own evidence is too little for a reading of it - a lone character, the first of a stream - as a decode with the
+/// user's settings, or a trigger on a decoded value, reads them. No claim (`reading_only`): what the hints say is no
+/// evidence that it is a UART.
 pub fn fixed(view: &View, ch: &Channel, hint: &Given) -> Option<crate::Candidate> {
     let u = view.rate / hint.baud?;
-    let [l] = hint.lengths[..] else {
-        return None;
-    };
+    let parity = hint.parity.as_deref().filter(|&p| p != "none");
+    // (its data bits without a word of a parity: none)
+    let l = (hint.lengths.first().copied()).unwrap_or(10 + parity.is_some() as usize);
     if u < ASYNC_MIN_UNIT || ch.edges.is_empty() {
         return None;
     }
@@ -2034,6 +2055,12 @@ pub fn fixed(view: &View, ch: &Channel, hint: &Given) -> Option<crate::Candidate
         return None;
     }
     let ok_n = chs.ok.iter().filter(|&&o| o).count();
+    // (a break is no character: one, a board waking up, is let by)
+    let all = chs.ok.len() + chs.breaks.len().saturating_sub(1);
+    let framed = || ok_n as f64 >= FIXED_FITS.0 * all as f64 && on_bits(ch, &chs, u);
+    if hint.lengths.is_empty() && !framed() {
+        return None;
+    }
     let (mut bytes, mut starts) = (vec![], vec![]);
     for ((&v, &s), &o) in chs.values.iter().zip(&chs.start).zip(&chs.ok) {
         if o {
@@ -2046,7 +2073,7 @@ pub fn fixed(view: &View, ch: &Channel, hint: &Given) -> Option<crate::Candidate
     params.insert("idle".into(), json!(idle));
     params.insert("L".into(), json!(l));
     params.insert("blocks".into(), json!(1));
-    if let Some(p) = hint.parity.as_deref().filter(|&p| p != "none") {
+    if let Some(p) = parity {
         let d = l - 3;
         bytes.iter_mut().for_each(|x| *x &= (1 << d) - 1);
         params.insert("parity".into(), json!(p));

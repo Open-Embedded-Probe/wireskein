@@ -590,7 +590,9 @@ def other_lines_text(does: list, buses: bool, to_s: float | None = None) -> list
             what = ("stays high" if d["level"] else "stays low") if "level" in d else f"stays at {d['volts']:.4g} V"
         elif d["does"] == "clock":
             high = " to ".join(f"{x * 1e2:.3g}" for x in d.get("duty_range", [d["duty"]]))
-            what = f"{'a PWM' if 'duty_range' in d else 'a steady square wave'} of {_hz(d['freq_hz'])}, high {high} %"
+            wave = f"{d['pulses']} pulses in a row at" if "pulses" in d else \
+                "a PWM of" if "duty_range" in d else "a steady square wave of"
+            what = f"{wave} {_hz(d['freq_hz'])}, high {high} %"
             if "rpm" in d:
                 what += f": {d['rpm']:.4g} rpm of a fan of two pulses a turn"
         elif d["does"] == "pulses":

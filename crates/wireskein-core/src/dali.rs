@@ -109,11 +109,12 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
     out
 }
 
-fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
+/// `least`: frames of valid Manchester to read the line by.
+fn read(ch: &Channel, n: i64, rate: f64, k: i64, least: usize) -> Option<Candidate> {
     let fr = frames(ch, n, rate);
     let good: Vec<&Map<String, Value>> = fr.iter().filter(|f| f["ok"] == json!(true)).collect();
     let whole = (fr.len() - crate::pulse::cut_rows(&fr, n)) as f64;
-    if good.len() < 2 || (good.len() as f64) < GOOD * whole {
+    if good.len() < least || (good.len() as f64) < GOOD * whole {
         return None;
     }
     // evidence in bits: each frame's halves all valid Manchester pairs at DALI's own rate, its length 8 or 16
@@ -143,8 +144,13 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 19)
-        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k)))
+        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k, 2)))
         .collect()
+}
+
+/// A line the hints give as DALI, one frame enough.
+pub fn fixed(view: &View, ch: &Channel) -> Option<Candidate> {
+    best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k, 1))
 }
 
 #[cfg(test)]

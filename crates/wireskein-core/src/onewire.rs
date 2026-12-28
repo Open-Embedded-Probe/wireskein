@@ -41,6 +41,7 @@ const OVERDRIVE: Speed = Speed {
 };
 /// The commands a master opens with after a reset: Read, Match, Skip and Search ROM, Alarm Search, Resume, the two at
 /// overdrive speed, and the DS1990's own Read ROM.
+const RESET_S: f64 = 400e-6; // a reset of a line said to be 1-Wire, at least (480 us by the book)
 const ROM: [u8; 9] = [0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F];
 const OVERDRIVE_ROM: [u8; 2] = [0x3C, 0x69]; // Overdrive Skip ROM, Overdrive Match ROM
 const OVERDRIVE_LOOK: usize = 8; // lows after such a command whose pace tells the switch
@@ -254,7 +255,8 @@ fn paced(slot: &[f64]) -> f64 {
     slot.iter().filter(|&&p| (p / m - 1.0).abs() <= PACE).count() as f64 / slot.len() as f64
 }
 
-fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
+/// `asked`: the line is said to be one, and a reset alone is read too, whether a device answered it or none.
+fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64, asked: bool) -> Option<Candidate> {
     // a bus idle high: high most of the time, though a capture triggered on a reset's fall starts low
     if ch.initial != 1 {
         let (_, length, level) = runs(ch, n);
@@ -306,6 +308,8 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
                 && best.as_ref().is_none_or(|b| s > b.0)
             {
                 best = Some((s, over, r, dg));
+            } else if asked && !over && best.is_none() && r.resets.iter().any(|z| z.reset as f64 >= RESET_S * rate) {
+                best = Some((0.0, over, r, dg));
             }
         }
     }
@@ -355,8 +359,13 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 4)
-        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.n_samples, view.rate, k)))
+        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.n_samples, view.rate, k, false)))
         .collect()
+}
+
+/// A line the hints give as 1-Wire, a reset enough.
+pub fn fixed(view: &View, ch: &Channel) -> Option<Candidate> {
+    best_of_line_views(ch, |c, k| read_line(c, view.n_samples, view.rate, k, true))
 }
 
 /// Families of devices known by their ROM's first byte.

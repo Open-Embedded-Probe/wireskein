@@ -274,7 +274,8 @@ fn frame(dat: &Channel, pulses: &[(i64, i64)]) -> (Byte, usize) {
     (b, 1 + good.iter().filter(|g| **g).count())
 }
 
-fn read(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
+/// `least`: bursts of clocks to read the pair by.
+fn read(view: &View, clk: &Channel, dat: &Channel, least: usize) -> Option<Candidate> {
     if clk.edges.len() < 22 {
         return None;
     }
@@ -327,7 +328,7 @@ fn read(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
         broken += if f.ok { 0 } else { 4 - good };
         bytes.push(f);
     }
-    if bytes.is_empty() || n < 2 {
+    if bytes.is_empty() || n < least {
         return None;
     }
     let fit = bytes.iter().filter(|f| f.ok).count() as f64 / n as f64;
@@ -384,6 +385,19 @@ fn read(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
     })
 }
 
+/// A clock and its data the hints give as PS/2's, one byte enough: as they are, or with their pulses of a tick out.
+pub fn fixed(view: &View, clk: &Channel, dat: &Channel) -> Option<Candidate> {
+    let (c, d) = (deglitch(clk.edges, 2), deglitch(dat.edges, 2));
+    read(view, clk, dat, 1).or_else(|| {
+        read(
+            view,
+            &Channel::new(clk.name, clk.initial, &c),
+            &Channel::new(dat.name, dat.initial, &d),
+            1,
+        )
+    })
+}
+
 /// The PS/2 readings of a part: a clock at rest high and a line changing less.
 pub fn candidates(view: &View) -> Vec<Candidate> {
     let mut out = vec![];
@@ -402,7 +416,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             }
             // (the clock the line changing more, as it is or as it settles)
             let mut best = if c.edges.len() >= d.edges.len() {
-                read(view, c, d)
+                read(view, c, d, 2)
             } else {
                 None
             };
@@ -412,7 +426,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     Channel::new(c.name, c.initial, &quiet[i]),
                     Channel::new(d.name, d.initial, &quiet[j]),
                 );
-                if let Some(q) = read(view, &qc, &qd)
+                if let Some(q) = read(view, &qc, &qd, 2)
                     && best.as_ref().is_none_or(|b| q.score > b.score)
                 {
                     best = Some(q);

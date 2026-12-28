@@ -90,12 +90,14 @@ const NOTE_S: f64 = 0.04;
 const NOTES: (usize, usize, f64) = (3, 32, 0.012);
 const SCALE: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 /// A character now and then (`as_uart`): the rates tried, how far a change may be off its bit's end (in bits, and more
-/// each bit), and a character of so many changes among them (fewer fit a rate by chance).
+/// each bit), and so many changes in a character, or in those sent one after another (fewer fit a rate by chance).
 const BAUDS: [u32; 13] = [
     1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000,
 ];
 const OFF: (f64, f64) = (0.1, 0.015);
 const TELLING: usize = 6;
+/// So many pulses of one period after a rest are counted: a word's clocks.
+const FEW_PULSES: usize = 64;
 /// The rows told in words at most (the rest counted).
 pub const MOST_SAID: usize = 16;
 
@@ -153,7 +155,8 @@ fn as_uart(e: &[i64], step: i64, rate: f64) -> Option<Value> {
         if bit < 6.0 * step as f64 {
             break;
         }
-        let (mut got, mut i, mut most) = (vec![], 0, 0);
+        // (run: the changes of the characters sent one after another up to here, whose starts fit the bits as well)
+        let (mut got, mut i, mut most, mut run) = (vec![], 0, 0, 0);
         while i < e.len() {
             let (mut bits, mut k0, mut level, mut j) = (0u32, 0i64, 0u32, i + 1);
             let inside = |j: usize| j < e.len() && (e[j] as f64) < e[i] as f64 + 9.5 * bit;
@@ -170,7 +173,12 @@ fn as_uart(e: &[i64], step: i64, rate: f64) -> Option<Value> {
                 break;
             }
             got.push(((bits | ((1 << 10) - (1 << k0))) >> 1) as u8);
-            most = most.max(j - i);
+            run += j - i;
+            most = most.max(run);
+            let next = e.get(j).map_or(f64::MAX, |x| (x - e[i]) as f64 / bit);
+            if next > 11.5 || (next - next.round()).abs() > OFF.0 + 10.0 * OFF.1 + step as f64 / bit {
+                run = 0;
+            }
             i = j;
         }
         if i >= e.len() && most >= TELLING {
@@ -295,13 +303,20 @@ fn logic(l: &Line, rate: f64) -> Value {
             } else if (most - least) as f64 > (STEADY * m as f64).max(2.0 * step as f64) {
                 let share = |x: i64| ((x as f64 / m as f64).min(1.0) * 1e4 + 0.5).floor() / 1e4;
                 d["duty_range"] = json!([share(least), share(most)]);
+            } else if e.len() <= 2 * FEW_PULSES && rises[0] > 2 * m {
+                // (a few, after a rest: a word's clocks, no clock that runs)
+                d["pulses"] = json!(e.len().div_ceil(2));
             }
             return d;
         }
     }
     if let Some(mut d) = bursts(&rises, step, rate) {
-        d["line"] = json!(l.name);
-        return d;
+        // (five periods, a UART's half: its 'U's)
+        let few = d["burst_s"][1].as_f64().unwrap_or(0.0) * d["freq_hz"].as_f64().unwrap_or(0.0) < 5.5;
+        if !(few && l.initial == 1 && as_uart(seen, step, rate).is_some()) {
+            d["line"] = json!(l.name);
+            return d;
+        }
     }
     // (its pulses high, or low)
     if let Some((hz, channels)) = [l.initial as usize, 1 - l.initial as usize]
@@ -1421,6 +1436,12 @@ fn what(d: &Value) -> String {
             hz(f("freq_hz")),
             g(f("duty") * 1e2, 3),
             g(f("rpm"), 4)
+        ),
+        ("clock", _) if d["pulses"].is_number() => format!(
+            "{} pulses in a row at {}, high {} %",
+            d["pulses"],
+            hz(f("freq_hz")),
+            g(f("duty") * 1e2, 3)
         ),
         ("clock", _) => format!(
             "a steady square wave of {}, high {} %",

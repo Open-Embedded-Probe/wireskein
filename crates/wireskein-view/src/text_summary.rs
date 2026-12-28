@@ -88,6 +88,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {freq} の一定の繰り返し（High {duty} %）",
     ),
     (
+        "does.clock_few",
+        "{line}: {pulses} pulses in a row at {freq}, high {duty} %",
+        "{line}: パルスが {pulses} 個続く（{freq}、High {duty} %）",
+    ),
+    (
         "does.pwm",
         "{line}: a PWM of {freq}, high {from} to {to} %",
         "{line}: {freq} の PWM（High {from}〜{to} %）",

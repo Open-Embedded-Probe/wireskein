@@ -556,7 +556,28 @@ fn jtag_given(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
     out
 }
 
-/// The buses the hints give whole - a UART line's baud and character (`uart::fixed`), an SPI bus's lines, and mode or
+/// The 1-Wire, the DALI and the PS/2 the hints give, their first reset, frame or byte enough, as `fixed`.
+fn one_given(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
+    let mut out = vec![];
+    for s in &h.buses {
+        let of = |r: &str| s.roles.get(r).and_then(|l| view.channel(l));
+        let read = match s.protocol.as_str() {
+            _ if cands.iter().any(|c| c.protocol == s.protocol && c.roles == s.roles) => None,
+            "onewire" => of("dq").and_then(|c| onewire::fixed(view, c)),
+            "dali" => of("dali").and_then(|c| dali::fixed(view, c)),
+            "ps2" => (of("clk").zip(of("data"))).and_then(|(c, d)| ps2::fixed(view, c, d)),
+            _ => None,
+        };
+        if let Some(mut c) = read {
+            c.score = 0.0;
+            c.evidence.insert("reading_only".into(), true.into());
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The buses the hints give whole - a UART line's baud, and its character (`uart::fixed`), an SPI bus's lines, and mode or
 /// not (`spi::fixed`) - read under those settings however little their lines tell, where no reading of the lines' own
 /// evidence came of them: a lone character, a stream's first word, as a decode with the user's settings or a trigger
 /// on a decoded value reads it. Readings only, never claims.
@@ -574,6 +595,7 @@ fn fixed(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
         }
     }
     out.extend(jtag_given(view, h, cands));
+    out.extend(one_given(view, h, cands));
     let spi = h.spi_given();
     for s in h.buses.iter().filter(|s| s.protocol == "spi") {
         let Some(clk) = s.roles.get("clk") else { continue };
@@ -1315,9 +1337,27 @@ mod tests {
             u.layers.get()
         );
         assert!(choose(r).iter().all(|c| c.protocol != "uart"));
-        // without the character's length given, nothing is read
-        let hints = serde_json::json!({"pins": {"A": {"protocol": "uart", "role": "data", "baud": 100000}}});
-        assert!(readings(&v, &hints).iter().all(|c| c.protocol != "uart"));
+        // its baud alone: a character of eight bits and no parity, where the line is framed so; at another baud, or
+        // without one, nothing is read
+        let read = |pin: serde_json::Value| {
+            let r = readings(&v, &serde_json::json!({ "pins": { "A": pin } }));
+            r.iter()
+                .find(|c| c.protocol == "uart")
+                .map(|c| c.layers.get().contains(r#""value":85,"ok":true"#))
+        };
+        assert_eq!(
+            read(serde_json::json!({"protocol": "uart", "role": "data", "baud": 100000})),
+            Some(true)
+        );
+        assert_eq!(
+            read(serde_json::json!({"protocol": "uart", "role": "data", "baud": 100000, "data_bits": 8})),
+            Some(true)
+        );
+        assert_eq!(
+            read(serde_json::json!({"protocol": "uart", "role": "data", "baud": 19200})),
+            None
+        );
+        assert_eq!(read(serde_json::json!({"protocol": "uart", "role": "data"})), None);
     }
 
     #[test]

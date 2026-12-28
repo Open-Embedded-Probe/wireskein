@@ -156,6 +156,9 @@ fn table(
     let owned = cmds.iter().any(|c| own(c)) || named.values().flat_map(|m| m.values()).any(|r| own(r));
     let (mut known, mut unknown, mut consistent, mut owns, mut other) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut ident: BTreeSet<String> = BTreeSet::new();
+    // what was asked, each counted once: a command, a memory's by the place it is of as well. One transfer sent again and
+    // again fits a table by chance as often as its first byte is in it
+    let mut asked: BTreeSet<(u8, i64)> = BTreeSet::new();
     let mut msgs = vec![];
     for (i, f) in f_of.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
         let (s, e) = spans[i];
@@ -192,6 +195,9 @@ fn table(
         let at = (ab > 0 && f.len() >= need).then(|| be(&f[1..1 + ab]));
         if let Some(at) = at {
             rec["address"] = json!(at);
+        }
+        if ok {
+            asked.insert((f[0], at.filter(|_| ab > 1).unwrap_or(-1)));
         }
         let r: &[u8] = r_of.get(i).map(Vec::as_slice).unwrap_or(&[]);
         let mut maker = None;
@@ -246,6 +252,7 @@ fn table(
         && ratio >= 0.8
         && consistent as f64 >= 0.8 * known as f64
         && (owns > 0 || !owned)
+        && asked.len() > 1
         && cover() <= TABLE_SELECTIVE
     {
         "consistent"
@@ -289,6 +296,9 @@ fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>],
     let (mut hits, mut misses, mut accesses, mut named) = (0usize, 0usize, 0usize, 0usize);
     let (page_register, page_bit) = (get_i(d, "page_register", -1), get_i(d, "page_bit", 0));
     let mut half = high;
+    // (what was read before the first that is its own: a part may still wake up, a Bosch sensor's first read, and says
+    // nothing or one thing by then; two are another part's)
+    let mut early: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut msgs = vec![];
     for (i, f) in f_of.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
         accesses += 1;
@@ -310,8 +320,9 @@ fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>],
             if ident.contains(&(reg, be(&b[..step as usize]))) {
                 hits += 1;
             } else if hits > 0 {
-                // (before the first, a part may still wake up: a Bosch sensor's first read)
                 misses += 1;
+            } else if !b[..step as usize].iter().all(|x| [0, 0xFF].contains(x)) {
+                early.insert(b[..step as usize].to_vec());
             }
         }
         let what = if read { "read" } else { "write" };
@@ -338,7 +349,7 @@ fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>],
         m.insert("text".into(), json!(t));
         msgs.push(Value::Object(m));
     }
-    if hits == 0 || misses > 0 || (named as f64) < NAMED * accesses as f64 {
+    if hits == 0 || misses > 0 || early.len() > 1 || (named as f64) < NAMED * accesses as f64 {
         return None;
     }
     let found = Match {

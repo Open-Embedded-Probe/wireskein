@@ -264,8 +264,14 @@ pub fn roles(protocol: &str, pins: &[String]) -> Option<String> {
             lacks.map(|x| x.name.as_str()).collect::<Vec<_>>()
         })
         .min_by_key(|l| l.len())?;
-    (!lacks.is_empty()).then(|| format!("{protocol} needs {} too", lacks.join(", ")))
+    if !lacks.is_empty() {
+        return Some(format!("{protocol} needs {} too", lacks.join(", ")));
+    }
+    (protocol == "uart").then(|| UART_NOT_READ.to_string())
 }
+
+const UART_NOT_READ: &str =
+    "too little on it to tell its settings by, or not as given (params: baud, data_bits, parity, idle)";
 
 #[cfg(test)]
 mod tests {

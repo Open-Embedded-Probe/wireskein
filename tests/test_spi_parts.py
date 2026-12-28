@@ -112,6 +112,21 @@ def test_a_flash_only_read_is_no_can_controller():
     assert "MCP2515" not in got and got["SPI NOR flash"][0] == "consistent"
 
 
+def test_a_chip_id_read_as_many_things_is_not_one():
+    """A register that counts comes by a chip's id once; a part that wakes up says one other thing before its own."""
+    regs = [ask("8000", f"00 {v:02x}") for v in range(1, 0x10)]
+    assert not [d for d, (level, _) in parts(regs).items() if level == "identified"]
+    woke = [ask("8000", f"00 {v:02x}") for v in [0x00, 0xFF, 0x23, 0x0F, 0x0F]]
+    assert [level for d, (level, _) in parts(woke).items() if "BMI088" in d] == ["identified"]
+
+
+@pytest.mark.parametrize("frame", ["42", "46b92952", "0ab787df", "30ec64f03b17", "8b259a6d", "5cf3c264",
+                                   "030012340000"])
+def test_one_transfer_sent_again_and_again_is_no_part(frame):
+    """Its first byte is in some table by chance: that is told once, not forty times."""
+    assert parts([ask(frame)] * 40) == {}
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_no_name_for_random_bytes(seed):
     rng = np.random.default_rng(seed)

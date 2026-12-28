@@ -7,7 +7,8 @@ import pytest
 
 from wireskein._engine import gen
 from wireskein._engine.staged import setting_keeps, spi_edge, uart_given
-from wireskein.decode import _save, analyze_file
+from wireskein._engines import engine
+from wireskein.decode import _save, analyze_file, decode_file
 
 ENGINES = ["rust", "python"]
 
@@ -318,3 +319,50 @@ def test_new_settings_alike(monkeypatch, spi_words16, i2c_ten):
         rust = of(p, h)
         monkeypatch.setenv("WIRESKEIN_ENGINE", "python")
         assert of(p, h) == rust, h
+
+
+@pytest.mark.skipif(engine() != "rust", reason="read by the Rust engine")
+@pytest.mark.parametrize("data, times", [(b"A", 1), (b"U", 20), (b"\0", 1), (b"\xc8", 20), (b"\xf6\x78", 20)])
+def test_a_baud_reads_what_is_too_little_to_tell_it_by(tmp_path, data, times):
+    """One byte, or the same again and again: no UART is found by itself, a spec with its baud reads it (8N1)."""
+    w, t = gen.Wave(1), 1e-4
+    for _ in range(times):
+        t = gen.uart(w, t, data, 115200) + 1e-3
+    p = tmp_path / "few.wireskein"
+    _save(p, gen.quantize({"TX": w}, 8e6, t + 1e-4, np.random.default_rng(2)))
+
+    def read(**params):
+        return decode_file(p, {"buses": [{"protocol": "uart", "pins": {"data": "TX"}, "params": params}]}
+                           )["parts"][0]["buses"][0]
+
+    assert _claims(p) == []
+    b = read(baud=115200)
+    assert (b["decoded"], b["fit"]["claimed"], b["result"]["bytes"]["hex"]) == (True, False, (data * times).hex())
+    assert read(baud=115200, data_bits=8)["result"]["bytes"]["hex"] == (data * times).hex()
+    # (at another rate its characters are not framed: not read, rather than read wrong)
+    assert not any(read(baud=b)["decoded"] for b in (9600, 57600, 300000, 1000000)) and not read()["decoded"]
+
+
+@pytest.mark.skipif(engine() != "rust", reason="read by the Rust engine")
+def test_a_bus_said_is_read_by_one_item(tmp_path):
+    """A 1-Wire's reset (a sensor asked for, there or not), a DALI's frame, a key: too little to find a bus by, enough
+    where a spec says what it is."""
+    def read(protocol, rate, pins, waves, t):
+        p = tmp_path / f"{protocol}.wireskein"
+        _save(p, gen.quantize(waves, rate, t + 2e-3, np.random.default_rng(1)))
+        assert _claims(p) == []
+        b = decode_file(p, {"buses": [{"protocol": protocol, "pins": pins}]})["parts"][0]["buses"][0]
+        assert b["decoded"] and not b["fit"]["claimed"]
+        ((_, items),) = b["result"].items()
+        return items
+
+    for there in (True, False):
+        w = gen.Wave(1)
+        (r,) = read("onewire", 1e6, {"dq": "D"}, {"D": w}, gen.onewire(w, 1e-3, b"", presence=there))
+        assert (r["presence"], r["data"], r.get("text")) == (there, "", None if there else "no device")
+    w = gen.Wave(1)
+    (f,) = read("dali", 1e6, {"dali": "D"}, {"D": w}, gen.dali(w, 1e-2, [(0xFF08, 16, 0.02)]))
+    assert (f["kind"], f["to"], f["data"]) == ("forward", "broadcast", 8)
+    c, d = gen.Wave(1), gen.Wave(1)
+    (k,) = read("ps2", 1e6, {"clk": "C", "data": "D"}, {"C": c, "D": d}, gen.ps2(c, d, 1e-3, b"\x1c"))
+    assert (k["data"], k["ok"]) == (0x1C, True)

@@ -50,8 +50,10 @@ PHASES = (8, 8, 0.95, 0.2)       # a stepper motor's four phases: so many lines 
                                  # of one
 TURN = {s: k for k, s in enumerate((1, 3, 2, 6, 4, 12, 8, 9))}   # where in a turn four lines are, a bit each
 BAUDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 921600, 1000000)
+FEW_PULSES = 64                  # so many pulses of one period after a rest are counted: a word's clocks
 OFF = (0.1, 0.015)               # a character's change off its bit's end, in bits: so much, and more each bit
-TELLING = 6                      # a character of so many changes among them: fewer fit a rate by chance
+TELLING = 6                      # so many changes in a character, or in those sent one after another: fewer fit a rate
+                                 # by chance
 ALIKE = 6        # pulses of one length, however far apart: so many; one in so many may be off, by twice at most (an
 STRAY = 50       # interrupt while a step is told)
 FAST = 16        # of so many changes and more, three in five within three samples of the one before: too fast for the
@@ -110,7 +112,8 @@ def _as_uart(seen, step: int, rate: float) -> dict | None:
         bit = rate / baud
         if bit < 6 * step:
             break
-        got, i, most = [], 0, 0
+        # (run: the changes of the characters sent one after another up to here, whose starts fit the bits as well)
+        got, i, most, run = [], 0, 0, 0
         while i < len(e):
             bits, k0, level, j = 0, 0, 0, i + 1
             while j < len(e) and e[j] < e[i] + 9.5 * bit:
@@ -123,7 +126,12 @@ def _as_uart(seen, step: int, rate: float) -> dict | None:
             if not level or (j < len(e) and e[j] < e[i] + 9.5 * bit):
                 break
             got.append((bits | (1 << 10) - (1 << k0)) >> 1 & 0xFF)
-            most, i = max(most, j - i), j
+            run += j - i
+            most = max(most, run)
+            at = (e[j] - e[i]) / bit if j < len(e) else math.inf
+            if at > 11.5 or abs(at - math.floor(at + 0.5)) > OFF[0] + 10 * OFF[1] + step / bit:
+                run = 0
+            i = j
         if i >= len(e) and most >= TELLING:
             one = all(x == got[0] for x in got)
             return {"baud": baud, "hex": bytes(got[:1 if one else 16]).hex(), "count": len(got)}
@@ -181,8 +189,13 @@ def _logic(c, rate: float) -> dict:
                 return {**d, "rpm": float(math.floor(d["freq_hz"] * 30 + 0.5))}
             if most - least > max(STEADY * m, 2 * step):
                 d["duty_range"] = [math.floor(min(x / m, 1.0) * 1e4 + 0.5) / 1e4 for x in (least, most)]
+            elif n <= 2 * FEW_PULSES and rises[0] > 2 * m:      # (a few, after a rest: a word's clocks, no clock that runs)
+                d["pulses"] = (n + 1) // 2
             return d
-        if (d := _bursts(rises, falls, m, step, rate)) is not None:
+        d = _bursts(rises, falls, m, step, rate)
+        # (five periods, a UART's half: its 'U's)
+        us = d is not None and d["burst_s"][1] * d["freq_hz"] < 5.5 and c.initial == 1 and _as_uart(seen, step, rate)
+        if d is not None and not us:
             return {"line": c.name, "does": "bursts", **d}
     for k in (int(c.initial), 1 - int(c.initial)):      # (its pulses high, or low)
         if (d := _ppm(seen[k::2], seen[k + 1::2], rate)) is not None:

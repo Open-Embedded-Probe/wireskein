@@ -92,6 +92,35 @@ def test_a_character_now_and_then():
         "  E: 6 changes, high for 470 us to 710 us, low for 90 us to 130 us"]
 
 
+def test_the_letter_u_again_and_again_is_no_remote():
+    """'U' is a wave of five periods, half the baud: a UART's test byte, not an infrared carrier. Two bytes sent one
+    after the other tell by both; one with few changes tells nothing."""
+    def line(data, baud=115200, apart=1000):
+        e, bit = [], 4e6 / baud
+        for n in range(12):
+            for m, x in enumerate(data):
+                word, level = (x | 0x100) << 1, 1
+                for k in range(10):
+                    if (word >> k & 1) != level:
+                        e.append(round(1000 + 4 * apart * n + (10 * m + k) * bit))
+                        level ^= 1
+        return e
+    does = other_lines.of(_cap([("A", 1, line(b"U")), ("B", 1, line(b"\xf6\x78")), ("C", 1, line(b"\xc8"))],
+                               rate=4e6))
+    assert [(d["does"], d.get("as_uart")) for d in does] == [
+        ("moves", {"baud": 115200, "hex": "55", "count": 12}),
+        ("moves", {"baud": 115200, "hex": "f678" * 8, "count": 24}), ("moves", None)]
+
+
+def test_a_words_clocks_are_counted():
+    """Eight clocks after a rest are eight pulses, no clock that runs (a wave the recording starts within is)."""
+    does = other_lines.of(_cap([("CLK", 0, [1000 + 10 * k for k in range(16)]),
+                                ("PWM", 0, [5 + 10 * k for k in range(40)]), ("CS", 1, [990, 1170])]))
+    assert [(d["does"], d.get("pulses")) for d in does] == [("clock", 8), ("clock", None), ("moves", None)]
+    assert summary.other_lines_text(does[:2], False)[1:] == [
+        "  CLK: 8 pulses in a row at 50 kHz, high 50 %", "  PWM: a steady square wave of 50 kHz, high 50 %"]
+
+
 def test_pulses_and_an_encoder():
     """Thin pulses are told by how long they are; two lines a quarter of a period apart by their steps."""
     trig = [x for k in range(6) for x in (1000 + 10_000 * k, 1010 + 10_000 * k)]

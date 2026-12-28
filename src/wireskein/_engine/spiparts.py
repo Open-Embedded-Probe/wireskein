@@ -79,7 +79,9 @@ def _table_with(pack, f_of, r_of, spans, cmd_pin):
     known = unknown = consistent = own = other = 0
     # (a command or a register that is this part's alone is wanted too)
     owned = any(c.get("own") for c in cmds) or any(r.get("own") for m in names.values() for r in m.values())
-    ident, msgs = set(), []
+    # (asked: what was asked, each counted once: a command, a memory's by the place it is of as well. One transfer sent
+    # again and again fits a table by chance as often as its first byte is in it)
+    ident, asked, msgs = set(), set(), []
     for i, f in enumerate(f_of):
         if not f:
             continue
@@ -104,6 +106,8 @@ def _table_with(pack, f_of, r_of, spans, cmd_pin):
             rec[c.get("arg", "arg")] = _arg(c, f[0])
         if c.get("address_bytes") and len(f) >= need:
             rec["address"] = int.from_bytes(f[1:1 + int(c["address_bytes"])], "big")
+        if ok:
+            asked.add((f[0], rec.get("address", -1) if int(c.get("address_bytes", 0)) > 1 else -1))
         r = r_of[i] if r_of is not None and i < len(r_of) else b""
         maker = None
         if c.get("identify") == "jedec" and len(r) >= 4 and r[1] in makers and r[2:4] not in (b"\0\0", b"\xff\xff"):
@@ -134,7 +138,7 @@ def _table_with(pack, f_of, r_of, spans, cmd_pin):
     if ident and ratio >= 0.5 and not other:
         level = "identified"
     elif (known >= 3 and ratio >= 0.8 and consistent >= 0.8 * known and (own or not owned)
-          and _cover(cmds, names) <= TABLE_SELECTIVE):
+          and len(asked) > 1 and _cover(cmds, names) <= TABLE_SELECTIVE):
         level = "consistent"
     else:
         return None
@@ -157,7 +161,9 @@ def _map_with(pack, f_of, r_of, spans, cmd_pin):
         ident.setdefault(int(i["register"]), set()).add(int(i["value"]))
     page_register, page_bit, half = int(d.get("page_register", -1)), int(d.get("page_bit", 0)), high
     hits = misses = accesses = named = 0
-    msgs = []
+    # (early: what was read before the first that is its own: a part may still wake up, a Bosch sensor's first read, and
+    # says nothing or one thing by then; two are another part's)
+    early, msgs = set(), []
     for i, f in enumerate(f_of):
         if not f:
             continue
@@ -175,15 +181,17 @@ def _map_with(pack, f_of, r_of, spans, cmd_pin):
         if read and reg in ident and len(b) >= step:
             if int.from_bytes(b[:step], "big") in ident[reg]:
                 hits += 1
-            elif hits:                       # (before the first, a part may still wake up: a Bosch sensor's first read)
+            elif hits:
                 misses += 1
+            elif not set(b[:step]) <= {0, 0xFF}:
+                early.add(b[:step])
         what, name = "read" if read else "write", regs[reg]["name"] if reg in regs else f"0x{reg:02x}"
         vals = values(pack, reg, b, step) if read else []
         msgs.append({"s": spans[i][0], "e": spans[i][1], "frame": i, what: name, "value": b.hex(),
                      **({"values": vals} if vals else {}),
                      "text": f"{what} {name}" + (f": {_hex(b)}" if b else "")
                      + (f" ({said(pack, vals)})" if vals else "")})
-    if not hits or misses or named < NAMED * accesses:
+    if not hits or misses or len(early) > 1 or named < NAMED * accesses:
         return None
     ev = {"identity_hits": hits, "identity_misses": misses, "accesses": accesses, "command_pin": cmd_pin}
     return (2, named), ("identified", ev, msgs)

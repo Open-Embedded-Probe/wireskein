@@ -645,6 +645,7 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "still" => "does.low",
         "clock" if d["duty_range"].is_array() => "does.pwm",
         "clock" if d["rpm"].is_number() => "does.clock_rpm",
+        "clock" if d["pulses"].is_number() => "does.clock_few",
         "clock" => "does.clock",
         "servo" if d["high_s"][0] == d["high_s"][1] => "does.servo",
         "servo" => "does.servo_moves",
