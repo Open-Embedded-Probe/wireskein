@@ -836,21 +836,57 @@ def _rests_at(cap, pin: str, level: int, rb) -> bool:
     return int(inner.sum()) >= UART_RESTS
 
 
-UART_START_READ = 8       # characters, this many or more, nearly all with their first bit set: a start bit read as data
+def _rests_nowhere(cap, pin: str, rb) -> bool:
+    """The line rests at neither level (the capture's ends counted): begun and ended inside a stream, its idle level
+    is not told by its time at each."""
+    u = float(np.median([b[2] for b in rb.blocks]))
+    return not np.any(cap.channel(pin).runs(cap.n_samples)[1] >= UART_REST_BITS * u)
+
+
+UART_IN_STREAM = 0.95     # ... its characters framed at least this share under the other idle level, for it to be taken
+UART_START_READ = 8       # characters, this many or more, nearly all with the same first bit set: a start bit read as data
+
+
+def _values(chars) -> np.ndarray:
+    return np.concatenate([np.asarray(x.values, np.int64) for x in chars]) if chars else np.zeros(0, np.int64)
+
+
+def _start_in_data(v: np.ndarray) -> bool:
+    """The characters' first bit set is the same one in nearly all: a start bit read as data (_upside_down)."""
+    if len(v) < UART_START_READ or len(np.unique(v)) < 3:
+        return False
+    return bool(np.unique(v & -v, return_counts=True)[1].max() >= 0.95 * len(v))
+
+
+def _uarts(nodes: list) -> tuple[float, np.ndarray]:
+    """The best framing of these nodes' UART readings, and their characters' values."""
+    us = [n for n in nodes if n.analyzer == "uart"]
+    return (max((float(n.metrics.get("framing_rate", 0.0)) for n in us), default=0.0),
+            _values([x for n in us for _, _, x in n.layers["chars"] if x is not None]))
+
+
+def _drop_upside_down(roots: list, n0: int, n1: int) -> None:
+    """Of a line's readings under one idle level (roots[n0:n1]) and the other (from n1): the first's UART ones out
+    where only they hold the start bit as data and the other's frame as well - the line told by what it carries, where
+    it rests at neither level long enough to tell."""
+    (f0, v0), (f1, v1) = _uarts(roots[n0:n1]), _uarts(roots[n1:])
+    if len(v1) >= UART_START_READ and f1 >= f0 - 0.02 and _start_in_data(v0) and not _start_in_data(v1):
+        roots[n0:n1] = [n for n in roots[n0:n1] if n.analyzer != "uart"]
 
 
 def _upside_down(cap, pin: str, rb, chars) -> bool:
     """The characters look like a line's read upside down: text sent without a pause frames at the wrong idle level too
-    (each one's stop bit taken for a start, its top bit, always 0, for a stop), and then the start bit is the first of
-    the data, set in every character. So read where the line is at that level longer than the one it rests at: its
-    sender gone at the end of the capture, before it came up. The line rests at the other level too, once at least, the
-    capture's ends counted (the Rust core's uart::upside_down)."""
-    v = np.concatenate([np.asarray(x.values, np.int64) for x in chars]) if chars else np.zeros(0, np.int64)
-    if len(v) < UART_START_READ or np.count_nonzero(v & 1) < 0.95 * len(v) or len(np.unique(v)) < 3:
+    (each one's stop bit taken for a start, its top bit, always 0, for a stop), and then the start bit is among the
+    data, the first bit set of every character (the first of all, or after as many zeros as the line rests bits between
+    two characters). So read where the line is at that level longer than the one it rests at - its sender gone at the end
+    of the capture, before it came up: the line rests at the other level too, once at least, the capture's ends counted -
+    and where it rests at neither, a capture begun and ended inside a stream (the Rust core's uart::upside_down)."""
+    if not _start_in_data(_values(chars)):
         return False
     u = float(np.median([b[2] for b in rb.blocks]))
     _, length, lv = cap.channel(pin).runs(cap.n_samples)
-    return bool(np.any(length[lv == 1 - rb.idle] >= UART_REST_BITS * u))
+    long_ = length >= UART_REST_BITS * u
+    return bool(np.any(long_[lv == 1 - rb.idle]) or not np.any(long_))
 
 
 def dmx_idles(cap, pin: str) -> list[int]:
@@ -3074,20 +3110,29 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             runs += _async_at(c, view_cap, g, k, rb, by_type, roots)
             framing = [float(n.metrics.get("framing_rate", 0.0)) for n in roots[n0:] if n.analyzer == "uart"]
             chars = [x for n in roots[n0:] if n.analyzer == "uart" for _, _, x in n.layers["chars"] if x is not None]
-            if (not baud and "idle" not in ug
-                    and (max(framing, default=0.0) < UART_OTHER_IDLE and _rests_at(view_cap, g.pin, 1 - rb.idle, rb)
-                         or _upside_down(view_cap, g.pin, rb, chars))):
+            poor = max(framing, default=0.0) < UART_OTHER_IDLE
+            in_stream = False
+            if ("idle" not in ug
+                    and (not baud and poor and _rests_at(view_cap, g.pin, 1 - rb.idle, rb)
+                         or _upside_down(view_cap, g.pin, rb, chars)
+                         or (in_stream := poor and _rests_nowhere(view_cap, g.pin, rb)))):
                 # the idle level the survey took is the line's level most of the time: a line undriven between
                 # transmissions (RS-485 floating low, sigrok-dumps' wizmodbus) rests at the other between its
                 # characters; where its characters frame poorly, read under the other too (the checks choose)
-                rb2 = typed.rate_blocks(view_cap, c.sv, g.pin, idle=1 - rb.idle, least=k)
+                rb2 = typed.RateBlocks(g.pin, 1 - rb.idle, rb.blocks) if baud else \
+                    typed.rate_blocks(view_cap, c.sv, g.pin, idle=1 - rb.idle, least=k)
                 if rb2.blocks:
                     rb2.given = ug or None
+                    n1 = len(roots)
                     runs += _async_at(c, view_cap, g, k, rb2, by_type, roots)
+                    if in_stream and _uarts(roots[n1:])[0] < UART_IN_STREAM:
+                        del roots[n1:]
+                    _drop_upside_down(roots, n0, n1)
             if not baud:
                 runs += dmx_at_rate(c, view_cap, g.pin, k, rb, by_type, roots)
             # the line with its bits evened out, where its changes one way come late by a tenth of a bit or more
             # (at the other idle level too, where its characters look read upside down)
+            first = None                                 # (where the first idle's readings began)
             for idle in (rb.idle, 1 - rb.idle):
                 got = _straightened(c, view_cap, g.pin, idle, cap.rate / baud if baud else None)
                 if got is None:
@@ -3104,7 +3149,11 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     n.metrics["uneven"] = share
                 chars = [x for n in roots[n0:] if n.analyzer == "uart" for _, _, x in n.layers["chars"]
                          if x is not None]
-                if baud or "idle" in ug or not _upside_down(view3, g.pin, rb3, chars):
+                if first is not None:
+                    _drop_upside_down(roots, first, n0)
+                    break
+                first = n0
+                if "idle" in ug or not _upside_down(view3, g.pin, rb3, chars):
                     break
     t["async"] = time.perf_counter() - t0
     # USB low / full speed: two lines changing together, opposite at rest (a differential pair)

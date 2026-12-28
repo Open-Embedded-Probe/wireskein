@@ -24,6 +24,9 @@ pub const UART_PARITY_MIN: usize = 8;
 pub const UART_PARITY_BOTH: f64 = 0.05;
 pub const UART_OTHER_IDLE: f64 = 0.9;
 pub const UART_REST_BITS: f64 = 11.0;
+/// A line that rests at neither level, its characters framed poorly: at least this share under the other level, for
+/// that reading to be taken.
+pub const UART_IN_STREAM: f64 = 0.95;
 pub const UART_RESTS: usize = 2;
 /// characters, this many or more, nearly all with their first bit set: a start bit read as data (`upside_down`)
 pub const UART_START_READ: usize = 8;
@@ -1331,20 +1334,50 @@ fn rests_at(ch: &Channel, n: i64, level: u8, u: f64) -> bool {
 }
 
 /// The characters look like a line's read upside down: text sent without a pause frames at the wrong idle level too
-/// (each one's stop bit taken for a start, its top bit, always 0, for a stop), and then the start bit is the first of the
-/// data, set in every character. So read where the line is at that level longer than the one it rests at: its sender gone
-/// at the end of the capture, before it came up. The line rests at the other level too, once at least, the capture's ends
-/// counted (`staged._upside_down`).
+/// (each one's stop bit taken for a start, its top bit, always 0, for a stop), and then the start bit is among the data,
+/// the first bit set of every character (`start_in_data`). So read where the line is at that level longer than the one it
+/// rests at - its sender gone at the end of the capture, before it came up: the line rests at the other level too, once
+/// at least, the capture's ends counted - and where it rests at neither, a capture begun and ended inside a stream
+/// (`staged._upside_down`).
 fn upside_down(ch: &Channel, n: i64, idle: u8, u: f64, values: &[i64]) -> bool {
-    let set = values.iter().filter(|&&v| v & 1 == 1).count();
-    if values.len() < UART_START_READ || (set as f64) < 0.95 * values.len() as f64 {
+    if !start_in_data(values) {
+        return false;
+    }
+    let (_, length, lv) = runs(ch, n);
+    let long = |i: &usize| length[*i] as f64 >= UART_REST_BITS * u;
+    (0..length.len()).filter(long).any(|i| lv[i] != idle) || !(0..length.len()).any(|i| long(&i))
+}
+
+/// The characters' first bit set is the same one in nearly all: a start bit read as data, the first of all or after as
+/// many zeros as the line rests bits between two characters (`staged._start_in_data`).
+fn start_in_data(values: &[i64]) -> bool {
+    if values.len() < UART_START_READ {
         return false;
     }
     if values.iter().collect::<std::collections::BTreeSet<_>>().len() < 3 {
         return false;
     }
-    let (_, length, lv) = runs(ch, n);
-    (0..length.len()).any(|i| lv[i] != idle && length[i] as f64 >= UART_REST_BITS * u)
+    let mut first: std::collections::BTreeMap<i64, usize> = Default::default();
+    for v in values {
+        *first.entry(v & v.wrapping_neg()).or_default() += 1;
+    }
+    first.into_values().max().unwrap_or(0) as f64 >= 0.95 * values.len() as f64
+}
+
+/// The line rests at neither level (the capture's ends counted): begun and ended inside a stream, its idle level is not
+/// told by its time at each (`staged._rests_nowhere`).
+fn rests_nowhere(ch: &Channel, n: i64, u: f64) -> bool {
+    !runs(ch, n).1.iter().any(|&l| l as f64 >= UART_REST_BITS * u)
+}
+
+/// Of a line's readings under one idle level and the other, whether the first is out: only it holds the start bit as
+/// data and the other's characters frame as well - the line told by what it carries, where it rests at neither level long
+/// enough to tell (`staged._drop_upside_down`).
+fn dropped(r: &Reading, other: &Reading) -> bool {
+    other.chars.values.len() >= UART_START_READ
+        && other.framing >= r.framing - 0.02
+        && start_in_data(&r.chars.values)
+        && !start_in_data(&other.chars.values)
 }
 
 pub const LIN_MIN_BAUD: f64 = 900.0;
@@ -1867,6 +1900,7 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
             }
             // the line with its bits evened out, where its changes one way come late by a tenth of a bit or more
             // (at the other idle level too, where its characters look read upside down)
+            let first = readings.len();
             for idle in [idle, 1 - idle] {
                 let Some((unit, off)) = uneven(&vch, idle, hint.baud.map(|b| view.rate / b)) else {
                     break;
@@ -1880,8 +1914,10 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
                     break;
                 };
                 r.evidence.insert("uneven".into(), json!(off / unit));
-                let other =
-                    hint.baud.is_none() && hint.idle.is_none() && upside_down(&even, n, idle, unit, &r.chars.values);
+                let other = hint.idle.is_none() && upside_down(&even, n, idle, unit, &r.chars.values);
+                if readings.len() > first && dropped(&readings[first], &r) {
+                    readings.truncate(first);
+                }
                 readings.push(r);
                 if !other {
                     break;
@@ -1891,17 +1927,24 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
                 continue;
             };
             let at = readings.len();
-            // (not where the hints give the baud or the idle level: Python's)
-            if hint.baud.is_none() && hint.idle.is_none() {
+            // (not where the hints give the idle level)
+            let mut out_of_it = false;
+            if hint.idle.is_none() {
                 let u = r.params["baud"].as_f64().map_or(0.0, |b| view.rate / b);
-                if (r.framing < UART_OTHER_IDLE && rests_at(&vch, n, 1 - f.idle, u)
-                    || upside_down(&vch, n, f.idle, u, &r.chars.values))
+                let poor = r.framing < UART_OTHER_IDLE;
+                let told = hint.baud.is_none() && poor && rests_at(&vch, n, 1 - f.idle, u)
+                    || upside_down(&vch, n, f.idle, u, &r.chars.values);
+                if (told || poor && rests_nowhere(&vch, n, u))
                     && let Some(r2) = read(view, &vch, &f, 1 - f.idle, k, clock_like, &syncs, tight, &hint)
+                    && (told || r2.framing >= UART_IN_STREAM)
                 {
+                    out_of_it = dropped(&r, &r2);
                     readings.push(r2);
                 }
             }
-            readings.push(r);
+            if !out_of_it {
+                readings.push(r);
+            }
             // DMX512 at the bit time of each reading of this view with breaks (Python's DmxPlugin on the UART's
             // blocks: a run of a tick - crosstalk - is no bit there, where it is a short run at 250 kbaud below)
             for r in &readings[at..] {
