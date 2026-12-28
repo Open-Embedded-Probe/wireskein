@@ -726,10 +726,10 @@ def test_a_part_the_file_does_not_have(tmp_path, io_part):
     for k in ("2", "-1"):
         with rust_parts(io_part):
             out, err, code = run_cli("convert", src, tmp_path / "o.wireskein", "--part", k)
-        assert code == 1 and err == f"wireskein convert: {src}: part {k} of 2\n", err
+        assert code == 1 and err == f"wireskein convert: {src}: no part {k} (its parts: 0 to 1)\n", err
         if RS is not None and k == "2":
             assert rs("convert", src, tmp_path / "r.wireskein", "--part", k)[1:] == (
-                f"wireskein-rs convert: {src}: part {k} of 2\n", 1)
+                f"wireskein-rs convert: {src}: no part {k} (its parts: 0 to 1)\n", 1)
 
 
 def test_a_viewers_mask_read_as_the_viewer_reads_it(tmp_path):

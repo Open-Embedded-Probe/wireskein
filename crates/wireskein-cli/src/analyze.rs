@@ -32,6 +32,13 @@ fn upper_checks(r: &J) -> String {
 fn counts(x: &J) -> String {
     let mut out = vec![];
     for (k, v) in x.get("result").items() {
+        if k == "items" && v.has("counts") {
+            // (written to a file: --items)
+            for (layer, n) in v.get("counts").items().iter().filter(|(l, _)| l != "uninterpreted") {
+                out.push(format!("{} {layer}", n.dumps()));
+            }
+            continue;
+        }
         let n = match v {
             J::List(a) => Some(a.len()),
             J::Dict(_) => {

@@ -267,12 +267,14 @@ def join_items(per_piece: list[tuple[Piece, list]], key: str = "s") -> list:
 
 
 def join_columns(per_piece: list[tuple[Piece, dict]]) -> dict:
-    """A layer of parallel lists keyed by time (bits: "t"; pulses: "s"), joined the same way."""
+    """A layer of parallel lists keyed by time (bits: "t"; pulses: "s"), joined the same way; a UART's bytes ("hex":
+    two characters a byte) too."""
     first = per_piece[0][1]
     tkey = "t" if "t" in first else "s"
     out = {k: v for k, v in first.items() if not isinstance(v, list)}
     cols = [k for k, v in first.items() if isinstance(v, list)]
     acc = {k: [] for k in cols}
+    text = []
     for p, lay in per_piece:
         t = np.asarray(lay.get(tkey, []), np.int64) + p.a
         keep = (t >= p.s) & (t < p.e)
@@ -290,7 +292,12 @@ def join_columns(per_piece: list[tuple[Piece, dict]]) -> dict:
                     r.extend([row[i] for i in idx.tolist()])
             elif not acc[k]:
                 acc[k] = v
+        x = lay.get("hex")
+        if isinstance(x, str) and len(x) == 2 * len(t):
+            text += [x[2 * i:2 * i + 2] for i in idx.tolist()]
     out.update(acc)
+    if isinstance(first.get("hex"), str):
+        out["hex"] = "".join(text)
     return out
 
 

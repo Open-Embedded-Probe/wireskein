@@ -1387,6 +1387,8 @@ pub struct Items {
     pub(crate) counts: Vec<Map<String, Value>>,
     pub(crate) unread: Vec<Vec<Value>>,
     dmi: BTreeMap<usize, Vec<Value>>,
+    /// A UART's bytes after its last line's end, piece to piece.
+    rest: BTreeMap<usize, (Vec<Value>, String)>,
 }
 
 impl Items {
@@ -1409,6 +1411,7 @@ impl Items {
                 .filter(|(_, b)| **b == "rvswd" || **b == "swio")
                 .map(|(j, _)| (j, vec![]))
                 .collect(),
+            rest: BTreeMap::new(),
         })
     }
 
@@ -1426,6 +1429,7 @@ impl Items {
             unread: vec![vec![]; protocols.len()],
             protocols,
             dmi: BTreeMap::new(),
+            rest: BTreeMap::new(),
         })
     }
 
@@ -1458,6 +1462,24 @@ impl Items {
         Ok(())
     }
 
+    /// A UART's text lines that end in the piece's own bytes, a line begun in the pieces before whole (None: the
+    /// layers are not a UART's). Each piece's `lines` are its own text: a line at a cut cut in both.
+    fn lines(&mut self, j: usize, p: &Piece, lay: &Map<String, Value>) -> Option<Vec<Value>> {
+        let b = lay.get("bytes")?;
+        crate::lines_of_bytes(b)?;
+        let got = split::join_columns(&[(p, b)]);
+        let (mut s, mut x) = self.rest.remove(&j).unwrap_or_default();
+        s.extend(got["s"].as_array().into_iter().flatten().cloned());
+        x += got["hex"].as_str().unwrap_or("");
+        let end = (0..s.len())
+            .rev()
+            .find(|&i| &x[2 * i..2 * i + 2] == "0a")
+            .map_or(0, |i| i + 1);
+        self.rest.insert(j, (s.split_off(end), x.split_off(2 * end)));
+        let all = crate::lines_of_bytes(&json!({"s": s, "hex": x}))?;
+        Some(all.into_iter().map(|(_, l)| Value::String(l)).collect())
+    }
+
     pub(crate) fn take(&mut self, p: &Piece, o: &mut Map<String, Value>) -> Result<(), String> {
         let Some(Value::Array(bs)) = o.get_mut("buses") else {
             return Ok(());
@@ -1468,13 +1490,17 @@ impl Items {
             b.insert("_owned".into(), json!(own));
             let dm_bus = self.dmi.contains_key(&j);
             if let Some(Value::Object(res)) = b.get_mut("result") {
+                let mut lines = self.lines(j, p, res);
                 let keys: Vec<String> = res.keys().cloned().collect();
                 for k in keys {
                     let Value::Array(v) = &res[&k] else { continue };
                     if k == "dm" && dm_bus {
                         continue;
                     }
-                    let rows = split::join_items(&[(p, &Value::Array(v.clone()))]);
+                    let rows = match lines.take_if(|_| k == "lines") {
+                        Some(l) => l,
+                        None => split::join_items(&[(p, &Value::Array(v.clone()))]),
+                    };
                     self.write(j, &k, &rows)?;
                     if k == "dmi" && dm_bus {
                         self.dmi.get_mut(&j).unwrap().extend(rows);

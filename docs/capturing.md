@@ -195,7 +195,8 @@ The lines are the names the capture records (`--channels NAME=ID`).
 **What it keeps**: for each trigger, `--pretrigger` before it and `--post` after it (samples, or a time: `20us`); or
 `--samples` in all with the pretrigger in it. `--segments K` windows (1 by default; `0`: until `--duration` or a
 stop), the next one looked for after the last one's end. `--duration` is then the longest it runs: the capture ends
-when its windows are taken. Each window is a part of the recording (`layout: "segments"`), at its place in the stream
+when its windows are taken. Without it the wait has no end but a trigger or Ctrl-C (what was taken till then is
+written). Each window is a part of the recording (`layout: "segments"`), at its place in the stream
 (`tick0`), its trigger in the part's ticks (`meta.trigger_tick`); a window that the end or a stop cut short is kept
 and marked (`meta.cut_short`). The capture's `meta.soft_trigger` records the spec, the window, how many samples were
 evaluated and skipped, the triggers found and kept, and that the trigger was the host's (`software: true`).

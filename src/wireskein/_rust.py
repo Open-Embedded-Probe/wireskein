@@ -789,13 +789,14 @@ def captures_file(source: str) -> bool:
 
 
 def capture_file(source: str, request: dict, out, note: str | None = None,
-                 preset: dict | None = None) -> tuple[list, bool]:
+                 preset: dict | None = None) -> tuple[list, bool, bool]:
     """One capture from `source` written to `out` by the Rust core as `wireskein-rs capture` does (request: as
     _request_doc gives it; preset: a preset's form, its request made by the core with request's fast and timeout_s,
-    its entries kept): (its lines as capture says them, [(on stderr, text)], whether data was lost)."""
-    text, failed = core().capture_file(source, json.dumps(request), str(out), "wireskein capture", note,
+    its entries kept): (its lines as capture says them, [(on stderr, text)], whether data was lost, whether Ctrl-C
+    stopped it: what was taken till then is written)."""
+    text, failed, stopped = core().capture_file(source, json.dumps(request), str(out), "wireskein capture", note,
                                        json.dumps(preset) if preset is not None else None)
-    return [(bool(e), t) for e, t in json.loads(text)], bool(failed)
+    return [(bool(e), t) for e, t in json.loads(text)], bool(failed), bool(stopped)
 
 
 def oep_capture(target: str, req) -> tuple[dict, list]:

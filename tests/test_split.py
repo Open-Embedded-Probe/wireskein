@@ -369,3 +369,51 @@ def test_the_lines_in_no_bus_are_told_as_far_as_the_first_piece_goes(tmp_path, m
     monkeypatch.setattr("builtins.print", lambda *a, **k: said.append(a[0]))
     cli._warn(doc, "claims")
     assert any("in no bus (in the first " in x for x in said), said
+
+
+def _uart_lines(texts, baud=115200, rate=10e6, gap=0.003):
+    """Text lines sent as 8N1, `gap` seconds apart: the changes of the line, and its ticks."""
+    bit, t, edges, level = rate / baud, 1000.0, [], 1
+    for s in texts:
+        for x in s.encode() + b"\r\n":
+            for b in [0, *((x >> i) & 1 for i in range(8)), 1]:
+                if b != level:
+                    edges.append(round(t))
+                    level = b
+                t += bit
+        t += gap * rate
+    return np.asarray(edges, np.int64), round(t)
+
+
+@pytest.mark.parametrize("engine", ["", "none"])
+def test_a_uart_in_pieces_has_every_byte_and_each_line_once(tmp_path, monkeypatch, engine):
+    # (its bytes are columns, "s" and "hex", and its lines text without a tick: both joined across the pieces, a line
+    # read by two pieces, or cut by one, once)
+    import json
+    if engine:
+        monkeypatch.setenv("WIRESKEIN_RUST", engine)
+    texts = [f"reading {k}: {k * 37 % 100} C" for k in range(60)]
+    edges, n = _uart_lines(texts)
+    cap = Capture(10e6, n, [Channel("TX", 1, edges)])
+    f, items = tmp_path / "u.wireskein", tmp_path / "items.ndjson"
+    from wireskein.decode import _save
+    _save(f, cap)
+    spec = {"buses": [{"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 115200}}]}
+    inside = int(edges[len(edges) // 2])                      # a cut inside a line
+    for opts in ("max_edges=1500,min_edges=200,overlap_edges=300", f"max_edges=1500,cuts={inside},overlap_edges=300"):
+        part = decode_file(f, spec, split=opts)["parts"][0]
+        assert len(part["split"]["pieces"]) >= 2
+        got = part["buses"][0]["result"]
+        assert bytes.fromhex(got["bytes"]["hex"]).decode() == "".join(t + "\r\n" for t in texts)
+        assert len(got["bytes"]["s"]) == len(got["bytes"]["hex"]) // 2 and got["lines"] == texts
+        out = decode_file(f, spec, split=opts, items=items)["parts"][0]["buses"][0]["result"]
+        rows = [json.loads(x) for x in items.read_text().splitlines()]
+        assert [r["item"] for r in rows if r["layer"] == "lines"] == texts
+        assert out["items"]["counts"]["lines"] == len(texts)
+
+
+def test_items_written_out_are_counted_on_the_line_a_bus_is_told_in(tmp_path):
+    from wireskein import cli
+    c = {"result": {"items": {"file": "x", "counts": {"transfers": 200, "uninterpreted": 3}}}, "fit_pieces": [1.0] * 5,
+         "uninterpreted_summary": {"count": 0}}
+    assert cli._body(c, True) == "200 transfers read in 5 pieces; nothing unread"

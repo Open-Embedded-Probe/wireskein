@@ -90,7 +90,12 @@ def parse_hint(text: str | None) -> dict | None:
 
 def _said(e: BaseException) -> str:
     """An error in words: a file that is not there without its number."""
-    return f"{e.filename}: no such file" if isinstance(e, FileNotFoundError) and e.filename else str(e)
+    if isinstance(e, FileNotFoundError):
+        # (the Rust core's has its text alone)
+        name = e.filename or ((m := re.fullmatch(r"\[Errno 2\] [^:]*: '(.*)'", str(e))) and m[1])
+        if name:
+            return f"{name}: no such file"
+    return str(e)
 
 
 def load(path: Path):
@@ -383,7 +388,9 @@ def _counts(x: dict) -> str:
     """The items of a claim's or bus's result, a layer each: "2 transactions", "20 lines" ("nothing": none)."""
     out = []
     for k, v in (x.get("result") or {}).items():
-        if isinstance(v, list):
+        if k == "items" and isinstance(v, dict) and "counts" in v:       # (written to a file: --items)
+            out += [f"{n} {layer}" for layer, n in v["counts"].items() if layer != "uninterpreted"]
+        elif isinstance(v, list):
             out.append(f"{len(v)} {k}")
         elif isinstance(v, dict):
             s = v["s"] if "s" in v else v.get("t")
@@ -698,6 +705,9 @@ def _soft_trigger(args) -> dict | None:
     count = 1 if args.segments is None else args.segments
     if count == 0 and not args.duration:
         raise ValueError("--soft-trigger with --segments 0 (until stopped): give --duration")
+    if not args.duration:
+        print("note: " + (f"waiting for {args.soft_trigger}" if args.soft_trigger.strip() != "end" else "taking")
+              + " until Ctrl-C (--duration S: at most S seconds)", file=sys.stderr, flush=True)
     return {"spec": args.soft_trigger, "pretrigger": pre, "post": post, "count": count or None}
 
 
@@ -832,7 +842,9 @@ def _capture_by_rust(args, request: dict, preset: dict | None) -> None:
     lines as it gives them; then a preset's pass conditions judged on the recording; exit 1 on lost data or a verdict
     that fails."""
     from . import _rust, _fileformat as fileformat
-    lines, failed = _rust.capture_file(args.source, request, args.output, args.note, preset)
+    lines, failed, stopped = _rust.capture_file(args.source, request, args.output, args.note, preset)
+    if stopped:
+        print("note: stopped by Ctrl-C: the capture ends where it was stopped", file=sys.stderr, flush=True)
     for err, text in lines:
         print(text, file=sys.stderr if err else sys.stdout, flush=True)
     judged_ng = False
@@ -1419,7 +1431,9 @@ START = """Start here:
   wireskein analyze FILE            the buses and everything on them, as JSON
   wireskein image FILE -o OUT.svg   the waveform as a picture
   wireskein gui FILE                the app, in the browser
-  wireskein --help                  every command"""
+  wireskein --help                  every command
+No recording yet? The demo device makes one:
+  wireskein capture --source demo:buses -o demo.wireskein"""
 
 
 def _with_command(argv: list[str], commands) -> list[str]:

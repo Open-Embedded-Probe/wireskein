@@ -729,6 +729,8 @@ fn run() -> ExitCode {
         ] {
             eprintln!("  {PROG} {cmd:<23} {what}");
         }
+        eprintln!("No recording yet? The demo device makes one:");
+        eprintln!("  {PROG} capture --source demo:buses -o demo.wireskein");
         return ExitCode::from(2);
     };
     let rest = &args[1..];

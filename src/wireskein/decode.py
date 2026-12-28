@@ -981,8 +981,9 @@ def _analyze_split(source, hints, opts, depth: str, head: dict, items=None) -> d
         tried.append(nxt)
     p0 = tried[-1][0]
     spec = _spec({"buses": [{"protocol": c["protocol"], "pins": c["roles"],
-                             "params": {x: c["params"][x] for x in ("baud", "mode", "word_bits")
-                                        if x in c.get("params", {})}}
+                             # (a UART's idle level too: a piece begun inside a stream may frame at either)
+                             "params": {x: c["params"][x] for x in ("baud", "mode", "word_bits", "idle")
+                                        if x in c.get("params", {}) and (x != "idle" or c["protocol"] == "uart")}}
                             for c in keep], "depth": depth})
     # every piece on the edge the roles' piece read each bus on
     edges = {j: c["params"]["sample_edge"] for j, c in enumerate(keep)
@@ -1314,8 +1315,8 @@ def _edges_from_first(pieces, spec: dict, head: dict, most: int = 3):
 def _sunk_result(b: dict, items, counts: dict) -> dict:
     """The result of a bus of a part read in pieces whose items went to a file: the file and their counts; a layer not
     of items (an ambiguous UART's bytes as columns) kept as it is, as a part read whole keeps it (_items_of_whole)."""
-    return {"items": {"file": str(items), "counts": counts},
-            **{k: v for k, v in (b.get("result") or {}).items() if not isinstance(v, list)}}
+    return {**{k: v for k, v in (b.get("result") or {}).items() if not isinstance(v, list)},
+            "items": {"file": str(items), "counts": counts}}
 
 
 def _items_of_whole(claims: list, items, part: int, res=None) -> None:
@@ -1339,8 +1340,8 @@ def _items_of_whole(claims: list, items, part: int, res=None) -> None:
             sink._write(j, "uninterpreted", un)
             if "result" in c:
                 # (a layer not of items, an ambiguous UART's bytes as columns: kept in the result as it is)
-                c["result"] = {"items": {"file": str(items), "counts": sink.counts[j]},
-                               **{k: v for k, v in got.items() if not isinstance(v, list)}}
+                c["result"] = {**{k: v for k, v in got.items() if not isinstance(v, list)},
+                               "items": {"file": str(items), "counts": sink.counts[j]}}
                 c.pop("uninterpreted", None)
                 c["uninterpreted_summary"] = sink.unread[j].doc()
     finally:
@@ -1359,6 +1360,21 @@ class _Items:
         from . import split as _split
         self.unread = [_split.Unread() for _ in spec["buses"]]
         self.dm = {j: Across() for j, b in enumerate(spec["buses"]) if b["protocol"] in ("rvswd", "swio")}
+        self.rest = {}                               # a UART's bytes after its last line's end, piece to piece
+
+    def _lines(self, j: int, p, lay: dict) -> list[str] | None:
+        """A UART's text lines that end in the piece's own bytes, a line begun in the pieces before whole (None: the
+        layers are not a UART's). Each piece's `lines` are its own text: a line at a cut cut in both."""
+        from . import split as _split
+        b = lay.get("bytes")
+        if _exp.lines_of_bytes(b) is None:
+            return None
+        got = _split.join_columns([(p, b)])
+        r = self.rest.get(j, {"s": [], "hex": ""})
+        s, x = r["s"] + got["s"], r["hex"] + got["hex"]
+        end = bytes.fromhex(x).rfind(b"\n") + 1
+        self.rest[j] = {"s": s[end:], "hex": x[2 * end:]}
+        return [t for _, t in _exp.lines_of_bytes({"s": s[:end], "hex": x[:2 * end]})]
 
     def _write(self, j: int, layer: str, rows) -> None:
         for r in rows:                               # (an item that is not an object, a text line: as "item")
@@ -1376,9 +1392,10 @@ class _Items:
         for j, b in enumerate(o["buses"]):
             b["_owned"] = _owned(p, b)               # counted before the items are written and dropped
             res = b.get("result", {})
+            lines = self._lines(j, p, res)
             for k, v in list(res.items()):
                 if isinstance(v, list) and not (k == "dm" and j in self.dm):
-                    rows = _split.join_items([(p, v)])
+                    rows = lines if k == "lines" and lines is not None else _split.join_items([(p, v)])
                     self._write(j, k, rows)
                     if k == "dmi" and j in self.dm:
                         self.dm[j].feed([{"t": x["s"], "e": x.get("e"), "op": x["op"], "addr": x["addr"],

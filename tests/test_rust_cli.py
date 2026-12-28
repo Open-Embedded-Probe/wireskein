@@ -625,6 +625,8 @@ def test_a_file_without_a_command_is_its_summary(tmp_path):
         assert p[0] == r[0]
     p, r = py(), rs()
     assert p[2] == r[2] == 2 and p[1].startswith("Start here:") and r[1].startswith("Start here:")
+    end = " capture --source demo:buses -o demo.wireskein\n"
+    assert p[1].endswith(end) and r[1].endswith(end)
 
 
 def test_what_cannot_be_done_is_said_plainly(tmp_path):
@@ -944,19 +946,30 @@ def test_analyze_split_out_and_items(env, tmp_path):
     f = (DATA / "examples" / "mixed-0.wireskein").relative_to(ROOT)
     for args in (["--split", "max_edges=400", "--depth", "frames"], ["--split", "off", "--pins", "D1,D2"]):
         same("analyze", f, *args, stdout_json=True)
-    p = py("analyze", f, "--out", tmp_path / "p.json", "--split", "max_edges=400", "--items", tmp_path / "p.ndjson")
-    r = rs("analyze", f, "--out", tmp_path / "r.json", "--split", "max_edges=400", "--items", tmp_path / "r.ndjson")
-    assert p[0] == r[0] == "" and p[2] == r[2] == 0
-    assert p[1].replace("p.json", "X").split("bytes")[1:] == r[1].replace("r.json", "X").split("bytes")[1:]
-    a, b = _json((tmp_path / "p.json").read_text()), _json((tmp_path / "r.json").read_text())
-    for d in (a, b):
-        for part in d["parts"]:
-            for c in part["claims"]:
-                c["result"].get("items", {}).pop("file", None)
-    assert _keys(a) == _keys(b)
-    # the same items, each line's keys in the same order
-    rows = [[json.loads(x) for x in (tmp_path / f).read_text().splitlines()] for f in ("p.ndjson", "r.ndjson")]
-    assert _keys(rows[0]) == _keys(rows[1])
+    # (a UART's bytes and text lines over the cuts too)
+    from wireskein._engine import fileio, gen
+    w = gen.Wave(1)
+    end = gen.uart(w, 50e-6, b"".join(b"line %d of many\r\n" % k for k in range(60)), 115200, gap_bits=2.0)
+    u = tmp_path / "u.wireskein"
+    fileio.save(u, gen.quantize({"TX": w}, 4e6, end + 200e-6, np.random.default_rng(0)))
+    for g, cuts in ((f, "max_edges=400"), (u, "max_edges=1500,min_edges=200,overlap_edges=300")):
+        for x in ("p.ndjson", "r.ndjson"):
+            (tmp_path / x).unlink(missing_ok=True)
+        p = py("analyze", g, "--out", tmp_path / "p.json", "--split", cuts, "--items", tmp_path / "p.ndjson")
+        r = rs("analyze", g, "--out", tmp_path / "r.json", "--split", cuts, "--items", tmp_path / "r.ndjson")
+        assert p[0] == r[0] == "" and p[2] == r[2] == 0
+        assert p[1].replace("p.json", "X").split(" bytes ->")[0].split("\n")[:-1] == \
+            r[1].replace("r.json", "X").split(" bytes ->")[0].split("\n")[:-1]
+        a, b = _json((tmp_path / "p.json").read_text()), _json((tmp_path / "r.json").read_text())
+        for d in (a, b):
+            for part in d["parts"]:
+                for c in part["claims"]:
+                    c["result"].get("items", {}).pop("file", None)
+        assert _keys(a) == _keys(b)
+        # the same items, each line's keys in the same order
+        rows = [[json.loads(x) for x in (tmp_path / f).read_text().splitlines()] for f in ("p.ndjson", "r.ndjson")]
+        assert _keys(rows[0]) == _keys(rows[1])
+    assert [x["item"] for x in rows[0] if x["layer"] == "lines"] == [f"line {k} of many" for k in range(60)]
 
 
 TEXT = b"OK\r\n\r\nplain\n50%\r100%\r\nAT+X\r\r\nnot ended"

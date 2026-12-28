@@ -391,7 +391,7 @@ fn read_with<R: Read + Seek>(r: R, join: bool, only: Option<usize>) -> Result<Ca
     if let Some(k) = only
         && k >= raw_parts.len()
     {
-        return Err(format!("part {k} of {}", raw_parts.len()));
+        return Err(crate::no_part(k, raw_parts.len()));
     }
     for (k, p) in raw_parts.iter().enumerate() {
         if only.is_some_and(|o| o != k) {

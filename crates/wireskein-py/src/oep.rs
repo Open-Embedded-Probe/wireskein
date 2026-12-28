@@ -109,6 +109,46 @@ fn request(v: &Value) -> PyResult<Request> {
     Ok(r)
 }
 
+/// One capture from `source`, taken on a thread of its own while this one listens for Ctrl-C (a signal's handler is
+/// Python's: it runs only when asked for): the first stops the capture as the app's stop does - a stream ends there -
+/// and is given back beside what was taken, a second ends the call at once.
+fn taken(
+    py: Python<'_>,
+    source: &str,
+    req: &Request,
+    owner: &str,
+) -> PyResult<(wireskein_capture::Acquired, Option<PyErr>)> {
+    let ctl = wireskein_capture::Ctl::new();
+    let stop = ctl.stop_flag();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (source, req, owner) = (source.to_string(), req.clone(), owner.to_string());
+    std::thread::spawn(move || {
+        let _ = tell.send(wireskein_sources::capture(&source, &req, &owner, &ctl));
+    });
+    // (a receiver is one thread's: lent to the closure through a lock)
+    let told = std::sync::Mutex::new(told);
+    let mut heard = None;
+    loop {
+        let got = py.detach(|| {
+            told.lock()
+                .map(|r| r.recv_timeout(std::time::Duration::from_millis(50)))
+                .map_err(|_| ())
+        });
+        match got {
+            Ok(Ok(r)) => return r.map(|a| (a, heard)).map_err(py_err),
+            Ok(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {}
+            _ => return Err(PyRuntimeError::new_err("the capture's thread ended without an answer")),
+        }
+        if let Err(e) = py.check_signals() {
+            if heard.is_some() {
+                return Err(e);
+            }
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            heard = Some(e);
+        }
+    }
+}
+
 /// A stream's lines in pieces on disk joined, a file a line (Python's `OnDisk` reads one).
 fn joined(py: Python<'_>, mut a: wireskein_capture::Acquired) -> PyResult<wireskein_capture::Acquired> {
     py.detach(|| a.join_pieces()).map_err(py_err)?;
@@ -141,7 +181,8 @@ pub fn oep_capture<'py>(
 }
 
 /// capture_source(source, request_json, owner) -> (doc_json, [bytes]): one capture from `source` (`<kind>:<address>`,
-/// the kind choosing the driver: oep, demo), held as `owner`; the doc as oep_capture's.
+/// the kind choosing the driver: oep, demo), held as `owner`; the doc as oep_capture's. Ctrl-C: the capture stopped,
+/// what it left on disk removed, and KeyboardInterrupt.
 #[pyfunction]
 pub fn capture_source<'py>(
     py: Python<'py>,
@@ -151,20 +192,25 @@ pub fn capture_source<'py>(
 ) -> PyResult<(String, Vec<Bound<'py, PyBytes>>)> {
     let v: Value = serde_json::from_str(request_json).map_err(|e| bad(&e.to_string()))?;
     let req = request(&v)?;
-    let got = py
-        .detach(|| wireskein_sources::capture(source, &req, owner, &wireskein_capture::Ctl::new()))
-        .map_err(py_err)?;
+    let (got, stopped) = taken(py, source, &req, owner)?;
+    if let Some(e) = stopped {
+        if let Some(d) = &got.temp_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        return Err(e);
+    }
     let got = joined(py, got)?;
     Ok(out(py, &got))
 }
 
-/// capture_file(source, request_json, out, owner, note=None, preset_json=None) -> (lines_json, failed): one capture
+/// capture_file(source, request_json, out, owner, note=None, preset_json=None) -> (lines_json, failed, stopped): one
+/// capture
 /// from `source` written to `out` as `wireskein-rs capture` writes it (`wireskein_capture::to_capture` with its
 /// source and asked rate, `wireskein_io::write`: a WireSkein file, else by its suffix), `note` kept in a WireSkein
 /// file; with `preset_json` (a preset's form, `wireskein_view::capture::Settings`) the request the app makes of it
 /// (`request_of`: the link's `fast` and `timeout_s` from `request_json`) and the entries it keeps (what to measure, the
 /// pass conditions: `plan::entry_files`). Its lines as `capture` says them (`said`: [[on stderr, text], ...]) and
-/// whether data was lost.
+/// whether data was lost; stopped: by Ctrl-C, what was taken till then written.
 #[pyfunction]
 #[pyo3(signature = (source, request_json, out, owner, note=None, preset_json=None))]
 pub fn capture_file(
@@ -175,7 +221,7 @@ pub fn capture_file(
     owner: &str,
     note: Option<&str>,
     preset_json: Option<&str>,
-) -> PyResult<(String, bool)> {
+) -> PyResult<(String, bool, bool)> {
     let v: Value = serde_json::from_str(request_json).map_err(|e| bad(&e.to_string()))?;
     let given = request(&v)?;
     let (mut req, entries) = match preset_json {
@@ -201,9 +247,8 @@ pub fn capture_file(
         let full = std::path::absolute(&out).map_err(|e| PyOSError::new_err(e.to_string()))?;
         req.spool_dir = full.parent().map(std::path::PathBuf::from);
     }
-    let got = py
-        .detach(|| wireskein_sources::capture(source, &req, owner, &wireskein_capture::Ctl::new()))
-        .map_err(py_err)?;
+    let (got, stopped) = taken(py, source, &req, owner)?;
+    let stopped = stopped.is_some();
     let mut extra = serde_json::Map::new();
     extra.insert("source".into(), serde_json::json!(source));
     extra.insert("requested_rate".into(), serde_json::json!(req.rate_hz));
@@ -212,7 +257,7 @@ pub fn capture_file(
         py.detach(|| wireskein_capture::tally::write(&got, &out, &extra))
             .map_err(|e| PyOSError::new_err(e.to_string()))?;
         let s = wireskein_capture::said::said(&out, &req, &got, false);
-        return Ok((serde_json::json!(s.lines).to_string(), s.failed));
+        return Ok((serde_json::json!(s.lines).to_string(), s.failed, stopped));
     }
     let written = py.detach(|| {
         // the record put together on disk, the stream's files removed as they are made into it (§86)
@@ -229,7 +274,7 @@ pub fn capture_file(
             .map_err(|e| PyOSError::new_err(e.to_string()))?;
     }
     let s = wireskein_capture::said::said(&out, &req, &got, wsk);
-    Ok((serde_json::json!(s.lines).to_string(), s.failed))
+    Ok((serde_json::json!(s.lines).to_string(), s.failed, stopped))
 }
 
 /// source_kinds() -> [kind]: the kinds of device known (each a driver).

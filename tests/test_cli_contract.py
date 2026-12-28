@@ -94,3 +94,31 @@ def test_the_demo_device_needs_its_name_only(cli, tmp_path, source, told, held):
     said = [x for x in stderr.splitlines() if x.startswith("not given")]
     assert said == ([f"not given, so taken with {told}"] if told else [])
     assert stdout.splitlines()[0] == f"{out}: {held}"
+
+
+@pytest.mark.parametrize("cli", CLIS)
+@pytest.mark.skipif(sys.platform == "win32", reason="a Ctrl-C sent to one program is POSIX's")
+def test_ctrl_c_ends_a_capture_with_what_was_taken(cli, tmp_path):
+    """The first Ctrl-C ends a capture as its stop does: a stream written up to there, a wait for a trigger that never
+    comes told as such; before it, that it waits."""
+    import signal
+    import time
+
+    def stopped(out, *args):
+        p = subprocess.Popen([*cli, "capture", "--source", "demo:buses", *args, "-o", str(out)], text=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler))
+        time.sleep(2.5)
+        p.send_signal(signal.SIGINT)
+        try:
+            return p, *p.communicate(timeout=20)
+        finally:
+            p.kill()
+
+    f = tmp_path / "s.wireskein"
+    p, out, err = stopped(f, "--mode", "stream", "--duration", "60")
+    assert p.returncode == 0 and "stopped by Ctrl-C" in err and f.exists() and "8 logic channels" in out, err
+    f = tmp_path / "t.wireskein"
+    p, out, err = stopped(f, "--soft-trigger", "uart(RX,57600)=0x55", "--post", "1ms")
+    assert p.returncode == 1 and "waiting for uart(RX,57600)=0x55 until Ctrl-C" in err and "did not come" in err, err
+    assert not f.exists()

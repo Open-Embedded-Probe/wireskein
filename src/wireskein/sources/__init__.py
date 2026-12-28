@@ -178,7 +178,8 @@ def capture(source: str, request: Request, out: str | Path, attachments: dict | 
         if not _rust.captures_file(source):
             raise ValueError(f"keep='losses': a tally is the Rust drivers' (the demo device, an OEP probe on a route "
                              f"the Rust client opens, sigrok-cli's devices): {source} is taken by Python's sources")
-        _rust.capture_file(source, _rust._request_doc(request), out)
+        if _rust.capture_file(source, _rust._request_doc(request), out)[2]:
+            raise KeyboardInterrupt                  # (the tally till then is written)
         return out
     if request.mode == "stream" and request.spool_dir is None:
         request = dataclasses.replace(request, spool_dir=str(out.resolve().parent))

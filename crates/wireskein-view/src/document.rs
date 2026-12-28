@@ -278,7 +278,7 @@ impl Document {
             .parts
             .into_iter()
             .nth(part)
-            .ok_or(format!("part {part} of {n_parts}"))?;
+            .ok_or_else(|| wireskein_io::no_part(part, n_parts))?;
         let n = p.ticks;
         let io_lines = Arc::new(std::mem::take(&mut p.lines));
         let mut lines = vec![];
@@ -635,7 +635,7 @@ impl Document {
                 if part == 0 {
                     Ok(Document::synth(*changes, *lines))
                 } else {
-                    Err(format!("part {part} of 1"))
+                    Err(wireskein_io::no_part(part, 1))
                 }
             }
         }

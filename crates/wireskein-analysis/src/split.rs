@@ -530,7 +530,8 @@ pub(crate) fn join_items(per: &[(&Piece, &Value)]) -> Vec<Value> {
     out
 }
 
-/// A layer of parallel lists keyed by time ("t" or "s"), joined the same way; other keys the first piece's.
+/// A layer of parallel lists keyed by time ("t" or "s"), joined the same way, a row per data line and a UART's bytes
+/// ("hex": two characters a byte) too; other keys the first piece's.
 pub(crate) fn join_columns(per: &[(&Piece, &Value)]) -> Value {
     let first = per[0].1.as_object().unwrap();
     let tkey = if first.contains_key("t") { "t" } else { "s" };
@@ -541,6 +542,7 @@ pub(crate) fn join_columns(per: &[(&Piece, &Value)]) -> Value {
         .collect();
     let cols: Vec<&String> = first.iter().filter(|(_, v)| v.is_array()).map(|(k, _)| k).collect();
     let mut acc: Map<String, Value> = cols.iter().map(|k| ((*k).clone(), json!([]))).collect();
+    let mut text = String::new();
     for (p, lay) in per {
         let t: Vec<i64> = lay[tkey]
             .as_array()
@@ -561,12 +563,30 @@ pub(crate) fn join_columns(per: &[(&Piece, &Value)]) -> Value {
                 a.extend(keep.iter().map(|&i| json!(t[i])));
             } else if v.len() == t.len() {
                 a.extend(keep.iter().map(|&i| v[i].clone()));
+            } else if !v.is_empty() && v.iter().all(|r| r.as_array().is_some_and(|r| r.len() == t.len())) {
+                if a.is_empty() {
+                    a.extend(v.iter().map(|_| json!([])));
+                }
+                for (r, row) in a.iter_mut().zip(&v) {
+                    if let Some(r) = r.as_array_mut() {
+                        r.extend(keep.iter().map(|&i| row[i].clone()));
+                    }
+                }
             } else if a.is_empty() {
                 a.extend(v);
             }
         }
+        if let Some(x) = lay.get("hex").and_then(|x| x.as_str())
+            && x.len() == 2 * t.len()
+            && x.is_ascii()
+        {
+            text.extend(keep.iter().map(|&i| &x[2 * i..2 * i + 2]));
+        }
     }
     out.extend(acc);
+    if first.get("hex").is_some_and(|x| x.is_string()) {
+        out.insert("hex".into(), json!(text));
+    }
     Value::Object(out)
 }
 
@@ -682,8 +702,10 @@ pub fn analyze(
     let buses: Vec<Value> = keep
         .iter()
         .map(|c| {
-            let params: Map<String, Value> = ["baud", "mode", "word_bits"]
+            // (a UART's idle level too: a piece begun inside a stream may frame at either)
+            let params: Map<String, Value> = ["baud", "mode", "word_bits", "idle"]
                 .iter()
+                .filter(|k| **k != "idle" || c["protocol"] == "uart")
                 .filter_map(|k| c["params"].get(*k).map(|v| (k.to_string(), v.clone())))
                 .collect();
             json!({"protocol": c["protocol"], "pins": c["roles"], "params": params})

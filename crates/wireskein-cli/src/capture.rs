@@ -469,6 +469,13 @@ fn args_request(a: &Args) -> Result<Request, String> {
         if t.count.is_none() && a.get("--duration").is_none() {
             return Err("--soft-trigger with --segments 0 (until stopped): give --duration".into());
         }
+        if a.get("--duration").is_none() {
+            let what = match spec.trim() {
+                "end" => "taking".to_string(),
+                s => format!("waiting for {s}"),
+            };
+            eprintln!("note: {what} until Ctrl-C (--duration S: at most S seconds)");
+        }
         req.samples = 0;
         req.soft_trigger = Some(t);
     } else {

@@ -40,7 +40,7 @@ pub fn note(args: &[String]) -> ExitCode {
             println!("{n}");
             ExitCode::SUCCESS
         }
-        Err(e) => fail("note", &py_error(&e)),
+        Err(e) => fail("note", &py_error(&e, file)),
     }
 }
 
@@ -63,6 +63,7 @@ pub fn attach(args: &[String]) -> ExitCode {
     let data = match (src, a.get("--text")) {
         (Some(s), None) => match std::fs::read(s) {
             Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fail("attach", &format!("{s}: no such file")),
             Err(e) => return fail("attach", &attach::os_error(&e, Path::new(s))),
         },
         (None, Some(t)) => t.as_bytes().to_vec(),
@@ -74,18 +75,19 @@ pub fn attach(args: &[String]) -> ExitCode {
     };
     match attach::attach(Path::new(file), name, &data, a.has("--replace")) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => fail("attach", &py_error(&e)),
+        Err(e) => fail("attach", &py_error(&e, file)),
     }
 }
 
 /// An error as Python's command line shows it: the exception's name before the message, but for ValueError,
-/// FileNotFoundError and BadZipFile (`cli.main`).
-fn py_error(e: &FileError) -> String {
+/// FileNotFoundError and BadZipFile (`cli.main`); file: the recording asked for.
+fn py_error(e: &FileError, file: &str) -> String {
     match e {
         FileError::Exists(m) => format!("FileExistsError: {m}"),
         FileError::Os(m) if m.starts_with("[Errno 13]") => format!("PermissionError: {m}"),
         FileError::Os(m) if m.starts_with("[Errno 21]") => format!("IsADirectoryError: {m}"),
         FileError::Os(m) => format!("OSError: {m}"),
-        FileError::NotFound(m) | FileError::BadZip(m) | FileError::Invalid(m) => m.clone(),
+        FileError::NotFound(_) => format!("{file}: no such file"),
+        FileError::BadZip(m) | FileError::Invalid(m) => m.clone(),
     }
 }
