@@ -262,8 +262,8 @@ provisional): another program or an AI agent reads its state (the recording, the
 list's rows in a range, the measurements of a range) and gives it the core's commands as JSON, with a token from a
 file only you can read ([interface](docs/interface.md) §7.1; from Python, `wireskein.gui_remote`). `wireskein mcp`
 is an MCP server over stdio that gives an AI agent the same as tools (the view and cursors, claims, rows, measurements
-with limits, periods, delays, a pattern, commands, markers and notes, exports), and analyses a file without the app
-too ([interface](docs/interface.md) §7.2; register it as `{"command": "wireskein", "args": ["mcp"]}`). Both give a
+with limits, periods, delays, a pattern, commands, markers and notes, exports), and without the app analyses a file and
+records from a device too ([interface](docs/interface.md) §7.2; register it as `{"command": "wireskein", "args": ["mcp"]}`). Both give a
 picture of the waveform (PNG; the app draws it itself, so its window may be hidden or minimised) and tell what
 changes (an analysis done, a capture's end, a marker, the view moved: `GET /api/events`, `gui_wait_event`).
 The automatic reading can be corrected: on a claim (its details, a results list row's menu, the waveform band's

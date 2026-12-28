@@ -19,7 +19,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 
 | 入口 | 使う場面 | コスト |
 | --- | --- | --- |
-| MCP サーバ `wireskein mcp` | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
+| MCP サーバ `wireskein mcp` | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）、取り込むツール（`list_devices`、`capture`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
 | コマンドライン `wireskein` / `wireskein-rs` | シェルを使えるエージェント、CI、スクリプト | 出力を絞れば小さい（§2）。`--mode all` の文書を丸ごと読むと大きい。終了コードと stderr の 1 行の要約はほとんどコストがかかりません |
 | デスクトップアプリのローカル API（`wireskein-gui --listen`、[インターフェース](interface.ja.md) §7.1） | 人が同じ記録を見ているとき、またはアプリの機能（測定、パターン検索、人に見せるマーカー）が要るとき | 状態と行はページ単位で取れます。スクリーンショットがいちばん高くつきます |
 
@@ -190,6 +190,8 @@ jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' 
 2. サンプリングレート: いちばん速いクロックの短いほうの High / Low に 5 サンプル以上、確実には 1 周期に 10 サンプル（[上手に取り込むには](capturing.ja.md) §2）。チャンネルには名前を付けます（`--channels NAME=ID,...`）。以後のすべての答えがその名前を使います。
 3. `wireskein capture ... -o FILE`。終了コード 1 で stderr に `INCOMPLETE` と出たら、データが欠落しています。ファイルには取れた分が残りますが、取り込みは失敗です（§4.3）。そのことを伝え、欠けのない記録として解析しないでください。終了コード 0 なら、標準出力に要約の行があります。
 4. そのファイルで §3.1 を行います。`quality.undersampled` が出たら、デバイスの上限までの範囲で、少なくとも `least_rate_hz` で取り込み直します。
+
+MCP では、同じことを `list_devices`、続けて `capture`（`source`、`path`、`channels`、`rate`、`samples` か `duration`）で行います。答えに要約が入っているので、§3.1 の手順 2 から続けてください。`complete` が false なら、手順 3 の「取り込みの失敗」です。使ってよいと利用者が考えている機材だけから取り込み、頼まれないかぎり、すでにある記録を置き換えないでください（`overwrite`）。
 
 ## 4. 結果の読み方
 

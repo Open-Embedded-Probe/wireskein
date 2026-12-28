@@ -577,7 +577,7 @@ The same for recorded runs: `wireskein verify` on the runs kept from earlier rel
 An AI agent works the loop as a person does on the command line: it runs `analyze`, `decode`, `verify`, reads the JSON and decides the next step. Give it:
 
 - **The commands and the documents.** `analyze --select` / `--window` / `--segment` / `--depth` pass only what a question needs; the reports carry measured values and reasons. Tell it the channel names and which spec or checks belong to which capture.
-- **The MCP server.** `wireskein mcp` serves MCP on stdio: `summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run` and `measure_file` without the app, and the `gui_` tools that read and drive the desktop app ([interface](interface.md) §7.2). Register it once:
+- **The MCP server.** `wireskein mcp` serves MCP on stdio: `summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run` and `measure_file` for files, `list_devices` and `capture` for recording, all without the app, and the `gui_` tools that read and drive the desktop app ([interface](interface.md) §7.2). Register it once:
 
   ```sh
   claude mcp add wireskein -- wireskein mcp

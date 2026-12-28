@@ -45,10 +45,11 @@ marker, the view moved). Times: ticks of the part (integers) or times typed like
 gui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). Without the app, on a file: start with
 summarize_file (the recording, the buses, how well they read, the verdict; a run's directory too), then read_items
 (a bus's items a page at a time), analyze_file / decode_file (narrowed: select, window), survey_file, verify_run,
-measure_file. Capturing is not a tool here: it drives hardware (the command line's `wireskein capture`). Resources: the app's tabs, each tab's state, claims and picture, and a file's overview or
-analysis without the app (wireskein://file/survey?path=..., wireskein://file/analysis?path=...); subscribe to one
-to be told when it changes, and the templates' arguments (tab, path, mode) complete. Prompts: analyze_recording,
-find_pattern, check_timing.
+measure_file. To record: list_devices, then capture (it drives the device and writes a new file; the client may ask
+the user first), which answers with the recording's summary. Resources: the app's tabs, each tab's state, claims and
+picture, and a file's overview or analysis without the app (wireskein://file/survey?path=...,
+wireskein://file/analysis?path=...); subscribe to one to be told when it changes, and the templates' arguments (tab,
+path, mode) complete. Prompts: analyze_recording, find_pattern, check_timing.
 """
 
 LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
@@ -774,6 +775,51 @@ class Server:
         notes = [n for n in notes if not n.startswith(("INCOMPLETE", "  after part", "  ..."))]
         return {**doc, **({"notes": notes} if notes else {})}
 
+    def t_list_devices(self, a: dict) -> Any:
+        """`wireskein capture --list`: the devices seen now."""
+        p = self._cli(["capture", "--list", *([f"--source={a['source']}"] if a.get("source") else [])],
+                      float(a.get("timeout", 60)))
+        if p.returncode:
+            raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+        rows = [ln.split("\t", 1) for ln in p.stdout.splitlines() if ln.strip()]
+        notes = [ln for ln in p.stderr.splitlines() if ln.strip()]
+        return {"devices": [{"source": r[0], "label": r[1] if len(r) > 1 else ""} for r in rows],
+                **({"notes": notes} if notes else {})}
+
+    def t_capture(self, a: dict) -> Any:
+        """`wireskein capture`: a recording taken into a new file, then its summary."""
+        out = Path(_abs(a["path"]))
+        if out.exists() and not a.get("overwrite"):
+            raise ToolError(f"{out} is there already: another path, or overwrite true")
+        if not out.parent.is_dir():
+            raise ToolError(f"no directory {out.parent}")
+        if not (a.get("channels") or a.get("analog")):
+            raise ToolError("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}")
+        args = ["capture", f"--source={a['source']}", f"--output={out}"]
+        for k in CAPTURE_OPTIONS:
+            v = a.get(k)
+            if v is None or v == "" or v == {} or v == []:
+                continue
+            if isinstance(v, dict):                             # {name: line}
+                v = ",".join(f"{n}={i}" for n, i in v.items())
+            elif isinstance(v, (list, tuple)):
+                v = ",".join(map(str, v))
+            args.append(f"--{k.replace('_', '-')}={v}")
+        # (the command line ends by itself, at its own timeout: this one is for a command that hangs)
+        wait = float(a.get("timeout") or 10) + (parse_seconds(a["duration"]) if a.get("duration") else 0)
+        p = self._cli(args, wait + 120)
+        said = [ln for ln in (p.stdout + "\n" + p.stderr).splitlines() if ln.strip()]
+        lost = any(ln.startswith("INCOMPLETE") for ln in said)
+        if p.returncode and not (lost and out.exists()):
+            raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+        r = {"path": str(out), "complete": not lost, "said": said}
+        if a.get("summary", True):
+            try:
+                r["summary"] = self.t_summarize_file({"path": str(out)})
+            except ToolError as e:                              # (the recording is there all the same)
+                r["summary_error"] = str(e)
+        return r
+
     def t_gui_summary(self, a: dict) -> Any:
         return self.req("GET", "/api/summary", {"tab": a.get("tab")})
 
@@ -1116,6 +1162,11 @@ APP_RETRY = float(os.environ.get("WIRESKEIN_MCP_APP_RETRY") or 5.0)
 RO = {"readOnlyHint": True, "openWorldHint": False}
 RW = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
 
+# what `capture` hands to the command line's options of the same names
+CAPTURE_OPTIONS = ("channels", "analog", "rate", "samples", "analog_rate", "analog_samples", "mode", "duration",
+                   "segments", "trigger", "pretrigger", "soft_trigger", "post", "threshold", "on_loss", "timeout",
+                   "note")
+
 SETUP_NOTE = ("`setup`: the core's commands for this panel applied first, in turn (each the inner value: "
               "{X: value} is sent as {\"%s\": {X: value}})")
 
@@ -1405,6 +1456,55 @@ TOOLS: dict[str, dict] = {
               "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},
               "timeout": {"type": "number", "default": 600}}, ["path", "spec"], tab=False),
         Server.t_decode_file, {"readOnlyHint": True, "openWorldHint": False}),
+    "list_devices": _tool(
+        "Devices to record with (no app)",
+        "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture "
+        "takes) and label. source: only a kind's (oep, sigrok, demo). The demo device (demo:...) needs no hardware.",
+        _obj({"source": {"type": "string", "description": "A kind: oep, sigrok, demo."},
+              "timeout": {"type": "number", "default": 60}}, [], tab=False),
+        Server.t_list_devices, {"readOnlyHint": True, "openWorldHint": True}),
+    "capture": _tool(
+        "Record from a device (no app)",
+        "Takes a recording with a logic analyzer or a probe (`wireskein capture`) into a new file, and answers with "
+        "its path, complete, what was said and its summary (as summarize_file's). It drives the device: only one the "
+        "user means to be used. Give the lines (channels; a wrong one's error names the device's lines), the rate (5 "
+        "samples at least in the fastest clock's shortest high or low; summary's undersampled tells when it was too "
+        "slow) and how long: samples (into "
+        "the device's memory) or mode stream with duration. trigger waits for an edge or a level. complete false: "
+        "data was lost, the capture failed (what was taken is kept): a lower rate or fewer lines.",
+        _obj({"source": {"type": "string", "description": "As list_devices gives it, e.g. demo:buses."},
+              "path": {"type": "string", "description": "The file to write, .wireskein (or .sr)."},
+              "channels": {"type": ["object", "array", "string"],
+                           "description": "Logic lines: {name: the device's line}, e.g. {\"SCL\": \"D0\"}, or the "
+                                          "device's lines alone, [\"D0\", \"D1\"]."},
+              "analog": {"type": ["object", "array", "string"],
+                         "description": "Analog lines, as channels ({name: \"LINE@RANGE\"})."},
+              "rate": {"type": ["string", "number"], "description": "Samples a second: \"20M\", \"500k\"."},
+              "samples": {"type": ["string", "number"], "description": "How many samples: \"1M\", 200000."},
+              "analog_rate": {"type": ["string", "number"], "description": "The analog lines' (rate by default)."},
+              "analog_samples": {"type": ["string", "number"]},
+              "mode": {"type": "string", "enum": ["oneshot", "stream", "repeat"],
+                       "description": "oneshot (the default): samples, in the device's memory; stream: duration, "
+                                      "sent as it is taken; repeat: segments acquisitions of samples."},
+              "duration": {"type": "string", "description": "stream: how long, \"2s\", \"500ms\"."},
+              "segments": {"type": "integer", "minimum": 0},
+              "trigger": {"type": "string", "description": "NAME:rise|fall|both|high|low, or an analog line's "
+                                                           "NAME:rise|fall|high|low:VOLTS."},
+              "pretrigger": {"type": ["string", "number"], "description": "Samples kept before the trigger."},
+              "soft_trigger": {"type": "string", "description": "A stream's trigger looked for on the host: "
+                               "'A=rise,B=1', 'A=fall,pulse(A)>10us', 'uart(RX,115200)=0x55', "
+                               "'i2c(SCL,SDA)=0x50/w'; with pretrigger, post and segments."},
+              "post": {"type": ["string", "number"], "description": "soft_trigger: samples or a time kept after."},
+              "threshold": {"type": ["string", "number"], "description": "The logic threshold in volts, for a "
+                                                                         "device that sets one."},
+              "on_loss": {"type": "string", "enum": ["stop", "continue"]},
+              "note": {"type": "string", "description": "A note kept in the recording."},
+              "overwrite": {"type": "boolean", "default": False, "description": "Replace a file that is there."},
+              "summary": {"type": "boolean", "default": True},
+              "timeout": {"type": "number", "default": 10, "description": "Seconds to wait for the trigger and the "
+                                                                          "capture."}},
+             ["source", "path", "rate"], tab=False),
+        Server.t_capture, {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}),
 }
 
 

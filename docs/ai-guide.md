@@ -19,7 +19,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 
 | Way | When | What it costs |
 | --- | --- | --- |
-| The MCP server, `wireskein mcp` | An agent with an MCP client. Files without the app (`summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run`, `measure_file`); the desktop app's tab with it (`gui_*`) | The least: every answer is summarised and capped by default (`max_items`, `max_chars`) |
+| The MCP server, `wireskein mcp` | An agent with an MCP client. Files without the app (`summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run`, `measure_file`) and recording (`list_devices`, `capture`); the desktop app's tab with it (`gui_*`) | The least: every answer is summarised and capped by default (`max_items`, `max_chars`) |
 | The command line, `wireskein` / `wireskein-rs` | An agent with a shell, CI, scripts | Small when the output is narrowed (§2); a whole `--mode all` document is large. Exit codes and stderr's one-line summaries cost almost nothing |
 | The desktop app's local API (`wireskein-gui --listen`, [interface](interface.md) §7.1) | A person is looking at the same recording, or the agent needs the app's tools (measurements, the pattern search, markers a person sees) | The state and the rows are paged; a screenshot costs the most |
 
@@ -190,6 +190,8 @@ A line that carries no bus (an enable, an interrupt, a PWM): `states FILE --pin 
 2. The rate: at least 5 samples in the shortest high or low of the fastest clock, 10 a period to be sure ([capturing](capturing.md) §2). Name the channels (`--channels NAME=ID,...`): the names are what every later answer uses.
 3. `wireskein capture ... -o FILE`. Exit 1 with `INCOMPLETE` on stderr: data was lost; the file keeps what was taken but the capture failed (§4.3). Say so; do not analyse it as if it were whole. Exit 0: its summary lines are on stdout.
 4. Then §3.1 on the file. A `quality.undersampled` there: capture again at `least_rate_hz` at least, up to the device's limit.
+
+Over MCP the same steps are `list_devices`, then `capture` (`source`, `path`, `channels`, `rate`, `samples` or `duration`). Its answer already holds the summary, so go on from §3.1's step 2; `complete` false is the failed capture of step 3. Record only from a device the user means you to use, and never replace a recording without being asked (`overwrite`).
 
 ## 4. Reading the results
 

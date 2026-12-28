@@ -577,7 +577,7 @@ exit ${status:-0}
 AI エージェントは、人がコマンドラインでするのと同じように流れを回します。`analyze`、`decode`、`verify` を動かし、JSON を読み、次の手を決めます。渡すものは次のとおりです。
 
 - **コマンドと文書。** `analyze --select` / `--window` / `--segment` / `--depth` で、問いに必要な分だけを渡せます。レポートには測定値と理由が入っています。チャンネル名と、どの取り込みデータにどのスペックやチェックが対応するかを伝えてください。
-- **MCP サーバ。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える `summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file` と、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
+- **MCP サーバ。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える、ファイルを読むツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と取り込むツール（`list_devices`、`capture`）、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
 
   ```sh
   claude mcp add wireskein -- wireskein mcp

@@ -20,7 +20,7 @@ DATA = Path(__file__).resolve().parent / "data"
 TOKEN = "k" * 64
 PNG = b"\x89PNG\r\n\x1a\n"
 FILE_TOOLS = {"summarize_file", "analyze_file", "decode_file", "read_items", "survey_file", "verify_run",
-              "measure_file"}
+              "measure_file", "list_devices", "capture"}
 
 
 class _App(BaseHTTPRequestHandler):
@@ -589,6 +589,57 @@ def test_the_tools_for_files():
             assert not ms["isError"], ms["content"][0]["text"]
             assert [i["name"] for i in ms["structuredContent"]["items"]] == ["rises"]
             assert ms["structuredContent"]["items"][0]["value"] > 0
+    finally:
+        m.close()
+
+
+def test_recording_from_a_device(tmp_path):
+    """list_devices and capture, on the demo device (no hardware): a new file, never one that is there."""
+    m = Mcp()
+    try:
+        tools = {t["name"]: t for t in m.ask("tools/list")["result"]["tools"]}
+        assert tools["capture"]["annotations"]["readOnlyHint"] is False
+        r = m.call("list_devices", source="demo")
+        assert not r["isError"], r["content"][0]["text"]
+        assert "demo:buses" in [d["source"] for d in r["structuredContent"]["devices"]]
+        f = tmp_path / "a.wireskein"
+        want = {"source": "demo:buses?lines=8", "path": str(f), "rate": "10M", "samples": "200k",
+                "channels": {"A": "D0", "B": "D1", "C": "D2"}, "note": "-x, by an agent"}
+        r = m.call("capture", **want)
+        assert not r["isError"], r["content"][0]["text"]
+        s = r["structuredContent"]
+        assert s["path"] == str(f) and f.exists() and s["complete"] is True
+        assert s["summary"]["format"] == "wireskein-summary/1"
+        assert [c if isinstance(c, str) else c["name"] for c in s["summary"]["recording"]["channels"]] == [
+            "A", "B", "C"]
+        before = f.read_bytes()
+        r = m.call("capture", **want)
+        assert r["isError"] and "overwrite" in r["content"][0]["text"] and f.read_bytes() == before
+        r = m.call("capture", **want, overwrite=True, summary=False)
+        assert not r["isError"] and "summary" not in r["structuredContent"]
+        # a line the device has not: its error names those it has; none given: said
+        r = m.call("capture", **{**want, "path": str(tmp_path / "b.wireskein"), "channels": ["nope"]})
+        assert r["isError"] and "D7" in r["content"][0]["text"]
+        r = m.call("capture", **{**want, "path": str(tmp_path / "b.wireskein"), "channels": {}})
+        assert r["isError"] and "channels" in r["content"][0]["text"]
+    finally:
+        m.close()
+
+
+def test_a_capture_that_lost_data(tmp_path):
+    """Exit 1 with INCOMPLETE and the file kept: an answer with complete false; any other failure: an error."""
+    fake = tmp_path / "fake.py"
+    fake.write_text("import sys\nout = [x for x in sys.argv if x.startswith('--output=')][0][9:]\n"
+                    "if '--mode=stream' not in sys.argv: sys.exit('no such device')\n"
+                    "open(out, 'w').close()\nprint('INCOMPLETE: 1 loss', file=sys.stderr)\nsys.exit(1)\n")
+    m = Mcp(env={"WIRESKEIN_MCP_CLI": f"{sys.executable} {fake}"})
+    try:
+        want = {"source": "oep:x", "path": str(tmp_path / "a.wireskein"), "channels": ["D0"], "rate": "10M",
+                "summary": False}
+        s = m.call("capture", **want, mode="stream", duration="1s")["structuredContent"]
+        assert s["complete"] is False and s["said"] == ["INCOMPLETE: 1 loss"]
+        r = m.call("capture", **{**want, "path": str(tmp_path / "b.wireskein")})
+        assert r["isError"] and "no such device" in r["content"][0]["text"]
     finally:
         m.close()
 
