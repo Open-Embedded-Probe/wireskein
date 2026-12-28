@@ -24,7 +24,7 @@
 use crate::Session;
 use crate::analysis::{Analysis, Claim, Unanswered};
 use crate::document::Document;
-use crate::plan::counted;
+use crate::plan::{counted, fill};
 use crate::run::{RunStatus, RunView};
 use crate::text::{Lang, tr};
 use serde::{Deserialize, Serialize};
@@ -542,14 +542,6 @@ fn trim(v: f64, digits: usize) -> String {
     } else {
         s
     }
-}
-
-fn fill(template: &str, args: &[(&str, String)]) -> String {
-    let mut s = template.to_string();
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
-    }
-    s
 }
 
 /// The recording open.

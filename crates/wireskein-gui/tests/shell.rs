@@ -324,7 +324,7 @@ fn set_conditions_leads_to_them_in_the_capture_settings() {
     settle(&mut h);
     h.state_mut().show_tab(Tab::Summary);
     h.run_steps(3);
-    assert!(h.get_all_by_label_contains("Pass (1 checks)").count() >= 1);
+    assert!(h.get_all_by_label_contains("Pass (1 check)").count() >= 1);
     assert!(h.query_by_label("Set conditions").is_none());
 }
 
@@ -621,7 +621,7 @@ fn a_range_is_narrowed_to_said_in_words_and_opened_in_a_tab() {
     h.get_by_label("Hide scene").click_accesskit();
     h.run_steps(3);
     assert_eq!(h.state().s.n_markers_hidden(), 1);
-    let _ = h.get_by_label("1 markers hidden");
+    let _ = h.get_by_label("1 marker hidden");
     let _ = h.get_by_label("Show scene");
 }
 
