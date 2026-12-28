@@ -1331,6 +1331,8 @@ pub const LIN_MIN_BAUD: f64 = 900.0;
 pub const LIN_MAX_BAUD: f64 = 21000.0;
 const LIN_USUAL: [f64; 6] = [2400.0, 4800.0, 9600.0, 10417.0, 19200.0, 20000.0];
 const LIN_USUAL_NEAR: f64 = 0.03;
+/// A break of LIN's is 13 bits at least as the master sends it, 11 as a slave has to take it (a margin off).
+const LIN_BREAK_BITS: f64 = 10.6;
 
 /// Whether a rate is one of LIN's usual ones.
 fn lin_usual(baud: f64) -> bool {
@@ -1351,6 +1353,24 @@ pub const DMX_GRID_SPAN: f64 = 0.4;
 
 fn q4(n: f64) -> f64 {
     1.0 - (-n / 4.0).exp()
+}
+
+/// The bit time (in samples) that LIN's sync byte gives, the first after a break: a low run of 11 bits or more, the
+/// delimiter, then the byte 0x55's start bit and eight data bits, nine runs of a bit each.
+fn lin_sync_unit(ch: &Channel, n: i64) -> Option<f64> {
+    let (_, length, level) = runs(ch, n);
+    // (the break, the delimiter, the nine; the run after them, the stop bit's, is at least one)
+    (0..length.len().saturating_sub(11)).find_map(|i| {
+        let nine = &length[i + 2..i + 11];
+        let u = nine.iter().sum::<i64>() as f64 / 9.0;
+        (level[i] == 0
+            && u >= 3.0
+            && length[i] as f64 >= LIN_BREAK_BITS * u
+            && length[i + 1] as f64 >= 0.5 * u
+            && length[i + 11] as f64 >= 0.7 * u
+            && nine.iter().all(|&l| (l as f64 - u).abs() <= 0.25 * u + 1.0))
+        .then_some(u)
+    })
 }
 
 /// LIN on a UART reading's characters (`staged.LinPlugin`): break, sync 0x55, the PID's parity, the checksum; scored by the bits of evidence they hold, frames of 0x55 alone (a clock's bursts) none.
@@ -1393,6 +1413,10 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
     // (one frame alone at a rate LIN has: a remote control's code of zeros is a 0x55 of 1700 baud, its bytes each with
     // its complement a checksum now and then)
     if !count.enough() || (n == 1 && !lin_usual(baud)) {
+        return None;
+    }
+    // (a Manchester code's lead-in after a long low: its 0x55s go on through the identifier, and no checksum holds)
+    if count.checksum == 0 && count.silent == 0 && frames.iter().all(|f| f["id"] == 0x15) {
         return None;
     }
     let passed = count.passed();
@@ -1868,6 +1892,24 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
             let idle = r.params["idle"].as_u64().unwrap_or(1) as u8;
             let k = r.params["deglitch"].as_i64().unwrap_or(0);
             extra.extend(lin_of(view, ch.name, &r.chars, r.unit, idle, k));
+        }
+        // LIN at the bit time its own sync byte gives, where no reading was one: a frame alone has too few characters
+        // to tell the rate by
+        if hint.baud.is_none()
+            && hint.idle != Some(0)
+            && extra.iter().all(|c| c.protocol != "lin")
+            && let Some(u) = lin_sync_unit(ch, n)
+        {
+            let (start, length, level) = runs(ch, n);
+            let chs = chars(&start, &length, &level, 1, 0, n, u, DMX_CHAR_BITS);
+            // (every check of every frame: a Manchester code's lead-in is a 0x55 after a break as well)
+            extra.extend(lin_of(view, ch.name, &chs, u, 1, 0).filter(|c| {
+                let all = &c.evidence["frames"];
+                *all != 0
+                    && ["sync", "pid_parity", "checksum"]
+                        .iter()
+                        .all(|k| &c.evidence[*k] == all)
+            }));
         }
         for kind in ["lin", "dmx512"] {
             if let Some(b) = extra

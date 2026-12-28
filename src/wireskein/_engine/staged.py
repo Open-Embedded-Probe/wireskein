@@ -25,6 +25,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from . import beside
 from . import kernels as K
 from . import views as V
 from .views import BOUNCE_TICKS
@@ -2183,7 +2184,9 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             by[key][cs] = n
     out = []
     for (clk, data), per in by.items():
+        # (one whose transfers a latch tells apart has no select: no target of a select's bus)
         free = nocs.get((clk, data))
+        free = None if free is not None and free.metrics.get("latched") else free
         if len(per) < (1 if free is not None else 2) or clk not in sv.clocks:
             continue
         ci = sv.clocks[clk]
@@ -3125,6 +3128,14 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             if d is not None:
                 n.metrics["addresses"] = round(d, 4)
                 n.total = n.layer_score + 0.5 * (1 - n.layer_score) * d * n.layer_score
+    # and an SPI bus's with no select: a line of no other use that pulses once between every two of its transfers, a
+    # shift register's latch, says where they end as a select does
+    for n in roots:
+        if n.analyzer == "spi" and "cs" not in n.roles and n.output is not None:
+            clk, own = cap.channel(n.roles["clk"]), set(n.roles.values())
+            if any(beside.latched(c, clk) for c in cap.channels if c.name not in own):
+                n.metrics["latched"] = True
+                n.total = max(n.total, n.layer_score + 0.5 * (1 - n.layer_score) * n.layer_score)
     t0 = time.perf_counter()
     # unknown-sync only explains what no known protocol explains better: a
     # free-running clock "sampling" a known bus's pins must not win by pin count

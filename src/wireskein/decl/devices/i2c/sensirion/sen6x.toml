@@ -1,0 +1,395 @@
+# Written by hand from the data sheet: dust, gases, CO2 or formaldehyde, humidity and temperature in one; each kind
+# has a command of its own to read its values.
+format = "wireskein-device/1"
+
+[device]
+name = "SEN63C / SEN65 / SEN66 / SEN68"
+bus = "i2c"
+kind = "command_table"
+addresses = [0x6B]
+command_bytes = 2
+crc = { poly = 0x31, init = 0xFF, word = 2 }
+
+[[command]]
+code = 0x0021
+name = "start measuring"
+
+[[command]]
+code = 0x0104
+name = "stop measuring"
+
+[[command]]
+code = 0x0202
+name = "ready?"
+response = 3
+
+[[command]]
+code = 0x0471
+name = "read values (SEN63C)"
+response = 21
+
+[[command]]
+code = 0x0446
+name = "read values (SEN65)"
+response = 24
+
+[[command]]
+code = 0x0300
+name = "read values (SEN66)"
+response = 27
+
+[[command]]
+code = 0x0467
+name = "read values (SEN68)"
+response = 27
+
+[[command]]
+code = 0x0316
+name = "read numbers of particles"
+response = 15
+
+[[command]]
+code = 0x5607
+name = "clean the fan"
+
+[[command]]
+code = 0x60B2
+name = "temperature offset"
+
+[[command]]
+code = 0x6765
+name = "heat the sensor"
+
+[[command]]
+code = 0x6720
+name = "air pressure"
+response = 3
+
+[[command]]
+code = 0x6736
+name = "altitude"
+response = 3
+
+[[command]]
+code = 0x6711
+name = "CO2 calibrates itself"
+response = 3
+
+[[command]]
+code = 0x6707
+name = "calibrate CO2"
+response = 3
+
+[[command]]
+code = 0xD014
+name = "product name"
+response = 48
+
+[[command]]
+code = 0xD033
+name = "serial number"
+response = 48
+
+[[command]]
+code = 0xD100
+name = "firmware version"
+response = 3
+
+[[command]]
+code = 0xD206
+name = "status"
+response = 6
+
+[[command]]
+code = 0xD210
+name = "status, and clear it"
+response = 6
+
+[[command]]
+code = 0xD304
+name = "reset"
+
+[[value]]
+name = "PM1.0"
+of = [0x0471]
+type = "u16"
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM2.5"
+of = [0x0471]
+type = "u16"
+at = 3
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM4"
+of = [0x0471]
+type = "u16"
+at = 6
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM10"
+of = [0x0471]
+type = "u16"
+at = 9
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "humidity"
+of = [0x0471]
+type = "s16"
+at = 12
+per = 100
+digits = 2
+unit = "%RH"
+
+[[value]]
+name = "temperature"
+of = [0x0471]
+type = "s16"
+at = 15
+per = 200
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "CO2"
+of = [0x0471]
+type = "u16"
+at = 18
+digits = 0
+unit = "ppm"
+
+[[value]]
+name = "PM1.0"
+of = [0x0446]
+type = "u16"
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM2.5"
+of = [0x0446]
+type = "u16"
+at = 3
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM4"
+of = [0x0446]
+type = "u16"
+at = 6
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM10"
+of = [0x0446]
+type = "u16"
+at = 9
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "humidity"
+of = [0x0446]
+type = "s16"
+at = 12
+per = 100
+digits = 2
+unit = "%RH"
+
+[[value]]
+name = "temperature"
+of = [0x0446]
+type = "s16"
+at = 15
+per = 200
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "VOC index"
+of = [0x0446]
+type = "s16"
+at = 18
+per = 10
+digits = 1
+
+[[value]]
+name = "NOx index"
+of = [0x0446]
+type = "s16"
+at = 21
+per = 10
+digits = 1
+
+[[value]]
+name = "PM1.0"
+of = [0x0300]
+type = "u16"
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM2.5"
+of = [0x0300]
+type = "u16"
+at = 3
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM4"
+of = [0x0300]
+type = "u16"
+at = 6
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM10"
+of = [0x0300]
+type = "u16"
+at = 9
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "humidity"
+of = [0x0300]
+type = "s16"
+at = 12
+per = 100
+digits = 2
+unit = "%RH"
+
+[[value]]
+name = "temperature"
+of = [0x0300]
+type = "s16"
+at = 15
+per = 200
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "VOC index"
+of = [0x0300]
+type = "s16"
+at = 18
+per = 10
+digits = 1
+
+[[value]]
+name = "NOx index"
+of = [0x0300]
+type = "s16"
+at = 21
+per = 10
+digits = 1
+
+[[value]]
+name = "CO2"
+of = [0x0300]
+type = "u16"
+at = 24
+digits = 0
+unit = "ppm"
+
+[[value]]
+name = "PM1.0"
+of = [0x0467]
+type = "u16"
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM2.5"
+of = [0x0467]
+type = "u16"
+at = 3
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM4"
+of = [0x0467]
+type = "u16"
+at = 6
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "PM10"
+of = [0x0467]
+type = "u16"
+at = 9
+per = 10
+digits = 1
+unit = "ug/m3"
+
+[[value]]
+name = "humidity"
+of = [0x0467]
+type = "s16"
+at = 12
+per = 100
+digits = 2
+unit = "%RH"
+
+[[value]]
+name = "temperature"
+of = [0x0467]
+type = "s16"
+at = 15
+per = 200
+digits = 2
+unit = "°C"
+
+[[value]]
+name = "VOC index"
+of = [0x0467]
+type = "s16"
+at = 18
+per = 10
+digits = 1
+
+[[value]]
+name = "NOx index"
+of = [0x0467]
+type = "s16"
+at = 21
+per = 10
+digits = 1
+
+[[value]]
+name = "formaldehyde"
+of = [0x0467]
+type = "u16"
+at = 24
+per = 10
+digits = 1
+unit = "ppb"

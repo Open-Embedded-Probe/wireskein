@@ -14,6 +14,8 @@ TRY_BITS = 11                                                      # the request
 SWITCH_BITS = 16
 MET_BITS = 46                                                      # a read answered: the turnarounds, 32 bits, parity
 EVIDENCE_BITS = 8
+MET_ONCE = 0.8                                                     # the most a connection scores that is one read of
+MET_ALL = 0.9                                                      # DPIDR answered, and its share of the bus's bits
 
 
 def tries(bits, t) -> tuple[list[dict], int]:
@@ -62,8 +64,14 @@ def met(bits, t) -> dict | None:
     return None
 
 
-def alone(n: int, switches: int, active: int, answered: bool = False) -> float:
-    """The score of tries no target answers, with no packet answered beside them (or that of DPIDR alone)."""
+def alone(n: int, switches: int, active: int, answered: int | None = None) -> float:
+    """The score of tries no target answers, with no packet answered beside them (or that of DPIDR alone, `answered`
+    its value)."""
+    # (that read alone, no switch before it: only where it is all there is, its value a DPIDR's, whose bit 0 is 1)
+    if answered is not None and not n and not switches:
+        whole = MET_BITS >= MET_ALL * active and answered & 1
+        return MET_ONCE * (1 - 0.5 ** (MET_BITS / EVIDENCE_BITS)) if whole else 0.0
+    answered = answered is not None
     if n + switches + answered < 2 or n + answered < 1:
         return 0.0
     bits = TRY_BITS * n + SWITCH_BITS * switches + MET_BITS * answered

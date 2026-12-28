@@ -376,7 +376,9 @@ how sure, may change between versions (the analysis is tuned on an evaluation co
 
 A command or two on an SPI bus are too few to tell what it is by: eight clocks and a line that moves are found on many
 pairs of lines. Where nothing on its lines is `confirmed` or `likely`, and their names say what they are (`CLK` or
-`SCK`, `CS`, `MOSI`, `MISO`, or the part's own `DI` and `DO`; `SDI` and `SDO` are read too, but do not say whose they are; `SPI1_SCK` with `SPI1_MISO`), the bus is
+`SCK`, `CS`, `MOSI`, `MISO`, or the part's own `DI` and `DO`; `SDI` and `SDO` are read too, but do not say whose they are; `SPI1_SCK` with `SPI1_MISO`;
+a shift register's, the 74HC595's `DATA`, `SER` or `DS` and `SRCLK` or `SHCP`, only where its latch `LATCH`, `RCLK` or `STCP` is
+among the lines), the bus is
 read as they say, under a verdict of its own: `named`. It is no evidence: `--require` does not take it for a bus found,
 and nothing raises it. Only whole bytes are read so. A JTAG is read so too, on lines named `TCK`, `TMS`, and `TDI` or
 `TDO` (`TMS/SWDIO` will do): what tells a JTAG is its instruction scans, and a debugger asking for one register again
@@ -476,6 +478,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `contact_bounce` | note | A button's or a switch's contact or a rotary encoder's (`other_lines` `contact`, `encoder`) changes several times as it closes or opens, from the first change to the last | `changes` |
 | `no_echo` | warn | An ultrasonic sensor's echo (`other_lines` `ultrasonic`) of 25 ms or more: nothing came back, and the time is no distance | |
 | `both_on` | warn | Both halves of a bridge (`other_lines` `bridge`) are on at once: it shorts its supply for that long | |
+| `odd_pulse` | warn | One pulse of a servo's (`other_lines` `servo`) is of another length than the one before it and the one after it, which are alike: the servo twitches. An interrupt that had to wait does so | `usual_s` (the others' length) |
 
 ### 4.3 The lines in no bus (other_lines)
 

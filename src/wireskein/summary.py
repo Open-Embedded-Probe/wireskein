@@ -221,7 +221,7 @@ FOUND = {
     "short_setup": "data late before the clock", "ringing": "ringing",
     "not_read": "read badly or not at all",
     "contact_bounce": "bouncing contact", "no_echo": "no echo came back",
-    "both_on": "both halves of a bridge on at once",
+    "both_on": "both halves of a bridge on at once", "odd_pulse": "a pulse unlike the others",
     "names_crossed": "lines read in other roles than their names say",
     "ten_bit_address": "perhaps an address of ten bits",
 }

@@ -15,6 +15,11 @@ const START_S: f64 = 20e-3;
 /// much against it.
 const TELLS: f64 = 5.0;
 const TELLS_CHECK: f64 = 6.0;
+/// The bits a status never has set (7, 5, 4 and 3, the last for the maker's own tests), a humidity (of 12) and a
+/// temperature (of 14).
+const NEVER_STATUS: u16 = 0xB8;
+const NEVER_HUMIDITY: u16 = 0xF000;
+const NEVER_TEMPERATURE: u16 = 0xC000;
 /// The share of the transactions that hold.
 const SHARE: f64 = 0.8;
 /// The share of the clock's edges that are of no transaction, at the most (with the data high: a new start's, no less).
@@ -112,7 +117,17 @@ fn read(clk: &Channel, dat: &Channel, rate: f64, k: i64) -> Option<Candidate> {
         // (the status is of the last one read or written; one not seen: the sensor's own, or the coarse one)
         let sum = byte(1 + long).filter(|_| whole && long > 0);
         let sent: Vec<u8> = [command].into_iter().chain(got.iter().copied()).collect();
-        let known = [status, 0, 1].into_iter().find(|&st| sum == Some(check(&sent, st)));
+        let raw = got.iter().fold(0u16, |a, &x| a << 8 | x as u16);
+        let never = match (whole, of) {
+            (true, "read status" | "write status") => NEVER_STATUS,
+            (true, "humidity") => NEVER_HUMIDITY,
+            (true, "temperature") => NEVER_TEMPERATURE,
+            _ => 0,
+        };
+        // (a value no sensor gives: two clocks side by side now and then have a check that holds)
+        let known = [status, 0, 1]
+            .into_iter()
+            .find(|&st| raw & never == 0 && sum == Some(check(&sent, st)));
         if let Some(st) = known {
             told += TELLS_CHECK;
             status = st;
@@ -129,7 +144,6 @@ fn read(clk: &Channel, dat: &Channel, rate: f64, k: i64) -> Option<Candidate> {
         } else if !whole {
             format!("{of}: not measured")
         } else {
-            let raw = got.iter().fold(0u16, |a, &x| a << 8 | x as u16);
             if long > 0 {
                 row.insert("raw".into(), json!(raw));
             }
@@ -157,7 +171,10 @@ fn read(clk: &Channel, dat: &Channel, rate: f64, k: i64) -> Option<Candidate> {
             }
         };
         row.insert("text".into(), json!(text));
-        row.insert("ok".into(), json!(whole && (sum.is_none() || known.is_some())));
+        row.insert(
+            "ok".into(),
+            json!(whole && raw & never == 0 && (sum.is_none() || known.is_some())),
+        );
         rows.push(row);
     }
     let share = held as f64 / (begins.len() - cut).max(1) as f64;
@@ -285,6 +302,19 @@ mod tests {
         let rows = b.rows().unwrap();
         assert_eq!([0, 1, 2].map(|k| rows[k]["ok"] == true), [true, false, false]);
         assert_eq!(rows[2]["text"], "temperature: no answer");
+    }
+
+    #[test]
+    fn what_no_sensor_says() {
+        // (a status with bits that are never set, whose check holds: two clocks side by side)
+        let mut b = Bus::default();
+        whole(&mut b, &[7, 0xC1], 0);
+        whole(&mut b, &[7, 0xC1], 0);
+        assert!(b.rows().is_none());
+        // (the battery's end and the heater)
+        let mut b = Bus::default();
+        whole(&mut b, &[7, 0x44], 0);
+        assert_eq!(b.rows().unwrap()[0]["text"], "read status: 0x44");
     }
 
     #[test]

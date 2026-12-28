@@ -35,8 +35,9 @@ def _transfers(clock) -> list[tuple[int, int]] | None:
     return [(int(p[0]), int(p[-1])) for p in parts]
 
 
-def _latch(c, clock, rate: float) -> dict | None:
-    """A pulse of a line between every two of a clock's transfers: how many, how long, low or high, which it is by."""
+def latched(c, clock) -> list[tuple[int, int, int, int]] | None:
+    """The pulses of a line, one between every two of a clock's transfers and none in them: [(the transfer's end, the
+    pulse, the next one's start)]."""
     e = np.asarray(c.edges, dtype=np.int64)
     if not 2 * (TRANSFERS - 1) <= len(e) <= len(clock.edges) // 4 or (t := _transfers(clock)) is None:
         return None
@@ -48,6 +49,14 @@ def _latch(c, clock, rate: float) -> dict | None:
         if len(p) != 2 or p[1] - p[0] > PULSE * (start - end):
             return None
         pulses.append((end, int(p[0]), int(p[1]), start))
+    return pulses
+
+
+def _latch(c, clock, rate: float) -> dict | None:
+    """Such pulses: how many, how long, low or high, which transfer they are by."""
+    if (pulses := latched(c, clock)) is None:
+        return None
+    e = np.asarray(c.edges, dtype=np.int64)
     low = (int(c.initial) + int(np.searchsorted(e, pulses[0][1], side="right"))) % 2 == 0
     before = _middle([p[3] - p[2] for p in pulses]) < _middle([p[1] - p[0] for p in pulses])
     return {"line": c.name, "does": "latch", "with": clock.name, "pulses": len(e) // 2, "low": low,

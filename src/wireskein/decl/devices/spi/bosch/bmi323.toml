@@ -1,0 +1,11 @@
+# On SPI: its registers as on I2C, a byte with nothing in it before what is read.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI323"
+bus = "spi"
+kind = "register_map"
+like = "i2c/bosch/bmi323.toml"
+skip = 1
+
+

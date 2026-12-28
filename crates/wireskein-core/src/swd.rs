@@ -19,6 +19,10 @@ pub const SELECTED: f64 = 0.5; // packets a chip select frames keep this share o
 pub const RESET_ONES: usize = 50;
 pub const SWITCH_ONES: usize = 8; // before the switch: a line reset's, or its last ones where the capture begins
 const DPIDR: [u8; 8] = [1, 0, 1, 0, 0, 1, 0, 1]; // start, DP, R, A 00, parity, stop, park
+/// The most a connection scores that is one read of DPIDR answered and nothing else, and the share of the bus's bits it
+/// has to be.
+pub const MET_ONCE: f64 = 0.8;
+pub const MET_ALL: f64 = 0.9;
 const SWITCH: [u8; 16] = [0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1];
 pub const TRY_BITS: usize = 11; // the request and the ACK
 
@@ -242,7 +246,15 @@ fn read(view: &View, clk: &Channel, dio: &Channel, as_is: bool, early: bool) -> 
     let kept = kept || (coverage >= FILLED && sound >= FILLING);
     let met = met(&sampled, &rises, &all);
     let known = TRY_BITS * nobody.len() + SWITCH.len() * switches + if met { covered } else { 0 };
-    let alone = if (nobody.is_empty() && !met) || nobody.len() + switches + (met as usize) < 2 {
+    // (that read alone, no switch before it: only where it is all there is, its value a DPIDR's, whose bit 0 is 1)
+    let once = met
+        && nobody.is_empty()
+        && switches == 0
+        && known as f64 >= MET_ALL * busy as f64
+        && all[0]["data"].as_u64().is_some_and(|d| d & 1 == 1);
+    let alone = if once {
+        MET_ONCE * (1.0 - 0.5f64.powf(known as f64 / EVIDENCE_BITS))
+    } else if (nobody.is_empty() && !met) || nobody.len() + switches + (met as usize) < 2 {
         0.0
     } else {
         (1.0 - 0.5f64.powf(known as f64 / EVIDENCE_BITS)) * (known as f64 / busy.max(1) as f64).min(1.0)

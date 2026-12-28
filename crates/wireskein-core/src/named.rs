@@ -22,6 +22,10 @@ const SENDS: [&str; 6] = ["MOSI", "COPI", "SI", "DI", "DIN", "SPIMOSI"];
 const ANSWERS: [&str; 6] = ["MISO", "CIPO", "SO", "DO", "DOUT", "SPIMISO"];
 /// Data, but a part's names, or as often its controller's, the other way about.
 const EITHER: [&str; 2] = ["SDI", "SDO"];
+/// A shift register's (74HC595): with a line named as its latch, its clock and its data have names of their own.
+const LATCHES: [&str; 5] = ["LATCH", "LAT", "RCLK", "STCP", "RCK"];
+const SHIFTS: [&str; 3] = ["SRCLK", "SHCP", "SRCK"];
+const SERIAL: [&str; 3] = ["DATA", "SER", "DS"];
 
 /// What a line's name says it is, and which bus's: the first of its words `told` knows ("SPI1_SCK": clk, of "SPI1").
 /// The words in `aside` say nothing of the bus.
@@ -89,6 +93,15 @@ fn role(name: &str) -> Option<(&'static str, String)> {
     role_of(name, told, &[])
 }
 
+/// A line of a shift register by its name, where its latch is among the lines.
+fn shift_role(name: &str) -> Option<(&'static str, String)> {
+    let told = |w: &str| {
+        let is = |of: &[&str]| of.contains(&w);
+        (is(&SHIFTS).then_some("clk")).or(is(&SERIAL).then_some("data"))
+    };
+    role_of(name, told, &[])
+}
+
 /// A line of a JTAG by its name; "TMS/SWDIO" and the like name both uses of a debug connector's pin.
 fn jtag_role(name: &str) -> Option<(&'static str, String)> {
     let told = |w: &str| {
@@ -120,8 +133,10 @@ fn jtags(view: &View) -> Vec<BTreeMap<&'static str, String>> {
 /// The buses the names tell: role -> line, each with one clock and a data line, a select where one is named.
 fn buses(view: &View) -> Vec<BTreeMap<&'static str, String>> {
     let mut of: BTreeMap<String, Vec<(&'static str, &str)>> = BTreeMap::new();
+    let latch = |n: &str| role_of(n, |w| LATCHES.contains(&w).then_some("latch"), &[]).is_some();
+    let latched = view.channels.iter().any(|c| latch(c.name));
     for ch in &view.channels {
-        if let Some((r, bus)) = role(ch.name) {
+        if let Some((r, bus)) = role(ch.name).or_else(|| shift_role(ch.name).filter(|_| latched)) {
             of.entry(bus).or_default().push((r, ch.name));
         }
     }

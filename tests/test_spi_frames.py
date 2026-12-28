@@ -128,6 +128,12 @@ def test_two_radios():
     assert level == "consistent"
     assert texts[2] == "set the frequency: 36 41 99 9a" and texts[7] == "write the buffer at 0x00: 48 69"
     assert texts[9] == "interrupts: 00 01"
+    asks = [((0x80, 0), ()), ((0x8A, 1), ()), ((0x86, 0xB8, 0x9D, 0x89), ()), ((0x8F, 0, 0), ()),
+            ((0x8B, 0x70, 0x0A, 1), ()), ((0x8C, 12, 0, 128, 32, 64, 0, 0), ()), ((0x8E, 0x1F, 0xE0), ()),
+            ((0x1A, 0, 72, 105), ()), ((0x83, 2, 0, 0x64), ()), ((0x15, 0, 0, 0), (0x44, 0x44, 0, 1)),
+            ((0x97, 0xFF, 0xFF), ())]
+    level, texts = found(asks)["SX1280"]
+    assert level == "consistent" and texts[2] == "set the frequency: b8 9d 89" and texts[9] == "interrupts: 00 01"
     asks = [((0x10, 0), (0, 0x24)), ((0x81, 4), ()), ((0x87, 0x6C, 0x80, 0), ()), ((0x27, 0), (0, 0x80))]
     level, texts = found(asks)["RFM69"]
     assert (level, texts[2]) == ("identified", "write RegFrfMsb: 6c 80 00")

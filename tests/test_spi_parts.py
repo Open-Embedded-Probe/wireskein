@@ -62,6 +62,8 @@ def test_a_sensor_on_spi_by_its_identity():
      ["SRES", "read VERSION: 14", "write IOCFG0: 06", "SIDLE"]),
     ("ICM-42688-P", [("f5", "0047"), ("4e0f",), ("9f", "00 0010 fff0 0800")],
      ["read WHO_AM_I: 47", "write PWR_MGMT0: 0f", "read ACCEL_DATA: 00 10 ff f0 08 00"]),
+    ("BMI323", [("80 00 00 00", "00 00 43 00"), ("20 0e40",), ("80 00 00 00", "00 00 43 00")],
+     ["read CHIP_ID: 43 00", "write ACC_CONF: 0e 40", "read CHIP_ID: 43 00"]),
     ("BMP388", [("80", "00 00 50"), ("1b33",), ("84", "00 00 112233")],
      ["read CHIP_ID: 50", None, "read PRESS_DATA: 11 22 33"]),
     # (the first half of its registers after 0x73 is written with 0x10 in it)

@@ -119,6 +119,7 @@ impl Finding {
         let hex = |k: &str| m[k].as_i64().map(|a| format!("0x{a:02x}")).unwrap_or_default();
         let int = |k: &str| m[k].as_i64().map(|a| a.to_string()).unwrap_or_default();
         let ns = |k: &str| short_time(m[k].as_f64().unwrap_or(0.0) * 1e-9);
+        let s = |k: &str| short_time(m[k].as_f64().unwrap_or(0.0));
         let refusal = || {
             let k = format!("modbus.error.{}", int("error"));
             let t = tr(&k, lang);
@@ -143,6 +144,7 @@ impl Finding {
             &[
                 ("time", short_time((self.e - self.s) as f64 / tick_hz)),
                 // (a chip with no address by its name)
+                ("usual", s("usual_s")),
                 ("addr", m["device"].as_str().map_or_else(|| hex("addr"), String::from)),
                 ("byte", int("byte")),
                 ("n", int("silent")),
@@ -225,6 +227,7 @@ impl Finding {
                     | "contact_bounce"
                     | "no_echo"
                     | "both_on"
+                    | "odd_pulse"
             )
     }
     /// It is of the whole recording (a speed, a line resting low): listed, not framed.

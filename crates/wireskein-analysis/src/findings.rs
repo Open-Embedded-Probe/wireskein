@@ -310,7 +310,8 @@ fn listed(mut out: Vec<Found>, window: Option<(i64, i64)>) -> Vec<Value> {
 }
 
 /// What the lines in no bus tell (`other_lines`, as `does` has them), put among the findings of a part in time order: a
-/// contact's bounces, an ultrasonic sensor's echoes with nothing in them. On no claim (`claim` null).
+/// contact's bounces, an ultrasonic sensor's echoes with nothing in them, a servo's one pulse unlike the others. On no
+/// claim (`claim` null).
 pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec<Value>) {
     let before = found.len();
     for d in does {
@@ -331,6 +332,11 @@ pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec
             let both = other.map_or(vec![], |o| drives::both_on(l, o, on));
             found.extend(both.into_iter().take(MOST).map(|(s, e)| {
                 json!({"kind": "both_on", "level": WARN, "claim": null, "lines": [l.name, d["with"]], "s": s, "e": e})
+            }));
+        } else if d["does"] == "servo" {
+            found.extend(other_lines::odd_pulses(l, rate).take(MOST).map(|(s, e, usual)| {
+                json!({"kind": "odd_pulse", "level": WARN, "claim": null, "lines": [l.name], "s": s, "e": e,
+                       "usual_s": other_lines::secs(usual as f64, rate)})
             }));
         } else if d["does"] == "asked" {
             // (from the question to where the answer would have been)
@@ -1352,7 +1358,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 46] = [
+pub const NAMES: [(&str, &str); 47] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1399,6 +1405,7 @@ pub const NAMES: [(&str, &str); 46] = [
     ("contact_bounce", "bouncing contact"),
     ("no_echo", "no echo came back"),
     ("both_on", "both halves of a bridge on at once"),
+    ("odd_pulse", "a pulse unlike the others"),
 ];
 
 /// A kind of finding in words ("thin pulse"; one of a later version: as it is).

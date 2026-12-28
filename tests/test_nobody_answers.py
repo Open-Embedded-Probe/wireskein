@@ -79,6 +79,15 @@ def test_swd_answered_at_the_second_try():
     assert [x["ack"] for x in claim["result"]["packets"]] == ["NONE", "OK", "OK", "OK", "OK"]
 
 
+@pytest.mark.parametrize("data, read", [(0x2BA01477, True), (0x2BA01476, False)])
+def test_swd_s_first_read_alone(data, read):
+    """A debugger that asks who is there and no more: a line reset and one read of DPIDR (whose bit 0 is 1)."""
+    c, d = gen.Wave(0), gen.Wave(1)
+    t = gen.swd(c, d, 1e-3, [{"apndp": 0, "rnw": 1, "a": 0, "ack": 1, "data": data}], SPEED)
+    got = [(x["protocol"], x["verdict"]) for x in _claims({"SWCLK": c, "SWDIO": d}, t)]
+    assert got == ([("swd", "likely")] if read else [])
+
+
 SD_INIT = [(0, 0), (8, 0x1AA), (55, 0), (55, 0), (1, 0)]
 
 

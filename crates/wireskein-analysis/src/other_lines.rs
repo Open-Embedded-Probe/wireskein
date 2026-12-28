@@ -1056,6 +1056,31 @@ pub(crate) fn silent_echoes(l: &Line, rate: f64) -> impl Iterator<Item = (i64, i
     .filter(move |p| echo_cm((p.1 - p.0) as f64 / rate).is_none())
 }
 
+/// A servo's pulse is odd where those either side of it are alike to this and it is not, by so much of them: a few
+/// degrees of its turn.
+const ALIKE_S: f64 = 20e-6;
+const ODD_PULSE_S: f64 = 60e-6;
+
+/// The pulses of a servo that stands still or turns slowly that are, one alone, of another length than those before and
+/// after them: from where to where, and the length they should have.
+pub(crate) fn odd_pulses(l: &Line, rate: f64) -> impl Iterator<Item = (i64, i64, i64)> {
+    let high = l
+        .edges
+        .get((l.initial & 1) as usize..)
+        .unwrap_or(&[])
+        .as_chunks::<2>()
+        .0;
+    high.windows(3).filter_map(move |p| {
+        let [before, this, after] = [0, 1, 2].map(|k: usize| p[k][1] - p[k][0]);
+        let near = |a: i64, b: i64| (a - b).abs() as f64 / rate;
+        (near(before, after) <= ALIKE_S && near(this, before).min(near(this, after)) >= ODD_PULSE_S).then_some((
+            p[1][0],
+            p[1][1],
+            (before + after) / 2,
+        ))
+    })
+}
+
 /// The lowest and the highest frequency of a wave that changes (`tones`), in Hz.
 pub fn lowest_highest(d: &Value) -> (f64, f64) {
     let f = |k: usize| d["freq_hz"][k].as_f64().unwrap_or(0.0);
@@ -1718,6 +1743,34 @@ mod tests {
             (40, &json!("contact_bounce"), &json!(5))
         );
         assert_eq!(found[0]["e"].as_i64().unwrap() - found[0]["s"].as_i64().unwrap(), 260);
+    }
+
+    #[test]
+    fn a_servo_s_pulse_too_long() {
+        let servo = |high: &[i64]| {
+            let e = high.iter().enumerate();
+            let l = [line(
+                "SERVO",
+                0,
+                e.flat_map(|(k, h)| [20_000 * k as i64 + 2000, 20_000 * k as i64 + 2000 + h])
+                    .collect(),
+            )];
+            let mut found = vec![];
+            crate::findings::of_other_lines(&of(&l, &[], None, &[], 1e6), &l, 1e6, &mut found);
+            found
+        };
+        let found = servo(&[1500, 1500, 1501, 1500, 2210, 1500, 1500, 1500]);
+        assert_eq!(found.len(), 1);
+        let f = &found[0];
+        assert_eq!(
+            (&f["kind"], &f["s"], &f["e"]),
+            (&json!("odd_pulse"), &json!(82_000), &json!(84_210))
+        );
+        assert_eq!(f["usual_s"].as_f64(), Some(1.5e-3));
+        // one that is told to turn: by steps, all at once, there and back
+        assert!(servo(&[1200, 1300, 1400, 1500, 1600, 1700, 1600, 1500]).len() <= 1);
+        assert!(servo(&[1200, 1200, 1200, 1200, 1700, 1700, 1700, 1700]).is_empty());
+        assert!(servo(&[1500, 1510, 1500, 1490, 1500, 1512, 1500, 1500]).is_empty());
     }
 
     #[test]

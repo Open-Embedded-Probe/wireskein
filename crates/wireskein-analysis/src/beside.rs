@@ -4,14 +4,11 @@
 
 use serde_json::{Value, json};
 
+use wireskein_core::latch::{latched, within};
 use wireskein_io::Line;
 
-/// Transfers at least; changes of the clock in each (a byte's); a rest this many times its middle run ends one.
-const TRANSFERS: usize = 4;
+/// Changes of the data between two stops at least.
 const CHANGES: usize = 16;
-const REST: i64 = 4;
-/// The pulse takes this share of the rest at most.
-const PULSE: f64 = 0.5;
 /// Times it is held at least, the other line busy this share of them (the middle one).
 const HELD: usize = 3;
 const BUSY: f64 = 0.5;
@@ -21,45 +18,14 @@ const LATE: i64 = 3;
 /// Times it is stopped at least, half of them in the middle of a character.
 const STOPS: usize = 3;
 
-fn within(e: &[i64], a: i64, b: i64) -> &[i64] {
-    &e[e.partition_point(|&x| x < a)..e.partition_point(|&x| x < b)]
-}
-
 fn middle(mut v: Vec<f64>) -> f64 {
     v.sort_by(f64::total_cmp);
     v[v.len() / 2]
 }
 
-/// A clock's transfers (its first and last change), of as many changes each.
-fn transfers(clock: &Line) -> Option<Vec<(i64, i64)>> {
-    let e = &clock.edges;
-    if e.len() < TRANSFERS * CHANGES {
-        return None;
-    }
-    let mut runs: Vec<i64> = e.windows(2).map(|w| w[1] - w[0]).collect();
-    runs.sort_unstable();
-    let rest = REST * runs[runs.len() / 2];
-    let all: Vec<&[i64]> = e.chunk_by(|a, b| b - a <= rest).collect();
-    let n = all[0].len();
-    (all.len() >= TRANSFERS && n >= CHANGES && all.iter().all(|t| t.len() == n))
-        .then(|| all.iter().map(|t| (t[0], t[n - 1])).collect())
-}
-
 /// A pulse of a line between every two of a clock's transfers: how many, how long, low or high, and which it is by.
 fn latch(l: &Line, clock: &Line, rate: f64) -> Option<Value> {
-    if l.edges.len() < 2 * (TRANSFERS - 1) || l.edges.len() > clock.edges.len() / 4 {
-        return None;
-    }
-    let t = transfers(clock)?;
-    if t.iter().any(|&(a, b)| !within(&l.edges, a, b).is_empty()) {
-        return None;
-    }
-    let pulses: Vec<[i64; 4]> = (t.windows(2))
-        .map(|g| match *within(&l.edges, g[0].1, g[1].0) {
-            [a, b] if (b - a) as f64 <= PULSE * (g[1].0 - g[0].1) as f64 => Some([g[0].1, a, b, g[1].0]),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
+    let pulses = latched(&l.edges, &clock.edges)?;
     let of = |f: fn(&[i64; 4]) -> i64| middle(pulses.iter().map(|p| f(p) as f64).collect());
     let changes = l.edges.partition_point(|&x| x <= pulses[0][1]);
     let low = (l.initial as usize + changes).is_multiple_of(2);

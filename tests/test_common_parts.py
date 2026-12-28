@@ -449,6 +449,10 @@ NO_IDENTITY = [
                                      R(0x69, *words(25, 31, 33, 34, 4550, 4600, 1000, 10))] * 2,
      {2: "read values: PM1.0 2.5 ug/m3, PM2.5 3.1 ug/m3, PM4 3.3 ug/m3, PM10 3.4 ug/m3, humidity 45.50 %RH, "
          "temperature 23.00 \u00b0C, VOC index 100.0, NOx index 1.0"}),
+    ("SEN63C / SEN65 / SEN66 / SEN68", "identified",
+     [W(0x6B, 0, 0x21), W(0x6B, 3, 0), R(0x6B, *words(25, 31, 33, 34, 4550, 4600, 1000, 10, 612))] * 2,
+     {2: "read values (SEN66): PM1.0 2.5 ug/m3, PM2.5 3.1 ug/m3, PM4 3.3 ug/m3, PM10 3.4 ug/m3, humidity 45.50 %RH, "
+         "temperature 23.00 \u00b0C, VOC index 100.0, NOx index 1.0, CO2 612 ppm"}),
     ("DRV2605", "identified", [W(0x5A, 0), R(0x5A, 0xE0), W(0x5A, 4, 1)], {1: "write WAVESEQ1: 01"}),
     ("SCD30", "identified", [W(0x61, 2, 2), R(0x61, *words(1)), W(0x61, 3, 0), R(0x61, *words(0x4380, 0, 0x41C8, 0,
                                                                                                0x4230, 0))],

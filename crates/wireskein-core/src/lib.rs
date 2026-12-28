@@ -40,6 +40,7 @@ pub mod j1850;
 pub mod joybus;
 pub mod jtag;
 pub mod kernels;
+pub mod latch;
 pub mod lcd;
 pub mod lcd8080;
 pub mod lcdbus;

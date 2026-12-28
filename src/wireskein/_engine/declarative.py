@@ -1498,7 +1498,8 @@ class DeclarativePlugin:
         if not got and not met:
             return nodes
         # (how SWDIO keeps to the clock is not asked: a line that rests for most of it has few changes to tell it by)
-        score = swd_connect.alone(len(got), switches, _active_bits_in(sb.bits[0], bounds, 8), met is not None)
+        score = swd_connect.alone(len(got), switches, _active_bits_in(sb.bits[0], bounds, 8),
+                                  met["data"] if met else None)
         # (a few packets may be read by chance in the switches and the tries)
         if nodes and max(n.total for n in nodes) >= score:
             for n in nodes:

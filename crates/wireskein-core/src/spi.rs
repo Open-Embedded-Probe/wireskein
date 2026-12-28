@@ -2132,6 +2132,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         })
         .unzip();
     let (mut out, windows) = whole_readings(out, windows);
+    crate::latch::lift(view, &mut out);
     out.extend(shared(view, &out, &windows));
     // (a display's command line with its bus: as sure as the reading without it, or as the reading with it is itself
     // where that is surer - one colour all over a screen, `read`)
@@ -2458,7 +2459,9 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
     }
     let mut out = vec![];
     for ((clk, data), per) in by {
+        // (one whose transfers a latch tells apart has no select: no target of a select's bus)
         let free = nocs.get(&(clk.clone(), data.clone())).copied();
+        let free = free.filter(|f| !f.evidence.contains_key("latched"));
         let least = if free.is_some() { 1 } else { 2 };
         // each select line once (its best reading)
         let mut by_cs: std::collections::BTreeMap<&str, &Candidate> = Default::default();
