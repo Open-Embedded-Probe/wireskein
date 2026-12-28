@@ -215,6 +215,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: {with} が動いている間だけ {way}（{count} 回）。イネーブル（RS-485 の DE、選択の信号など）",
     ),
     (
+        "does.enable_early",
+        "{line}: {way} while {with} is busy, {count} times: an enable (DE of RS-485). Let go before the last character is out, {early} times",
+        "{line}: {with} が動いている間 {way}（{count} 回）。イネーブル（RS-485 の DE など）。最後の文字を送り終える前に無効になる（{early} 回）",
+    ),
+    (
         "does.flow",
         "{line}: {with} waits while it is {way}, {count} times: flow control (RTS / CTS) or a busy line",
         "{line}: {way} の間は {with} が待つ（{count} 回）。待たせる信号（RTS / CTS、ビジーなど）",

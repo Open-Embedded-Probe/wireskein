@@ -36,12 +36,40 @@ fn latch(l: &Line, clock: &Line, rate: f64) -> Option<Value> {
     )
 }
 
-/// A line at one level whenever another is busy, and only then: how many times, and which level.
+/// The data's shortest runs (its bit, a twentieth of them left out); None where nearly all of its runs are that short:
+/// a clock's.
+fn shortest(busy: &Line) -> Option<i64> {
+    let mut runs: Vec<i64> = busy.edges.windows(2).map(|w| w[1] - w[0]).collect();
+    runs.sort_unstable();
+    let short = *runs.get(busy.edges.len() / 20)?;
+    let alike = runs.partition_point(|&r| 2 * r <= 3 * short);
+    (10 * alike < 9 * runs.len()).then_some(short)
+}
+
+/// Where a line that is to be held while another is busy is let go while it still is: from there to the other's last
+/// change, no more than a character after. The sender's last character does not go out whole.
+pub(crate) fn let_go(l: &Line, busy: &Line, low: bool) -> Vec<(i64, i64)> {
+    let Some(short) = shortest(busy) else { return vec![] };
+    // (its changes to the level it rests at)
+    let from = usize::from((l.initial == 1) == low);
+    let next = |i: usize| l.edges.get(i + 1).copied().unwrap_or(i64::MAX);
+    (l.edges.iter().enumerate().skip(from).step_by(2))
+        .filter_map(|(i, &e)| {
+            let rest = within(&busy.edges, e, next(i).min(e + CHAR * short));
+            let last = *rest.last()?;
+            (last - e > short / 4).then_some((e, last))
+        })
+        .collect()
+}
+
+/// A line at one level whenever another is busy, and only then: how many times, which level, and how often it is let go
+/// before the other is done (`let_go`).
 fn enable(l: &Line, busy: &Line) -> Option<Value> {
     if l.edges.len() < 2 * HELD || l.edges.len() > busy.edges.len() / 2 {
         return None;
     }
     let first = l.edges[0];
+    let short = shortest(busy);
     // (its level after its first change held, or the one after its second)
     let held = |from: usize| -> Option<usize> {
         let w: Vec<(i64, i64)> = (l.edges[from..].as_chunks::<2>().0.iter())
@@ -51,7 +79,14 @@ fn enable(l: &Line, busy: &Line) -> Option<Value> {
         let let_go = (l.edges.len() - from).is_multiple_of(2);
         let end = if let_go { i64::MAX } else { w.last()?.1 };
         let inside: Vec<&[i64]> = w.iter().map(|&(a, b)| within(&busy.edges, a, b)).collect();
-        let all: usize = inside.iter().map(|x| x.len()).sum();
+        // (what comes within a character after it is let go)
+        let after = |k: usize| {
+            let next = w.get(k + 1).map_or(i64::MAX, |n| n.0);
+            short.map_or(0, |s| within(&busy.edges, w[k].1, next.min(w[k].1 + CHAR * s)).len())
+        };
+        let start = w.first()?.0.min(first + short.map_or(0, |s| CHAR * s));
+        let last = if let_go { w.len() } else { w.len() - 1 };
+        let all: usize = inside.iter().map(|x| x.len()).sum::<usize>() + (0..last).map(after).sum::<usize>();
         let share = |(x, w): (&&[i64], &(i64, i64))| match x {
             [a, .., b] => (b - a) as f64 / (w.1 - w.0) as f64,
             _ => 0.0,
@@ -62,7 +97,7 @@ fn enable(l: &Line, busy: &Line) -> Option<Value> {
         let rest = |g: &[&[i64]]| Some((g[1].first()? - g[0].last()?) as f64);
         let rests: Vec<f64> = inside.windows(2).filter_map(rest).collect();
         let fits = w.len() >= HELD
-            && all == within(&busy.edges, if from == 0 { i64::MIN } else { first }, end).len()
+            && all == within(&busy.edges, if from == 0 { i64::MIN } else { start }, end).len()
             && shares.iter().all(|s| *s > 0.0)
             && middle(shares) >= BUSY
             && middle(rests) > middle(inside.iter().map(longest).collect());
@@ -71,7 +106,12 @@ fn enable(l: &Line, busy: &Line) -> Option<Value> {
     let (from, times) = [0, 1].into_iter().find_map(|k| Some((k, held(k)?)))?;
     // (the level after the change each time it is held begins with)
     let low = (l.initial == 1) == (from == 0);
-    Some(json!({"line": l.name, "does": "enable", "with": busy.name, "count": times, "low": low}))
+    let mut d = json!({"line": l.name, "does": "enable", "with": busy.name, "count": times, "low": low});
+    let early = let_go(l, busy, low).len();
+    if early > 0 {
+        d["early"] = json!(early);
+    }
+    Some(d)
 }
 
 /// A line that makes a bus's data wait at one level (RTS / CTS): it stops soon after, and goes on soon after.
@@ -106,15 +146,31 @@ fn waits(l: &Line, data: &Line) -> Option<Value> {
     Some(json!({"line": l.name, "does": "flow", "with": data.name, "count": times, "low": low}))
 }
 
+/// DE, /RE, DIR, TX_EN, RS485_DE.
+fn named_an_enable(name: &str) -> bool {
+    let letters: String = (name.chars().filter(char::is_ascii_alphabetic))
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    ["DE", "RE", "DIR", "EN"].iter().any(|n| letters.ends_with(n))
+}
+
 /// What the `free` lines do beside those of the buses.
 pub fn find(free: &[&Line], buses: &[&Line], rate: f64) -> Vec<Value> {
-    (free.iter())
-        .filter_map(|l| {
-            let latched = buses.iter().find_map(|b| latch(l, b, rate));
-            (latched.or_else(|| buses.iter().find_map(|b| enable(l, b))))
-                .or_else(|| buses.iter().find_map(|b| waits(l, b)))
-        })
-        .collect()
+    let of = |l: &&Line| {
+        if let Some(d) = buses.iter().find_map(|b| latch(l, b, rate)) {
+            return Some(d);
+        }
+        // (of the sender's line and the bus's, the one that tells it is let go too soon)
+        let mut held: Vec<Value> = buses.iter().filter_map(|b| enable(l, b)).collect();
+        let k = held.iter().position(|d| d["early"].is_number()).unwrap_or(0);
+        let d = (k < held.len()).then(|| held.swap_remove(k));
+        // (a line that makes it wait lets a character end as well: what the line is called tells the two apart)
+        match d {
+            Some(d) if d["early"].is_null() || named_an_enable(&l.name) => Some(d),
+            d => buses.iter().find_map(|b| waits(l, b)).or(d),
+        }
+    };
+    free.iter().filter_map(of).collect()
 }
 
 #[cfg(test)]
@@ -131,6 +187,36 @@ mod tests {
             reduction: None,
             acquisition: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_driver_let_go_before_the_last_character_is_out() {
+        // (six requests of eight characters of ten bits, a bit 100 ticks)
+        let bits = [0b10_0000_0100, 0b11_0101_1000, 0b10_1110_0010];
+        let mut tx = vec![];
+        let at = |k: i64| 20_000 * k + 5_000;
+        for k in 0..6 {
+            let mut was = 1;
+            for i in 0..80i64 {
+                let b = bits[i as usize / 10 % 3] >> (i % 10) & 1;
+                if b != was {
+                    tx.push(at(k) + 100 * i);
+                    was = b;
+                }
+            }
+        }
+        let tx = line("TX", 1, tx);
+        let de = |end: i64| line("DE", 0, (0..6).flat_map(|k| [at(k) - 50, at(k) + end]).collect());
+        let told = |l: &Line| find(&[l], &[&tx], 1e6).first().cloned().unwrap_or_default();
+        assert_eq!(
+            (&told(&de(8_020))["does"], &told(&de(8_020))["early"]),
+            (&json!("enable"), &Value::Null)
+        );
+        let early = de(7_050);
+        assert_eq!((&told(&early)["count"], &told(&early)["early"]), (&json!(6), &json!(6)));
+        assert_eq!(let_go(&early, &tx, false)[0].0, at(0) + 7_050);
+        // (let go two characters before the end: no enable of this line)
+        assert_eq!(told(&de(5_050)), Value::Null);
     }
 
     #[test]

@@ -2451,6 +2451,31 @@ pub const SHARED_CUT: f64 = 0.1; // a target's select cutting this share of the 
 pub const SHARED_END: f64 = 16.0; // half periods: a select ends this soon after its last transfer (a byte's time)
 pub const SHARED_FREE: usize = 2; // transfers outside every captured select: a target of its own, read without its CS
 
+/// How many of the clock's bursts wake an SD card (74 clocks or more before the first select, at `at`, the data at rest,
+/// high).
+fn woken_bursts(view: &View, clock: &[i64], data: &[String], at: i64) -> usize {
+    let bursts = transfers_of(clock);
+    let before: Vec<(i64, i64)> = bursts
+        .into_iter()
+        .filter(|(a, b)| b > a)
+        .take_while(|b| b.1 < at)
+        .collect();
+    let (Some(a), Some(b)) = (before.first(), before.last()) else {
+        return 0;
+    };
+    let changes = |e: &[i64], a: i64| e.partition_point(|&x| x <= b.1) - e.partition_point(|&x| x < a);
+    if changes(clock, a.0) + 1 < 2 * WAKE_CLOCKS {
+        return 0;
+    }
+    // (the data is put to rest as the clock begins: looked at from the clock's second change on)
+    let from = clock[clock.partition_point(|&x| x < a.0) + 1];
+    let rests = |l: &String| {
+        view.channel(l)
+            .is_some_and(|c| changes(c.edges, from) == 0 && level_at(c.edges, c.initial, from) == 1)
+    };
+    if data.iter().all(rests) { before.len() } else { 0 }
+}
+
 /// One clocked bus with a target on each select line (Python's `staged.shared_buses`): CLK and the data lines
 /// shared, each select's own reading counting the other targets' transfers against it. Selections that never
 /// overlap and hold the clock's bursts between them are the bus: one candidate of all its lines, its targets'
@@ -2536,6 +2561,13 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             s.sort();
             s
         };
+        // (an SD card's waking clocks, before any select: nobody's transfers)
+        let first = by_cs.values().filter_map(|c| spans(c).first().map(|w| w.0)).min();
+        let woken = first.map_or(0, |at| woken_bursts(view, &ce, &data, at));
+        let mid = mid[woken..].to_vec();
+        if mid.is_empty() {
+            continue;
+        }
         // a select never cuts a transfer: each burst of the clock its windows reach lies inside one of them (a line
         // toggling on its own cuts them anywhere), SHARED_CUT of them at most (a spike, a bounce) - with the bursts as
         // the clock is taken and as it is with its pulses of a sample out, a select cutting them in both: a select's

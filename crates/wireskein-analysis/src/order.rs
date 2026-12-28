@@ -204,6 +204,7 @@ pub const OTHER_LINES: &[&str] = &[
     "as_uart",
     "pulses",
     "low",
+    "early",
     "high",
     "unit",
     "high_s",

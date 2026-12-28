@@ -107,6 +107,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{time} pulse, the others {usual}",
         "1 つだけ {time}（ほかは {usual}）",
     ),
+    ("finding.enable_early", "Switched off too soon", "送り終える前に無効"),
+    (
+        "finding.enable_early.n",
+        "Switched off while {with} still sends",
+        "{with} が送り終える前に無効",
+    ),
     ("finding.led_paused", "Paused in the middle", "途中で途切れた"),
     (
         "finding.led_paused.n",

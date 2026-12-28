@@ -3,8 +3,9 @@
 import numpy as np
 import pytest
 
+from wireskein import _fileformat as fileformat
 from wireskein import decode, verify
-from wireskein._engine import gen, periph
+from wireskein._engine import fileio, gen, periph
 from wireskein.runlog import sd_spi
 
 
@@ -133,3 +134,32 @@ def test_a_card_that_never_answers(drop):
     assert not c["layers"].get("devices") and all(x["answered"] is False for x in c["layers"]["sd"])
     # (a bit of it another: nobody's)
     assert not _read([(_cmd(0, 4, 0x95), b""), (b"\xff" * 9, b"")] * 4, drop)[0]
+
+
+@pytest.mark.parametrize("woken", [False, True])
+def test_a_card_and_a_sensor_on_one_bus(woken, tmp_path):
+    """Each on a select of its own: the card's commands and the sensor's name are said of theirs, also where the card is
+    woken by clocks that no select has (the card's select was left out, its commands and the sensor's one bus)."""
+    clk, mosi, miso = gen.Wave(0), gen.Wave(1), gen.Wave(1)
+    sd, bme, nobody = gen.Wave(1), gen.Wave(1), gen.Wave(1)
+    t = 5e-6
+    if woken:
+        t = gen.spi(clk, mosi, miso, nobody, t, [(b"\xff" * 10, b"\xff" * 10)], 2e6) + 20e-6
+    for a, b, answer in ((0, 0, b"\x01"), (8, 0x1AA, b"\x01\x00\x00\x01\xaa"), (55, 0, b"\x01"),
+                         (41, 0x40000000, b"\x00")):
+        t = gen.spi(clk, mosi, miso, sd, t, [_exchange([(_cmd(a, b), b""), (b"\xff", b""), (b"", answer)])], 2e6) + 20e-6
+    for host, answer in ((b"\xd0", b"\x60"), (b"\xf3", b"\x00"), (b"\xf7", b"\x51\x2a\x40\x83\x9c\x10\x6f\x21"),
+                         (b"\xf7", b"\x51\x2a\x60\x83\x9b\xf0\x6f\x1c")):
+        t = gen.spi(clk, mosi, miso, bme, t, [(host + bytes(len(answer)), b"\xff" + answer)], 2e6) + 20e-6
+    cap = gen.quantize({"SCK": clk, "MOSI": mosi, "MISO": miso, "CS_SD": sd, "CS_BME": bme}, 20e6, t + 5e-6,
+                       np.random.default_rng(0))
+    path = tmp_path / "bus.wireskein"
+    fileformat.write(path, int(cap.rate), parts=[fileformat.Part([fileio.to_channel(c, cap.n_samples)
+                                                                  for c in cap.channels], {"start_ns": 0}, 0)])
+    claims = decode.analyze_file(path, mode="all", depth="device")["parts"][0]["claims"]
+    by = {c["roles"].get("cs"): c for c in claims}
+    assert set(by) == {"CS_SD", "CS_BME"} and all(c["verdict"] == "confirmed" for c in claims)
+    assert [x["text"] for x in by["CS_SD"]["layers"]["sd"]] == [
+        "CMD0 reset: idle", "CMD8 check voltage: ok", "CMD55 an ACMD follows", "ACMD41 start: ready"]
+    assert [d["device"] for d in by["CS_BME"]["layers"]["devices"]] == ["BME280"]
+    assert not any("stopped" in c["reading"] for c in claims)

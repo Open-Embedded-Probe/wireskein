@@ -377,8 +377,10 @@ pub fn sd_spi(a: &[Row], b: &[Row]) -> Option<(f64, Vec<Value>)> {
             continue;
         }
         let crc_all = good.iter().filter_map(|c| c.crc).all(|x| x);
+        // (one whose CRC7 is right, too, says as much again)
+        let whole = good.iter().filter(|c| c.whole).count();
         let score = good.len() as f64 / cmds.len() as f64
-            * (1.0 - 0.5f64.powf(good.len() as f64 / 2.0))
+            * (1.0 - 0.5f64.powf((good.len() + whole) as f64 / 2.0))
             * if crc_all { 1.0 } else { 0.5 };
         if best.as_ref().is_none_or(|x| score > x.0) {
             best = Some((score, cmds.into_iter().map(|c| Value::Object(c.row)).collect()));

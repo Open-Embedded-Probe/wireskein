@@ -434,7 +434,7 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         "spi" if it.get("cmd").is_some() => {
             p.push(word(it, "text")?.into());
             short = if is(it, "answered", false) {
-                Some("no answer".into())
+                word(it, "cmd").map(|c| format!("{c} \u{d7}"))
             } else {
                 word(it, "cmd").map(String::from)
             };

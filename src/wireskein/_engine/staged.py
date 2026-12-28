@@ -437,18 +437,25 @@ def uart_quantity(n: int, baud: float, whole: bool) -> float:
     return max(q(n), min(q(2 * n), UART_OWN_MOST)) if own else q(n)
 
 
+UART_RATE_CHARS = 4         # a speed is one of the line's own (`bauds`) from so many characters on ...
+UART_OTHER_RATE = 0.03      # ... and this far from the others
+
+
 class UartPlugin:
     name = "uart"
     consumes = ("chars",)
 
     def run(self, c: Ctx, rb: typed.RateBlocks, blocks):
         vals, starts, ok_n, n, cover = [], [], 0, 0, []
-        units = []
+        units, rates = [], []           # (rates: a line's own speeds in the order they come, where it changes them)
         pin = c.cap.channel(rb.pin)
         for (s0, s1, u), cands, ch in blocks:
             if ch is None:
                 continue
             units.append((u, len(ch.ok)))
+            b = c.cap.rate / u
+            if int(ch.ok.sum()) >= UART_RATE_CHARS and all(abs(b / x - 1) >= UART_OTHER_RATE for x in rates):
+                rates.append(float(b))
             ok_n += int(ch.ok.sum())
             n += len(ch.ok)
             vals.append(ch.values[ch.ok])
@@ -639,7 +646,8 @@ class UartPlugin:
             from . import cec
             m["cec"] = cec.covered(c.cap.channel(rb.pin), c.cap.n_samples, float(c.cap.rate))
             score *= 1 - float(np.clip((m["cec"] - UART_CEC) / (1 - UART_CEC), 0, 1))
-        params = {"baud": c.cap.rate / u_main, "idle": rb.idle, "L": m["L"], "blocks": len(units)}
+        params = {"baud": c.cap.rate / u_main, "idle": rb.idle, "L": m["L"], "blocks": len(units),
+                  **({"bauds": rates} if len(rates) > 1 else {})}
         if parity:
             params.update(parity=parity[0], data_bits=parity[1])
         items = {"value": v, "start": np.concatenate(starts), "char_samples": u_main * (m["L"] or 10)}
@@ -2011,6 +2019,21 @@ def i2c_together_view(cap, g):
     return replace(cap, channels=[replace(x, edges=de - move) if x.name == d.name else x for x in cap.channels])
 
 
+def cut_stubs(length, level, idle) -> int:
+    """The pulses away from `idle` right before a pause (ten times the shorter runs or more) that are too short to be
+    a bit, four fifths of the shortest of the other runs at most: one tick more than the longest of them (0: none)."""
+    length, level = np.asarray(length, np.int64), np.asarray(level)
+    inner = np.sort(length[1:-1])
+    pause = 10 * int(inner[len(inner) // 4])
+    last = np.zeros(len(length), bool)
+    last[1:-1] = (level[1:-1] != idle) & (length[2:] >= pause)
+    others = length[1:-1][~last[1:-1]]
+    if not last.any() or not len(others):
+        return 0
+    stubs = length[last & (5 * length < 4 * int(others.min()))]
+    return int(stubs.max()) + 1 if len(stubs) else 0
+
+
 def single_views(cap, sv, pin):
     """An async pin as is, plus a sibling with single-sample spikes removed when
     such spikes are rare and the bit time is long enough to keep real bits."""
@@ -2045,6 +2068,9 @@ def single_views(cap, sv, pin):
                 # (not on a clock with bounces: its cleaned edges read as 0x55 characters; UARTs keep 0.64 at most)
                 if len(dl) >= 16 and np.quantile(dl, 0.1) >= 3 * kb and steady < 0.7:
                     bounced = d
+    # the stub a driver let go too soon leaves of its last character, before each pause (RS-485's DE)
+    if len(inner) >= 16 and (k := cut_stubs(length, ch.runs(cap.n_samples)[2], f.idle_level)) > 4 * ch.step:
+        ks.add(k)
     for k in sorted(ks):
         edges = bounced if bounced is not None and k == kb else V.spikes_out(ch.edges, k)
         chans = [replace(x, edges=edges) if x.name == pin else x for x in cap.channels]
@@ -2161,6 +2187,35 @@ SHARED_FREE = 2        # transfers outside every captured select: a target of it
 SHARED_MAX = 8         # select lines on one clock tried in sets for one bus of targets (2^n sets)
 
 
+WAKE_CLOCKS = 74        # an SD card's before its first command
+
+
+def _woken_bursts(cap, clk: str, data, bursts, at: int) -> int:
+    """How many of the clock's bursts wake an SD card (74 clocks or more before the first select, at `at`, the data at
+    rest, high)."""
+    n = 0
+    while n < len(bursts) and bursts[n, 1] < at:
+        n += 1
+    if not n:
+        return 0
+    a, b = int(bursts[0, 0]), int(bursts[n - 1, 1])
+    if changes_in(cap.channel(clk), a, b) + 1 < 2 * WAKE_CLOCKS:
+        return 0
+    # (the data is put to rest as the clock begins: looked at from the clock's second change on)
+    ce = np.asarray(cap.channel(clk).edges, np.int64)
+    a = int(ce[np.searchsorted(ce, a) + 1])
+    for c in map(cap.channel, data):
+        if changes_in(c, a, b) or (int(c.initial) + changes_in(c, 0, a - 1)) % 2 == 0:
+            return 0
+    return n
+
+
+def changes_in(c, a: int, b: int) -> int:
+    """A line's changes from tick a to tick b, both counted."""
+    e = np.asarray(c.edges, np.int64)
+    return int(np.searchsorted(e, b, side="right") - np.searchsorted(e, a))
+
+
 def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
     """One clocked bus with a target on each select line (SPI with a CS per device: CLK and the data lines shared).
     Each select's own reading counts the other targets' transfers, which fall in its idle level, against it
@@ -2227,6 +2282,13 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
         # with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
         # one: spixtalk-54, rust plan notes §83)
         cands = [x for x in cands if len(x[1]) and x[2] > 0][:SHARED_MAX]
+
+        # (an SD card's waking clocks, before any select: nobody's transfers)
+        starts = [int(sp[:, 0].min()) for sp in map(spans, per.values()) if len(sp)]
+        if starts and cap is not None:
+            mid = mid[_woken_bursts(cap, clk, data, ci.bursts[real].astype(np.int64), min(starts)):]
+            if not len(mid):
+                continue
 
         def holds(sp):
             sp = sp[np.argsort(sp[:, 0])]

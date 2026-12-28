@@ -656,6 +656,11 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
         speeds = clock_speeds(float(cap.rate), frames)
         c["reading"] = reading({"clock_speeds": speeds, **({"uninterpreted": un} if un is not None else {})}, frames,
                                cap, {"pins": c.get("roles") or {}, "protocol": c["protocol"]})
+        if getattr(cl, "bus", None) and "stopped" in c["reading"]:
+            # (one of several targets on a bus: its select has not stopped where the others are spoken to)
+            still = [x for x in c["reading"].pop("stopped") if x["line"] != c["roles"].get("cs")]
+            if still:
+                c["reading"]["stopped"] = still
         if speeds:
             c["clock_speeds"] = speeds
         us = undersampled(cap, speeds, clk)

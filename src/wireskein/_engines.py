@@ -60,7 +60,7 @@ def main(view, hints: dict | None = None):
     command_lines(view, res.claims, res.roots)
     three_lines_and_no_select(res.claims, hints)
     res.claims = pdm.no_claims(view, hints, res.claims)
-    mine = [c for c in res.claims if not c.bus and c.node.output is not None]
+    mine = [c for c in res.claims if c.bus or c.node.output is not None]
     ups, res.relations = _upper.run([reading(c.node, c.total) for c in mine], float(view.rate), hints)
     for c, up in zip(mine, ups):
         c.upper = up
@@ -68,7 +68,7 @@ def main(view, hints: dict | None = None):
         if d:
             c.total, c.margin = up.score, c.margin + d
             c.verdict = staged.regrade(c, c.total, c.margin)
-        for m in up.devices if c.protocol == "spi" else ():
+        for m in up.devices if c.protocol == "spi" and not c.bus else ():
             if "dc_pin" in m.evidence:
                 _no_select(c, m.evidence["dc_pin"], res.roots)
     name_directions(res.claims)
@@ -460,7 +460,7 @@ def rust(view, hints: dict | None = None, readings: bool = False) -> ForeignResu
                 best[key] = d
         res.others = [ForeignNode(d["protocol"], dict(d.get("params") or {}), dict(d["roles"]), float(d["score"]),
                                   dict(d.get("evidence") or {}), dict(d.get("layers") or {})) for d in best.values()]
-    mine = [c for c in claims if not c.bus]          # (a target of a bus of several: as main leaves it)
+    mine = claims
     ups, res.relations = _upper.run([reading(c.node, c.total) for c in mine], float(view.rate), hints)
     for c, up in zip(mine, ups):
         c.upper = up

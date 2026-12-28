@@ -112,6 +112,8 @@ pub struct Facts {
     /// the levels it rests at when low and when high: the middle one of its runs' last halves
     pub low: f64,
     pub high: f64,
+    /// some of its lows, and of its highs, at a level of their own on the way to the other (another output against them)
+    pub apart: [Option<Apart>; 2],
     /// where its longest whole run low and high is, in ticks
     pub low_at: (i64, i64),
     pub high_at: (i64, i64),
@@ -119,6 +121,16 @@ pub struct Facts {
     pub rise: Option<Rise>,
     /// it rings: after an edge it swings past its level and back (None: by less than `RINGS` in all)
     pub ringing: Option<Ringing>,
+}
+
+/// The lows (or highs) of a line that rest away from its others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Apart {
+    /// their level: the middle one
+    pub volts: f64,
+    pub runs: usize,
+    /// the most of them with none of the usual ones between, in ticks
+    pub at: (i64, i64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +162,11 @@ const CROSSINGS: usize = 24;
 const SETTLED: f64 = 0.15;
 /// Runs looked at in a line at most, spread over it; samples of one at most.
 const RUNS: usize = 4000;
+/// Lows (or highs) rest away from the others from this share of the swing on, each of them level within this much, and
+/// so many of them at least.
+const APART: f64 = 0.15;
+const LEVEL: f64 = 0.05;
+const APARTS: usize = 3;
 const SAMPLES: usize = 4096;
 /// Samples a run needs to tell its level; samples a rise needs to tell its time.
 const LEAST_RUN: usize = 4;
@@ -196,6 +213,8 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
     // where it rests, by how long it does: a run too short to get there says little
     let mut rests: [Vec<(f64, f64)>; 2] = [vec![], vec![]];
     let mut longest = [(0i64, 0i64); 2];
+    // (each run's level, and how far it moves while it rests, by the run)
+    let mut flat: [Vec<(f64, f64, usize)>; 2] = [vec![], vec![]];
     for k in looked() {
         let (a, b, l) = run(k);
         if b - a < LEAST_RUN {
@@ -208,7 +227,11 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
             .map(x.at)
             .filter(|v| v.is_finite())
             .collect();
-        rests[l].extend(median(&mut v).map(|v| (v, (b - a) as f64)));
+        let (least, most) = (v.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |r, &x| (r.0.min(x), r.1.max(x)));
+        if let Some(v) = median(&mut v) {
+            rests[l].push((v, (b - a) as f64));
+            flat[l].push((v, most - least, k));
+        }
         if k > 0 && k < edges.len() && edges[k] - edges[k - 1] > longest[l].1 - longest[l].0 {
             longest[l] = (edges[k - 1], edges[k]);
         }
@@ -219,6 +242,32 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
     if swing <= 0.0 {
         return None;
     }
+
+    let bounds = |k: usize| {
+        let tick = |i: usize| (x.t0 + i as f64 * x.per).round() as i64;
+        let from = if k == 0 { tick(0) } else { edges[k - 1] };
+        (from, edges.get(k).copied().unwrap_or_else(|| tick(x.n)))
+    };
+    let apart = [0, 1].map(|l: usize| {
+        let off = |v: f64| if l == 0 { v - low } else { high - v };
+        let mut volts = vec![];
+        let (mut now, mut best): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
+        for &(v, moves, k) in &flat[l] {
+            if off(v) < APART * swing {
+                now.clear();
+            } else if moves <= LEVEL * swing {
+                volts.push(v);
+                now.push(k);
+                if now.len() > best.len() {
+                    best.clone_from(&now);
+                }
+            }
+        }
+        let at = (bounds(*best.first()?).0, bounds(*best.last()?).1);
+        let runs = volts.len();
+        let volts = median(&mut volts)?;
+        (best.len() >= APARTS).then_some(Apart { volts, runs, at })
+    });
 
     // a run that settles: most of it near its level (one of ringing passes through)
     let settles = |k: usize| {
@@ -303,6 +352,7 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
     Some(Facts {
         low,
         high,
+        apart,
         low_at: longest[0],
         high_at: longest[1],
         rise,
@@ -427,6 +477,30 @@ mod tests {
             per: 10.0,
         };
         facts(&x, 0, &w.1).unwrap()
+    }
+
+    #[test]
+    fn lows_that_another_output_pulls_up() {
+        // twenty runs of 100 samples, high and low in turn; the lows of the runs 7 to 13 at 1.27 V
+        let v: Vec<f64> = (0..2000)
+            .map(|i| match i / 100 {
+                k if k % 2 == 0 => 3.3,
+                7..=13 => 1.27,
+                _ => 0.0,
+            })
+            .collect();
+        let edges: Vec<i64> = (1..20).map(|k| k * 1000).collect();
+        let x = Samples {
+            n: v.len(),
+            at: &|i| v[i],
+            t0: 0.0,
+            per: 10.0,
+        };
+        let f = facts(&x, 1, &edges).unwrap();
+        let [low, high] = f.apart;
+        assert_eq!((f.low, high), (0.0, None));
+        let low = low.unwrap();
+        assert_eq!((low.volts, low.runs, low.at), (1.27, 4, (7000, 14_000)));
     }
 
     #[test]

@@ -868,6 +868,17 @@ pub fn held_by_reading(r: &Map<String, Value>) -> bool {
     (fit as f64) < READ_FIT * framed as f64 || cov < READ_FIT
 }
 
+/// A reading of one of several targets on a bus: its select has not stopped where the others are spoken to.
+fn selected_apart(c: &wireskein_core::Claim, mut r: Map<String, Value>) -> Map<String, Value> {
+    if let (true, Some(cs), Some(Value::Array(st))) = (c.bus.is_some(), c.roles.get("cs"), r.get_mut("stopped")) {
+        st.retain(|x| x["line"] != cs.as_str());
+        if st.is_empty() {
+            r.remove("stopped");
+        }
+    }
+    r
+}
+
 /// What analyze tells beside a claim (Python's `decode._note_undersampled`): an RVSWD or SWIO claim's unread
 /// stretches and `reading`; a clocked claim's frames given their clock (`period_ns`, `high_ns`), its `reading`,
 /// `clock_speeds` and `undersampled`.
@@ -918,13 +929,16 @@ fn note(
     };
     let Some(clk) = clk else { return out };
     let Some(frames) = report::frame_items(lay, &c.protocol) else {
-        let r = report::reading(&[], un.as_deref(), &[], &pins, Some(clk), &data, n);
+        let r = selected_apart(c, report::reading(&[], un.as_deref(), &[], &pins, Some(clk), &data, n));
         out.insert("reading".into(), Value::Object(r));
         return out;
     };
     report::frame_clocks(frames, clk, rate);
     let speeds = report::clock_speeds(rate, frames);
-    let r = report::reading(frames, un.as_deref(), &speeds, &pins, Some(clk), &data, n);
+    let r = selected_apart(
+        c,
+        report::reading(frames, un.as_deref(), &speeds, &pins, Some(clk), &data, n),
+    );
     out.insert("reading".into(), Value::Object(r));
     if !speeds.is_empty() {
         out.insert("clock_speeds".into(), json!(speeds));

@@ -1231,10 +1231,13 @@ fn what(d: &Value) -> String {
             d["pulses"]
         ),
         ("enable", _) => format!(
-            "{} while {} is busy and only then, {} times: an enable (an RS-485 driver's, a select)",
+            "{} while {} is busy and only then, {} times: an enable (an RS-485 driver's, a select){}",
             if d["low"] == true { "low" } else { "high" },
             d["with"].as_str().unwrap_or(""),
-            d["count"]
+            d["count"],
+            (d["early"].as_u64()).map_or(String::new(), |n| format!(
+                "; let go before the last character is out, {n} times"
+            ))
         ),
         ("flow", _) => format!(
             "{} waits while it is {}, {} times: flow control (RTS / CTS) or a busy line",

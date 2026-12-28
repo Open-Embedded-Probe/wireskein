@@ -222,6 +222,7 @@ FOUND = {
     "not_read": "read badly or not at all",
     "contact_bounce": "bouncing contact", "no_echo": "no echo came back",
     "both_on": "both halves of a bridge on at once", "odd_pulse": "a pulse unlike the others",
+    "enable_early": "a driver let go before the last character is out",
     "supply_dip": "the supply falls",
     "names_crossed": "lines read in other roles than their names say",
     "ten_bit_address": "perhaps an address of ten bits",
@@ -612,7 +613,8 @@ def other_lines_text(does: list, buses: bool, to_s: float | None = None) -> list
                     f"{d['with']}, as a shift register's latch or load: {d['pulses']} of them")
         elif d["does"] == "enable":
             what = (f"{'low' if d['low'] else 'high'} while {d['with']} is busy and only then, {d['count']} times: "
-                    "an enable (an RS-485 driver's, a select)")
+                    "an enable (an RS-485 driver's, a select)"
+                    + (f"; let go before the last character is out, {d['early']} times" if d.get("early") else ""))
         elif d["does"] == "flow":
             what = (f"{d['with']} waits while it is {'low' if d['low'] else 'high'}, {d['count']} times: flow control "
                     "(RTS / CTS) or a busy line")
@@ -770,7 +772,7 @@ def text(s: dict) -> list[str]:
             what = " ".join(f"{k}={v}" for k, v in b["roles"].items())
             p = b["params"] if isinstance(b["params"], dict) else {}
             if isinstance(p.get("baud"), (int, float)) and not isinstance(p.get("baud"), bool):
-                what += f" {_round(float(p['baud']))} baud"
+                what += f" {' / '.join(str(_round(float(x))) for x in p.get('bauds') or [p['baud']])} baud"
             if b["protocol"] == "uart" and (f := _uart_format(p)):
                 what += f" {f}"
             if isinstance(p.get("mode"), int) and not isinstance(p.get("mode"), bool):

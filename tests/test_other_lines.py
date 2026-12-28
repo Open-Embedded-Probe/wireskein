@@ -520,6 +520,34 @@ def test_a_driver_s_enable():
             "driver's, a select)"]
 
 
+def test_a_driver_let_go_before_the_last_character_is_out():
+    """An RS-485 driver whose DE falls as the last character is handed over, not as it is out: said of DE, and what the
+    others got (`RO`) is read all the same, whatever stub of the last character is left."""
+    for cut in (960, 700, 1010):                # (ticks before the end; a bit is 104)
+        tx, de, ro, t = [], [], [], 5000
+        for k in range(6):
+            de.append(t)
+            t += 100
+            off, level = t + 6 * 1040 - cut, 1
+            for x in (0x11, 0x03, k, 0x20 + k, 0x55, 0xA2 ^ k):
+                for b in [0, *(x >> i & 1 for i in range(8)), 1]:
+                    if b != level:
+                        tx.append(t)
+                        if t < off:
+                            ro.append(t)
+                        level = b
+                    t += 104
+            de.append(off)
+            if len(ro) % 2:
+                ro.append(off)
+            t += 20_000
+        claims, does = _read(_cap([("RO", 1, ro), ("DI", 1, tx), ("DE", 0, de)]))
+        assert [(c["protocol"], c["roles"]) for c in claims] == [("uart", {"data": "DI"}), ("uart", {"data": "RO"})]
+        assert summary.other_lines_text(does, True)[1:] == [
+            "  DE: high while DI is busy and only then, 6 times: an enable (an RS-485 driver's, a select); let go before "
+            "the last character is out, 6 times"], cut
+
+
 def test_a_line_that_makes_a_uart_wait():
     tx, cts, t = [], [], 5000
     for k in range(200):

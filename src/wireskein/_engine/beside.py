@@ -63,26 +63,65 @@ def _latch(c, clock, rate: float) -> dict | None:
             "width_s": _middle([p[2] - p[1] for p in pulses]) / rate, "when": "before" if before else "after"}
 
 
+def _shortest(busy) -> int | None:
+    """The data's shortest runs (its bit, a twentieth of them left out); None where nearly all of its runs are that
+    short: a clock's."""
+    runs = np.sort(np.diff(np.asarray(busy.edges, dtype=np.int64)))
+    if not len(runs) > len(busy.edges) // 20:
+        return None
+    short = int(runs[len(busy.edges) // 20])
+    return short if 10 * int(np.searchsorted(2 * runs, 3 * short, side="right")) < 9 * len(runs) else None
+
+
+def _named_an_enable(name: str) -> bool:
+    """DE, /RE, DIR, TX_EN, RS485_DE."""
+    return "".join(x for x in name.upper() if x.isascii() and x.isalpha()).endswith(("DE", "RE", "DIR", "EN"))
+
+
+def let_go(c, busy, low: bool) -> list[tuple[int, int]]:
+    """Where a line that is to be held while another is busy is let go while it still is: from there to the other's
+    last change, no more than a character after. The sender's last character does not go out whole."""
+    e, other = np.asarray(c.edges, dtype=np.int64), np.asarray(busy.edges, dtype=np.int64)
+    if (short := _shortest(busy)) is None:
+        return []
+    out = []
+    for i in range(int((int(c.initial) == 1) == low), len(e), 2):
+        a = int(e[i])
+        end = a + CHAR * short
+        rest = _within(other, a, min(end, int(e[i + 1])) if i + 1 < len(e) else end)
+        if len(rest) and int(rest[-1]) - a > short // 4:
+            out.append((a, int(rest[-1])))
+    return out
+
+
 def _enable(c, busy) -> dict | None:
-    """A line at one level whenever another is busy, and only then: how many times, and which level."""
+    """A line at one level whenever another is busy, and only then: how many times, which level, and how often it is let
+    go before the other is done (`let_go`)."""
     e, other = np.asarray(c.edges, dtype=np.int64), np.asarray(busy.edges, dtype=np.int64)
     if not 2 * HELD <= len(e) <= len(other) // 2:
         return None
+    short = _shortest(busy)
     for k in (0, 1):
         w = [(int(a), int(b)) for a, b in zip(e[k::2], e[k + 1::2])]
         inside = [_within(other, a, b) for a, b in w]
         if len(w) < HELD or any(len(x) < 2 for x in inside):
             continue
-        start = 0 if k == 0 else int(e[0])
+        start = 0 if k == 0 else min(w[0][0], int(e[0]) + CHAR * (short or 0))
         # (after the last change it is let go, or held on to the capture's end)
         end = w[-1][1] if (len(e) - k) % 2 else int(other[-1]) + 1
+        # (what comes within a character after it is let go)
+        after, ends = 0, [a for a, _ in w[1:]] + ([None] if (len(e) - k) % 2 == 0 else [])
+        for (_, b), nxt in zip(w, ends) if short else ():
+            after += len(_within(other, b, b + CHAR * short if nxt is None else min(nxt, b + CHAR * short)))
         shares = [(int(x[-1]) - int(x[0])) / (b - a) for x, (a, b) in zip(inside, w)]
         # (between the times it rests longer than it does while busy: no clock's own beat)
         rests = [int(y[0]) - int(x[-1]) for x, y in zip(inside, inside[1:])]
-        if (sum(map(len, inside)) == len(_within(other, start, end)) and _middle(shares) >= BUSY
+        if (sum(map(len, inside)) + after == len(_within(other, start, end)) and _middle(shares) >= BUSY
                 and _middle(rests) > _middle([int(np.diff(x).max()) for x in inside])):
-            return {"line": c.name, "does": "enable", "with": busy.name, "count": len(w),
-                    "low": (int(c.initial) == 1) == (k == 0)}
+            low = (int(c.initial) == 1) == (k == 0)
+            early = len(let_go(c, busy, low))
+            return {"line": c.name, "does": "enable", "with": busy.name, "count": len(w), "low": low,
+                    **({"early": early} if early else {})}
     return None
 
 
@@ -114,7 +153,13 @@ def find(free, buses, rate: float) -> list[dict]:
     out = []
     for c in free:
         d = next((d for b in buses if (d := _latch(c, b, rate))), None)
-        d = d or next((d for b in buses if (d := _enable(c, b))), None)
-        if d := d or next((d for b in buses if (d := _waits(c, b))), None):
+        if d is None:
+            # (of the sender's line and the bus's, the one that tells it is let go too soon)
+            held = [x for b in buses if (x := _enable(c, b))]
+            d = next((x for x in held if "early" in x), held[0] if held else None)
+        # (a line that makes it wait lets a character end as well: what the line is called tells the two apart)
+        if d is None or "early" in d and not _named_an_enable(c.name):
+            d = next((x for b in buses if (x := _waits(c, b))), None) or d
+        if d:
             out.append(d)
     return out

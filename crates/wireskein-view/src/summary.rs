@@ -675,6 +675,7 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "dimmer" if d["part"] == "zero" => "does.dimmer_zero",
         "dimmer" => "does.dimmer",
         "latch" => "does.latch_after",
+        "enable" if d["early"].is_number() => "does.enable_early",
         "enable" => "does.enable",
         "flow" => "does.flow",
         "asked" if d["to"] == "dht" => "does.asked_dht",
@@ -801,6 +802,7 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
                 wireskein_analysis::other_lines::dead(d, if lang == Lang::Ja { "〜" } else { " to " }),
             ),
             ("both", d["both_on"].to_string()),
+            ("early", d["early"].to_string()),
             (
                 "phase",
                 (d["phase"].as_u64()).map_or(String::new(), |k| {
@@ -1728,7 +1730,10 @@ impl Summary {
                 let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
                 let mut what = roles.join(" ");
                 if let Some(baud) = b.params.get("baud").and_then(|v| v.as_f64()) {
-                    what += &format!(" {} baud", baud.round() as i64);
+                    let all = (b.params["bauds"].as_array())
+                        .map_or(vec![baud], |v| v.iter().filter_map(|x| x.as_f64()).collect());
+                    let all: Vec<String> = all.iter().map(|x| (x.round() as i64).to_string()).collect();
+                    what += &format!(" {} baud", all.join(" / "));
                 }
                 if let Some(f) = crate::lane_info::uart_format(&b.params).filter(|_| b.protocol == "uart") {
                     what += &format!(" {f}");

@@ -904,6 +904,18 @@ fn ninth_bits(r: &Reading) -> Option<String> {
     })
 }
 
+/// The speeds of a line that changes its own, in the order they come, each once; None where it has one.
+fn rates(blocks: &[(i64, i64, f64, Chars)], rate: f64) -> Option<Vec<f64>> {
+    let mut out: Vec<f64> = vec![];
+    let read = |c: &Chars| c.ok.iter().filter(|&&o| o).count() >= RATE_CHARS;
+    for b in blocks.iter().filter(|b| read(&b.3)).map(|b| rate / b.2) {
+        if out.iter().all(|x| (b / x - 1.0).abs() >= EQUIVALENT_BAUD) {
+            out.push(b);
+        }
+    }
+    (out.len() > 1).then_some(out)
+}
+
 /// The layers of a UART reading as JSON (blocks, chars, breaks, bytes), written straight to text.
 fn layers(r: &Reading) -> Box<serde_json::value::RawValue> {
     use std::fmt::Write;
@@ -1221,6 +1233,9 @@ fn read(
     params.insert("idle".into(), json!(idle));
     params.insert("L".into(), json!(l));
     params.insert("blocks".into(), json!(blocks.len()));
+    if let Some(all) = rates(&blocks, view.rate) {
+        params.insert("bauds".into(), json!(all));
+    }
     if let Some((p, d)) = par {
         params.insert("parity".into(), json!(p));
         params.insert("data_bits".into(), json!(d));
@@ -1595,11 +1610,28 @@ pub const BOUNCE_PAIRED: f64 = 0.5;
 pub const UART_VIEW_CLOCK: f64 = 0.4;
 pub const UART_RAW_CLOCK: f64 = 0.9;
 pub const EQUIVALENT_BAUD: f64 = 0.03;
+/// A speed is one of the line's own (`bauds`) from so many characters on.
+const RATE_CHARS: usize = 4;
+
+/// The pulses away from `idle` right before a pause (ten times the shorter runs or more) that are too short to be a
+/// bit, four fifths of the shortest of the other runs at most: one tick more than the longest of them (0: none).
+fn cut_stubs(length: &[i64], level: &[u8], idle: u8) -> i64 {
+    let end = length.len() - 1;
+    let mut inner = length[1..end].to_vec();
+    let q = inner.len() / 4;
+    let pause = 10 * *inner.select_nth_unstable(q).1;
+    let last = |i: usize| level[i] != idle && length[i + 1] >= pause;
+    let Some(least) = (1..end).filter(|&i| !last(i)).map(|i| length[i]).min() else {
+        return 0;
+    };
+    let stubs = (1..end).filter(|&i| last(i) && 5 * length[i] < 4 * least);
+    stubs.map(|i| length[i] + 1).max().unwrap_or(0)
+}
 
 /// The line as it is, and views of it with spikes or bounces taken out (`staged.single_views`): (edges, k).
 pub(crate) fn views(ch: &Channel, f: &Features, n: i64) -> Vec<(Vec<i64>, i64)> {
     let mut out = vec![(ch.edges.to_vec(), 0)];
-    let (_, length, _) = runs(ch, n);
+    let (_, length, level) = runs(ch, n);
     let inner: &[i64] = if length.len() >= 2 {
         &length[1..length.len() - 1]
     } else {
@@ -1641,6 +1673,13 @@ pub(crate) fn views(ch: &Channel, f: &Features, n: i64) -> Vec<(Vec<i64>, i64)> 
                     bounced = Some(d);
                 }
             }
+        }
+    }
+    // the stub a driver let go too soon leaves of its last character, before each pause (RS-485's DE)
+    if inner.len() >= 16 {
+        let k = cut_stubs(&length, &level, f.idle);
+        if k > 4 && !ks.contains(&k) {
+            ks.push(k);
         }
     }
     ks.sort();
@@ -2149,6 +2188,11 @@ mod tests {
         let cs = crate::choose(candidates(&v));
         let c = cs.iter().find(|c| c.protocol == "uart").expect("a UART");
         assert_eq!(c.params["blocks"], json!(2), "{:?}", c.params);
+        let bauds: Vec<f64> = serde_json::from_value(c.params["bauds"].clone()).unwrap();
+        assert_eq!(
+            bauds.iter().map(|b| (b / 1e3).round()).collect::<Vec<_>>(),
+            [10.0, 118.0]
+        );
         let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
         let hex: String = a.iter().chain(b.iter()).map(|x| format!("{x:02x}")).collect();
         assert_eq!(lay["bytes"]["hex"], json!(hex));

@@ -14,7 +14,7 @@ from .model import Channel
 
 # The keys of what a line does, of every kind, in the order they are written (Rust's `order::OTHER_LINES`).
 ORDER = """line does part with level volts baud hex to count out_of_reach distance_cm last_cm freq_hz duty duty_range rpm
-bursts burst_s slot_bits changes as_uart pulses low high unit high_s low_s apart_s width_s when row presses
+bursts burst_s slot_bits changes as_uart pulses low early high unit high_s low_s apart_s width_s when row presses
 bounce_s held_s bit of top down rows keys digits shows on dead_s both_on phase order phases mode steps most_hz
 notes channels level_db mains_hz delay_s power late_s channels_s stations seconds time zone time_s minutes""".split()
 MOST = 100_000   # the changes of a line looked at, from its first

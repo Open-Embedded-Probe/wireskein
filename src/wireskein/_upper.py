@@ -236,7 +236,9 @@ def sd_spi(r: dict):
                 best = (1 - 0.5 ** (len(cmds) + 1), cmds)
             continue
         crc = [c["crc_ok"] for c in good if c["cmd"] in (0, 8) and not c["acmd"]]
-        score = len(good) / len(cmds) * (1 - 0.5 ** (len(good) / 2)) * (1.0 if all(crc) else 0.5)
+        # (one whose CRC7 is right, too, says as much again)
+        whole = sum(1 for c in good if c["crc_ok"])
+        score = len(good) / len(cmds) * (1 - 0.5 ** ((len(good) + whole) / 2)) * (1.0 if all(crc) else 0.5)
         if best is None or score > best[0]:
             best = (score, cmds)
     return best

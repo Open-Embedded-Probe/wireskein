@@ -399,14 +399,10 @@ pub fn stage_with_packs(
     let mut lines = vec![];
     // (from the score as the engine writes it, rounded, as Python's stage takes the core's claims: a score and a
     // margin raised by the same support then round alike in both, rust plan notes §76)
-    for c in claims.iter_mut().filter(|c| c.bus.is_none()) {
+    for c in claims.iter_mut() {
         c.total = c.score;
     }
     for (i, c) in claims.iter().enumerate() {
-        if c.bus.is_some() {
-            ups.push(None);
-            continue;
-        }
         let mut up = Upper {
             score: c.total,
             layers: Map::new(),

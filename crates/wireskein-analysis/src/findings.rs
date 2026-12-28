@@ -6,6 +6,7 @@
 //! Made from the claims after their verdicts, by rules anyone can check on the waveform. A rule keeps silent where the
 //! recording cannot tell (too few samples in a bit); a claim that is only ambiguous is not looked at.
 
+use crate::beside;
 use crate::drives;
 use crate::order;
 use crate::other_lines;
@@ -119,6 +120,7 @@ pub fn of(
         p.read(b, lines, rate, n);
         levels(b, lines, volts, rate, &mut p.out);
     }
+    where_it_talks(&buses, &mut p.out);
     p.supplies(volts);
     leds(&buses, rate, &mut p.out);
     p.end(window)
@@ -353,6 +355,12 @@ pub fn of_other_lines(does: &[Value], lines: &[Line], rate: f64, found: &mut Vec
             let both = other.map_or(vec![], |o| drives::both_on(l, o, on));
             found.extend(both.into_iter().take(MOST).map(|(s, e)| {
                 json!({"kind": "both_on", "level": WARN, "claim": null, "lines": [l.name, d["with"]], "s": s, "e": e})
+            }));
+        } else if d["does"] == "enable" && d["early"].is_number() {
+            let early = other().map_or(vec![], |busy| beside::let_go(l, busy, d["low"] == true));
+            found.extend(early.into_iter().take(MOST).map(|(s, e)| {
+                json!({"kind": "enable_early", "level": ERROR, "claim": null, "lines": [l.name, d["with"]], "s": s,
+                       "e": e, "with": d["with"]})
             }));
         } else if d["does"] == "servo" {
             found.extend(other_lines::odd_pulses(l, rate).take(MOST).map(|(s, e, usual)| {
@@ -909,6 +917,30 @@ const LOW_TO: f64 = 0.8;
 /// its mode's rate: a tenth more is still that mode's.)
 const RISE_NS: [(f64, f64); 3] = [(110e3, 1000.0), (440e3, 300.0), (1.1e6, 120.0)];
 
+/// Whether a bus talks at a place; one whose transfers are not known may.
+fn talks(b: &Bus, at: (i64, i64)) -> bool {
+    let ts = items(b.lay, "transfers");
+    ts.is_empty() || ts.iter().any(|t| tick(t, "s") < at.1 && tick(t, "e") > at.0)
+}
+
+/// A level told of a line that several buses share (an SPI's targets, each with its select): of the one that talks
+/// there, where one does.
+fn where_it_talks(buses: &[Bus], out: &mut Vec<Found>) {
+    let talking = |f: &Found| {
+        buses
+            .iter()
+            .find(|b| b.i == f.claim)
+            .is_none_or(|b| talks(b, (f.s, f.e)))
+    };
+    let level = |f: &Found| ["low_high", "high_low"].contains(&f.kind);
+    let of_talking: Vec<_> = out
+        .iter()
+        .filter(|f| level(f) && talking(f))
+        .map(|f| (f.kind, f.lines.clone(), f.s, f.e))
+        .collect();
+    out.retain(|f| !level(f) || talking(f) || !of_talking.contains(&(f.kind, f.lines.clone(), f.s, f.e)));
+}
+
 /// What a bus's voltages tell that its bits do not: levels an input may not take, a rise slower than I2C allows, edges
 /// that ring. One a line, where it is plainest.
 fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found>) {
@@ -939,6 +971,19 @@ fn levels(b: &Bus, lines: &[Line], volts: &Volts, rate: f64, out: &mut Vec<Found
         }
         if f.low > LOW_TO && f.low_at.1 > 0 {
             add("high_low", WARN, f.low_at, json!({"volts": round(f.low)}));
+        }
+        // (some of them only: while this bus talks, where the line is on several)
+        let mine = |at| talks(b, at);
+        for (l, usual) in [(0, f.low), (1, f.high)] {
+            let Some(p) = f.apart[l].as_ref().filter(|p| mine(p.at)) else {
+                continue;
+            };
+            let more = json!({"volts": round(p.volts), "usual_volts": round(usual), "runs": p.runs});
+            if l == 0 && usual <= LOW_TO && p.volts > LOW_TO {
+                add("high_low", WARN, p.at, more);
+            } else if l == 1 && usual >= HIGH_FROM && p.volts < HIGH_FROM {
+                add("low_high", WARN, p.at, more);
+            }
         }
         if let Some(p) = &f.ringing {
             let more = json!({"volts": round(p.volts), "edges": p.edges});
@@ -1381,7 +1426,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 48] = [
+pub const NAMES: [(&str, &str); 49] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1429,10 +1474,52 @@ pub const NAMES: [(&str, &str); 48] = [
     ("no_echo", "no echo came back"),
     ("both_on", "both halves of a bridge on at once"),
     ("odd_pulse", "a pulse unlike the others"),
+    ("enable_early", "a driver let go before the last character is out"),
     ("supply_dip", "the supply falls"),
 ];
 
 /// A kind of finding in words ("thin pulse"; one of a later version: as it is).
 pub fn name(kind: &str) -> &str {
     NAMES.iter().find(|x| x.0 == kind).map_or(kind, |x| x.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_of_a_shared_line_is_of_the_bus_that_talks_there() {
+        let lay = |s: i64, e: i64| {
+            json!({"transfers": [{"s": s, "e": e}]})
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        };
+        let (one, other, none) = (lay(0, 100), lay(200, 300), BTreeMap::new());
+        let bus = |i, lay| Bus {
+            i,
+            protocol: "spi",
+            roles: &none,
+            params: lay,
+            lay,
+        };
+        let buses = [bus(0, &one), bus(1, &other)];
+        let low = |claim, s, e| Found {
+            kind: "high_low",
+            level: WARN,
+            claim,
+            lines: vec!["MISO".into()],
+            s,
+            e,
+            more: json!({}),
+        };
+        let told = |s, e| {
+            let mut out = vec![low(0, s, e), low(1, s, e)];
+            where_it_talks(&buses, &mut out);
+            out.iter().map(|f| f.claim).collect::<Vec<_>>()
+        };
+        assert_eq!(told(210, 220), [1]);
+        // (while neither talks: of both)
+        assert_eq!(told(120, 180), [0, 1]);
+    }
 }

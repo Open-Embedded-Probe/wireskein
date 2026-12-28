@@ -395,7 +395,7 @@ fn sample_rate(c: &Claim, tick_hz: Option<f64>) -> Option<f64> {
 /// I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
 pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     if let Some(b) = rate_param(c, "baud") {
-        return Some(format!("{} baud", baud(b)));
+        return Some(format!("{} baud", bauds(c).unwrap_or_else(|| baud(b).to_string())));
     }
     if let Some(b) = rate_param(c, "bitrate") {
         let said = |f: f64| crate::time::fmt_speed(f).replace("Hz", "bit/s");
@@ -414,12 +414,29 @@ pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     }
 }
 
+/// The speeds of a line that changes its own, in the order they come: "74880 → 115200" (a boot ROM's, then the
+/// program's), the first three of more.
+fn bauds(c: &Claim) -> Option<String> {
+    let all: Vec<f64> = c.params["bauds"]
+        .as_array()?
+        .iter()
+        .filter_map(|b| b.as_f64())
+        .collect();
+    let mut said: Vec<String> = all.iter().take(3).map(|b| baud(*b).to_string()).collect();
+    if all.len() > 3 {
+        said.push("\u{2026}".into());
+    }
+    (said.len() > 1).then(|| said.join(" → "))
+}
+
 /// The speed that stands beside a bus's name on its row: the one both its ends must be set to alike, or they do not
 /// understand each other ("108300", "500k", "500k/2M"), an I2S's sample rate ("48k"). Not a clock's, which its own
 /// line tells whoever listens (`speed_of`, on the chip and in the tip), nor one a standard fixes (DMX512's, 1-Wire's).
-/// A UART's off a usual one says from which and how far: "108300 (115200 −6 %)".
+/// A UART's off a usual one says from which and how far: "108300 (115200 −6 %)"; one that changes on the way says each
+/// ("74880 → 115200").
 pub fn set_speed(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     match c.protocol.as_str() {
+        "uart" if c.params["bauds"].is_array() => bauds(c),
         "uart" | "lin" => {
             let s = baud(rate_param(c, "baud")?).to_string();
             Some(match off_usual(c, tick_hz) {
@@ -833,6 +850,10 @@ mod tests {
         assert_eq!(said(&uart(115202.4), 20e6).as_deref(), Some("115200"));
         assert_eq!(said(&uart(108288.0), 20e6).as_deref(), Some("108300 (115200 −6 %)"));
         assert_eq!(said(&uart(117647.0), 20e6).as_deref(), Some("117600 (115200 +2 %)"));
+        let both = serde_json::json!({"baud": 74877.0, "bauds": [74877.0, 115199.0]});
+        let both = claim("uart", "data", both);
+        assert_eq!(said(&both, 20e6).as_deref(), Some("74880 → 115200"));
+        assert_eq!(speed_of(&both, None).as_deref(), Some("74880 → 115200 baud"));
         assert_eq!(said(&uart(107000.0), 20e6).as_deref(), Some("107000 (115200 −7 %)"));
         // rates of their own, and one within what clocks differ by
         for (b, s) in [

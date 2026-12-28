@@ -173,6 +173,7 @@ impl Finding {
                 ("refusal", refusal()),
                 ("crossed", crossed()),
                 ("line", self.lines_shown(layout)),
+                ("with", layout.shown_name(m["with"].as_str().unwrap_or("")).to_string()),
                 (
                     "off",
                     m["usual"]
@@ -232,6 +233,7 @@ impl Finding {
                     | "no_echo"
                     | "both_on"
                     | "odd_pulse"
+                    | "enable_early"
                     | "supply_dip"
             )
     }
