@@ -4,7 +4,7 @@
 
 The GUI is the way in: it shows what a capture holds, and it is where you first look at a signal you do not know. Once the analysis reads your buses and the checks say what each step should look like, the waveform is no longer needed for the daily work. A command captures, a command analyses, a command says OK or NG, and the exit code decides what happens next: in a shell script, in pytest, in CI, or in an AI agent's hands.
 
-This guide is for embedded developers and test engineers who have done the tutorial and want that loop. It says which command line to use (§1), how the loop goes (§2), each step - capturing (§3), analysing (§4), reading the outputs (§5), judging (§6) - then Python (§7), CI (§8), three whole flows (§9), AI agents (§10), and when to go back to the GUI (§11).
+This guide is for embedded developers and test engineers who have done the tutorial and want that loop. In a hurry, run §2.1 as it stands first. The guide says which command line to use (§1), how the loop goes (§2), each step - capturing (§3), analysing (§4), reading the outputs (§5), judging (§6) - then Python (§7), CI (§8), three whole flows (§9), AI agents (§10), and when to go back to the GUI (§11).
 
 Every example runs without hardware on the demo device `demo:buses`: UART 115200 on D0 (`Hello, wireskein!`), I2C 100 kHz on D1 SCL / D2 SDA (a write to 0x50, then a read of 2 bytes), SPI mode 0 on D3 SCLK / D4 MOSI / D5 MISO / D6 CS (a flash's JEDEC id) and UART 57600 on D7 (`ok 42`), a scene of 5 ms repeated ([devices](devices.md) §2). With a probe, only `--source` and `--channels` change.
 
@@ -28,8 +28,8 @@ Choose by where it runs:
 ```sh
 pip install wireskein                 # or: uv add wireskein
 pip install "wireskein[oep]"          # with oep-client-python, for the OEP probes it alone reaches
-wireskein --version                   # wireskein 0.1.1
-wireskein-rs --version                # wireskein-rs 0.1.1
+wireskein --version                   # wireskein 0.1.5
+wireskein-rs --version                # wireskein-rs 0.1.5
 ```
 
 The examples below use `wireskein`; `wireskein-rs` takes the same arguments.
@@ -48,6 +48,54 @@ capture ──> FILE.wireskein ──> analyze / decode ──> wireskein-analys
 - **measure** works out the measurements a recording keeps and checks their limits.
 
 Which one judges? When the test knows the pins and what should be on them, **verify**: it never depends on what the automatic analysis finds. **analyze** is for "what is on these lines", and for gates of the kind "an I2C bus must be found".
+
+### 2.1 Once around
+
+The demo device goes the whole way round, from the capture to the verdict, with no hardware. Capture 5 ms first, and see what is on the lines:
+
+```sh
+wireskein capture --source 'demo:buses?lines=8' --rate 1M --samples 5k -o boot.wireskein \
+    --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7
+wireskein summary boot.wireskein
+```
+
+```text
+boot.wireskein: 0.005 s at 1 MS/s, 8 channels, complete
+spi   likely     clk=SCLK cs=CS miso=MISO mosi=MOSI with SPI NOR flash  1 transfer, 0 errors
+i2c   confirmed  scl=SCL sda=SDA  2 transactions, 0 errors
+uart  confirmed  data=TX 114948 baud  1 line, 0 errors
+uart  likely     data=RX 57732 baud  1 line, 0 errors
+quality: the rate is enough for every clock, no noise, no line stopped
+```
+
+Then write down what should be there, and judge. The UART is to send `Hello, wireskein!` and a line end (bytes that are no text are written in hex, `"data": "9f0001"` in place of `text`); the I2C is to have one byte written to 0x50 (80 in decimal) and two read back:
+
+```sh
+cat > checks.json <<'EOF'
+[{"kind": "uart", "pin": "TX", "baud": 115200, "text": "Hello, wireskein!\r\n"},
+ {"kind": "i2c", "scl": "SCL", "sda": "SDA",
+  "transactions": [{"addr": 80, "rw": "write", "bytes": [0]}, {"addr": 80, "rw": "read", "bytes": [18, 52]}]}]
+EOF
+wireskein verify boot.wireskein --checks @checks.json; echo "exit $?"
+```
+
+```text
+OK  boot  uart  boot.wireskein  [a bit 8.681 us: 8.68 samples of 1 us]
+OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 notice]
+2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
+exit 0
+```
+
+See what an NG looks like before you need it: change `Hello` in `checks.json` to `Jello`, and run `verify` again:
+
+```text
+NG  boot  uart  boot.wireskein  data differs from byte 0: want "Jello, wireskein"..., got "Hello, wireskein"...  [a bit 8.681 us: 8.68 samples of 1 us]
+OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 notice]
+1 ok, 1 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
+exit 1
+```
+
+The line says where it differs and how, and the exit code is 1: that is all a script or a CI job has to look at. For your own board, change `--source` and `--channels` to the probe's, and the checks to your signals.
 
 ## 3. Capturing
 
@@ -323,7 +371,7 @@ The measured values are there for OK results too, so a trend (the baud error ove
 Without a test harness, a shell script judges one capture against a list of checks:
 
 ```json
-[{"kind": "uart", "pin": "TX", "baud": 115200, "data": "48656c6c6f2c2077697265736b65696e210d0a"},
+[{"kind": "uart", "pin": "TX", "baud": 115200, "text": "Hello, wireskein!\r\n"},
  {"kind": "i2c", "scl": "SCL", "sda": "SDA",
   "transactions": [{"addr": 80, "rw": "write", "bytes": [0]}, {"addr": 80, "rw": "read", "bytes": [18, 52]}]}]
 ```
@@ -399,7 +447,7 @@ CHANNELS = [("TX", "D0"), ("SCL", "D1"), ("SDA", "D2"), ("SCLK", "D3"),
 rec = Recorder("run1", target="demo")
 with rec.section(1, "test_buses"):
     with rec.section(2, "boot", expect=[
-        uart("TX", 115200, data="48656c6c6f2c2077697265736b65696e210d0a"),   # "Hello, wireskein!\r\n"
+        uart("TX", 115200, text="Hello, wireskein!\r\n"),
         i2c("SCL", "SDA", [{"addr": 0x50, "rw": "write", "bytes": [0x00]},
                            {"addr": 0x50, "rw": "read", "bytes": [0x12, 0x34]}]),
         spi("SCLK", "MOSI", "MISO", "CS", mode=0, mosi_bytes="9f000000", miso_bytes="ffef4018"),
@@ -445,7 +493,7 @@ A judgement no check makes is your own code on the analysis of a section: `wires
 from wireskein.runlog import uart
 
 def test_boot_banner(dut, ws_run, probe):          # `probe`: your fixture that drives the analyzer
-    with ws_run.section(1, "boot", expect=[uart("TX", 115200, data="48656c6c6f2c2077697265736b65696e210d0a")]):
+    with ws_run.section(1, "boot", expect=[uart("TX", 115200, text="Hello, wireskein!\r\n")]):
         dut.write("RESET")
         t = ws_run.armed()
         data, rate = probe.capture()
@@ -592,7 +640,7 @@ An AI agent works the loop as a person does on the command line: it runs `analyz
   Where `wireskein` is in a virtual environment, give its full path as `command`.
 - **The desktop app, to look over its shoulder.** `wireskein-gui --listen` (or Settings → "Automation API") serves the app's local API on 127.0.0.1 with a token written to a file only you can read ([interface](interface.md) §7.1). The agent then sees the tab you see, its claims and measurements, puts markers on what it found, and takes screenshots; Python's `wireskein.gui_remote` speaks the same API.
 
-Capturing drives your hardware, so keep it in your scripts: the server's file tools do not capture (through the desktop app, `gui_command` can run the app's `capture.start`, as you would there). How an agent should read the documents economically (which layers, which windows, how to follow up) is in the [guide for AI agents](ai-guide.md).
+Capturing drives your hardware. The MCP server's `capture` uses only the device the agent names in `source`, and writes only new files unless `overwrite` is given; whether it may run at all is for the permissions of the agent's client (ask each time, allow, never). A capture that is always done the same way is better kept in a script of yours that the agent runs: the conditions are then the same every time. How an agent should read the documents economically (which layers, which windows, how to follow up) is in the [guide for AI agents](ai-guide.md).
 
 ## 11. When to open the GUI
 

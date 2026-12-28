@@ -207,7 +207,7 @@ WireSkein は取り込みデータを読み手に必要な形に変換するの�
 | `pulses(pin, count, period_s, period_rel, width_min_s, width_max_s, level)` | 立ち上がりエッジの数と周期。`period_rel` は相対値。`width_min_s` / `width_max_s` を付けると、時間窓の中で始まって終わる `level`（既定 1）のパルスがどれもその幅であることを見て、`count` はその個数（ウォッチドッグのリセット: `count=1`）。時間窓の端で切れたパルスは完全なパルスとして数えない。測定値: `widths_s`、`starts_s` |
 | `i2c(scl, sda, transactions, freq_hz, freq_rel, released, notices, spike_max_s, stretch_min)` | トランザクションの列（アドレス、読み書き、バイト、アドレスと各バイトの後の ACK。§4.1）、SCL の周波数、終了時に両方が High。トランザクションごとに `start`（`S`、`Sr`）と `end`（`P`、`Sr`）を書けば、それも比べる。クロックストレッチ、SCL と同じサンプルでの SDA の変化、スパイクは通知（§4.9） |
 | `spi(clk, mosi, miso, cs, mode, mosi_bytes, miso_bytes, freq_hz, freq_rel, bit_order, cs_active, bits, notices, setup_min_s, hold_min_s, edge_sample)` | モード、両方向のバイト、SCK の周波数、終了時に CS が High。モードは信号線から読む（§4.5）。`cs` があれば、CS の期間ごとのクロック数（`frame_bits`。`bits` で比べる）、期間内に中央値の半分より短い SCK のレベルがないこと（グリッチ）、データ線ごとのサンプリングエッジ前後のセットアップとホールド（`margins`。`setup_min_s` / `hold_min_s` で下限を付ける）、受信側が読めるモードの一覧 `modes_ok`（§4.5）も見る。CS が非アクティブのあいだの SCK の動きと、クロックのない CS の期間は通知（§4.9） `edge_sample="before"`: データ線がサンプリングエッジと同じサンプルで変わったとき、エッジの後に変わったものとして扱う（エッジは変化前の値を読む）。部品の出力ホールド時間が取り込みデータの 1 サンプルより短いと分かっている場合に使う（CH32V103 の SPI スレーブ: th(SO) 15 ns、40 MS/s のとき）。このとき `margins` は、そうしたホールドを `hold_under_sample` と `sample_s` で示す。どちらの場合も、バイトは各サンプリングエッジの直前で読む クロックより粗い間隔で取った CS（プローブの帯域を節約するため）は、アクティブになるのが最大 CS の 1 サンプル分遅れて見える。そのため CS の期間はその分早く始まるものとみなし（SPI のクロックは CS の期間の中だけ）、`cs_sample_s` に CS の 1 サンプルの長さを出す。CS の 1 サンプルより間隔の短いフレームどうしは、つながって見える（あいだの CS の変化が見えない） |
-| `uart(pin, baud, data, baud_rel, idle, bits, parity, stop, errors)` | ボーレート、バイト列、アイドルレベル、フレーミングエラーとパリティエラー（後述） |
+| `uart(pin, baud, data, baud_rel, idle, bits, parity, stop, errors, text)` | ボーレート、バイト列（`data` に 16 進で、または `text` に文字のまま改行も入れて書く）、アイドルレベル、フレーミングエラーとパリティエラー（後述） |
 | `rs485(tx, de, baud, data, ..., de_active, lead_min_s, lead_max_s, tail_min_s, tail_max_s)` | TX の UART を `uart` と同じように読み、その前後の半二重ドライバーのイネーブル（DE）を見る（§4.2）。どの文字も DE がアクティブな期間の中にあること、期間ごとの前後の余裕 |
 | `voltage(pin, level_v, level_abs_v, level_min_v, level_max_v, ripple_max_v)` | アナログチャンネルの電圧。平均が `level_v` ± `level_abs_v`、全サンプルが `level_min_v`〜`level_max_v`、ピークツーピークが `ripple_max_v` 以下。指定したものだけを見る |
 | `phase(a, b, phase_deg, phase_abs_deg, freq_hz, freq_rel, edge)` | 2 本の周期的な信号線の位相。a のエッジから、同じ向きの b の次のエッジまでを、a の周期に対する角度（0〜360 度）で表す。どの組も `phase_deg` ± `phase_abs_deg`（度。0 付近では折り返す）の内、両方の周波数が `freq_hz` の `freq_rel`（相対値）の内 |
@@ -398,7 +398,6 @@ sd_spi("PA5", "PA7", "PA6", "PA4", [{"cmd": 0, "r1": 0x01}, {"cmd": 8, "arg": 0x
 | `rs485` | `empty_de_window` | DE がアクティブなのに中に文字がない（`length_ticks`）。`rs485` は `uart` の通知も見つける |
 | `can` | `bitrate_near_limit` | ビットレートが `bitrate_rel` の範囲内だが、その半分より大きくずれている（`value`: 誤差、`limit`） |
 | `can` | `overload` | オーバーロードフレーム。フレームの終わりの最後のビットか、インターミッションでドミナント |
-
 | すべてのチェック | `under_rate` | チェックが見る長さが 5 サンプルに満たないか、グリッチフィルターの幅以内。そこで読み取ったものは確かではない（§4.11。`what`、`t_s`、`interval_s`、`samples`、`whole`、`least_rate_hz`、`best_rate_hz`、`glitch_filter_s`） |
 
 ### 4.10 チェックのない規則

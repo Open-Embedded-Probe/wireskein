@@ -351,6 +351,9 @@ fn check_uart(cap: &Cap, x: &J) -> Out {
     let parity = if x.has("parity") { parity } else { "none".into() };
     let stop = getf(x, "stop", 1.0);
     let baud = x.get("baud").f().filter(|&b| b != 0.0);
+    // (the bytes sent: in hex, or as the text they are)
+    let text = || x.get("text").s().map(|t| hex(t.as_bytes()));
+    let sent = x.get("data").s().map(str::to_string).or_else(text);
     let n = cap.n;
     let (_, length, _) = ch.runs(n);
     let u = uart_measure(ch, n, &length, baud.map(|b| cap.rate / b), idle, bits, &parity, stop);
@@ -499,17 +502,17 @@ fn check_uart(cap: &Cap, x: &J) -> Out {
             why.push(msg);
         }
     }
-    if let Some(d) = x.get("data").s()
+    if let Some(d) = &sent
         && data.s() != Some(d.to_lowercase().as_str())
     {
         ok = false;
-        why.push("data differs".into());
+        why.push(data_differs(&d.to_lowercase(), data.s()));
     }
     if rest != Some(idle) {
         ok = false;
         why.push(format!("idle level {}", J::from(rest).repr()));
     }
-    if baud.is_none() && ok && x.get("data").is_null() && x.get("errors").is_null() {
+    if baud.is_none() && ok && sent.is_none() && x.get("errors").is_null() {
         let head = match baud_m {
             Some(b) if b != 0.0 => format!("measured {b:.0} baud, "),
             _ => String::new(),
@@ -524,6 +527,52 @@ fn check_uart(cap: &Cap, x: &J) -> Out {
         );
     }
     out(V::of(Some(ok)), got, why.join("; "))
+}
+
+/// Bytes of a difference shown.
+const SHOWN: usize = 16;
+
+/// Bytes for a reason, some from the first: as text where all of them are text, else in hex.
+fn shown(parts: &[&[u8]]) -> Vec<String> {
+    let first = |p: &[u8]| p[..p.len().min(SHOWN)].to_vec();
+    let printed = |b: &u8| (32..127).contains(b) || b"\r\n\t".contains(b);
+    let text = parts.iter().all(|p| first(p).iter().all(printed));
+    let one = |p: &&[u8]| {
+        let t = if text {
+            format!("\"{}\"", first(p).escape_ascii().to_string().replace("\\'", "'"))
+        } else {
+            let hex: Vec<String> = first(p).iter().map(|b| format!("{b:02x}")).collect();
+            hex.join(" ")
+        };
+        t + if p.len() > SHOWN { "..." } else { "" }
+    };
+    parts.iter().map(one).collect()
+}
+
+/// Where the bytes read are not those wanted (both in hex), and what is there.
+fn data_differs(want: &str, got: Option<&str>) -> String {
+    let bytes = |h: &str| -> Option<Vec<u8>> {
+        let two = |p: &[u8]| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok();
+        let hex = h.len().is_multiple_of(2) && h.bytes().all(|c| c.is_ascii_hexdigit());
+        hex.then(|| h.as_bytes().chunks(2).map(two).collect())?
+    };
+    let Some(g) = got.and_then(bytes) else {
+        return "data differs (characters of over 8 bits are not compared)".into();
+    };
+    let Some(w) = bytes(want) else {
+        return "data differs (what is wanted is not in hex, two digits a byte)".into();
+    };
+    let k = w.iter().zip(&g).take_while(|(a, b)| a == b).count();
+    if k == g.len() {
+        let next = shown(&[&w[k..]]).remove(0);
+        return format!("data differs: {k} of {} bytes, then none; want {next} next", w.len());
+    }
+    if k == w.len() {
+        let more = shown(&[&g[k..]]).remove(0);
+        return format!("data differs: {} bytes more than the {k} wanted: {more}", g.len() - k);
+    }
+    let both = shown(&[&w[k..], &g[k..]]);
+    format!("data differs from byte {k}: want {}, got {}", both[0], both[1])
 }
 
 fn check_rs485(cap: &Cap, x: &J) -> Out {
@@ -1345,4 +1394,37 @@ fn check_lin(cap: &Cap, x: &J) -> Out {
     }
     let (v, why) = verdicts(&parts);
     out(v, got, why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::data_differs;
+
+    #[test]
+    fn bytes_that_differ_are_shown_from_the_first() {
+        let hex = |t: &str| t.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        let said = |w: &str, g: &str| data_differs(&hex(w), Some(&hex(g)));
+        assert_eq!(
+            said("Hellp \"a\"\r\n", "Hello 'a'\r\n"),
+            r#"data differs from byte 4: want "p \"a\"\r\n", got "o 'a'\r\n""#
+        );
+        assert_eq!(
+            said("ok 42", "ok"),
+            r#"data differs: 2 of 5 bytes, then none; want " 42" next"#
+        );
+        assert_eq!(
+            said("ok", "ok 42"),
+            r#"data differs: 3 bytes more than the 2 wanted: " 42""#
+        );
+        assert_eq!(
+            said("", "abcdefghijklmnopqrst"),
+            r#"data differs: 20 bytes more than the 0 wanted: "abcdefghijklmnop"..."#
+        );
+        assert_eq!(
+            data_differs("0102", Some("0141")),
+            "data differs from byte 1: want 02, got 41"
+        );
+        assert!(data_differs("4", Some("41")).contains("two digits a byte"));
+        assert!(data_differs("41", None).contains("over 8 bits"));
+    }
 }

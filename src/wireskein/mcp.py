@@ -1400,7 +1400,11 @@ TOOLS: dict[str, dict] = {
         _obj({"path": {"type": "string", "description": "The run's directory (with run.json), or a capture file "
                                                          "with checks."},
               "checks": {"type": "array", "items": {"type": "object"},
-                         "description": "Checks as the run format's (kind, pins, ...; a key left out: its default)."},
+                         "description": "Checks as the run format's (kind, pins, ...; a key left out: its default): "
+                                        '{"kind": "uart", "pin": "TX", "baud": 115200, "text": "ok\\r\\n"} (or '
+                                        '"data" in hex), {"kind": "i2c", "scl": "SCL", "sda": "SDA", "transactions": '
+                                        '[{"addr": 80, "rw": "read", "bytes": [18, 52]}]}, {"kind": "only_moving", '
+                                        '"pins": ["TX"]}.'},
               "allow_unchecked": {"type": "boolean", "default": False},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "fields": {"type": "array", "items": {"type": "string"}},

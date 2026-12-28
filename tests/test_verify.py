@@ -3,6 +3,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+import numpy as np
 import pytest
 
 import demo_run
@@ -118,3 +119,37 @@ def test_verify_and_sections_a_section_at_a_time_give_the_same(demo, monkeypatch
     assert total > 0 and seen == [(i, total) for i in range(total + 1)]
     with pytest.raises(v.Cancelled):
         v.sections(demo, step=lambda d, t: d < 1)
+
+
+def test_a_uart_s_data_that_differs_is_shown_from_the_first_byte():
+    """The same words as the Rust core's (bus.rs, `data_differs`)."""
+    from wireskein.verify import _data_differs
+
+    def said(want, got):
+        return _data_differs(want.encode().hex(), got.encode().hex())
+    assert said('Hellp "a"\r\n', "Hello 'a'\r\n") == \
+        r'''data differs from byte 4: want "p \"a\"\r\n", got "o 'a'\r\n"'''
+    assert said("ok 42", "ok") == 'data differs: 2 of 5 bytes, then none; want " 42" next'
+    assert said("ok", "ok 42") == 'data differs: 3 bytes more than the 2 wanted: " 42"'
+    assert said("", "abcdefghijklmnopqrst") == 'data differs: 20 bytes more than the 0 wanted: "abcdefghijklmnop"...'
+    assert _data_differs("0102", "0141") == "data differs from byte 1: want 02, got 41"
+    assert "two digits a byte" in _data_differs("4", "41")
+    assert "over 8 bits" in _data_differs("41", None)
+
+
+def test_a_uart_s_bytes_wanted_as_text():
+    """`text` in a check's object as in the builder: the same bytes as `data` in hex."""
+    from wireskein import runlog
+    from wireskein._engine import gen
+    from wireskein.verify import check_uart
+    said = "25.4 °C\r\n"
+    w = gen.Wave(1)
+    end = gen.uart(w, 1e-3, said.encode(), 115200)
+    cap = gen.quantize({"TX": w}, 1e6, end + 1e-3, np.random.default_rng(1))
+    assert runlog.uart("TX", 115200, text=said) == runlog.uart("TX", 115200, data=said.encode().hex())
+    of = {"kind": "uart", "pin": "TX", "baud": 115200}
+    assert check_uart(cap, {**of, "text": said})[0] is True
+    ok, _, why = check_uart(cap, {**of, "text": "25.4\r\n"})
+    assert ok is False and "data differs from byte 4" in why
+    with pytest.raises(ValueError):
+        runlog.uart("TX", 115200, data="41", text="A")

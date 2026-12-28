@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -1648,11 +1649,48 @@ def _uart_measure(ch: Channel, n: int, runs: np.ndarray, u_hint: float | None, i
     return u
 
 
+SHOWN = 16              # bytes of a difference shown
+
+
+def _shown(parts: list[bytes]) -> list[str]:
+    """Bytes for a reason, some from the first: as text where all of them are text, else in hex."""
+    text = all(32 <= b < 127 or b in b"\r\n\t" for p in parts for b in p[:SHOWN])
+
+    def one(p: bytes) -> str:
+        t = p[:SHOWN]
+        if text:
+            t = '"' + "".join({"\r": "\\r", "\n": "\\n", "\t": "\\t", '"': '\\"', "\\": "\\\\"}.get(c, c)
+                              for c in t.decode("ascii")) + '"'
+        else:
+            t = t.hex(" ")
+        return t + ("..." if len(p) > SHOWN else "")
+    return [one(p) for p in parts]
+
+
+def _data_differs(want: str, got: str | None) -> str:
+    """Where the bytes read are not those wanted (both in hex), and what is there."""
+    if got is None:
+        return "data differs (characters of over 8 bits are not compared)"
+    if not re.fullmatch("(?:[0-9a-f]{2})*", want):
+        return "data differs (what is wanted is not in hex, two digits a byte)"
+    w, g = bytes.fromhex(want), bytes.fromhex(got)
+    k = next((i for i, (a, b) in enumerate(zip(w, g)) if a != b), min(len(w), len(g)))
+    if k == len(g):
+        return f"data differs: {k} of {len(w)} bytes, then none; want {_shown([w[k:]])[0]} next"
+    if k == len(w):
+        return f"data differs: {len(g) - k} bytes more than the {k} wanted: {_shown([g[k:]])[0]}"
+    a, b = _shown([w[k:], g[k:]])
+    return f"data differs from byte {k}: want {a}, got {b}"
+
+
 def check_uart(cap, x):
     ch = _ch(cap, x["pin"])
     if ch is None:
         return None, {}, "pin not captured"
     idle, bits, parity, stop = x.get("idle", 1), x.get("bits", 8), x.get("parity", "none"), x.get("stop", 1)
+    sent = x.get("data")            # the bytes sent: in hex, or as the text they are
+    if sent is None and x.get("text") is not None:
+        sent = x["text"].encode().hex()
     start, length, level = ch.runs(cap.n_samples)
     # the measured bit time does not depend on the expectation: candidates from
     # the runs (the expected rate only picks the nearest), refined by reading
@@ -1721,13 +1759,13 @@ def check_uart(cap, x):
             msg += (f" (each in a character whose edges are up to {max(skewed):.2f} bit off the bit grid,"
                     f" elsewhere {got['edge_offset_p99']:.2f} at p99: suspect the capture time base)")
         why.append(msg)
-    if x.get("data") is not None and data != x["data"].lower():
+    if sent is not None and data != sent.lower():
         ok = False
-        why.append("data differs")
+        why.append(_data_differs(sent.lower(), data))
     if got["idle"] != idle:
         ok = False
         why.append(f"idle level {got['idle']}")
-    if not x.get("baud") and ok and x.get("data") is None and x.get("errors") is None:
+    if not x.get("baud") and ok and sent is None and x.get("errors") is None:
         # nothing was expected: a measurement (status "measured", not a failure)
         return MEASURED, got, (f"measured {got['baud']:.0f} baud, " if got["baud"] else "") + \
             f"{got['chars']} chars, {frame_err} framing / {par_err} parity errors"

@@ -4,7 +4,7 @@
 
 GUI は入口です。取り込みデータに何が入っているかを見せてくれますし、知らない信号を最初に調べるのも GUI です。しかし、解析がバスを正しく読み、各ステップで信号線がどうなるべきかをチェックに書けたら、日々の作業に波形の画面はもう要りません。コマンドで取り込み、コマンドで解析し、コマンドが OK か NG かを返し、その終了コードで次の動きを決めます。シェルスクリプトでも、pytest でも、CI でも、AI エージェントに任せても同じです。
 
-この手引きは、チュートリアルを終え、この流れを組みたい組み込み開発者・テスト技術者のためのものです。どちらのコマンドラインを使うか（§1）、流れの全体（§2）、各段階として取り込み（§3）、解析（§4）、出力の読み方（§5）、合否判定（§6）を説明し、続いて Python（§7）、CI（§8）、流れの例 3 つ（§9）、AI エージェント（§10）、GUI に戻る場面（§11）を扱います。
+この手引きは、チュートリアルを終え、この流れを組みたい組み込み開発者・テスト技術者のためのものです。急ぐ人は、まず §2.1 をそのまま動かしてください。どちらのコマンドラインを使うか（§1）、流れの全体（§2）、各段階として取り込み（§3）、解析（§4）、出力の読み方（§5）、合否判定（§6）を説明し、続いて Python（§7）、CI（§8）、流れの例 3 つ（§9）、AI エージェント（§10）、GUI に戻る場面（§11）を扱います。
 
 例はすべて、実機なしでデモデバイス `demo:buses` で動きます。D0 に UART 115200（`Hello, wireskein!`）、D1 SCL / D2 SDA に I2C 100 kHz（0x50 への書き込みと 2 バイトの読み出し）、D3 SCLK / D4 MOSI / D5 MISO / D6 CS に SPI モード 0（フラッシュの JEDEC ID）、D7 に UART 57600（`ok 42`）が出ており、5 ms の場面を繰り返します（[デバイス](devices.ja.md) §2）。実機のプローブでは `--source` と `--channels` だけが変わります。
 
@@ -28,8 +28,8 @@ GUI は入口です。取り込みデータに何が入っているかを見せ�
 ```sh
 pip install wireskein                 # または uv add wireskein
 pip install "wireskein[oep]"          # oep-client-python 付き。それでしか届かない OEP プローブ用
-wireskein --version                   # wireskein 0.1.1
-wireskein-rs --version                # wireskein-rs 0.1.1
+wireskein --version                   # wireskein 0.1.5
+wireskein-rs --version                # wireskein-rs 0.1.5
 ```
 
 以下の例は `wireskein` で書きますが、`wireskein-rs` も同じ引数で動きます。
@@ -48,6 +48,54 @@ capture ──> FILE.wireskein ──> analyze / decode ──> wireskein-analys
 - **measure** は記録に保存した測定項目を計算し、リミットを確かめます。
 
 合否はどれで決めるか。テストがピンとそこに流れるべき内容を知っているなら **verify** です。自動解析が何を見つけるかに左右されません。**analyze** は「この線に何が載っているか」を調べるときと、「I2C バスが見つかること」のような関門に使います。
+
+### 2.1 まず 1 周
+
+実機がなくても、デモデバイスで取り込みから判定までを 1 周できます。まず 5 ms を取り込み、何が載っているかを見ます。
+
+```sh
+wireskein capture --source 'demo:buses?lines=8' --rate 1M --samples 5k -o boot.wireskein \
+    --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7
+wireskein summary boot.wireskein
+```
+
+```text
+boot.wireskein: 0.005 s at 1 MS/s, 8 channels, complete
+spi   likely     clk=SCLK cs=CS miso=MISO mosi=MOSI with SPI NOR flash  1 transfer, 0 errors
+i2c   confirmed  scl=SCL sda=SDA  2 transactions, 0 errors
+uart  confirmed  data=TX 114948 baud  1 line, 0 errors
+uart  likely     data=RX 57732 baud  1 line, 0 errors
+quality: the rate is enough for every clock, no noise, no line stopped
+```
+
+次に、あるべき姿をチェックに書いて判定します。UART には `Hello, wireskein!` と改行（`\r\n`）が出ることを期待しています（文字でないバイト列なら、`text` の代わりに `"data": "9f0001"` のように 16 進で書きます）。I2C は、0x50（10 進で 80）への 1 バイトの書き込みと、2 バイトの読み出しを期待しています。
+
+```sh
+cat > checks.json <<'EOF'
+[{"kind": "uart", "pin": "TX", "baud": 115200, "text": "Hello, wireskein!\r\n"},
+ {"kind": "i2c", "scl": "SCL", "sda": "SDA",
+  "transactions": [{"addr": 80, "rw": "write", "bytes": [0]}, {"addr": 80, "rw": "read", "bytes": [18, 52]}]}]
+EOF
+wireskein verify boot.wireskein --checks @checks.json; echo "exit $?"
+```
+
+```text
+OK  boot  uart  boot.wireskein  [a bit 8.681 us: 8.68 samples of 1 us]
+OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 notice]
+2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
+exit 0
+```
+
+NG がどう見えるかも、先に確かめておきます。`checks.json` の `Hello` を `Jello` に変えて、もう一度 `verify` を動かしてください。
+
+```text
+NG  boot  uart  boot.wireskein  data differs from byte 0: want "Jello, wireskein"..., got "Hello, wireskein"...  [a bit 8.681 us: 8.68 samples of 1 us]
+OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 notice]
+1 ok, 1 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
+exit 1
+```
+
+どこが、どう違うかが行に出て、終了コードは 1 になります。スクリプトも CI も、この終了コードだけを見ていれば止まれます。自分の基板では `--source` と `--channels` を実機のものに変え、チェックを自分の信号に合わせます。
 
 ## 3. 取り込み
 
@@ -323,7 +371,7 @@ $ jq -c '.results[] | select(.check=="uart") | .measured | {baud, baud_error, ch
 テストの枠組みがなくても、シェルスクリプトで 1 つの取り込みデータをチェックの一覧と照らし合わせて判定できます。
 
 ```json
-[{"kind": "uart", "pin": "TX", "baud": 115200, "data": "48656c6c6f2c2077697265736b65696e210d0a"},
+[{"kind": "uart", "pin": "TX", "baud": 115200, "text": "Hello, wireskein!\r\n"},
  {"kind": "i2c", "scl": "SCL", "sda": "SDA",
   "transactions": [{"addr": 80, "rw": "write", "bytes": [0]}, {"addr": 80, "rw": "read", "bytes": [18, 52]}]}]
 ```
@@ -399,7 +447,7 @@ CHANNELS = [("TX", "D0"), ("SCL", "D1"), ("SDA", "D2"), ("SCLK", "D3"),
 rec = Recorder("run1", target="demo")
 with rec.section(1, "test_buses"):
     with rec.section(2, "boot", expect=[
-        uart("TX", 115200, data="48656c6c6f2c2077697265736b65696e210d0a"),   # "Hello, wireskein!\r\n"
+        uart("TX", 115200, text="Hello, wireskein!\r\n"),
         i2c("SCL", "SDA", [{"addr": 0x50, "rw": "write", "bytes": [0x00]},
                            {"addr": 0x50, "rw": "read", "bytes": [0x12, 0x34]}]),
         spi("SCLK", "MOSI", "MISO", "CS", mode=0, mosi_bytes="9f000000", miso_bytes="ffef4018"),
@@ -445,7 +493,7 @@ doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins":
 from wireskein.runlog import uart
 
 def test_boot_banner(dut, ws_run, probe):          # probe: アナライザーを動かす自分のフィクスチャ
-    with ws_run.section(1, "boot", expect=[uart("TX", 115200, data="48656c6c6f2c2077697265736b65696e210d0a")]):
+    with ws_run.section(1, "boot", expect=[uart("TX", 115200, text="Hello, wireskein!\r\n")]):
         dut.write("RESET")
         t = ws_run.armed()
         data, rate = probe.capture()
@@ -592,7 +640,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
   `wireskein` が仮想環境にあるときは、`command` にフルパスを書きます。
 - **デスクトップアプリを横から一緒に見る。** `wireskein-gui --listen`（または「設定」→「連携」）で、アプリのローカル API を 127.0.0.1 で提供します。トークンは本人しか読めないファイルに書かれます（[コマンドラインと Python API](interface.ja.md) §7.1）。エージェントは、あなたが見ているタブ、その主張（検出したバス）や測定値を読み、見つけた所にマーカーを付け、スクリーンショットを撮れます。Python の `wireskein.gui_remote` も同じ API を使います。
 
-取り込みはハードウェアを動かすので、自分のスクリプトに残してください。サーバーのファイル向けのツールは取り込みをしません（デスクトップアプリ経由なら、アプリでするのと同じように `gui_command` でアプリの `capture.start` を実行できます）。エージェントが文書を無駄なく読む方法（どの層、どの時間窓を取り、どう掘り下げるか）は [AI エージェント向けのガイド](ai-guide.ja.md) にあります。
+取り込みはハードウェアを動かします。MCP サーバーの `capture` は、エージェントが `source` に指定した機材だけを使い、`overwrite` を付けないかぎり新しいファイルにだけ書きます。実行してよいかは、エージェントのクライアントの権限の設定で決めてください（毎回確かめる、許可する、使わせない）。決まった手順の取り込みは、自分のスクリプトにしておき、エージェントにはそのスクリプトを動かさせると、毎回同じ条件で取れます。エージェントが文書を無駄なく読む方法（どの層、どの時間窓を取り、どう掘り下げるか）は [AI エージェント向けのガイド](ai-guide.ja.md) にあります。
 
 ## 11. GUI を開く場面
 
