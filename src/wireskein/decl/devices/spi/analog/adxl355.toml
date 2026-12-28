@@ -1,0 +1,161 @@
+# Analog Devices ADXL355 and ADXL357: accelerometers. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "ADXL355 / ADXL357"
+bus = "spi"
+kind = "register_map"
+read_bit = 1
+shift = 1
+
+[[identify]]
+register = 0x00
+value = 0xAD
+
+[[identify]]
+register = 0x02
+value = 0xED
+
+[[register]]
+address = 0x00
+name = "DEVID_AD"
+
+[[register]]
+address = 0x01
+name = "DEVID_MST"
+
+[[register]]
+address = 0x02
+name = "PARTID"
+
+[[register]]
+address = 0x03
+name = "REVID"
+
+[[register]]
+address = 0x04
+name = "Status"
+
+[[register]]
+address = 0x05
+name = "FIFO_ENTRIES"
+
+[[register]]
+address = 0x06
+name = "TEMP2"
+
+[[register]]
+address = 0x07
+name = "TEMP1"
+
+[[register]]
+address = 0x08
+name = "XDATA3"
+
+[[register]]
+address = 0x09
+name = "XDATA2"
+
+[[register]]
+address = 0x0A
+name = "XDATA1"
+
+[[register]]
+address = 0x0B
+name = "YDATA3"
+
+[[register]]
+address = 0x0C
+name = "YDATA2"
+
+[[register]]
+address = 0x0D
+name = "YDATA1"
+
+[[register]]
+address = 0x0E
+name = "ZDATA3"
+
+[[register]]
+address = 0x0F
+name = "ZDATA2"
+
+[[register]]
+address = 0x10
+name = "ZDATA1"
+
+[[register]]
+address = 0x11
+name = "FIFO_DATA"
+
+[[register]]
+address = 0x1E
+name = "OFFSET_X_H"
+
+[[register]]
+address = 0x1F
+name = "OFFSET_X_L"
+
+[[register]]
+address = 0x20
+name = "OFFSET_Y_H"
+
+[[register]]
+address = 0x21
+name = "OFFSET_Y_L"
+
+[[register]]
+address = 0x22
+name = "OFFSET_Z_H"
+
+[[register]]
+address = 0x23
+name = "OFFSET_Z_L"
+
+[[register]]
+address = 0x24
+name = "ACT_EN"
+
+[[register]]
+address = 0x25
+name = "ACT_THRESH_H"
+
+[[register]]
+address = 0x26
+name = "ACT_THRESH_L"
+
+[[register]]
+address = 0x27
+name = "ACT_COUNT"
+
+[[register]]
+address = 0x28
+name = "Filter"
+
+[[register]]
+address = 0x29
+name = "FIFO_SAMPLES"
+
+[[register]]
+address = 0x2A
+name = "INT_MAP"
+
+[[register]]
+address = 0x2B
+name = "Sync"
+
+[[register]]
+address = 0x2C
+name = "Range"
+
+[[register]]
+address = 0x2D
+name = "POWER_CTL"
+
+[[register]]
+address = 0x2E
+name = "SELF_TEST"
+
+[[register]]
+address = 0x2F
+name = "Reset"

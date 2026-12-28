@@ -3012,6 +3012,134 @@ pub fn command_lines_of_claims(view: &View, claims: &mut [crate::Claim]) {
     }
 }
 
+/// The buses read on one data line, each with the other where a line that no claim has is it but moved too little to be
+/// found: a register read once and answered with 0x80 or 0xFF. Each of its changes is where a data line's are: between
+/// two sampling edges and nearer the first, or in the pause before a transfer or after it. That is enough where its name
+/// says that it is the other data line; without a name they come at one moment of the clock's period, and some of them
+/// inside a byte, so that no line of no part in the bus would do so by chance.
+pub fn quiet_lines_of_claims(view: &View, claims: &mut [crate::Claim]) {
+    let mut used: std::collections::BTreeSet<String> = claims.iter().flat_map(|c| c.roles.values().cloned()).collect();
+    for c in claims.iter_mut() {
+        if c.protocol != "spi" || c.bus.is_some() || c.params.contains_key("commands") || c.roles.contains_key("dc") {
+            continue;
+        }
+        let spare: Vec<&Channel> = (view.channels.iter())
+            .filter(|l| (1..QUIET_MOST).contains(&l.edges.len()) && !used.contains(l.name))
+            .collect();
+        if let Some((read, line)) = with_quiet_line(view, c, &spare) {
+            c.roles = read.roles;
+            c.layers = read.layers;
+            used.insert(line);
+        }
+    }
+}
+
+/// A line of so many changes is found as any data line is.
+const QUIET_MOST: usize = 9;
+/// Changes without a name to them, at least, and how rarely another's would be so.
+const QUIET_LEAST: usize = 2;
+const QUIET_CHANCE: f64 = 0.02;
+
+fn with_quiet_line(view: &View, c: &crate::Claim, spare: &[&Channel]) -> Option<(Candidate, String)> {
+    #[derive(serde::Deserialize, Default)]
+    struct Bits {
+        #[serde(default)]
+        t: Vec<i64>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct Lay {
+        #[serde(default)]
+        bits: Bits,
+        #[serde(default)]
+        transfers: Vec<Map<String, Value>>,
+    }
+    let (clk, cs) = (c.roles.get("clk")?, c.roles.get("cs"));
+    let data: Vec<&str> = (c.roles.iter())
+        .filter(|(r, _)| is_data_role(r))
+        .map(|(_, l)| l.as_str())
+        .collect();
+    let &[own] = data.as_slice() else { return None };
+    if spare.is_empty() {
+        return None;
+    }
+    let lay: Lay = serde_json::from_str(c.layers.get()).ok()?;
+    let t = lay.bits.t;
+    let spans: Vec<(i64, i64)> = (lay.transfers.iter())
+        .filter_map(|x| Some((x.get("s")?.as_i64()?, x.get("e")?.as_i64()?)))
+        .collect();
+    let within: Vec<f64> = (t.windows(2))
+        .filter(|w| spans.iter().any(|s| s.0 <= w[0] && w[1] <= s.1))
+        .map(|w| (w[1] - w[0]) as f64)
+        .collect();
+    if within.len() < 7 {
+        return None;
+    }
+    let period = median(&within);
+    let busy: i64 = spans.iter().map(|s| s.1 - s.0).sum();
+    let share = busy as f64 / view.n_samples.max(1) as f64;
+    let given = Given {
+        rise: Some(c.params.get("sample_edge")?.as_str()? == "rise"),
+        cs_active: c.params.get("cs_active").and_then(|v| v.as_u64()).map(|a| a as u8),
+        word_bits: None,
+    };
+    let shifts: Vec<i64> = {
+        let ck = view.channel(clk)?;
+        let first = usize::from((ck.initial == 0) == (given.rise == Some(true)));
+        ck.edges.iter().copied().skip(first).step_by(2).collect()
+    };
+    let selected = |v: i64| {
+        cs.and_then(|l| view.channel(l))
+            .is_none_or(|l| given.cs_active.is_none_or(|a| level_at(l.edges, l.initial, v) == a))
+    };
+    spare.iter().find_map(|l| {
+        let says = crate::named::direction(l.name);
+        let named = says.is_some() && says != crate::named::direction(own);
+        if !named && (says.is_some() || l.edges.len() < QUIET_LEAST) {
+            return None;
+        }
+        // (how far after the clock's other edge a change is, and which bit of its transfer it begins)
+        let (mut after, mut bits) = (vec![], vec![]);
+        for &v in l.edges {
+            let Some(s) = spans.iter().find(|s| s.0 < v && v <= s.1) else {
+                // (between transfers: its first bit, set before the clock; let go after the last)
+                let near = |s: &&(i64, i64)| (s.0 - v).abs().min((v - s.1).abs()) as f64 <= period;
+                if named && (selected(v) || spans.iter().any(|s| near(&s))) || spans.iter().any(|s| near(&s)) {
+                    continue;
+                }
+                return None;
+            };
+            let k = t.partition_point(|&x| x < v);
+            let shift = shifts.partition_point(|&x| x <= v + 1).checked_sub(1)?;
+            let late = (v - shifts[shift]) as f64;
+            let next = t.get(k)? - v;
+            if late > period / 2.0 || (next as f64) < period / 8.0 {
+                return None;
+            }
+            after.push(late);
+            bits.push(k - t.partition_point(|&x| x < s.0));
+        }
+        if !named {
+            let k = after.len();
+            let (min, max) = (
+                after.iter().copied().fold(f64::MAX, f64::min),
+                after.iter().copied().fold(f64::MIN, f64::max),
+            );
+            let wide = ((max - min + 1.0) / period).min(1.0);
+            let chance = 2.0 * k as f64 * wide.powi(k as i32 - 1) * share.powi(k as i32).max(ROLE_NEAR);
+            if k < QUIET_LEAST || bits.iter().all(|b| b.is_multiple_of(8)) || chance > QUIET_CHANCE {
+                return None;
+            }
+        }
+        let all = [own, l.name];
+        let mut read = fixed(view, clk, cs.map(String::as_str), &all, given)?;
+        let now: Lay = serde_json::from_str(read.layers.get()).unwrap_or_default();
+        let alike = now.transfers.len() == lay.transfers.len()
+            && (now.transfers.iter().zip(&lay.transfers)).all(|(a, b)| a.get(own) == b.get(own));
+        read.evidence.remove("reading_only");
+        alike.then(|| (read, l.name.to_string()))
+    })
+}
+
 /// Where a transfer's bits sent on one line first change (bits in the order sent: `lsb`, each byte's lowest first),
 /// None when they never do.
 fn first_change(hex: &str, lsb: bool) -> Option<usize> {

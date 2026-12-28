@@ -133,13 +133,14 @@ pub(crate) struct Pieces {
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 6] = [
+const OF_ALL: [&str; 7] = [
     "speed_off",
     "inverted",
     "uneven_bits",
     "led_timing",
     "nobody_answers",
     "names_crossed",
+    "ten_bit_address",
 ];
 
 /// Somebody on the bus, whatever the address.
@@ -151,6 +152,7 @@ impl Pieces {
         match b.protocol {
             "i2c" => {
                 i2c(b, lines, n, self);
+                ten_bits(b, &mut self.out);
                 setup(b, lines, rate, &mut self.out);
             }
             "uart" => {
@@ -1121,6 +1123,43 @@ fn nobody(b: &Bus, layer: &str, p: &mut Pieces) {
     });
 }
 
+/// A target that answers where addresses of ten bits begin (0x78 to 0x7B; `ten_bit_address`), and every write to it begins
+/// with the same byte, some with more after it: that byte is the rest of its address, unless it is a part of seven bits
+/// that is only ever told one thing. Read as seven bits until it is said (`addr_bits`).
+fn ten_bits(b: &Bus, out: &mut Vec<Found>) {
+    const TOLD: usize = 2;
+    if b.params.contains_key("addr_bits") {
+        return;
+    }
+    for high in 0x78..=0x7B {
+        let known = items(b.lay, "devices")
+            .iter()
+            .any(|d| d["evidence"]["address"] == json!(high) && d["level"] == json!("identified"));
+        let to: Vec<&Value> = (items(b.lay, "transactions").iter())
+            .filter(|t| t["addr"] == json!(high) && t["addr_ack"] == json!(true))
+            .collect();
+        let sent: Vec<&str> = (to.iter())
+            .filter(|t| t["rw"] == json!("write"))
+            .filter_map(|t| t["bytes"].as_str())
+            .collect();
+        let low = sent.first().and_then(|x| x.get(..2));
+        let same = low.is_some() && sent.iter().all(|x| x.get(..2) == low);
+        if known || !same || sent.len() < TOLD || sent.iter().all(|x| x.len() <= 2) {
+            continue;
+        }
+        let low = low.and_then(|x| i64::from_str_radix(x, 16).ok()).unwrap_or(0);
+        out.push(Found {
+            kind: "ten_bit_address",
+            level: NOTE,
+            claim: b.i,
+            lines: b.roles.values().cloned().collect(),
+            s: tick(to[0], "s"),
+            e: tick(to[0], "e"),
+            more: json!({"addr": (high & 3) << 8 | low, "read_as": high}),
+        });
+    }
+}
+
 /// Lines whose names say another role of the bus than they were read in (`names_crossed`): SDA read as the clock. The
 /// probe's wires, or the names, are the other way about.
 fn crossed(b: &Bus, n: i64, out: &mut Vec<Found>) {
@@ -1313,7 +1352,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 45] = [
+pub const NAMES: [(&str, &str); 46] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1341,6 +1380,7 @@ pub const NAMES: [(&str, &str); 45] = [
     ("nobody_answers", "nobody ever answers"),
     ("bad_checksum", "checksum wrong"),
     ("names_crossed", "lines read in other roles than their names say"),
+    ("ten_bit_address", "perhaps an address of ten bits"),
     ("no_device", "no device answers the reset"),
     ("power_on_value", "85 degrees, the value at power-on"),
     ("rc_failsafe", "receiver in failsafe"),

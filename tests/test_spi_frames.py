@@ -253,7 +253,8 @@ def test_parts_by_their_tables():
 def test_a_synthesizer():
     """433.92 MHz: 25 MHz * (138 + 1068 / 1250) / 8."""
     n, mod = divmod(433.92 * 8 / 25, 1)
-    words = (0x580005, 0x8C803C | 3 << 20, 0x4B3, 0x4E42, 1 << 15 | 1250 << 3 | 1, int(n) << 15 | round(mod * 1250) << 3)
+    words = (0x580005, 0x8C803C | 3 << 20, 0x4B3, 0x4E42, 1 << 15 | 1250 << 3 | 1,
+             int(n) << 15 | round(mod * 1250) << 3)
     got = found([(w.to_bytes(4, "big"), ()) for w in words], drop=("MISO",))
     assert got["ADF4351 / ADF4350"][1][0] == "register 5: 0x00580005"
     assert got["ADF4351 / ADF4350"][1][-1] == "433.9200 MHz at a clock of 25 MHz"
@@ -272,3 +273,124 @@ def test_an_avr_written_by_a_programmer(whole):
     every = ["start programming", "signature byte 0: 1e", "signature byte 1: 95", "signature byte 2: 0f",
              "load 0x06: 0c", "load 0x07: 94", "write the page at 0x0080"]
     assert texts == ([", ".join(every[:6]) + ", and 1 more"] if whole else every)
+
+
+def test_adjustable_resistors_with_registers():
+    """Every command is answered with ones; without the answers two resistors are told, not one (any two bytes)."""
+    frames = [((0x00, 0x40), (0xFF, 0xFF)), ((0x11, 0x00), (0xFF, 0xFF)), ((0x04,), (0xFF,)), ((0x18,), (0xFF,)),
+              ((0x0C, 0), (0xFE, 0x41))]
+    level, texts = found(frames)["MCP4131 / MCP4251"]
+    assert level == "identified"
+    assert texts == ["resistor 0: 64", "resistor 1: 256", "resistor 0: up by 1", "resistor 1: down by 1",
+                     "read resistor 0: 65"]
+    both = [((k % 2 << 4, 9 * k), ()) for k in range(12)]
+    assert found(both)["MCP4131 / MCP4251"][0] == "consistent"
+    assert not found([((0, 9 * k), ()) for k in range(12)])
+
+
+def tuned(hz, clock=125e6, how=0):
+    return turned(*round(hz * 2 ** 32 / clock).to_bytes(4, "little"), how), b""
+
+
+def test_a_sine():
+    """The part has no select line and no answer: its frequencies are round at one clock."""
+    got = found([tuned(1000 * k) for k in range(1, 7)], drop=("MISO", "CS"), gap=300e-6)
+    assert got["AD9850"][1][:2] == ["1000 Hz at a clock of 125 MHz", "2000 Hz at a clock of 125 MHz"]
+    assert found([tuned(7e6 + 100 * k, 180e6, 1) for k in range(5)])["AD9851"][1][1] == \
+        "7000100 Hz at a clock of 180 MHz"
+    assert not found([tuned(1000.37 * k) for k in range(1, 7)])
+
+
+def test_a_driver_of_leds():
+    def chip(*leds, b=127):
+        head = 0x25 << 26 | 0b10110 << 21 | b << 14 | b << 7 | b
+        return head.to_bytes(4, "big") + b"".join(v.to_bytes(2, "big") for v in reversed(leds))
+    frames = [(chip(*(1000 * j + k for k in range(12))), b"") for j in range(1, 5)]
+    level, texts = found(frames, drop=("MISO", "CS"), gap=300e-6)["TLC59711"]
+    assert (level, texts[0]) == ("consistent", " ".join(str(1000 + k) for k in range(12)))
+
+
+def test_characters_over_a_picture():
+    said = [(0x00, 0x08), (0x04, 0x04)]
+    for k, c in enumerate(b"\x0b\x0c\x0d\x0e\x0f\x10\x11\x12"):
+        said += [(0x05, 0x01), (0x06, 0x10 + k), (0x07, c)]
+    level, texts = found([(b, ()) for b in said])["MAX7456"]
+    assert level == "consistent"
+    assert texts[:5] == ["write VM0: 08", "clear the picture", "write DMAH: 01", "row 10, column 3",
+                         "character 0x0b at row 10, column 3"]
+    run = [(0x05, 0), (0x06, 0), (0x04, 1)] + [(c,) for c in range(1, 12)] + [(0xFF,)]
+    _, texts = found([(b, ()) for b in run])["MAX7456"]
+    assert texts[2:5] == ["characters one after another", "character 0x01 at row 1, column 1",
+                          "character 0x02 at row 1, column 2"]
+    assert texts[-1] == "end of the characters"
+
+
+def test_an_ultra_wideband_radio():
+    got = found([((0, 0, 0, 0, 0), (0, 0x30, 0x01, 0xCA, 0xDE)), ((0xF6, 0x00, 0x01, 0x03), ()),
+                 ((0x4F, 0x01, 0), (0, 0, 0x20)), ((0x8D, 2, 0, 0, 0), ())])
+    level, texts = got["DW1000"]
+    assert level == "identified" and len(got) == 1
+    assert texts == ["read DEV_ID: 30 01 ca de", "write PMSC at 0x00: 01 03", "read SYS_STATUS at 0x01: 20",
+                     "write SYS_CTRL: 02 00 00 00"]
+
+
+def test_a_can_fd_controller():
+    got = found([((0, 0), ()), ((0x3E, 0, 0, 0, 0, 0), (0, 0, 0x60, 0x04, 0, 0)), ((0x2E, 0, 0x60), ()),
+                 ((0x20, 4, 0x0F, 0x0F, 0x3E, 0), ()), ((0x20, 0x5C, 0x80, 0, 0x60, 0), ()),
+                 ((0x24, 0, 0x23, 1, 0, 0, 8, 0, 0, 0), ()), ((0x30, 0x1C, 0, 0), (0, 0, 1, 0)), ((0x20, 3, 4), ())])
+    level, texts = got["MCP2518FD / MCP2517FD"]
+    assert level == "consistent" and len(got) == 1
+    assert texts == ["reset", "read OSC: 0x00000460", "write OSC: 60", "write C1NBTCFG: 0x003e0f0f",
+                     "write C1FIFOCON1: 0x00600080", "write memory 0x400: 23 01 00 00 08 00 00 00",
+                     "read C1INT: 01 00", "write C1CON+3: 04"]
+
+
+def crc(b, crc=0xFFFF):
+    for x in b:
+        crc ^= x << 8
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x1021 if crc & 0x8000 else 0)) & 0xFFFF
+    return crc
+
+
+def test_a_converter_with_a_check_in_each_answer():
+    def frame(*v):
+        b = b"\x05\x0f\x00" + b"".join((x & 0xFFFFFF).to_bytes(3, "big") for x in v)
+        return b + crc(b).to_bytes(2, "big") + b"\0"
+    answers = [frame(1000 * k, -5, 7, 8 * k) for k in range(1, 5)]
+    got = found([(bytes(18), a) for a in answers[:2]] + [((0xA0, 0) + (0,) * 16, answers[2])])
+    level, texts = got["ADS131M0x"]
+    assert level == "identified" and len(got) == 1
+    assert texts == ["inputs 1000, -5, 7, 8", "inputs 2000, -5, 7, 16", "read register 0x00; inputs 3000, -5, 7, 24"]
+
+
+def test_a_converter_for_the_bodys_signals():
+    def result(k):
+        return b"\xc0\0\0" + b"".join((k * j & 0xFFFFFF).to_bytes(3, "big") for j in range(-3, 5))
+    frames = [((0x11,), ()), ((0x20, 0, 0), (0, 0, 0x3E)), ((0x41, 2, 0x96, 0xC0, 0xEC), ()), ((0x08,), ()),
+              ((0x10,), ())] + [(bytes(27), result(k)) for k in range(1, 6)]
+    level, texts = found(frames)["ADS1299"]
+    assert level == "identified"
+    assert texts[1:4] == ["read registers from 0x00: 3e", "write registers from 0x01: 96 c0 ec", "start"]
+    assert texts[5] == "inputs -3, -2, -1, 0, 1, 2, 3, 4"
+    assert found(frames[3:])["ADS1298 / ADS1299"][0] == "consistent"
+
+
+def pec(b):
+    c = 16
+    for x in b:
+        for k in range(7, -1, -1):
+            c = (c << 1 ^ (0x4599 if (c >> 14 ^ x >> k) & 1 else 0)) & 0x7FFF
+    return bytes(b) + (c << 1).to_bytes(2, "big")
+
+
+def test_a_batterys_monitors():
+    cells = [b"".join(v.to_bytes(2, "little") for v in g) for g in ((36512, 36498, 36620), (37000, 37001, 37002))]
+    frames = [((0xFF,), ()), (pec([3, 0x60]), ()),
+              (pec([0, 4]) + b"\xff" * 16, bytes(4) + pec(cells[0]) + pec(cells[1])),
+              (pec([0, 1]) + pec([0xF8, 0, 0, 0, 0, 0]) * 2, ())]
+    level, texts = found(frames)["LTC6811 / LTC6804"]
+    assert level == "identified"
+    assert texts == ["wake up", "measure the cells", "read cells 1 to 3: part 1: 3.6512 V, 3.6498 V, 3.6620 V; "
+                     "part 2: 3.7000 V, 3.7001 V, 3.7002 V",
+                     "write the configuration: part 1: f8 00 00 00 00 00; part 2: f8 00 00 00 00 00"]

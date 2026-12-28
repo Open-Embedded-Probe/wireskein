@@ -1,0 +1,106 @@
+# Written by hand from the data sheet: a camera's settings (the Raspberry Pi's first).
+format = "wireskein-device/1"
+
+[device]
+name = "OV5647"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x36]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x300A
+value = 0x56
+
+[[identify]]
+register = 0x300A
+value = 0x5647
+bytes = 2
+
+[[register]]
+address = 0x0100
+name = "MODE_SELECT"
+
+[[register]]
+address = 0x0103
+name = "SOFTWARE_RESET"
+
+[[register]]
+address = 0x300A
+name = "CHIP_ID_HIGH"
+
+[[register]]
+address = 0x300B
+name = "CHIP_ID_LOW"
+
+[[register]]
+address = 0x3034
+name = "SC_CMMN_PLL_CTRL0"
+
+[[register]]
+address = 0x3035
+name = "SC_CMMN_PLL_CTRL1"
+
+[[register]]
+address = 0x3036
+name = "SC_CMMN_PLL_MULTIPLIER"
+
+[[register]]
+address = 0x3500
+name = "EXPOSURE_HIGH"
+
+[[register]]
+address = 0x3501
+name = "EXPOSURE_MID"
+
+[[register]]
+address = 0x3502
+name = "EXPOSURE_LOW"
+
+[[register]]
+address = 0x3503
+name = "MANUAL_CTRL"
+
+[[register]]
+address = 0x350A
+name = "GAIN_HIGH"
+
+[[register]]
+address = 0x350B
+name = "GAIN_LOW"
+
+[[register]]
+address = 0x3808
+name = "X_OUTPUT_SIZE"
+
+[[register]]
+address = 0x380A
+name = "Y_OUTPUT_SIZE"
+
+[[register]]
+address = 0x380C
+name = "HTS"
+
+[[register]]
+address = 0x380E
+name = "VTS"
+
+[[register]]
+address = 0x3820
+name = "TIMING_TC_REG20"
+
+[[register]]
+address = 0x3821
+name = "TIMING_TC_REG21"
+
+[[register]]
+address = 0x4202
+name = "FRAME_OFF_NUMBER"
+
+[[register]]
+address = 0x4800
+name = "MIPI_CTRL_00"
+
+[[register]]
+address = 0x503D
+name = "TEST_PATTERN"

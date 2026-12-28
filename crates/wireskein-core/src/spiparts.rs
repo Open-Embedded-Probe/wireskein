@@ -269,7 +269,8 @@ fn table(
 
 /// A register map: a transfer's first byte is a register's number (`shift`ed, with `high` set in it), a bit of it whether
 /// it is read (`read_bit`; `write_bit` where it is set in a writing) and perhaps one that more bytes come (`burst_bit`);
-/// then its bytes, those read after `skip` more.
+/// then its bytes, those read after `skip` more. `high` goes while `page_bit` is set in `page_register`, which is in both
+/// halves.
 fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>], spans: &[(i64, i64)]) -> Option<Got> {
     let d = device(p);
     let write_bit = get_i(d, "write_bit", 0);
@@ -286,11 +287,17 @@ fn register_map(p: &toml::Table, sent: &str, f_of: &[Vec<u8>], r_of: &[Vec<u8>],
         .map(|i| (get_i(i, "register", -1), get_i(i, "value", -1)))
         .collect();
     let (mut hits, mut misses, mut accesses, mut named) = (0usize, 0usize, 0usize, 0usize);
+    let (page_register, page_bit) = (get_i(d, "page_register", -1), get_i(d, "page_bit", 0));
+    let mut half = high;
     let mut msgs = vec![];
     for (i, f) in f_of.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
         accesses += 1;
         let read = (f[0] as i64 & way != 0) != (write_bit != 0);
-        let reg = (f[0] as i64 & rest) >> shift | high;
+        let at = (f[0] as i64 & rest) >> shift;
+        let reg = if at == page_register { at } else { at | half };
+        if let (true, false, Some(&v)) = (at == page_register, read, f.get(1)) {
+            half = if v as i64 & page_bit != 0 { 0 } else { high };
+        }
         let r: &[u8] = r_of.get(i).map(Vec::as_slice).unwrap_or(&[]);
         let b = if read {
             r.get(1 + skip..).unwrap_or(&[])

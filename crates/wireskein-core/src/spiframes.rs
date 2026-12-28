@@ -1,7 +1,8 @@
 //! Parts on SPI that are spoken to in words of their own, not a table's commands or plain registers: a strip of LEDs with
 //! a clock (APA102), a touch panel (XPT2046), a port expander (MCP23S17), LED digits with keys (TM1638), an NFC reader
 //! (PN532), stepper motor drivers (TMC2130, TMC5160), a platinum thermometer's converter (MAX31865) and an Ethernet
-//! controller (ENC28J60); more of them in `spichips` and `spimore`. Each is told where every transfer is one of its own; the Python engine has none of them.
+//! controller (ENC28J60); more of them in `spichips`, `spimore` and `spiextra`. Each is told where every transfer is one
+//! of its own; the Python engine has none of them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,7 +12,7 @@ use crate::devices::{Match, device, name as named};
 use crate::modules::{Said, val};
 use crate::pulse::hex;
 use crate::spiparts::Lines;
-use crate::{spichips, spimore};
+use crate::{spichips, spiextra, spimore};
 
 /// What the transfers are to a part: how sure, by what, and what each says (none: an empty one).
 pub(crate) struct Told {
@@ -45,7 +46,7 @@ impl Told {
 
 type Reader = fn(&toml::Table, &[Vec<u8>], &[Vec<u8>]) -> Option<Told>;
 
-const READERS: [(&str, Reader); 23] = [
+const READERS: [(&str, Reader); 32] = [
     ("led_strip", led_strip),
     ("touch", touch),
     ("spi_ports", ports),
@@ -69,6 +70,15 @@ const READERS: [(&str, Reader); 23] = [
     ("synthesizer", crate::spimore::synthesizer),
     ("avr_programming", crate::spimore::avr_programming),
     ("sound_decoder", spimore::sound_decoder),
+    ("adjustable_registers", spiextra::adjustable_registers),
+    ("sine_generator", spiextra::sine_generator),
+    ("led_driver", spiextra::led_driver),
+    ("video_text", spiextra::video_text),
+    ("uwb", spiextra::uwb),
+    ("can_fd", spiextra::can_fd),
+    ("adc_frames", spiextra::adc_frames),
+    ("adc_body", spiextra::adc_body),
+    ("battery_cells", spiextra::battery_cells),
 ];
 
 /// Whether packs of this kind are read here.
@@ -97,7 +107,7 @@ pub(crate) fn read(kind: &str, p: &toml::Table, lines: &Lines, spans: &[(i64, i6
 }
 
 /// The kinds that what is answered tells, whatever they are asked.
-const TOLD_BY_ANSWERS: [&str; 2] = ["angle", "clock_spi"];
+const TOLD_BY_ANSWERS: [&str; 3] = ["angle", "clock_spi", "adc_frames"];
 
 /// The bus's only data line, where its name says that it is the one that answers.
 pub(crate) fn answers_alone(lines: &Lines) -> Option<(&str, &[Vec<u8>])> {

@@ -144,7 +144,8 @@ def _table_with(pack, f_of, r_of, spans, cmd_pin):
 def _map_with(pack, f_of, r_of, spans, cmd_pin):
     """A register map: a transfer's first byte is a register's number (`shift`ed, with `high` set in it), a bit of it
     whether it is read (`read_bit`; `write_bit` where it is set in a writing) and perhaps one that more bytes come
-    (`burst_bit`); then its bytes, those read after `skip` more."""
+    (`burst_bit`); then its bytes, those read after `skip` more. `high` goes while `page_bit` is set in `page_register`,
+    which is in both halves."""
     d = pack["device"]
     write_bit = int(d.get("write_bit", 0))
     way = write_bit or int(d.get("read_bit", 0x80))
@@ -154,6 +155,7 @@ def _map_with(pack, f_of, r_of, spans, cmd_pin):
     ident: dict[int, set] = {}
     for i in pack.get("identify", []):
         ident.setdefault(int(i["register"]), set()).add(int(i["value"]))
+    page_register, page_bit, half = int(d.get("page_register", -1)), int(d.get("page_bit", 0)), high
     hits = misses = accesses = named = 0
     msgs = []
     for i, f in enumerate(f_of):
@@ -161,7 +163,11 @@ def _map_with(pack, f_of, r_of, spans, cmd_pin):
             continue
         accesses += 1
         read = bool(f[0] & way) != bool(write_bit)
-        reg = (f[0] & rest) >> shift | high
+        reg = (f[0] & rest) >> shift
+        if reg != page_register:
+            reg |= half
+        elif not read and len(f) > 1:
+            half = 0 if f[1] & page_bit else high
         r = r_of[i] if r_of is not None and i < len(r_of) else b""
         b = r[1 + skip:] if read else f[1:]
         known = reg in regs and len(f) > 1 + (skip if read else 0)

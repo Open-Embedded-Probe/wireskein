@@ -1,0 +1,8 @@
+# Microchip MCP4131, MCP4151, MCP4231, MCP4251: adjustable resistors with registers. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiextra.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MCP4131 / MCP4251"
+bus = "spi"
+kind = "adjustable_registers"

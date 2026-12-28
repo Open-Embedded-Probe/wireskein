@@ -324,6 +324,7 @@ def _i2c_register_map(pack, txs) -> Match | None:
     table = _registers(pack)
     regs = {a: r["name"] for a, r in table.items()}
     step = int(d.get("register_bytes", 1))
+    skip = int(d.get("skip", 0))                       # (bytes with nothing in them before what is read)
     ident: dict[tuple, set] = {}                       # {(register, its bytes): the values that are this part's}
     for i in pack.get("identify", []):
         ident.setdefault((int(i["register"]), int(i.get("bytes", step))), set()).add(int(i["value"]))
@@ -360,7 +361,8 @@ def _i2c_register_map(pack, txs) -> Match | None:
             msgs.append({**_span(t), "write": name, "value": whole[pb:].hex(), **({"values": vals} if vals else {}),
                          "text": f"write {name}: {whole[pb:].hex(' ')}" + (f" ({said(pack, vals)})" if vals else ""),
                          **told(reg, b[pb:], "set the time")})
-        elif t["rw"] == "read" and b and ptr is not None:
+        elif t["rw"] == "read" and len(b) > skip and ptr is not None:
+            b = b[skip:]
             accesses += 1
             for (reg, size), of in ident.items():
                 if reg == ptr and len(b) >= size:              # (its whole register: a maker's many parts begin alike)
@@ -512,11 +514,12 @@ def _merge_indistinguishable(ms: list[Match]) -> list[Match]:
 
 # ---------------- SPI ----------------
 
-# (read by the Rust core alone: max7219.rs, spiframes.rs, spichips.rs, spimore.rs)
+# (read by the Rust core alone: max7219.rs, spiframes.rs, spichips.rs, spimore.rs, spiextra.rs)
 SPI_FRAMED = ("max7219", "led_strip", "touch", "spi_ports", "digits_keys", "nfc_spi", "motor_driver", "rtd",
               "ethernet_banks", "game_pad", "clock_3wire", "spi_memory", "adc_ranges", "dac", "adjustable", "angle",
               "wave_generator", "thermocouple", "adc_registers", "adc_inputs", "clock_spi", "sound_decoder",
-              "synthesizer", "avr_programming")
+              "synthesizer", "avr_programming", "adjustable_registers", "sine_generator", "led_driver", "video_text",
+              "uwb", "can_fd", "adc_frames", "adc_body", "battery_cells")
 
 
 def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:
@@ -533,6 +536,16 @@ def match_spi(lines: dict, spans: list, packs: PackSet) -> list[Match]:
     if len(lines) == 1:
         from .._engines import _named_direction
         out = [m for m in out if _named_direction(m.evidence.get("command_pin") or "") != "miso"]
+    # (commands come on one line: none told by a single answer, or by commands that may be anything, on the line that is
+    # still while the other sends; nor by those on another line than a part told surely)
+    if len(lines) == 2:
+        from .._engines import sender
+        names = list(lines)
+        way = sender([({n: b.hex() for n, b in zip(names, both)}, False) for both in zip(*lines.values())], names)
+        out = [m for m in out if way in (None, m.evidence.get("command_pin", way)) or not (
+            m.evidence.get("identity_hits") == 1 or m.level != "identified" and "unknown_commands" in m.evidence)]
+    known = {m.evidence.get("command_pin") for m in out if m.level == "identified"} - {None}
+    out = [m for m in out if m.level == "identified" or not known or m.evidence.get("command_pin") in {None, *known}]
     # (a part told surely, or by all that it is sent: no other whose commands fit as well)
     first = [m for m in out if m.level == "identified" or "readings" in m.evidence]
     sure = {m.evidence.get("command_pin") for m in first}

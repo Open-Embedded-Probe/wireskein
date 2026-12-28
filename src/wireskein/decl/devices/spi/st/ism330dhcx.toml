@@ -1,0 +1,9 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "ISM330DHCX"
+bus = "spi"
+kind = "register_map"
+like = "i2c/st/ism330dhcx.toml"
+read_bit = 0x80

@@ -1,0 +1,110 @@
+# Maxim MAX3421E: a USB host (the USB host shields); its registers' names are a host's. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "MAX3421E"
+bus = "spi"
+kind = "register_map"
+write_bit = 2
+burst_bit = 1
+shift = 3
+
+[[identify]]
+register = 0x12
+value = 0x12
+
+[[identify]]
+register = 0x12
+value = 0x13
+
+[[register]]
+address = 0x01
+name = "RCVFIFO"
+
+[[register]]
+address = 0x02
+name = "SNDFIFO"
+
+[[register]]
+address = 0x04
+name = "SUDFIFO"
+
+[[register]]
+address = 0x06
+name = "RCVBC"
+
+[[register]]
+address = 0x07
+name = "SNDBC"
+
+[[register]]
+address = 0x0D
+name = "USBIRQ"
+
+[[register]]
+address = 0x0E
+name = "USBIEN"
+
+[[register]]
+address = 0x0F
+name = "USBCTL"
+
+[[register]]
+address = 0x10
+name = "CPUCTL"
+
+[[register]]
+address = 0x11
+name = "PINCTL"
+
+[[register]]
+address = 0x12
+name = "REVISION"
+
+[[register]]
+address = 0x14
+name = "IOPINS1"
+
+[[register]]
+address = 0x15
+name = "IOPINS2"
+
+[[register]]
+address = 0x16
+name = "GPINIRQ"
+
+[[register]]
+address = 0x17
+name = "GPINIEN"
+
+[[register]]
+address = 0x18
+name = "GPINPOL"
+
+[[register]]
+address = 0x19
+name = "HIRQ"
+
+[[register]]
+address = 0x1A
+name = "HIEN"
+
+[[register]]
+address = 0x1B
+name = "MODE"
+
+[[register]]
+address = 0x1C
+name = "PERADDR"
+
+[[register]]
+address = 0x1D
+name = "HCTL"
+
+[[register]]
+address = 0x1E
+name = "HXFR"
+
+[[register]]
+address = 0x1F
+name = "HRSL"

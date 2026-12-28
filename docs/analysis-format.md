@@ -458,6 +458,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `modbus_no_answer` | error | A Modbus request is followed by another one, on a line that has answers too. Not a request to everyone (unit 0), nor the last of the recording | `unit`, `function` |
 | `lin_no_answer` | error | A LIN master's header that no slave answers. Not the last of the recording | `id` |
 | `names_crossed` | note | Lines read in other roles of the bus than their names say: `SDA` is the clock, `MISO` carries what the controller sends. The probe's wires, or the names, are the other way about. I2C, SPI, JTAG, SWD; not looked at by a part's own names (`SDI`, `SO`), which are as often its controller's. Once for the recording | `roles`: `[{line, role}]` |
+| `ten_bit_address` | note | I2C: a target answers at 0x78 to 0x7B, where addresses of ten bits begin, and every write to it begins with the same byte. It is read with addresses of seven bits until `addr_bits` 10 is given | `addr` (as one of ten bits), `read_as` |
 | `nobody_answers` | error | MDIO, SWD, SD: the host asks and nobody ever answers: no PHY, no target, no card in the slot. Once for the recording | |
 | `bad_checksum` | error | The checksum of a LIN, J1850, DCC, DShot or NEC frame, of a DHT's reading or of a 1-Wire device's bytes does not hold (LIN's: its sync or identifier's parity as well) | |
 | `no_device` | error | A 1-Wire reset that no device answers (`claim` null where nothing but resets is on the line: `other_lines` `asked`) | |

@@ -21,20 +21,25 @@ macro_rules! built_in {
 
 /// WireSkein's own packs (src/wireskein/decl/devices), built in: every one there (a test looks).
 const BUILTIN: &[(&str, &str)] = built_in![
+    "i2c/abracon/am1805.toml",
     "i2c/adafruit/seesaw.toml",
     "i2c/akm/ak09916.toml",
+    "i2c/akm/ak09918.toml",
     "i2c/akm/ak8963.toml",
     "i2c/ams/as3935.toml",
     "i2c/ams/as5600.toml",
     "i2c/ams/as7341.toml",
+    "i2c/ams/as7343.toml",
     "i2c/ams/ccs811.toml",
     "i2c/ams/tcs34725.toml",
     "i2c/ams/tsl2561.toml",
     "i2c/ams/tsl2591.toml",
+    "i2c/analog/adt7410.toml",
     "i2c/analog/adxl345.toml",
     "i2c/aosong/aht20.toml",
     "i2c/aosong/am2320.toml",
     "i2c/awinic/aw9523.toml",
+    "i2c/bosch/bma253.toml",
     "i2c/bosch/bma400.toml",
     "i2c/bosch/bma423.toml",
     "i2c/bosch/bme280.toml",
@@ -43,7 +48,9 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/bosch/bmi088_gyro.toml",
     "i2c/bosch/bmi160.toml",
     "i2c/bosch/bmi270.toml",
+    "i2c/bosch/bmi323.toml",
     "i2c/bosch/bmm150.toml",
+    "i2c/bosch/bmm350.toml",
     "i2c/bosch/bmp180.toml",
     "i2c/bosch/bmp280.toml",
     "i2c/bosch/bmp388.toml",
@@ -51,8 +58,12 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/bosch/bmp581.toml",
     "i2c/bosch/bno055.toml",
     "i2c/broadcom/apds9960.toml",
+    "i2c/cellwise/cw2015.toml",
     "i2c/ceva/bno08x.toml",
+    "i2c/cirrus/cs43l22.toml",
+    "i2c/cirrus/wm8994.toml",
     "i2c/devantech/srf02.toml",
+    "i2c/diodes/pi4ioe5v6408.toml",
     "i2c/epson/rx8900.toml",
     "i2c/everest/es7210.toml",
     "i2c/everest/es8311.toml",
@@ -60,6 +71,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/galaxycore/gc0308.toml",
     "i2c/galaxycore/gc2145.toml",
     "i2c/garmin/lidar_lite.toml",
+    "i2c/goertek/spa06.toml",
     "i2c/goodix/gt911.toml",
     "i2c/hitachi/hd44780.toml",
     "i2c/holtek/ht16k33.toml",
@@ -73,6 +85,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/invensense/icm42670.toml",
     "i2c/invensense/icm42688.toml",
     "i2c/invensense/icp10111.toml",
+    "i2c/invensense/icp20100.toml",
     "i2c/invensense/mpu6050.toml",
     "i2c/invensense/mpu6500.toml",
     "i2c/invensense/mpu6886.toml",
@@ -115,6 +128,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/nxp/fxos8700.toml",
     "i2c/nxp/mag3110.toml",
     "i2c/nxp/mma8451.toml",
+    "i2c/nxp/mma8452.toml",
     "i2c/nxp/mpl3115a2.toml",
     "i2c/nxp/mpr121.toml",
     "i2c/nxp/pca9685.toml",
@@ -127,7 +141,9 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/nxp/sgtl5000.toml",
     "i2c/nxp/tea5767.toml",
     "i2c/omnivision/ov2640.toml",
+    "i2c/omnivision/ov3660.toml",
     "i2c/omnivision/ov5640.toml",
+    "i2c/omnivision/ov5647.toml",
     "i2c/omnivision/ov7670.toml",
     "i2c/onsemi/fusb302.toml",
     "i2c/onsemi/lc709203f.toml",
@@ -138,6 +154,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/qst/qma7981.toml",
     "i2c/qst/qmc5883l.toml",
     "i2c/qst/qmc5883p.toml",
+    "i2c/qst/qmc6309.toml",
     "i2c/qst/qmi8658.toml",
     "i2c/qst/qmp6988.toml",
     "i2c/renesas/isl29125.toml",
@@ -163,11 +180,15 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/silabs/si7021.toml",
     "i2c/silan/sc7a20.toml",
     "i2c/solomon/ssd1306.toml",
+    "i2c/sony/imx219.toml",
+    "i2c/sony/imx477.toml",
+    "i2c/sony/imx708.toml",
     "i2c/st/hts221.toml",
     "i2c/st/ism330dhcx.toml",
     "i2c/st/l3g4200d.toml",
     "i2c/st/l3gd20.toml",
     "i2c/st/l3gd20h.toml",
+    "i2c/st/lis2dux12.toml",
     "i2c/st/lis2dw12.toml",
     "i2c/st/lis2mdl.toml",
     "i2c/st/lis331.toml",
@@ -177,6 +198,7 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/st/lps22hb.toml",
     "i2c/st/lps22hh.toml",
     "i2c/st/lps25hb.toml",
+    "i2c/st/lsm303d.toml",
     "i2c/st/lsm6ds3.toml",
     "i2c/st/lsm6dsl.toml",
     "i2c/st/lsm6dso.toml",
@@ -189,7 +211,9 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/st/stusb4500.toml",
     "i2c/st/vl53l0x.toml",
     "i2c/st/vl53l1x.toml",
+    "i2c/st/vl53l3cx.toml",
     "i2c/st/vl53l4cd.toml",
+    "i2c/st/vl53l5cx.toml",
     "i2c/st/vl6180x.toml",
     "i2c/te/ms5611.toml",
     "i2c/ti/ads1115.toml",
@@ -231,14 +255,20 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "i2c/wolfson/wm8978.toml",
     "i2c/xpowers/axp192.toml",
     "i2c/xpowers/axp2101.toml",
+    "spi/analog/ad7124.toml",
     "spi/analog/ad9833.toml",
+    "spi/analog/ad9850.toml",
     "spi/analog/adf4351.toml",
     "spi/analog/ads1118.toml",
     "spi/analog/ads1220.toml",
     "spi/analog/ads1256.toml",
+    "spi/analog/ads129x.toml",
+    "spi/analog/ads131m0.toml",
     "spi/analog/adxl345.toml",
+    "spi/analog/adxl355.toml",
     "spi/analog/adxl362.toml",
     "spi/analog/as5047.toml",
+    "spi/analog/ltc6811.toml",
     "spi/analog/max31855.toml",
     "spi/analog/max31856.toml",
     "spi/analog/max31865.toml",
@@ -247,29 +277,46 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "spi/analog/mcp3008.toml",
     "spi/analog/mcp3208.toml",
     "spi/analog/mcp41010.toml",
+    "spi/analog/mcp4131.toml",
     "spi/analog/mcp4922.toml",
     "spi/audio/vs1053.toml",
+    "spi/bosch/bma400.toml",
+    "spi/bosch/bma423.toml",
     "spi/bosch/bme280.toml",
+    "spi/bosch/bme680.toml",
+    "spi/bosch/bmi088_accel.toml",
+    "spi/bosch/bmi088_gyro.toml",
     "spi/bosch/bmi160.toml",
     "spi/bosch/bmi270.toml",
+    "spi/bosch/bmm150.toml",
     "spi/bosch/bmp280.toml",
     "spi/bosch/bmp388.toml",
     "spi/bosch/bmp390.toml",
+    "spi/bosch/bmp581.toml",
     "spi/can/mcp2515.toml",
+    "spi/can/mcp2518fd.toml",
     "spi/clock/ds1302.toml",
     "spi/clock/ds3234.toml",
     "spi/display/displays.toml",
+    "spi/display/max7456.toml",
     "spi/display/tm1638.toml",
     "spi/display/xpt2046.toml",
     "spi/flash/spi_nand.toml",
     "spi/flash/spi_nor.toml",
     "spi/game/playstation.toml",
+    "spi/invensense/icm20602.toml",
+    "spi/invensense/icm20608.toml",
+    "spi/invensense/icm20948.toml",
+    "spi/invensense/icm42670.toml",
     "spi/invensense/icm42688.toml",
+    "spi/invensense/mpu6000.toml",
     "spi/invensense/mpu6500.toml",
     "spi/invensense/mpu9250.toml",
     "spi/io/ls7366.toml",
+    "spi/io/max3421e.toml",
     "spi/io/mcp23s17.toml",
     "spi/led/apa102.toml",
+    "spi/led/tlc59711.toml",
     "spi/memory/eeprom.toml",
     "spi/motor/tmc.toml",
     "spi/net/enc28j60.toml",
@@ -279,17 +326,33 @@ const BUILTIN: &[(&str, &str)] = built_in![
     "spi/pixart/pmw3901.toml",
     "spi/programming/avr.toml",
     "spi/radio/cc1101.toml",
+    "spi/radio/cc2500.toml",
+    "spi/radio/dw1000.toml",
     "spi/radio/nrf24l01.toml",
     "spi/radio/rfm69.toml",
     "spi/radio/sx1262.toml",
     "spi/radio/sx1276.toml",
     "spi/rfid/mfrc522.toml",
     "spi/rfid/pn532.toml",
+    "spi/st/ism330dhcx.toml",
+    "spi/st/l3g4200d.toml",
+    "spi/st/l3gd20.toml",
+    "spi/st/l3gd20h.toml",
+    "spi/st/lis2dw12.toml",
+    "spi/st/lis2mdl.toml",
+    "spi/st/lis331.toml",
     "spi/st/lis3dh.toml",
+    "spi/st/lis3mdl.toml",
+    "spi/st/lps22df.toml",
     "spi/st/lps22hb.toml",
+    "spi/st/lps22hh.toml",
+    "spi/st/lps25hb.toml",
     "spi/st/lsm6ds3.toml",
     "spi/st/lsm6dsl.toml",
     "spi/st/lsm6dso.toml",
+    "spi/st/lsm6dsv16x.toml",
+    "spi/st/lsm9ds1.toml",
+    "spi/st/lsm9ds1_mag.toml",
 ];
 
 const FORMAT: &str = "wireskein-device/1";
@@ -953,6 +1016,8 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let pb = get_i(d, "pointer_bytes", 1) as usize;
     let regs = registers(p);
     let step = get_i(d, "register_bytes", 1).max(1);
+    // (bytes with nothing in them before what is read)
+    let skip = get_i(d, "skip", 0).max(0) as usize;
     // {(register, its bytes): the values that are this part's}
     let mut ident: BTreeMap<(i64, usize), BTreeSet<i64>> = BTreeMap::new();
     for i in list(p, "identify") {
@@ -1028,7 +1093,7 @@ fn i2c_register_map(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             told(&mut m, reg, b, "set the time");
             msgs.push(m);
         } else if t.read == Some(true)
-            && !b.is_empty()
+            && let Some(b) = b.get(skip..).filter(|b| !b.is_empty())
             && let Some(pt) = ptr
         {
             accesses += 1;
@@ -1323,6 +1388,20 @@ pub fn displays8080(layers: &Map<String, Value>, packs: &PackSet) -> Option<Matc
     crate::lcd8080::read(layers).filter(|_| wanted)
 }
 
+/// Of an SPI bus's two lines, the one that sends (`spi::sender`).
+fn sends(lines: &crate::spiparts::Lines) -> Option<&str> {
+    let mut each = lines.iter();
+    let (Some((a, x)), Some((b, y)), None) = (each.next(), each.next(), each.next()) else {
+        return None;
+    };
+    let hex = |b: &[u8]| Value::from(crate::pulse::hex(b));
+    let transfers: Vec<Map<String, Value>> = (x.iter().zip(y))
+        .map(|(x, y)| [(a.to_string(), hex(x)), (b.to_string(), hex(y))].into_iter().collect())
+        .collect();
+    let of: Vec<_> = transfers.iter().map(|t| (t, false)).collect();
+    crate::spi::sender(&of, &[a, b])
+}
+
 /// The parts on an SPI bus whose packs fit what is sent (`spiparts`); lines: each one's transfers, spans: where each is.
 /// `flash`: a bus read as a serial flash's (`flash`), whose commands that a pack does not name are known all the same.
 pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &PackSet, flash: bool) -> Vec<Match> {
@@ -1342,6 +1421,22 @@ pub fn match_spi(lines: &crate::spiparts::Lines, spans: &[(i64, i64)], packs: &P
     if let Some((line, _)) = crate::spiframes::answers_alone(lines) {
         out.retain(|m| m.evidence.get("command_pin").is_none_or(|p| p != line));
     }
+    // (commands come on one line: none told by a single answer, or by commands that may be anything, on the line that is
+    // still while the other sends; nor by those on another line than a part told surely)
+    let sender = sends(lines);
+    out.retain(|m| {
+        let once = m.evidence.get("identity_hits").is_some_and(|n| *n == json!(1));
+        let weak = once || m.level != "identified" && m.evidence.contains_key("unknown_commands");
+        let on = m.evidence.get("command_pin").and_then(Value::as_str);
+        !weak || on.is_none() || sender.is_none() || on == sender
+    });
+    let known: Vec<Value> = (out.iter().filter(|m| m.level == "identified"))
+        .filter_map(|m| m.evidence.get("command_pin").cloned())
+        .collect();
+    out.retain(|m| {
+        let on = m.evidence.get("command_pin");
+        m.level == "identified" || known.is_empty() || on.is_none_or(|p| known.contains(p))
+    });
     // (a part told surely, or by all that it is sent: no other whose commands fit as well)
     let pin = |m: &Match| m.evidence.get("command_pin").cloned();
     let first = |m: &Match| m.level == "identified" || m.evidence.contains_key("readings");

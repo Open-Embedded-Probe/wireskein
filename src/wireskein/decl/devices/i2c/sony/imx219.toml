@@ -1,0 +1,106 @@
+# Written by hand from the data sheet: a camera's settings (the Raspberry Pi's second).
+format = "wireskein-device/1"
+
+[device]
+name = "IMX219"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x10]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x0000
+value = 0x219
+bytes = 2
+
+[[register]]
+address = 0x0000
+name = "MODEL_ID"
+
+[[register]]
+address = 0x0002
+name = "Lot_ID"
+
+[[register]]
+address = 0x0100
+name = "MODE_SELECT"
+
+[[register]]
+address = 0x0103
+name = "SOFTWARE_RESET"
+
+[[register]]
+address = 0x0114
+name = "CSI_LANE_MODE"
+
+[[register]]
+address = 0x0128
+name = "DPHY_CTRL"
+
+[[register]]
+address = 0x012A
+name = "EXCK_FREQ"
+
+[[register]]
+address = 0x0157
+name = "ANALOG_GAIN"
+
+[[register]]
+address = 0x0158
+name = "DIGITAL_GAIN"
+
+[[register]]
+address = 0x015A
+name = "COARSE_INTEGRATION_TIME"
+
+[[register]]
+address = 0x0160
+name = "FRM_LENGTH"
+
+[[register]]
+address = 0x0162
+name = "LINE_LENGTH"
+
+[[register]]
+address = 0x0164
+name = "X_ADD_STA"
+
+[[register]]
+address = 0x0166
+name = "X_ADD_END"
+
+[[register]]
+address = 0x0168
+name = "Y_ADD_STA"
+
+[[register]]
+address = 0x016A
+name = "Y_ADD_END"
+
+[[register]]
+address = 0x016C
+name = "x_output_size"
+
+[[register]]
+address = 0x016E
+name = "y_output_size"
+
+[[register]]
+address = 0x0172
+name = "IMAGE_ORIENTATION"
+
+[[register]]
+address = 0x0174
+name = "BINNING_MODE_H"
+
+[[register]]
+address = 0x0175
+name = "BINNING_MODE_V"
+
+[[register]]
+address = 0x018C
+name = "CSI_DATA_FORMAT"
+
+[[register]]
+address = 0x0600
+name = "TEST_PATTERN"

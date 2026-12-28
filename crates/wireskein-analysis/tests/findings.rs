@@ -723,6 +723,20 @@ fn lines_named_the_other_way_about() {
 }
 
 #[test]
+fn where_addresses_of_ten_bits_begin() {
+    let told = |low: &[u8]| {
+        let mut b = Bus::new();
+        low.iter().for_each(|x| b.write(0x7A, &[*x, 0x10, 0x20], 0));
+        b.found()
+    };
+    let f = told(&[0xA5; 4]);
+    assert_eq!(kinds(&f), ["ten_bit_address"], "{f:?}");
+    assert_eq!((&f[0]["addr"], &f[0]["read_as"]), (&json!(0x2A5), &json!(0x7A)));
+    // (a part of seven bits there is told of many registers)
+    assert_eq!(told(&[1, 2, 3, 4]), Vec::<Value>::new());
+}
+
+#[test]
 fn a_receiver_that_lost_its_transmitter() {
     // SBUS: 100000 baud, 8E2, upside down, a frame each 7 ms
     let sent = |flags: &[u8]| {

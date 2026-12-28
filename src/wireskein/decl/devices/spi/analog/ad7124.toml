@@ -1,0 +1,260 @@
+# Analog Devices AD7124-4 and AD7124-8: converters of 24 bits. Written by hand from the data sheet.
+format = "wireskein-device/1"
+
+[device]
+name = "AD7124"
+bus = "spi"
+kind = "register_map"
+read_bit = 0x40
+
+[[identify]]
+register = 0x05
+value = 0x04
+
+[[identify]]
+register = 0x05
+value = 0x06
+
+[[identify]]
+register = 0x05
+value = 0x07
+
+[[identify]]
+register = 0x05
+value = 0x14
+
+[[identify]]
+register = 0x05
+value = 0x16
+
+[[identify]]
+register = 0x05
+value = 0x17
+
+[[register]]
+address = 0x00
+name = "STATUS"
+
+[[register]]
+address = 0x01
+name = "ADC_CONTROL"
+
+[[register]]
+address = 0x02
+name = "DATA"
+
+[[register]]
+address = 0x03
+name = "IO_CONTROL_1"
+
+[[register]]
+address = 0x04
+name = "IO_CONTROL_2"
+
+[[register]]
+address = 0x05
+name = "ID"
+
+[[register]]
+address = 0x06
+name = "ERROR"
+
+[[register]]
+address = 0x07
+name = "ERROR_EN"
+
+[[register]]
+address = 0x08
+name = "MCLK_COUNT"
+
+[[register]]
+address = 0x09
+name = "CHANNEL_0"
+
+[[register]]
+address = 0x0A
+name = "CHANNEL_1"
+
+[[register]]
+address = 0x0B
+name = "CHANNEL_2"
+
+[[register]]
+address = 0x0C
+name = "CHANNEL_3"
+
+[[register]]
+address = 0x0D
+name = "CHANNEL_4"
+
+[[register]]
+address = 0x0E
+name = "CHANNEL_5"
+
+[[register]]
+address = 0x0F
+name = "CHANNEL_6"
+
+[[register]]
+address = 0x10
+name = "CHANNEL_7"
+
+[[register]]
+address = 0x11
+name = "CHANNEL_8"
+
+[[register]]
+address = 0x12
+name = "CHANNEL_9"
+
+[[register]]
+address = 0x13
+name = "CHANNEL_10"
+
+[[register]]
+address = 0x14
+name = "CHANNEL_11"
+
+[[register]]
+address = 0x15
+name = "CHANNEL_12"
+
+[[register]]
+address = 0x16
+name = "CHANNEL_13"
+
+[[register]]
+address = 0x17
+name = "CHANNEL_14"
+
+[[register]]
+address = 0x18
+name = "CHANNEL_15"
+
+[[register]]
+address = 0x19
+name = "CONFIG_0"
+
+[[register]]
+address = 0x1A
+name = "CONFIG_1"
+
+[[register]]
+address = 0x1B
+name = "CONFIG_2"
+
+[[register]]
+address = 0x1C
+name = "CONFIG_3"
+
+[[register]]
+address = 0x1D
+name = "CONFIG_4"
+
+[[register]]
+address = 0x1E
+name = "CONFIG_5"
+
+[[register]]
+address = 0x1F
+name = "CONFIG_6"
+
+[[register]]
+address = 0x20
+name = "CONFIG_7"
+
+[[register]]
+address = 0x21
+name = "FILTER_0"
+
+[[register]]
+address = 0x22
+name = "FILTER_1"
+
+[[register]]
+address = 0x23
+name = "FILTER_2"
+
+[[register]]
+address = 0x24
+name = "FILTER_3"
+
+[[register]]
+address = 0x25
+name = "FILTER_4"
+
+[[register]]
+address = 0x26
+name = "FILTER_5"
+
+[[register]]
+address = 0x27
+name = "FILTER_6"
+
+[[register]]
+address = 0x28
+name = "FILTER_7"
+
+[[register]]
+address = 0x29
+name = "OFFSET_0"
+
+[[register]]
+address = 0x2A
+name = "OFFSET_1"
+
+[[register]]
+address = 0x2B
+name = "OFFSET_2"
+
+[[register]]
+address = 0x2C
+name = "OFFSET_3"
+
+[[register]]
+address = 0x2D
+name = "OFFSET_4"
+
+[[register]]
+address = 0x2E
+name = "OFFSET_5"
+
+[[register]]
+address = 0x2F
+name = "OFFSET_6"
+
+[[register]]
+address = 0x30
+name = "OFFSET_7"
+
+[[register]]
+address = 0x31
+name = "GAIN_0"
+
+[[register]]
+address = 0x32
+name = "GAIN_1"
+
+[[register]]
+address = 0x33
+name = "GAIN_2"
+
+[[register]]
+address = 0x34
+name = "GAIN_3"
+
+[[register]]
+address = 0x35
+name = "GAIN_4"
+
+[[register]]
+address = 0x36
+name = "GAIN_5"
+
+[[register]]
+address = 0x37
+name = "GAIN_6"
+
+[[register]]
+address = 0x38
+name = "GAIN_7"

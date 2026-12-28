@@ -49,7 +49,7 @@ claude mcp add wireskein -- wireskein mcp
 
 | 取り方 | 形 |
 | --- | --- |
-| `wireskein summary FILE\|RUN_DIR` | 数行のテキスト。`--json` で下の文書。`--part K`、`--window FROM TO`、`--hint`、`--threshold NAME=V`（アナログの線を V のしきい値でロジックとして読む）、テスト実行には `--allow-unchecked` も使えます |
+| `wireskein summary FILE\|RUN_DIR...` | 数行のテキスト。`--json` で下の文書。`--part K`、`--window FROM TO`、`--hint`、`--threshold NAME=V`（アナログの線を V のしきい値でロジックとして読む）、テスト実行には `--allow-unchecked` も使えます。いくつも並べると順に読む（`--json` では 1 行に 1 つ。読めないものは知らせて続け、終了コードは 1） |
 | MCP `summarize_file` | `path` と、`part`、`window`、`hints`。テスト実行のディレクトリも可。下の文書を返します |
 | MCP `gui_summary`、`GET /api/summary` | デスクトップアプリのタブ（`tab`）について同じもの |
 

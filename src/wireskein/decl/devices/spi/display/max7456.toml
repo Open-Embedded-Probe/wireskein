@@ -1,0 +1,8 @@
+# Maxim MAX7456: characters over a video picture. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiextra.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "MAX7456"
+bus = "spi"
+kind = "video_text"

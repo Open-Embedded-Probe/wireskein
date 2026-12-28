@@ -155,6 +155,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("finding.names_crossed.one", "{line} is {role}", "{line} が {role}"),
     ("finding.names_crossed.and", ", ", "、"),
+    (
+        "finding.ten_bit_address",
+        "Perhaps an address of ten bits",
+        "10 ビットのアドレスかもしれない",
+    ),
+    (
+        "finding.ten_bit_address.n",
+        "Perhaps the address {addr} of ten bits (its setting: address bits)",
+        "10 ビットのアドレス {addr} かもしれない（設定の「アドレスのビット数」で変更）",
+    ),
     ("finding.bad_checksum", "Checksum wrong", "チェックサムが合わない"),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (

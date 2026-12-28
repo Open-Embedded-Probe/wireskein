@@ -319,6 +319,7 @@ analyze が、読めた内容と線の変化から自分で見つけた、見る
 | `modbus_no_answer` | error | 応答も流れている線で、Modbus RTU の要求の次に、応答ではなく別の要求が来た。全員あて（ユニット 0）と、記録の最後の要求は除く | `unit`、`function` |
 | `lin_no_answer` | error | LIN のマスターのヘッダーに、どのスレーブも応答しない。記録の最後のものは除く | `id` |
 | `names_crossed` | note | 線の名前が、読み取った役割と違う。`SDA` という名前の線がクロックだった、`MISO` にコントローラーの送信が出ていた、など。プローブの配線か、付けた名前が逆になっている。I2C、SPI、JTAG、SWD で調べる。`SDI` や `SO` のような部品側の名前は、コントローラー側から見た名前としても使われるので調べない。記録に 1 つ | `roles`: `[{line, role}]` |
+| `ten_bit_address` | note | I2C: 10 ビットアドレスの始まりに当たる 0x78〜0x7B が応答していて、そこへの書き込みがいつも同じバイトで始まる。`addr_bits` に 10 を指定するまでは 7 ビットのアドレスとして読む | `addr`（10 ビットとして読んだアドレス）、`read_as` |
 | `nobody_answers` | error | MDIO、SWD、SD: ホストが問い合わせても、一度も応答がない（PHY、ターゲット、カードがない）。記録に 1 つ | |
 | `bad_checksum` | error | LIN、J1850、DCC、DShot、NEC のフレーム、DHT の値、1-Wire の部品のバイトで、チェックサムが合わない（LIN では、シンクと ID のパリティも含む） | |
 | `no_device` | error | 1-Wire のリセットに、どの部品も応答しない（リセットしかない線では `claim` は null。`other_lines` の `asked`） | |

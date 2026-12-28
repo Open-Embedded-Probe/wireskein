@@ -1,0 +1,58 @@
+# Written by hand from the data sheet: a camera's settings (the Raspberry Pi's third).
+format = "wireskein-device/1"
+
+[device]
+name = "IMX708"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1A]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x0016
+value = 0x708
+bytes = 2
+
+[[register]]
+address = 0x0016
+name = "MODEL_ID"
+
+[[register]]
+address = 0x0100
+name = "MODE_SELECT"
+
+[[register]]
+address = 0x0101
+name = "IMAGE_ORIENTATION"
+
+[[register]]
+address = 0x0103
+name = "SOFTWARE_RESET"
+
+[[register]]
+address = 0x0104
+name = "GROUPED_PARAMETER_HOLD"
+
+[[register]]
+address = 0x0202
+name = "COARSE_INTEGRATION_TIME"
+
+[[register]]
+address = 0x0204
+name = "ANALOG_GAIN"
+
+[[register]]
+address = 0x020E
+name = "DIGITAL_GAIN"
+
+[[register]]
+address = 0x0340
+name = "FRM_LENGTH_LINES"
+
+[[register]]
+address = 0x0342
+name = "LINE_LENGTH_PCK"
+
+[[register]]
+address = 0x0600
+name = "TEST_PATTERN_MODE"

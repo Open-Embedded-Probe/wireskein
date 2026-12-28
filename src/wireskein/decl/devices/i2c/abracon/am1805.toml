@@ -1,0 +1,106 @@
+# Written by hand from the data sheet: a clock.
+format = "wireskein-device/1"
+
+[device]
+name = "AM1805 / AB1805"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x69]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x28
+value = 0x18
+
+[[identify]]
+register = 0x28
+value = 0x1805
+bytes = 2
+
+[[register]]
+address = 0x00
+name = "hundredths"
+
+[[register]]
+address = 0x01
+name = "seconds"
+
+[[register]]
+address = 0x02
+name = "minutes"
+
+[[register]]
+address = 0x03
+name = "hours"
+
+[[register]]
+address = 0x04
+name = "date"
+
+[[register]]
+address = 0x05
+name = "months"
+
+[[register]]
+address = 0x06
+name = "years"
+
+[[register]]
+address = 0x07
+name = "weekdays"
+
+[[register]]
+address = 0x08
+name = "alarm, hundredths"
+
+[[register]]
+address = 0x0F
+name = "status"
+
+[[register]]
+address = 0x10
+name = "control 1"
+
+[[register]]
+address = 0x11
+name = "control 2"
+
+[[register]]
+address = 0x12
+name = "interrupt mask"
+
+[[register]]
+address = 0x13
+name = "SQW"
+
+[[register]]
+address = 0x18
+name = "timer control"
+
+[[register]]
+address = 0x19
+name = "timer"
+
+[[register]]
+address = 0x1B
+name = "watchdog"
+
+[[register]]
+address = 0x1C
+name = "oscillator control"
+
+[[register]]
+address = 0x1D
+name = "oscillator status"
+
+[[register]]
+address = 0x1F
+name = "configuration key"
+
+[[register]]
+address = 0x28
+name = "ID0"
+
+[[register]]
+address = 0x29
+name = "ID1"

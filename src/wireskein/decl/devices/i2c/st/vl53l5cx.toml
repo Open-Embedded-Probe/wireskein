@@ -1,0 +1,42 @@
+# Written by hand from the data sheet: a distance sensor of 8 x 8 zones.
+format = "wireskein-device/1"
+
+[device]
+name = "VL53L5CX / VL53L7CX"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x29]
+pointer_bytes = 2
+
+[[identify]]
+register = 0x0000
+value = 0xF0
+
+[[identify]]
+register = 0x0000
+value = 0xF002
+bytes = 2
+
+[[identify]]
+register = 0x0001
+value = 0x02
+
+[[register]]
+address = 0x0000
+name = "device id"
+
+[[register]]
+address = 0x0001
+name = "revision id"
+
+[[register]]
+address = 0x0006
+name = "ready"
+
+[[register]]
+address = 0x0009
+name = "power"
+
+[[register]]
+address = 0x7FFF
+name = "page"

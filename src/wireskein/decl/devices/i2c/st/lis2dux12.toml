@@ -1,0 +1,73 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "LIS2DUX12 / LIS2DUXS12"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x18, 0x19]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x47
+
+[[register]]
+address = 0x0C
+name = "PIN_CTRL"
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "CTRL1"
+
+[[register]]
+address = 0x11
+name = "CTRL2"
+
+[[register]]
+address = 0x12
+name = "CTRL3"
+
+[[register]]
+address = 0x13
+name = "CTRL4"
+
+[[register]]
+address = 0x14
+name = "CTRL5"
+
+[[register]]
+address = 0x15
+name = "FIFO_CTRL"
+
+[[register]]
+address = 0x16
+name = "FIFO_WTM"
+
+[[register]]
+address = 0x25
+name = "STATUS"
+
+[[register]]
+address = 0x26
+name = "FIFO_STATUS1"
+
+[[register]]
+address = 0x28
+name = "OUT_X_L"
+
+[[register]]
+address = 0x2A
+name = "OUT_Y_L"
+
+[[register]]
+address = 0x2C
+name = "OUT_Z_L"
+
+[[register]]
+address = 0x2E
+name = "OUT_T_AH_QVAR_L"

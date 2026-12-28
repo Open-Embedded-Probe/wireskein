@@ -1,0 +1,61 @@
+# Written by hand from the data sheet: a battery's gauge.
+format = "wireskein-device/1"
+
+[device]
+name = "CW2015"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x62]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x00
+value = 0x6F
+
+[[identify]]
+register = 0x00
+value = 0x73
+
+[[register]]
+address = 0x00
+name = "VERSION"
+
+[[register]]
+address = 0x02
+name = "VCELL"
+
+[[register]]
+address = 0x04
+name = "SOC"
+
+[[register]]
+address = 0x06
+name = "RRT_ALERT"
+
+[[register]]
+address = 0x08
+name = "CONFIG"
+
+[[register]]
+address = 0x0A
+name = "MODE"
+
+[[register]]
+address = 0x10
+name = "BATINFO"
+
+[[value]]
+name = "cell voltage"
+of = [0x02]
+type = "u16"
+scale = 305e-6
+unit = "V"
+digits = 3
+
+[[value]]
+name = "charge"
+of = [0x04]
+type = "u16"
+per = 256
+unit = "%"
+digits = 1

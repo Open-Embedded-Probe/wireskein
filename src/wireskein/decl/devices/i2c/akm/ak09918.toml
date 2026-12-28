@@ -1,0 +1,19 @@
+# Written by hand from the data sheet: a magnetometer.
+format = "wireskein-device/1"
+
+[device]
+name = "AK09918"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x0C]
+pointer_bytes = 1
+like = "i2c/akm/ak09916.toml"
+
+[[identify]]
+register = 0x01
+value = 0x0C
+
+[[identify]]
+register = 0x00
+value = 0x480C
+bytes = 2

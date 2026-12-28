@@ -1,0 +1,15 @@
+# Written by hand from the data sheet: a distance sensor, its registers a VL53L1X's.
+format = "wireskein-device/1"
+
+[device]
+name = "VL53L3CX"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x29]
+pointer_bytes = 2
+like = "i2c/st/vl53l1x.toml"
+
+[[identify]]
+register = 0x010F
+value = 0xEAAA
+bytes = 2

@@ -1,0 +1,8 @@
+# Analog Devices AD9850, AD9851: synthesizers of a sine wave. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiextra.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "AD9850 / AD9851"
+bus = "spi"
+kind = "sine_generator"

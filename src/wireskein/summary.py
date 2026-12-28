@@ -223,6 +223,7 @@ FOUND = {
     "contact_bounce": "bouncing contact", "no_echo": "no echo came back",
     "both_on": "both halves of a bridge on at once",
     "names_crossed": "lines read in other roles than their names say",
+    "ten_bit_address": "perhaps an address of ten bits",
 }
 # (kinds the summary's text says by a key of the bus's, where it has it)
 FOUND_SAID = {"speed_off": "off_usual", "no_answer": "no_answer", "no_ack": "no_answer"}

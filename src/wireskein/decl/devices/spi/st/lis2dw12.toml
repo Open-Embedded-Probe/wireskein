@@ -1,0 +1,9 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "LIS2DW12"
+bus = "spi"
+kind = "register_map"
+like = "i2c/st/lis2dw12.toml"
+read_bit = 0x80

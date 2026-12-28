@@ -13,7 +13,7 @@ use crate::spiframes::{Told, answer};
 const DIFFERENT: usize = 3;
 
 /// A number of 24 bits, signed.
-fn s24(b: &[u8]) -> Option<i32> {
+pub(crate) fn s24(b: &[u8]) -> Option<i32> {
     let b = b.get(..3)?;
     Some(i32::from_be_bytes([b[0], b[1], b[2], 0]) >> 8)
 }

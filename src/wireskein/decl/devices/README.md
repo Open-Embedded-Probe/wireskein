@@ -71,6 +71,15 @@ There are five types, and forty-seven kinds of chip read by code of their own (b
 | `synthesizer` | SPI | a synthesizer of radio frequencies (ADF4351) | `spimore.rs` |
 | `avr_programming` | SPI | an AVR as a programmer writes it (ISP) | `spimore.rs` |
 | `sound_decoder` | SPI | a decoder of sound (VS1053) | `spimore.rs` |
+| `adjustable_registers` | SPI | an adjustable resistor with registers (MCP4131, MCP4251) | `spiextra.rs` |
+| `sine_generator` | SPI | a sine made to order (AD9850, AD9851) | `spiextra.rs` |
+| `led_driver` | SPI | a driver of twelve LEDs of 16 bits (TLC59711) | `spiextra.rs` |
+| `video_text` | SPI | characters over a video picture (MAX7456) | `spiextra.rs` |
+| `uwb` | SPI | an ultra-wideband radio (DW1000) | `spiextra.rs` |
+| `can_fd` | SPI | a CAN FD controller (MCP2518FD) | `spiextra.rs` |
+| `adc_frames` | SPI | a converter of 24 bits whose answers have a check (ADS131M04) | `spiextra.rs` |
+| `adc_body` | SPI | a converter for the body's signals (ADS1299) | `spiextra.rs` |
+| `battery_cells` | SPI | a monitor of a battery's cells (LTC6811) | `spiextra.rs` |
 
 Those read by a `.rs` file are read by the Rust core alone (`crates/wireskein-core/src/`). Their definitions here hold no table: they let the part be chosen or left out.
 
@@ -100,6 +109,7 @@ A `register_map` on SPI is identified by `[[identify]]` alone, as on I²C. In `[
 | `burst_bit` | the bit that says that more bytes come (an ADXL345's `0x40`) |
 | `shift` | how far up the register's number stands (an MFRC522's 1) |
 | `high` | bits of every register's number that the first byte leaves out (a BME280's `0x80`) |
+| `page_register`, `page_bit` | once this register is written with this bit set, `high` is left out: the other half of the registers (a BME680's `0x73`, `0x10`) |
 | `skip` | bytes before the answer (a BMP388's 1) |
 
 `blocks` is a part of several blocks of registers and memory, a header before the bytes saying which (a W5500). In `[device]`: `header` (its bytes), and in bits of it, 0 the last one sent, `address` and `block` (`[highest, lowest]`), `write_bit` (set in a writing) and `clear` (the bits never set, in hex).

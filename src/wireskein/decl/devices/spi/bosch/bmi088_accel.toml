@@ -1,0 +1,10 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "BMI088 accelerometer"
+bus = "spi"
+kind = "register_map"
+like = "i2c/bosch/bmi088_accel.toml"
+read_bit = 0x80
+skip = 1

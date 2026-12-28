@@ -1,0 +1,18 @@
+# Written by hand from the data sheet: an accelerometer.
+format = "wireskein-device/1"
+
+[device]
+name = "MMA8452Q / MMA8453Q"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1C, 0x1D]
+pointer_bytes = 1
+like = "i2c/nxp/mma8451.toml"
+
+[[identify]]
+register = 0x0D
+value = 0x2A
+
+[[identify]]
+register = 0x0D
+value = 0x3A

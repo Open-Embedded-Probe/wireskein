@@ -1,0 +1,49 @@
+# Written by hand from the data sheet: a thermometer.
+format = "wireskein-device/1"
+
+[device]
+name = "ADT7410 / ADT7420"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x48, 0x49, 0x4A, 0x4B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0B
+value = 0xCB
+
+[[register]]
+address = 0x00
+name = "temperature"
+
+[[register]]
+address = 0x02
+name = "status"
+
+[[register]]
+address = 0x03
+name = "configuration"
+
+[[register]]
+address = 0x04
+name = "T_HIGH"
+
+[[register]]
+address = 0x06
+name = "T_LOW"
+
+[[register]]
+address = 0x08
+name = "T_CRIT"
+
+[[register]]
+address = 0x0A
+name = "T_HYST"
+
+[[register]]
+address = 0x0B
+name = "ID"
+
+[[register]]
+address = 0x2F
+name = "reset"

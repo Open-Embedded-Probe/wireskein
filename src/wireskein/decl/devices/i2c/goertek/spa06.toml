@@ -1,0 +1,14 @@
+# Written by hand from the data sheet: a pressure sensor, its registers a DPS310's.
+format = "wireskein-device/1"
+
+[device]
+name = "SPA06-003"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x76, 0x77]
+pointer_bytes = 1
+like = "i2c/infineon/dps310.toml"
+
+[[identify]]
+register = 0x0D
+value = 0x11

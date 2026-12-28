@@ -1,0 +1,10 @@
+# On SPI: its registers and its identity as on I2C.
+format = "wireskein-device/1"
+
+[device]
+name = "LPS25HB"
+bus = "spi"
+kind = "register_map"
+like = "i2c/st/lps25hb.toml"
+read_bit = 0x80
+burst_bit = 0x40

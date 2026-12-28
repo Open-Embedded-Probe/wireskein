@@ -71,6 +71,15 @@
 | `synthesizer` | SPI | 高周波のシンセサイザー（ADF4351） | `spimore.rs` |
 | `avr_programming` | SPI | AVR への書き込み（ISP） | `spimore.rs` |
 | `sound_decoder` | SPI | 音声のデコーダー（VS1053） | `spimore.rs` |
+| `adjustable_registers` | SPI | レジスターのあるデジタルポテンショメーター（MCP4131、MCP4251） | `spiextra.rs` |
+| `sine_generator` | SPI | 正弦波の発生器（AD9850、AD9851） | `spiextra.rs` |
+| `led_driver` | SPI | 16 ビット × 12 の LED ドライバー（TLC59711） | `spiextra.rs` |
+| `video_text` | SPI | 映像に文字を重ねる IC（MAX7456） | `spiextra.rs` |
+| `uwb` | SPI | UWB の無線（DW1000） | `spiextra.rs` |
+| `can_fd` | SPI | CAN FD コントローラー（MCP2518FD） | `spiextra.rs` |
+| `adc_frames` | SPI | 返事に検査符号の付く 24 ビット A/D コンバーター（ADS131M04） | `spiextra.rs` |
+| `adc_body` | SPI | 生体信号用の A/D コンバーター（ADS1299） | `spiextra.rs` |
+| `battery_cells` | SPI | 電池のセルの監視 IC（LTC6811） | `spiextra.rs` |
 
 `.rs` のファイルで読むものは、Rust のコアだけが読めます（`crates/wireskein-core/src/`）。ここの定義に表はなく、使うかどうかを選ぶためのものです。
 
@@ -100,6 +109,7 @@ SPI の `register_map` は、I²C と同じ `[[identify]]` だけで識別しま
 | `burst_bit` | 続けて何バイトも送ることを示すビット（ADXL345 の `0x40`） |
 | `shift` | レジスタ番号が何ビット上に置かれるか（MFRC522 は 1） |
 | `high` | 1 バイト目に入らない、どのレジスタ番号にもあるビット（BME280 の `0x80`） |
+| `page_register`、`page_bit` | このレジスタのこのビットを 1 にすると、`high` を付けない側のレジスタに切り替わる（BME680 の `0x73`、`0x10`） |
 | `skip` | 返事の前にあるバイト数（BMP388 は 1） |
 
 `blocks` は、レジスタやメモリの区画をいくつも持ち、データの前のヘッダーで区画を選ぶ部品です（W5500）。`[device]` に `header`（ヘッダーのバイト数）を書き、ヘッダーの中のビット（最後に送られるビットが 0）で `address`、`block`（`[上, 下]`）、`write_bit`（書き込みのとき 1）、`clear`（決して 1 にならないビット。16 進）を書きます。

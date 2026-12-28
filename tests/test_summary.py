@@ -99,6 +99,15 @@ def test_an_address_that_never_answers_is_said(tmp_path, sent, silent):
     assert ("worth a look: no answer x4" in text) == (len(alone) == 4), text       # (more than `no_answer` lists)
 
 
+def test_several_are_said_one_after_another(tmp_path):
+    """Each in its lines; one that is not there is said, the others go on, and it fails."""
+    f = i2c_file(tmp_path / "a.wireskein", [(0x50, True)] * 4)
+    one = run("summary", f)[0]
+    assert run("summary", f, f) == (f"{one}\n{one}", "", 0)
+    out, err, code = run("summary", f, tmp_path / "gone.sr", f)
+    assert out.count(one) == 2 and "gone.sr: no such file" in err and code == 1
+
+
 def test_the_parts_on_a_bus_are_said(tmp_path):
     """Those known by what they said: a flash by its ID on SPI, an ADXL345 by its own at 0x53."""
     import numpy as np

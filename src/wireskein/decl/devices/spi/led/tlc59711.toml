@@ -1,0 +1,8 @@
+# TI TLC59711: a driver of twelve LEDs of 16 bits. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiextra.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "TLC59711"
+bus = "spi"
+kind = "led_driver"

@@ -1,0 +1,98 @@
+# Written by hand from the data sheet: an audio codec (the STM32F7 Discovery's); registers of two bytes.
+format = "wireskein-device/1"
+
+[device]
+name = "WM8994"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x1A]
+pointer_bytes = 2
+register_bytes = 2
+
+[[identify]]
+register = 0x0000
+value = 0x8994
+
+[[register]]
+address = 0x0000
+name = "Software Reset"
+
+[[register]]
+address = 0x0001
+name = "Power Management (1)"
+
+[[register]]
+address = 0x0002
+name = "Power Management (2)"
+
+[[register]]
+address = 0x0003
+name = "Power Management (3)"
+
+[[register]]
+address = 0x0004
+name = "Power Management (4)"
+
+[[register]]
+address = 0x0005
+name = "Power Management (5)"
+
+[[register]]
+address = 0x001C
+name = "Left Output Volume"
+
+[[register]]
+address = 0x001D
+name = "Right Output Volume"
+
+[[register]]
+address = 0x0039
+name = "AntiPOP (2)"
+
+[[register]]
+address = 0x004C
+name = "Charge Pump (1)"
+
+[[register]]
+address = 0x0110
+name = "Write Sequencer Ctrl (1)"
+
+[[register]]
+address = 0x0200
+name = "AIF1 Clocking (1)"
+
+[[register]]
+address = 0x0208
+name = "Clocking (1)"
+
+[[register]]
+address = 0x0210
+name = "AIF1 Rate"
+
+[[register]]
+address = 0x0300
+name = "AIF1 Control (1)"
+
+[[register]]
+address = 0x0302
+name = "AIF1 Master/Slave"
+
+[[register]]
+address = 0x0402
+name = "AIF1 ADC1 Left Volume"
+
+[[register]]
+address = 0x0420
+name = "AIF1 DAC1 Filters (1)"
+
+[[register]]
+address = 0x0601
+name = "DAC1 Left Mixer Routing"
+
+[[register]]
+address = 0x0610
+name = "DAC1 Left Volume"
+
+[[register]]
+address = 0x0611
+name = "DAC1 Right Volume"

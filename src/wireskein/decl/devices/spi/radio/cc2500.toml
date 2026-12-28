@@ -1,0 +1,14 @@
+# TI CC2500 (2.4 GHz transceiver): a CC1101's commands and registers; its VERSION reads 0x03.
+format = "wireskein-device/1"
+
+[device]
+name = "CC2500"
+bus = "spi"
+kind = "command_table"
+like = "spi/radio/cc1101.toml"
+command_bytes = 1
+
+[[identify_read]]
+byte = 0xF1
+name = "CC2500 VERSION"
+values = [0x03]

@@ -159,7 +159,8 @@ pub fn of_file(
     Ok(s)
 }
 
-/// `wireskein summary TARGET`: a recording analysed (final mode) or a test run verified, summarised.
+/// `wireskein summary TARGET...`: each a recording analysed (final mode) or a test run verified, summarised; of several,
+/// one that cannot be read is said and the others go on.
 pub fn summary(args: &[String]) -> ExitCode {
     let takes = Takes {
         values: &["--part", "--hint", "--threshold"],
@@ -170,9 +171,9 @@ pub fn summary(args: &[String]) -> ExitCode {
         Ok(a) => a,
         Err(e) => return usage_error("summary", &e),
     };
-    let [target] = a.pos.as_slice() else {
-        return usage_error("summary", "give FILE or RUN_DIR (one)");
-    };
+    if a.pos.is_empty() {
+        return usage_error("summary", "give FILE or RUN_DIR (one or more)");
+    }
     let part = match a.get("--part").map(|v| v.parse::<usize>()) {
         None => None,
         Some(Ok(k)) => Some(k),
@@ -191,7 +192,30 @@ pub fn summary(args: &[String]) -> ExitCode {
         Ok(t) => t,
         Err(e) => return fail("summary", &e),
     };
-    let path = Path::new(target);
+    let mut good = true;
+    for (k, target) in a.pos.iter().enumerate() {
+        if k > 0 && !a.has("--json") {
+            println!();
+        }
+        good &= match one(Path::new(target), &a, part, window, &ths) {
+            Ok(good) => good,
+            Err(e) => {
+                fail("summary", &e);
+                false
+            }
+        };
+    }
+    if good { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// One of them, printed; whether it is whole and passes.
+fn one(
+    path: &Path,
+    a: &Args,
+    part: Option<usize>,
+    window: Option<(f64, f64)>,
+    ths: &wireskein_analysis::analog::Cuts,
+) -> Result<bool, String> {
     let run = if path.is_dir() {
         Some(path.to_path_buf())
     } else if path.file_name().is_some_and(|n| n == "run.json") {
@@ -201,17 +225,11 @@ pub fn summary(args: &[String]) -> ExitCode {
     };
     let s = if let Some(run) = run {
         wireskein_verify::decoded::set_protocol_tables(crate::defs().tables.clone());
-        let rep = match wireskein_verify::verify(&run) {
-            Ok(r) => r,
-            Err(e) => return fail("summary", &e.to_string()),
-        };
+        let rep = wireskein_verify::verify(&run).map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&rep.dumps()).unwrap_or(Value::Null);
         Summary::of_report(&v)
     } else {
-        match of_file(path, part, a.get("--hint"), window, &ths) {
-            Ok(s) => s,
-            Err(e) => return fail("summary", &e),
-        }
+        of_file(path, part, a.get("--hint"), window, ths)?
     };
     if !s.recording.as_ref().is_none_or(|r| r.complete) {
         say_incomplete(path, None);
@@ -226,9 +244,5 @@ pub fn summary(args: &[String]) -> ExitCode {
             println!("{line}");
         }
     }
-    if s.failed(a.has("--allow-unchecked")) {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    Ok(!s.failed(a.has("--allow-unchecked")))
 }

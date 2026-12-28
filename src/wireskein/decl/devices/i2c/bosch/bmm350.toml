@@ -1,0 +1,94 @@
+# Written by hand from the data sheet: a magnetometer; two bytes with nothing in them come before what is read.
+format = "wireskein-device/1"
+
+[device]
+name = "BMM350"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x14, 0x15]
+pointer_bytes = 1
+skip = 2
+
+[[identify]]
+register = 0x00
+value = 0x33
+
+[[register]]
+address = 0x00
+name = "CHIP_ID"
+
+[[register]]
+address = 0x02
+name = "ERR_REG"
+
+[[register]]
+address = 0x03
+name = "PAD_CTRL"
+
+[[register]]
+address = 0x04
+name = "PMU_CMD_AGGR_SET"
+
+[[register]]
+address = 0x05
+name = "PMU_CMD_AXIS_EN"
+
+[[register]]
+address = 0x06
+name = "PMU_CMD"
+
+[[register]]
+address = 0x07
+name = "PMU_CMD_STATUS_0"
+
+[[register]]
+address = 0x08
+name = "PMU_CMD_STATUS_1"
+
+[[register]]
+address = 0x2E
+name = "INT_CTRL"
+
+[[register]]
+address = 0x30
+name = "INT_STATUS"
+
+[[register]]
+address = 0x31
+name = "MAG_X_XLSB"
+
+[[register]]
+address = 0x34
+name = "MAG_Y_XLSB"
+
+[[register]]
+address = 0x37
+name = "MAG_Z_XLSB"
+
+[[register]]
+address = 0x3A
+name = "TEMP_XLSB"
+
+[[register]]
+address = 0x3D
+name = "SENSORTIME_XLSB"
+
+[[register]]
+address = 0x50
+name = "OTP_CMD_REG"
+
+[[register]]
+address = 0x52
+name = "OTP_DATA_MSB"
+
+[[register]]
+address = 0x53
+name = "OTP_DATA_LSB"
+
+[[register]]
+address = 0x55
+name = "OTP_STATUS"
+
+[[register]]
+address = 0x7E
+name = "CMD"

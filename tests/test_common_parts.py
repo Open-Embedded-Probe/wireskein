@@ -85,15 +85,38 @@ ID = [("MPU-6050", 0x68, 0x75, [0x68]), ("BME280", 0x76, 0xD0, [0x60]), ("BMP280
       ("VCNL4010 / VCNL4020", 0x13, 0x81, [0x21]), ("VCNL4200", 0x51, 0x0E, [0x58, 0x10]),
       ("MAX17055", 0x36, 0x21, [0x10, 0x40]), ("AT42QT1070", 0x1B, 0x00, [0x2E]),
       ("STMPE610 / STMPE811", 0x41, 0x00, [0x08, 0x11]), ("MAG3110", 0x0E, 0x07, [0xC4]),
-      ("IST8310", 0x0E, 0x00, [0x10]), ("QMC5883P", 0x2C, 0x00, [0x80])]
+      ("IST8310", 0x0E, 0x00, [0x10]), ("QMC5883P", 0x2C, 0x00, [0x80]), ("BMM350", 0x14, 0x00, [0x7F, 0x7F, 0x33]),
+      ("BMI323", 0x68, 0x00, [0, 0, 0x43, 0]), ("BMA253 / BMA250E / BMX055 accelerometer", 0x18, 0x00, [0xFA]),
+      ("ADT7410 / ADT7420", 0x48, 0x0B, [0xCB]), ("AK09918", 0x0C, 0x01, [0x0C]), ("QMC6309", 0x7C, 0x00, [0x90]),
+      ("SPA06-003", 0x77, 0x0D, [0x11]), ("LIS2DUX12 / LIS2DUXS12", 0x19, 0x0F, [0x47]),
+      ("LSM303D", 0x1D, 0x0F, [0x49]),
+      ("AM1805 / AB1805", 0x69, 0x28, [0x18, 0x05]), ("PI4IOE5V6408", 0x43, 0x01, [0xA2]),
+      ("CW2015", 0x62, 0x00, [0x6F]),
+      ("AS7343", 0x39, 0x5A, [0x81]), ("ICP-20100", 0x63, 0x0C, [0x63]), ("MMA8452Q / MMA8453Q", 0x1D, 0x0D, [0x2A]),
+      ("CS43L22", 0x4A, 0x01, [0xE3])]
+WIDE = [("IMX219", 0x10, 0x0000, 0x0219, 0x015A, "COARSE_INTEGRATION_TIME"),
+        ("IMX477", 0x1A, 0x0016, 0x0477, 0x0204, "ANALOG_GAIN"),
+        ("IMX708", 0x1A, 0x0016, 0x0708, 0x0340, "FRM_LENGTH_LINES"),
+        ("OV5647", 0x36, 0x300A, 0x5647, 0x380E, "VTS"), ("OV3660", 0x3C, 0x300A, 0x3660, 0x3008, "SYSTEM_CTROL0"),
+        ("VL53L3CX", 0x29, 0x010F, 0xEAAA, 0x0087, "SYSTEM_MODE_START"),
+        ("VL53L5CX / VL53L7CX", 0x29, 0x0000, 0xF002, 0x7FFF, "page"),
+        ("WM8994", 0x1A, 0x0000, 0x8994, 0x0208, "Clocking (1)")]
+
+
+@pytest.mark.parametrize("name,addr,reg,value,then,said", WIDE, ids=[x[0] for x in WIDE])
+def test_a_part_of_registers_with_two_bytes_of_a_number(name, addr, reg, value, then, said):
+    two = [n.to_bytes(2, "big") for n in (reg, value, then)]
+    (d,) = found([W(addr, *two[0]), R(addr, *two[1]), W(addr, *two[2], 1, 2)])
+    assert (d["device"], d["level"]) == (name, "identified")
+    assert d["messages"][1]["text"] == f"write {said}: 01 02"
 
 
 @pytest.mark.parametrize("name,addr,reg,value", ID, ids=[x[0] for x in ID])
 def test_a_part_by_its_identity(name, addr, reg, value):
     (d,) = found([W(addr, reg), R(addr, *value), W(addr, 0x20, 0x57), W(addr, reg), R(addr, *value)])
     assert (d["device"], d["level"]) == (name, "identified")
-    # another value there is another part
-    assert not found([W(addr, reg), R(addr, value[0] ^ 0x80, *value[1:]), W(addr, 0x20, 0x57)])
+    # another value there is another part (every byte another: a part may send some before its number)
+    assert not found([W(addr, reg), R(addr, *(v ^ 0x80 for v in value)), W(addr, 0x20, 0x57)])
 
 
 CRC = [("SHT4x", 0x44, [W(0x44, 0xFD), R(0x44, *words(0x6123, 0x8abc))], "measure, high precision"),
@@ -299,10 +322,10 @@ def test_two_of_a_part_are_two():
              for d in found([*txs, W(0x76, 0xF7), R(0x76, 1)], every=True) if d["level"] == "address_only"]
     # (what has the register read first)
     assert named == [(0x76, ["BME280", "BMP280", "BME680 / BME688", "BMP388", "BMP390", "DPS310",
-                             "IS31FL3731", "SRF02 / SRF08"])]
+                             "IS31FL3731", "SPA06-003", "SRF02 / SRF08"])]
     # none whose identity was read and is another
     named = [d["evidence"]["chips"] for d in found([W(0x76, 0xD0), R(0x76, 0x99)], every=True)]
-    assert named == [["BMP388", "BMP390", "DPS310", "IS31FL3731", "SRF02 / SRF08"]]
+    assert named == [["BMP388", "BMP390", "DPS310", "IS31FL3731", "SPA06-003", "SRF02 / SRF08"]]
 
 
 def test_a_clock_by_the_time_it_tells():

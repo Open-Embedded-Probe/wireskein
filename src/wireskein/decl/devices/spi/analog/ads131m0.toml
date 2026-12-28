@@ -1,0 +1,8 @@
+# TI ADS131M02, ADS131M03, ADS131M04, ADS131M06, ADS131M08: converters of 24 bits. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiextra.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "ADS131M0x"
+bus = "spi"
+kind = "adc_frames"

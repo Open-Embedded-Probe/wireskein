@@ -64,6 +64,19 @@ def test_a_sensor_on_spi_by_its_identity():
      ["read WHO_AM_I: 47", "write PWR_MGMT0: 0f", "read ACCEL_DATA: 00 10 ff f0 08 00"]),
     ("BMP388", [("80", "00 00 50"), ("1b33",), ("84", "00 00 112233")],
      ["read CHIP_ID: 50", None, "read PRESS_DATA: 11 22 33"]),
+    # (the first half of its registers after 0x73 is written with 0x10 in it)
+    ("BME680 / BME688", [("7300",), ("d0", "0061"), ("7310",), ("7201",), ("f3", "0010"), ("7300",), ("d0", "0061")],
+     ["write status: 00", "read id: 61", "write status: 10", "write ctrl_hum: 01", "read status: 10",
+      "write status: 00", "read id: 61"]),
+    ("BMI088 accelerometer", [("80", "00 00 1e"), ("80", "00 00 1e")], ["read ACC_CHIP_ID: 1e"] * 2),
+    ("ADXL355 / ADXL357", [("01", "00 ad1ded"), ("5a00",), ("11", "00 012340")],
+     ["read DEVID_AD: ad 1d ed", "write POWER_CTL: 00", "read XDATA3: 01 23 40"]),
+    ("AD7124", [("45", "0014"), ("010580",), ("42", "00 800000"), ("098001",)],
+     ["read ID: 14", "write ADC_CONTROL: 05 80", "read DATA: 80 00 00", "write CHANNEL_0: 80 01"]),
+    ("MAX3421E", [("90", "0013"), ("8a10",), ("ea00",), ("c8", "0020")],
+     ["read REVISION: 13", "write PINCTL: 10", "write HCTL: 00", "read HIRQ: 20"]),
+    ("CC2500", [("30",), ("f000", "0080"), ("f100", "0003"), ("0206",), ("36",)],
+     ["SRES", "read PARTNUM: 80", "read VERSION: 03", "write IOCFG0: 06", "SIDLE"]),
 ])
 def test_by_an_identity(name, frames, said):
     level, texts = parts([ask(*f) for f in frames])[name]

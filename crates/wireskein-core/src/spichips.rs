@@ -11,7 +11,7 @@ use crate::modules::val;
 use crate::spiframes::{Told, answer};
 
 /// Bytes in a sentence, those past the first eight counted.
-fn some(b: &[u8]) -> String {
+pub(crate) fn some(b: &[u8]) -> String {
     let more = if b.len() > 8 {
         format!(" ... ({} bytes)", b.len())
     } else {
@@ -21,13 +21,13 @@ fn some(b: &[u8]) -> String {
 }
 
 /// Whether nothing answers: the other line stays where it is.
-fn silent(r: &[Vec<u8>]) -> bool {
+pub(crate) fn silent(r: &[Vec<u8>]) -> bool {
     let mut all = r.iter().flatten();
     let first = all.next();
     first.is_none_or(|x| matches!(x, 0 | 0xFF)) && all.all(|x| Some(x) == first)
 }
 
-fn word(b: &[u8]) -> Option<u16> {
+pub(crate) fn word(b: &[u8]) -> Option<u16> {
     match *b {
         [hi, lo] => Some(u16::from_be_bytes([hi, lo])),
         _ => None,

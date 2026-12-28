@@ -1533,6 +1533,19 @@ def test_summary_of_the_demo(env, tmp_path):
 
 
 @engine
+def test_summary_of_several(env, tmp_path):
+    """One after another, a document a line; one that is not there is said, the others go on."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    one = same("summary", f)[0]
+    assert same("summary", f, f)[0] == f"{one}\n{one}"
+    p, r = (x("summary", f, tmp_path / "gone.csv", f, "--json") for x in (py, rs))
+    assert (p[1], p[2]) == (r[1], r[2]) and p[2] == 1 and "gone.csv: no such file" in p[1]
+    docs = [json.loads(d) for x in (p, r) for d in x[0].splitlines()]
+    assert len(docs) == 4 and all(d == docs[0] for d in docs)
+
+
+@engine
 def test_summary_says_who_does_not_answer(env, tmp_path):
     """An I2C address that never acknowledged, a CAN node alone on its bus: alike from both command lines."""
     from test_summary import i2c_file

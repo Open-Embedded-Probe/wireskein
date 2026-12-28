@@ -1,0 +1,93 @@
+# Written by hand from the data sheet: a sensor of light in fourteen bands.
+format = "wireskein-device/1"
+
+[device]
+name = "AS7343"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x39]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x5A
+value = 0x81
+
+[[register]]
+address = 0x58
+name = "AUXID"
+
+[[register]]
+address = 0x59
+name = "REVID"
+
+[[register]]
+address = 0x5A
+name = "ID"
+
+[[register]]
+address = 0x66
+name = "CFG12"
+
+[[register]]
+address = 0x80
+name = "ENABLE"
+
+[[register]]
+address = 0x81
+name = "ATIME"
+
+[[register]]
+address = 0x83
+name = "WTIME"
+
+[[register]]
+address = 0x84
+name = "SP_TH_L"
+
+[[register]]
+address = 0x86
+name = "SP_TH_H"
+
+[[register]]
+address = 0x93
+name = "STATUS"
+
+[[register]]
+address = 0x94
+name = "ASTATUS"
+
+[[register]]
+address = 0x95
+name = "DATA_0"
+
+[[register]]
+address = 0xBF
+name = "CFG0"
+
+[[register]]
+address = 0xC6
+name = "CFG1"
+
+[[register]]
+address = 0xC9
+name = "CFG3"
+
+[[register]]
+address = 0xCD
+name = "LED"
+
+[[register]]
+address = 0xD4
+name = "ASTEP"
+
+[[register]]
+address = 0xD6
+name = "CFG20"
+
+[[register]]
+address = 0xF9
+name = "INTENAB"
+
+[[register]]
+address = 0xFA
+name = "CONTROL"

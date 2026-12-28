@@ -1,0 +1,165 @@
+# Written by hand from the data sheet: an audio output (the STM32F4 Discovery's).
+format = "wireskein-device/1"
+
+[device]
+name = "CS43L22"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x4A, 0x4B]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x01
+value = 0xE0
+
+[[identify]]
+register = 0x01
+value = 0xE1
+
+[[identify]]
+register = 0x01
+value = 0xE2
+
+[[identify]]
+register = 0x01
+value = 0xE3
+
+[[identify]]
+register = 0x01
+value = 0xE4
+
+[[identify]]
+register = 0x01
+value = 0xE5
+
+[[identify]]
+register = 0x01
+value = 0xE6
+
+[[identify]]
+register = 0x01
+value = 0xE7
+
+[[register]]
+address = 0x01
+name = "ID"
+
+[[register]]
+address = 0x02
+name = "Power Ctl 1"
+
+[[register]]
+address = 0x04
+name = "Power Ctl 2"
+
+[[register]]
+address = 0x05
+name = "Clocking Ctl"
+
+[[register]]
+address = 0x06
+name = "Interface Ctl 1"
+
+[[register]]
+address = 0x07
+name = "Interface Ctl 2"
+
+[[register]]
+address = 0x08
+name = "Passthrough A Select"
+
+[[register]]
+address = 0x09
+name = "Passthrough B Select"
+
+[[register]]
+address = 0x0A
+name = "Analog ZC and SR Settings"
+
+[[register]]
+address = 0x0C
+name = "Passthrough Gang Control"
+
+[[register]]
+address = 0x0D
+name = "Playback Ctl 1"
+
+[[register]]
+address = 0x0E
+name = "Misc Ctl"
+
+[[register]]
+address = 0x0F
+name = "Playback Ctl 2"
+
+[[register]]
+address = 0x14
+name = "Passthrough A Vol"
+
+[[register]]
+address = 0x15
+name = "Passthrough B Vol"
+
+[[register]]
+address = 0x1A
+name = "PCMA Vol"
+
+[[register]]
+address = 0x1B
+name = "PCMB Vol"
+
+[[register]]
+address = 0x1C
+name = "BEEP Freq, On Time"
+
+[[register]]
+address = 0x1D
+name = "BEEP Vol, Off Time"
+
+[[register]]
+address = 0x1E
+name = "BEEP, Tone Cfg"
+
+[[register]]
+address = 0x1F
+name = "Tone Ctl"
+
+[[register]]
+address = 0x20
+name = "Master A Vol"
+
+[[register]]
+address = 0x21
+name = "Master B Vol"
+
+[[register]]
+address = 0x22
+name = "Headphone A Volume"
+
+[[register]]
+address = 0x23
+name = "Headphone B Volume"
+
+[[register]]
+address = 0x24
+name = "Speaker A Volume"
+
+[[register]]
+address = 0x25
+name = "Speaker B Volume"
+
+[[register]]
+address = 0x26
+name = "Channel Mixer and Swap"
+
+[[register]]
+address = 0x27
+name = "Limit Ctl 1"
+
+[[register]]
+address = 0x29
+name = "Limit Attack Rate"
+
+[[register]]
+address = 0x2E
+name = "Status"

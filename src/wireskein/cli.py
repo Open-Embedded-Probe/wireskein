@@ -5,7 +5,7 @@
     wireskein segments CAPTURE [--results] [--markers JSON]
     wireskein verify RUN_DIR [--junit FILE] [--json FILE] [--quiet] [--suite NAME]
     wireskein verify CAPTURE --checks JSON|@FILE [...]   one capture against a list of checks
-    wireskein summary FILE|RUN_DIR [--json] [--part K] [--hint JSON|@FILE|saved]
+    wireskein summary FILE|RUN_DIR... [--json] [--part K] [--hint JSON|@FILE|saved]
     wireskein convert IN OUT            (any file read here -> WireSkein, or .sr / VCD / CSV by the name)
     wireskein capture --source oep:PORT|sigrok:DRIVER --channels NAME=ID,... --rate 20M --samples 1M
                       [--trigger NAME:rise|fall|both|high|low | NAME:rise|fall|high|low:VOLTS] [--pretrigger N]
@@ -1069,9 +1069,26 @@ def _summary_of_file(target: Path, part: int | None, hint: str | None, window, t
 
 
 def summary_cmd(args) -> None:
-    """A recording analysed (final mode) or a test run verified, summarised (wireskein-summary/1)."""
+    """Each a recording analysed (final mode) or a test run verified, summarised (wireskein-summary/1); of several, one
+    that cannot be read is said and the others go on."""
+    good = True
+    for k, target in enumerate(args.target):
+        if k and not args.json:
+            print(flush=True)
+        try:
+            good &= _summary_one(target, args)
+        except (ValueError, OSError, zipfile.BadZipFile) as e:
+            if len(args.target) == 1 or isinstance(e, BrokenPipeError):
+                raise
+            print(f"wireskein summary: {e}", file=sys.stderr)
+            good = False
+    if not good:
+        sys.exit(1)
+
+
+def _summary_one(target: Path, args) -> bool:
+    """One of them, printed; whether it is whole and passes."""
     from . import summary
-    target = args.target
     run = target if target.is_dir() else target.parent if target.name == "run.json" else None
     if run is not None:
         from . import verify
@@ -1081,8 +1098,7 @@ def summary_cmd(args) -> None:
     if s.get("recording") and not s["recording"]["complete"]:
         _incomplete(target)
     print(export.dumps(s) if args.json else "\n".join(summary.text(s)))
-    if summary.failed(s, args.allow_unchecked):
-        sys.exit(1)
+    return not summary.failed(s, args.allow_unchecked)
 
 
 def _link_line(link: dict) -> str:
@@ -1601,8 +1617,10 @@ def _main() -> None:
     sm = sub.add_parser("summary", help="a recording's or a test run's summary (wireskein-summary/1): the recording, "
                                         "the buses found, how well they read, the verdict; exit 1 on lost data or a "
                                         "verdict that fails")
-    sm.add_argument("target", type=Path, help="a recording, or a run's directory (its verdict)")
-    sm.add_argument("--json", action="store_true", help="the document (default: lines to read)")
+    sm.add_argument("target", type=Path, nargs="+", help="a recording, or a run's directory (its verdict); several "
+                                                         "are read one after another")
+    sm.add_argument("--json", action="store_true", help="the document, one a line for each target (default: lines "
+                                                        "to read)")
     sm.add_argument("--part", type=int, default=None, help="the part (from 0) of a recording in parts (default: 0)")
     sm.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                     help="only the items inside this time range of the part")

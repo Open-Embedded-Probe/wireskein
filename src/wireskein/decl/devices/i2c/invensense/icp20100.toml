@@ -1,0 +1,105 @@
+# Written by hand from the data sheet: a pressure sensor.
+format = "wireskein-device/1"
+
+[device]
+name = "ICP-20100"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x63, 0x64]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0C
+value = 0x63
+
+[[register]]
+address = 0x02
+name = "TRIM1_MSB"
+
+[[register]]
+address = 0x03
+name = "TRIM2_LSB"
+
+[[register]]
+address = 0x04
+name = "TRIM2_MSB"
+
+[[register]]
+address = 0x0C
+name = "DEVICE_ID"
+
+[[register]]
+address = 0x0D
+name = "IO_DRIVE_STRENGTH"
+
+[[register]]
+address = 0xAC
+name = "OTP_CONFIG1"
+
+[[register]]
+address = 0xAD
+name = "OTP_MR_LSB"
+
+[[register]]
+address = 0xB5
+name = "OTP_ADDRESS_REG"
+
+[[register]]
+address = 0xB6
+name = "OTP_COMMAND_REG"
+
+[[register]]
+address = 0xB8
+name = "OTP_RDATA"
+
+[[register]]
+address = 0xBC
+name = "OTP_STATUS"
+
+[[register]]
+address = 0xBE
+name = "MASTER_LOCK"
+
+[[register]]
+address = 0xC0
+name = "MODE_SELECT"
+
+[[register]]
+address = 0xC1
+name = "INTERRUPT_STATUS"
+
+[[register]]
+address = 0xC2
+name = "INTERRUPT_MASK"
+
+[[register]]
+address = 0xC3
+name = "FIFO_CONFIG"
+
+[[register]]
+address = 0xC4
+name = "FIFO_FILL"
+
+[[register]]
+address = 0xC5
+name = "SPI_MODE"
+
+[[register]]
+address = 0xC7
+name = "PRESS_ABS_LSB"
+
+[[register]]
+address = 0xCD
+name = "DEVICE_STATUS"
+
+[[register]]
+address = 0xD3
+name = "VERSION"
+
+[[register]]
+address = 0xFA
+name = "PRESS_DATA_0"
+
+[[register]]
+address = 0xFD
+name = "TEMP_DATA_0"

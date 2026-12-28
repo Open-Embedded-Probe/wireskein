@@ -1,0 +1,8 @@
+# Analog Devices LTC6811, LTC6804, LTC6813: monitors of a battery's cells. Written by hand from the
+# data sheet; read by code of its own (crates/wireskein-core/src/spiextra.rs; the Python engine has none).
+format = "wireskein-device/1"
+
+[device]
+name = "LTC6811 / LTC6804"
+bus = "spi"
+kind = "battery_cells"
