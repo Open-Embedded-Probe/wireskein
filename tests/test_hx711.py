@@ -46,6 +46,13 @@ def test_one_reading_is_likely():
     assert (c["verdict"], rows[0]["value"]) == ("likely", 84213)
 
 
+def test_one_reading_the_chip_was_turned_off_within_is_not_likely():
+    """As many clocks as a reading takes, one of them held high: an SPI's bytes with a rest do that too."""
+    cap = taken(values=[84213], off={0: (9, 75e-6)})
+    part = decode.export(decode.analyze(cap), cap)
+    assert [c["verdict"] for c in part["claims"] if c["protocol"] == "hx711"] in ([], ["ambiguous"])
+
+
 def test_a_clock_held_high_turns_the_chip_off():
     c, rows = read(taken(off={2: (9, 75e-6)}))
     assert c["verdict"] == "confirmed"

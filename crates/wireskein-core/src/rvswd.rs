@@ -700,6 +700,7 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
         t: rises,
         values: vec![bits],
         frames: framed,
+        skip: 0,
         conditions: vec![],
         word: 0,
     };

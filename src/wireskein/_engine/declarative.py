@@ -868,6 +868,9 @@ class DeclarativePlugin:
             # each fitting frame is evidence of its own: one frame fits a length rule by chance (1/8 for "8n"), k frames
             # all by chance only (1/8)^k - so one CS window holding a whole other bus does not tie with the real framing
             fit_evidence *= 1 - _chance(rule) ** int(fits[whole].sum())
+        if self.name == "spi":
+            # (a transfer begun before the capture: its words from its end)
+            whole_fr = fr = typed.spi_frames(fr)
         checks = [f for f in sp["word"].get("fields", []) if "expect" in f]
         rows = range(len(sb.data)) if sp["frame"].get("per_data_pin") else [0]
         records, n_words, check_hits, check_total = [], 0, 0, 0
@@ -913,7 +916,7 @@ class DeclarativePlugin:
             ws = of0(i)
             if len(ws) == 0:
                 continue
-            rec = {"start": int(sb.t[a]), "end": int(sb.t[max(a, b - 1)])}
+            rec = {"start": int(sb.t[a + (fr.skip if i == 0 else 0)]), "end": int(sb.t[max(a, b - 1)])}
             src = lambda v, name: _field(int(v), byte_field[name]) if name in byte_field else int(v)  # noqa: E731
             for f in first_fields:
                 v = _field(src(ws[0], f.get("from", "")), f["bits"]) if f.get("from") else _field(int(ws[0]), f["bits"])

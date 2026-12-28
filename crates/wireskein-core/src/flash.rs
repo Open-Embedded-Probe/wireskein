@@ -763,6 +763,7 @@ fn candidate(
         t: t.to_vec(),
         values: r.io.iter().map(|&i| v[i].clone()).collect(),
         frames: frames.to_vec(),
+        skip: 0,
         conditions: vec![],
         word: 0,
     };

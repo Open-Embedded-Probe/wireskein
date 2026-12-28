@@ -97,6 +97,8 @@ class Frames:
     active: int | None = None   # select: the select's active level its windows are of
     # select: where its windows frame the traffic in one alone, how much that tells (frames_select; None: two or more)
     lone: float | None = None
+    begun: bool = False         # select / gap: the capture starts inside the first frame, its end seen
+    skip: int = 0               # bits of the first frame before its first whole word (begun: spi_frames)
 
     def closed(self) -> "Frames":
         """Without the open last frame (for consumers that only take whole frames)."""
@@ -329,7 +331,7 @@ def frames_select(cap, sv: Survey, sb: SyncBits) -> Frames:
             both = end(f - a) * end(b - last)
         lone = SINGLE_WINDOW + (1 - SINGLE_WINDOW) * both
     return Frames(sb, "select", np.asarray(bounds, dtype=np.int64).reshape(-1, 2), cut=np.asarray(cuts, bool),
-                  active=int(active), lone=lone)
+                  active=int(active), lone=lone, begun=bool(spans) and spans[0][0] <= 0 and spans[0][1] < n)
 
 
 SELECT_MIN_BITS = 2     # bits a select's window holds at least for a frame
@@ -345,11 +347,12 @@ def frames_gap(sb: SyncBits, ratio: float | None = None, n: int | None = None) -
     starts = sb.burst_start if ratio is None else K.burst_split(sb.t, ratio)
     b = np.concatenate((starts, [len(sb.t)]))
     bounds = np.stack([b[:-1], b[1:]], 1)
-    cut = None
+    cut, begun = None, False
     if n is not None and len(sb.t) > 1 and len(bounds):
         near = CUT_HALVES * float(np.median(np.diff(sb.t))) / 2
         cut = (sb.t[bounds[:, 0]] <= near) | (sb.t[bounds[:, 1] - 1] >= n - near)
-    fr = Frames(sb, "gap", bounds, cut=cut)
+        begun = bool(sb.t[bounds[0, 0]] <= near and sb.t[bounds[0, 1] - 1] < n - near)
+    fr = Frames(sb, "gap", bounds, cut=cut, begun=begun)
     fr.ratio = ratio or 3.0
     return fr
 
@@ -382,11 +385,33 @@ def frames_startstop(cap, sb: SyncBits) -> Frames:
     return Frames(sb, "startstop", np.asarray(bounds, dtype=np.int64).reshape(-1, 2), events, open_tail, conds)
 
 
+def spi_frames(fr: Frames) -> Frames:
+    """An SPI bus's frames whose first one the capture starts inside, its words counted from its end: a transfer is
+    whole words (8 bits, or the hints' word_bits), and where its first bits went before the capture its end alone tells
+    where they part (skip: the bits before the first whole one). Where most of the frames the capture holds whole are no
+    whole words: as they are (the Rust core's spi::begun_before)."""
+    from dataclasses import replace
+    size = int((getattr(fr.source, "words_given", None) or {}).get("spi") or 8)
+    lens = np.diff(fr.bounds, axis=1).ravel()
+    if not fr.begun or not len(lens) or lens[0] <= size or not lens[0] % size:
+        return fr
+    kept = lens[~np.asarray(fr.cut, bool) & (lens > 0)]
+    if len(kept) and 2 * np.count_nonzero(kept % size == 0) < len(kept):
+        return fr
+    out = replace(fr, skip=int(lens[0] % size))
+    if hasattr(fr, "ratio"):
+        out.ratio = fr.ratio
+    return out
+
+
 def words(fr: Frames, size: int, row: int = 0, drop_tail: int = 0) -> Words:
     """Group each frame's bits into words of `size` bits (MSB first).
     drop_tail: bits at the end of each frame that are not data (e.g. none)."""
     bits = fr.source.bits[row]
     bounds = np.asarray(fr.bounds, np.int64).reshape(-1, 2)
+    if fr.skip and len(bounds) and bounds[0, 1] > bounds[0, 0]:
+        bounds = bounds.copy()
+        bounds[0, 0] += fr.skip
     n = (bounds[:, 1] - bounds[:, 0] - drop_tail) // size
     if (n >= 0).all():
         # every frame's words at once: the word starts, then their bits read together
@@ -397,7 +422,7 @@ def words(fr: Frames, size: int, row: int = 0, drop_tail: int = 0) -> Words:
         return Words(fr, size, w.astype(np.int64), np.repeat(np.arange(len(n), dtype=np.int64), n),
                      (bounds[:, 1] - bounds[:, 0] - n * size).astype(np.int64))
     vals, fof, left = [], [], []
-    for i, (a, b) in enumerate(fr.bounds.tolist()):
+    for i, (a, b) in enumerate(bounds.tolist()):
         n = (b - a - drop_tail) // size
         seg = bits[a:a + n * size].reshape(n, size) if n > 0 else np.zeros((0, size), np.uint8)
         w = (seg.astype(np.int64) << np.arange(size - 1, -1, -1)).sum(1) if n else np.zeros(0, np.int64)

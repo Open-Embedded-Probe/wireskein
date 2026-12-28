@@ -956,6 +956,8 @@ fn fit_of(ev: &Map<String, Value>) -> Option<f64> {
 struct Pending {
     /// the transfers' frames: [a, b) of the sampling edges
     frames: Vec<(usize, usize)>,
+    /// bits of the first before its first whole word (`begun_before`)
+    skip: usize,
     /// the transfers' windows (a select's, or a burst of the clock): a target's selections on a shared bus (`shared`)
     windows: Vec<(i64, i64)>,
     /// each window's sampling edges and whether the capture cuts it (its frame counts again where `shared` leaves
@@ -1059,6 +1061,7 @@ fn bits_of(clk: &Channel, ck: &Clock, datas: &[&Channel], p: Pending, deglitch: 
             })
             .collect(),
         frames: p.frames,
+        skip: p.skip,
         conditions: vec![],
         word: p.word,
     }
@@ -1071,6 +1074,23 @@ pub struct Given {
     pub rise: Option<bool>,
     pub cs_active: Option<u8>,
     pub word_bits: Option<usize>,
+}
+
+/// How many bits of the first transfer go before its first whole word, where the capture starts inside it and holds its
+/// end: a transfer is whole words, and where its first bits went before the capture its end alone tells where they part.
+/// 0: it is whole words as it is, or most of the transfers the capture holds whole are none (Python's
+/// `typed.spi_frames`). w: the transfers' windows, with the sampling edges in each.
+fn begun_before(w: &[((i64, i64), usize)], near: f64, n: i64, word: usize) -> usize {
+    let ends = |b: i64| b as f64 >= n as f64 - near;
+    let Some((&((a, b), first), rest)) = w.split_first() else {
+        return 0;
+    };
+    if a as f64 > near || ends(b) || first <= word || first.is_multiple_of(word) {
+        return 0;
+    }
+    let held = || rest.iter().filter(|x| !ends(x.0.1));
+    let whole = held().filter(|x| x.1.is_multiple_of(word)).count();
+    if 2 * whole < held().count() { 0 } else { first % word }
 }
 
 /// The SPI reading of (clk, cs, data lines), or None; under what the hints give the bus (`given`: on the sampling
@@ -1154,6 +1174,16 @@ fn read(
     let mut values = vec![];
     let mut frames = vec![];
     let mut spans = vec![];
+    // (a transfer the capture cuts: a select's window from the capture's start or to its end, a burst of the clock
+    // nearer either than its gaps)
+    let edge = if cs.is_some() { 0.0 } else { 4.0 * ck.half };
+    let held: Vec<((i64, i64), usize)> = w
+        .iter()
+        .zip(&ww)
+        .map(|(&x, &(a, b))| (x, take.partition_point(|&x| x < b) - take.partition_point(|&x| x < a)))
+        .filter(|x| x.1 >= if cs.is_some() { SELECT_MIN_BITS } else { 1 })
+        .collect();
+    let skip = begun_before(&held, edge, n, word);
     for (&(a, b), &(pa, pb)) in w.iter().zip(&ww) {
         let lo = take.partition_point(|&x| x < pa);
         let hi = take.partition_point(|&x| x < pb);
@@ -1178,10 +1208,10 @@ fn read(
         frames.push((lo, hi));
         spans.push((a, b));
         counts.push(t.len());
-        // (a window the capture starts or ends in: its transfer cut, its bits no count of a transfer's - a select's
-        // window from the capture's start or to its end, a burst of the clock nearer either than its gaps)
-        let edge = if cs.is_some() { 0.0 } else { 4.0 * ck.half };
+        // (a window the capture starts or ends in: its transfer cut, its bits no count of a transfer's)
         cut.push(a as f64 <= edge || b as f64 >= n as f64 - edge);
+        // (its words from its end where it began before the capture)
+        let t = if transfers.is_empty() { &t[skip..] } else { t };
         // (its times its first and last sampling edge, as Python's: the window it was read in is the select's, or
         // the clock's burst, and wider)
         let mut tr = Map::new();
@@ -1537,6 +1567,7 @@ fn read(
         },
         Pending {
             frames,
+            skip,
             windows: spans,
             shape: counts.iter().copied().zip(cut.iter().copied()).collect(),
             rise,
@@ -2365,6 +2396,7 @@ fn partial_bits(view: &View, c: &Candidate, line: &str) -> String {
         t,
         values,
         frames,
+        skip: 0,
         conditions: vec![],
         word: 0,
     }

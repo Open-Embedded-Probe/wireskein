@@ -16,6 +16,7 @@ BYTE_PERIODS = 3          # a clock this many periods after the one before it co
 PERIOD_S = 1e-3           # a clock's usual period at most
 KEEPS = 0.9               # the data's changes that come while the clock is high, at least
 READING_BITS = 11.0       # what a reading tells: its clocks' number, the data low before it, high after it
+BROKEN_BITS = 4.0         # one the chip was turned off within: as many clocks as a reading takes, and no more
 EVIDENCE_BITS = 8.0
 SURE = 0.6                # (as staged.OWN_TIMING_SURE)
 
@@ -121,7 +122,8 @@ class Hx711Plugin:
         if got is None or got[2] < KEEPS:
             return []
         rows, seen, keeps = got
-        score = len(rows) / seen * keeps * (1 - 0.5 ** (len(rows) * READING_BITS / EVIDENCE_BITS))
+        told = sum(READING_BITS if r["ok"] else BROKEN_BITS for r in rows)
+        score = len(rows) / seen * keeps * (1 - 0.5 ** (told / EVIDENCE_BITS))
         return [Node("hx711", {"clocks": max(r["clocks"] for r in rows)}, {"clk": clk, "data": dat},
                      Stream("hx711.readings", rows), {"readings": len(rows), "bursts": seen, "keeps": keeps},
                      layer_score=score, total=score)]

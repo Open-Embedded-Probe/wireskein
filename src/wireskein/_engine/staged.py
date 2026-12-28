@@ -3022,7 +3022,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             _spi_without_unheld(got, g, groups)
                         if p.name == "spi":
                             for n in got:
-                                n.layers = {"bits": fr.source, "frames": fr}
+                                n.layers = {"bits": fr.source, "frames": typed.spi_frames(fr)}
                             if role_view is not None:
                                 _spi_role_scores(got, g, cap)
                             else:
@@ -3030,7 +3030,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         for n in got:
                             # the engine keeps the typed inputs (references) for
                             # consumers that want intermediate layers (GUI)
-                            n.layers = {"bits": fr.source, "frames": fr}
+                            n.layers = {"bits": fr.source, "frames": typed.spi_frames(fr) if p.name == "spi" else fr}
                             roots.append(n)
     # (an I2C's transactions are clocked in nines as well: no display's on its clock)
     i2c_clocks = {n.roles.get("scl") for n in roots if n.analyzer == "i2c" and n.total >= OWN_TIMING_SURE}

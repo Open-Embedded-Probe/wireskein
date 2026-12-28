@@ -22,6 +22,8 @@ pub struct Sampled {
     pub values: Vec<Vec<u8>>,
     /// the frames: [a, b) of `t`
     pub frames: Vec<(usize, usize)>,
+    /// bits of the first frame before its first whole word (a transfer begun before the capture: `spi::begun_before`)
+    pub skip: usize,
     /// START / STOP framing's events ("S", "Sr", "P"; tick): every change of the data line while the clock is high
     pub conditions: Vec<(&'static str, i64)>,
     /// bits a word (I2C 9: the byte and its acknowledge; SPI 8); 0: no words
@@ -132,7 +134,8 @@ impl Sampled {
         for (row, pin) in self.data.iter().enumerate() {
             let pin = string(pin);
             let bits = &self.values[row];
-            for &(a, b) in &self.frames {
+            for (i, &(a, b)) in self.frames.iter().enumerate() {
+                let a = if i == 0 { (a + self.skip).min(b) } else { a };
                 for k in 0..b.saturating_sub(a) / size {
                     let s = a + k * size;
                     let v = bits[s..s + size].iter().fold(0i64, |acc, &x| (acc << 1) | x as i64);
@@ -178,6 +181,7 @@ mod tests {
             t: (0..20).map(|i| 10 * i).collect(),
             values: vec![(0..20).map(|i| (i % 3 == 0) as u8).collect()],
             frames: vec![(1, 11), (11, 11), (12, 20)],
+            skip: 0,
             conditions: vec![("S", 5), ("P", 115)],
             word: 9,
         };

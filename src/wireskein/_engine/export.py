@@ -135,7 +135,7 @@ def _words(n, size: int) -> list[dict]:
     for row, pin in enumerate(sb.data):
         w = typed.words(fr, size, row)
         for i, (v, f) in enumerate(zip(w.values.tolist(), w.frame_of.tolist())):
-            a = fr.bounds[f][0]
+            a = fr.bounds[f][0] + (fr.skip if f == 0 else 0)
             k = int(np.sum(w.frame_of[:i] == f))
             rows.append({"pin": pin, "s": int(sb.t[a + k * size]), "e": int(sb.t[min(a + (k + 1) * size, len(sb.t)) - 1]),
                          "value": int(v)})
@@ -175,7 +175,7 @@ def layers_of(n, up=None) -> dict:
         for i, (x, y) in enumerate(fr.bounds.tolist()):
             if y <= x:
                 continue
-            rec = {"s": int(sb.t[x]), "e": int(sb.t[y - 1])}
+            rec = {"s": int(sb.t[x + (fr.skip if i == 0 else 0)]), "e": int(sb.t[y - 1])}
             for pin, frames in n.output.items["lines"].items():
                 rec[pin] = _hex(frames[i]) if i < len(frames) else ""
             tr.append(rec)

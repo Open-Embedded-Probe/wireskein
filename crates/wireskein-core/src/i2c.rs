@@ -521,6 +521,7 @@ fn sampled_bits(scl: &Channel, sda: &Channel, frs: &[Frame], events: Vec<(&'stat
         t,
         values: vec![values],
         frames,
+        skip: 0,
         conditions: events,
         word: 9,
     }

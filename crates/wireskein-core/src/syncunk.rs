@@ -222,6 +222,7 @@ fn read(g: &Group, lines: &[&crate::clocked::Line], out: &mut Kept) {
             t: t.clone(),
             values: bits.clone(),
             frames,
+            skip: 0,
             conditions,
             word: 0,
         };

@@ -17,6 +17,7 @@ const BYTE_PERIODS: f64 = 3.0; // a clock this many periods after the one before
 const PERIOD_S: f64 = 1e-3; // a clock's usual period at most
 const KEEPS: f64 = 0.9; // the data's changes that come while the clock is high, at least
 const READING_BITS: f64 = 11.0; // what a reading tells: its clocks' number, the data low before it, high after it
+const BROKEN_BITS: f64 = 4.0; // one the chip was turned off within: as many clocks as a reading takes, and no more
 const BITS: usize = 24;
 
 /// The input and the gain a reading's clocks ask of the one after it (None: no reading has so many).
@@ -129,7 +130,9 @@ fn readings(clk: &Channel, dat: &Channel, n: i64, rate: f64) -> Option<Read> {
 fn read(clk: &Channel, dat: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
     let r = readings(clk, dat, n, rate).filter(|r| r.keeps >= KEEPS)?;
     let count = r.rows.len() as f64;
-    let score = count / r.seen as f64 * r.keeps * evidence(count * READING_BITS);
+    let held = r.rows.iter().filter(|r| r["ok"] == true).count() as f64;
+    let told = held * READING_BITS + (count - held) * BROKEN_BITS;
+    let score = count / r.seen as f64 * r.keeps * evidence(told);
     let most = r.rows.iter().filter_map(|r| r["clocks"].as_u64()).max();
     Some(candidate(
         "hx711",
