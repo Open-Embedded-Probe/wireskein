@@ -1,7 +1,8 @@
 //! A memory on I2C (an EEPROM of the 24Cxx kind, an FRAM; Python's `_engine/eeprom.py`): a place in it, one byte or two,
 //! then the bytes written there, or read after it. It is told by what is read back as written, or by its silence while it
 //! writes; what a monitor's says (EDID) is read. Bytes written past the end of the memory's page land at that page's
-//! start: where what is read back tells so, the page is known, and the writing says it.
+//! start: where what is read back tells so, the page is known, and the writing says it. A memory protected from writing
+//! (its WP pin high) answers as always and keeps what it had: told where nothing written is read back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,7 @@ const SAME: usize = 8; // so many bytes read as they were written, at least
 const PAGE: usize = 128; // what one writing holds, at most (a larger part's page is 256: its place has three bytes)
 /// The pages of the parts whose places are one byte, and two.
 const PAGES: [&[i64]; 2] = [&[8, 16], &[32, 64, 128]];
+const NOT_KEPT: &str = ", not kept: read back as before";
 const HEAD: [u8; 8] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0]; // an EDID's first bytes
 
 fn hex(b: &[u8]) -> String {
@@ -175,17 +177,92 @@ fn with(txs: &[&Tx], n: usize, page: i64) -> Option<(Score, Match)> {
     Some(((monitor, sets, same), m))
 }
 
+/// The transactions read as a memory's that takes no writing: what is read is what was there all along, and never what
+/// was written; None: it is not so, or too little tells it.
+fn protected(txs: &[&Tx], n: usize) -> Option<(Score, Match)> {
+    // (what was read; what was written, by which message)
+    let mut had: BTreeMap<i64, u8> = BTreeMap::new();
+    let mut asked: BTreeMap<i64, (u8, usize)> = BTreeMap::new();
+    let (mut at, mut sets, mut unlike, mut alike) = (None::<i64>, 0, 0, 0);
+    let mut messages: Vec<Value> = vec![];
+    let mut lost: BTreeSet<usize> = BTreeSet::new();
+    let place = |a: i64| format!("0x{a:0w$x}", w = 2 * n);
+    // (it never writes, so it always answers)
+    if txs.iter().any(|t| !t.ack) {
+        return None;
+    }
+    for t in txs.iter().filter(|t| !t.bytes.is_empty()) {
+        let (from, b, what) = if t.read == Some(false) {
+            let (to, b) = t.bytes.split_at_checked(n)?;
+            let to = be(to);
+            at = Some(to);
+            if b.is_empty() {
+                sets += 1;
+                continue;
+            }
+            if b.len() > PAGE {
+                return None;
+            }
+            asked.extend((to..).zip(b.iter().map(|&x| (x, messages.len()))));
+            (to, b, "write")
+        } else {
+            let from = at?;
+            for (a, &x) in (from..).zip(&t.bytes) {
+                if *had.entry(a).or_insert(x) != x {
+                    return None;
+                }
+                match asked.get(&a) {
+                    Some(&(want, _)) if want == x => alike += 1,
+                    Some(&(_, m)) => {
+                        unlike += 1;
+                        lost.insert(m);
+                    }
+                    None => {}
+                }
+            }
+            (from, &t.bytes[..], "read")
+        };
+        let text = format!("{what} at {}: {}", place(from), hex(b));
+        messages.push(json!({"s": t.s, "e": t.e, what: place(from), "value": crate::pulse::hex(b), "text": text}));
+        at = Some(from + b.len() as i64);
+    }
+    if sets == 0 || unlike < SAME || alike * 8 > unlike {
+        return None;
+    }
+    for k in lost {
+        let m = &mut messages[k];
+        m["not_kept"] = json!(true);
+        m["text"] = json!(format!("{}{NOT_KEPT}", m["text"].as_str().unwrap_or("")));
+    }
+    let evidence = crate::pulse::obj(vec![
+        ("pointer_bytes", json!(n)),
+        ("accesses", json!(messages.len())),
+        ("read_back", json!(0)),
+        ("busy", json!(0)),
+        ("not_kept", json!(unlike)),
+        ("address", json!(txs.first()?.addr)),
+    ]);
+    let m = Match {
+        device: "EEPROM (24Cxx)".into(),
+        level: "consistent",
+        evidence,
+        messages,
+    };
+    Some(((false, sets, unlike), m))
+}
+
 /// What is said to one address, where it is a memory.
 pub(crate) fn read(addr: i64, txs: &[Tx]) -> Option<Match> {
     let txs: Vec<&Tx> = txs.iter().filter(|t| t.addr == addr).collect();
-    let mut best: Option<(Score, Match)> = None;
+    // (the first of those that explain the most)
+    let best = |all: Vec<(Score, Match)>| {
+        all.into_iter()
+            .reduce(|a, b| if b.0 > a.0 { b } else { a })
+            .map(|x| x.1)
+    };
     // (a page only where the writings as they are told do not explain as much)
     let whole = [(1, 0), (2, 0)].into_iter();
     let paged = (1..).zip(PAGES).flat_map(|(n, ps)| ps.iter().map(move |&p| (n, p)));
-    for got in whole.chain(paged).filter_map(|(n, page)| with(&txs, n, page)) {
-        if best.as_ref().is_none_or(|b| got.0 > b.0) {
-            best = Some(got);
-        }
-    }
-    best.map(|b| b.1)
+    best(whole.chain(paged).filter_map(|(n, page)| with(&txs, n, page)).collect())
+        .or_else(|| best([1, 2].iter().filter_map(|&n| protected(&txs, n)).collect()))
 }

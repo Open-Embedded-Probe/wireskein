@@ -213,6 +213,8 @@ FOUND = {
     "lin_no_answer": "LIN header not answered", "nobody_answers": "nobody ever answers",
     "bad_checksum": "checksum wrong", "never_right": "every checksum wrong: two parts of one address?",
     "page_wrap": "written past the end of a memory's page",
+    "not_kept": "written to a memory that kept what it had",
+    "too_early": "read before the measurement was over",
     "time_lost": "a clock that had stopped: its time is not right",
     "asleep": "every value 0: a sensor not woken yet",
     "no_device": "no device answers the reset",

@@ -165,6 +165,7 @@ impl Pieces {
                 self.checked(b);
                 memory(b, &mut self.out);
                 part_says(b, &mut self.out);
+                too_early(b, rate, &mut self.out);
                 setup(b, lines, rate, &mut self.out);
             }
             "uart" => {
@@ -1357,8 +1358,62 @@ fn part_says(b: &Bus, out: &mut Vec<Found>) {
     }
 }
 
-/// Of a memory on I2C: the writings that went past the end of its page (`page_wrap`), as what is read back tells, and
-/// the addresses not answered while it wrote.
+/// Of an ADS1115 or an ADS1015: a result read sooner after it was told to measure than a measurement takes
+/// (`too_early`). What is read is then the one before, of another input as may be. A twelve-bit ADS1015 is the faster
+/// one: told by its results, whose last four bits are always 0.
+fn too_early(b: &Bus, rate: f64, out: &mut Vec<Found>) {
+    let ads = |d: &&Value| d["device"].as_str().is_some_and(|x| x.starts_with("ADS1115"));
+    for d in items(b.lay, "devices").iter().filter(ads) {
+        let messages = || d["messages"].as_array().into_iter().flatten();
+        let word = |m: &Value| u16::from_str_radix(m["value"].as_str().unwrap_or(""), 16).unwrap_or(0);
+        let twelve = messages()
+            .filter(|m| m["read"] == "conversion")
+            .all(|m| word(m) & 15 == 0);
+        // (since when it measures, how long that takes, what; and what the measurement before was of)
+        let mut now: Option<(i64, f64, u16)> = None;
+        let mut before: Option<u16> = None;
+        for m in messages() {
+            if m["write"] == "config" {
+                let v = word(m);
+                if v & 0x8000 != 0 || v & 0x100 == 0 {
+                    let per_s = ADS_RATES[twelve as usize][v as usize >> 5 & 7];
+                    now = Some((tick(m, "e"), 1.0 / per_s, v & INPUT_AND_RANGE));
+                }
+            } else if m["read"] == "config" && word(m) & 0x8000 != 0 {
+                before = now.take().map(|n| n.2).or(before);
+            } else if m["read"] == "conversion"
+                && let Some((since, takes, of)) = now
+            {
+                let waited = (tick(m, "s") - since) as f64 / rate;
+                if waited >= takes * ADS_CLOCK {
+                    (now, before) = (None, Some(of));
+                    continue;
+                }
+                out.push(Found {
+                    kind: "too_early",
+                    level: if before == Some(of) { WARN } else { ERROR },
+                    claim: b.i,
+                    lines: b.roles.values().cloned().collect(),
+                    s: tick(m, "s"),
+                    e: tick(m, "e"),
+                    more: json!({"device": d["device"], "addr": d["evidence"]["address"],
+                                 "waited_s": waited, "takes_s": takes}),
+                });
+            }
+        }
+    }
+}
+
+/// How many measurements a second an ADS1115 makes, and an ADS1015, by the setting (its bits 5 to 7).
+const ADS_RATES: [[f64; 8]; 2] = [
+    [8.0, 16.0, 32.0, 64.0, 128.0, 250.0, 475.0, 860.0],
+    [128.0, 250.0, 490.0, 920.0, 1600.0, 2400.0, 3300.0, 3300.0],
+];
+const ADS_CLOCK: f64 = 0.9; // (its own clock may be a tenth fast)
+const INPUT_AND_RANGE: u16 = 0x7E00;
+
+/// Of a memory on I2C: the writings that went past the end of its page (`page_wrap`), as what is read back tells, those
+/// it did not take (`not_kept`), and the addresses not answered while it wrote.
 fn memory(b: &Bus, out: &mut Vec<Found>) {
     for d in items(b.lay, "devices")
         .iter()
@@ -1373,6 +1428,17 @@ fn memory(b: &Bus, out: &mut Vec<Found>) {
                         f.more["writing"] = json!(true);
                     }
                 }
+            }
+            if m["not_kept"] == json!(true) {
+                out.push(Found {
+                    kind: "not_kept",
+                    level: ERROR,
+                    claim: b.i,
+                    lines: b.roles.values().cloned().collect(),
+                    s: tick(m, "s"),
+                    e: tick(m, "e"),
+                    more: json!({"addr": ev["address"], "at": m["write"]}),
+                });
             }
             if m["past_page"].is_null() {
                 continue;
@@ -1595,7 +1661,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 56] = [
+pub const NAMES: [(&str, &str); 58] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1624,6 +1690,8 @@ pub const NAMES: [(&str, &str); 56] = [
     ("bad_checksum", "checksum wrong"),
     ("never_right", "every checksum wrong: two parts of one address?"),
     ("page_wrap", "written past the end of a memory's page"),
+    ("not_kept", "written to a memory that kept what it had"),
+    ("too_early", "read before the measurement was over"),
     ("time_lost", "a clock that had stopped: its time is not right"),
     ("asleep", "every value 0: a sensor not woken yet"),
     ("names_crossed", "lines read in other roles than their names say"),

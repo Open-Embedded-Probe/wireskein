@@ -147,6 +147,8 @@ impl Finding {
                 ("time", short_time((self.e - self.s) as f64 / tick_hz)),
                 // (a chip with no address by its name)
                 ("usual", s("usual_s")),
+                ("waited", s("waited_s")),
+                ("takes", s("takes_s")),
                 ("addr", m["device"].as_str().map_or_else(|| hex("addr"), String::from)),
                 ("byte", int("byte")),
                 ("n", int("silent")),

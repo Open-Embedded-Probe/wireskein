@@ -1,13 +1,15 @@
 """A memory on I2C (an EEPROM of the 24Cxx kind, an FRAM), as the Rust core's eeprom.rs: a place in it, one byte or
 two, then the bytes written there, or read after it. It is told by what is read back as written, or by its silence
 while it writes; what a monitor's says (EDID) is read. Bytes written past the end of the memory's page land at that
-page's start: where what is read back tells so, the page is known, and the writing says it."""
+page's start: where what is read back tells so, the page is known, and the writing says it. A memory protected from
+writing (its WP pin high) answers as always and keeps what it had: told where nothing written is read back."""
 from __future__ import annotations
 
 SHOWN = 8                 # bytes written out, at most
 SAME = 8                  # so many bytes read as they were written, at least
 PAGE = 128                # what one writing holds, at most (a larger part's page is 256: its place has three bytes)
 PAGES = {1: (8, 16), 2: (32, 64, 128)}              # the pages of the parts whose places are one byte, and two
+NOT_KEPT = ", not kept: read back as before"
 HEAD = bytes.fromhex("00ffffffffffff00")            # an EDID's first bytes
 
 
@@ -91,11 +93,58 @@ def _with(txs: list[dict], n: int, page: int = 0) -> tuple[tuple, dict, list[dic
     return (monitor, sets, same), ev, msgs
 
 
+def _protected(txs: list[dict], n: int) -> tuple[tuple, dict, list[dict]] | None:
+    """The transactions read as a memory's that takes no writing: what is read is what was there all along, and never
+    what was written; None: it is not so, or too little tells it."""
+    had: dict[int, int] = {}                                 # (what was read)
+    asked: dict[int, tuple[int, int]] = {}                   # (what was written, by which message)
+    at, sets, unlike, alike = None, 0, 0, 0
+    msgs: list[dict] = []
+    for t in txs:
+        b, span = bytes(t["bytes"]), {"s": t.get("start", t.get("s")), "e": t.get("end", t.get("e"))}
+        if not t.get("addr_ack", True):
+            return None                                       # (it never writes, so it always answers)
+        if not b:
+            continue
+        if t["rw"] == "write":
+            if len(b) < n or len(b) - n > PAGE:
+                return None
+            at, b = int.from_bytes(b[:n], "big"), b[n:]
+            sets += not b
+            if b:
+                asked |= {at + k: (x, len(msgs)) for k, x in enumerate(b)}
+                to = f"0x{at:0{2 * n}x}"
+                msgs.append({**span, "write": to, "value": b.hex(), "text": f"write at {to}: {_hex(b)}"})
+                at += len(b)
+            continue
+        if at is None:
+            return None
+        for k, x in enumerate(b):
+            if had.setdefault(at + k, x) != x:
+                return None
+            if at + k in asked:
+                want, m = asked[at + k]
+                unlike, alike = unlike + (want != x), alike + (want == x)
+                if want != x:
+                    msgs[m]["not_kept"] = True
+        to = f"0x{at:0{2 * n}x}"
+        msgs.append({**span, "read": to, "value": b.hex(), "text": f"read at {to}: {_hex(b)}"})
+        at += len(b)
+    if not sets or unlike < SAME or alike * 8 > unlike:
+        return None
+    for m in msgs:
+        if "not_kept" in m:
+            m["text"] += NOT_KEPT
+    return (False, sets, unlike), {"pointer_bytes": n, "accesses": len(msgs), "read_back": 0, "busy": 0,
+                                   "not_kept": unlike}, msgs
+
+
 def read(txs: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
     """(name, level, evidence, messages) of what is said to one address, where it is a memory."""
     # (a page only where the writings as they are told do not explain as much)
     ways = [(1, 0), (2, 0), *((n, p) for n, ps in PAGES.items() for p in ps)]
     got = [x for n, page in ways if (x := _with(txs, n, page)) is not None]
+    got = got or [x for n in (1, 2) if (x := _protected(txs, n)) is not None]
     if not got:
         return None
     score, ev, msgs = max(got, key=lambda x: x[0])

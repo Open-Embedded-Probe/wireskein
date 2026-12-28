@@ -900,6 +900,49 @@ fn a_writing_past_the_end_of_a_memorys_page() {
 }
 
 #[test]
+fn a_memory_that_does_not_keep_what_is_written() {
+    // its WP pin is high: every byte is answered, and what is read is what was there before
+    let mut b = Bus::new();
+    b.write(0x50, &[&[0, 0x10], &b"interval=60"[..]].concat(), 0);
+    b.t += 5_000_000;
+    b.write(0x50, &[0, 0x10], 0);
+    b.read(0x50, b"interval=10", 0);
+    // (all but one byte as before: nothing to be sure of)
+    assert_eq!(b.found(), Vec::<Value>::new());
+    let mut b = Bus::new();
+    b.write(0x50, &[&[0, 0x10], &b"interval=60"[..]].concat(), 0);
+    b.t += 5_000_000;
+    b.write(0x50, &[0, 0x10], 0);
+    b.read(0x50, &[0xFF; 11], 0);
+    let f = b.found();
+    assert_eq!(kinds(&f), ["not_kept"], "{f:?}");
+    assert_eq!(f[0]["at"], json!("0x0010"));
+}
+
+#[test]
+fn a_converter_read_too_early() {
+    // an ADS1115 at 128 a second told to measure AIN0, then AIN1: read after 1 ms, then after 9
+    let of = |first: i64, second: i64| {
+        let mut b = Bus::new();
+        for (conf, wait, got) in [(0xC3, first, [0x41, 0x23]), (0xD3, second, [0x1A, 0x47])] {
+            b.write(0x48, &[1, conf, 0x83], 0);
+            b.t += wait;
+            b.write(0x48, &[0], 0);
+            b.read(0x48, &got, 0);
+        }
+        b.found()
+    };
+    assert_eq!(of(90_000, 90_000), Vec::<Value>::new());
+    let f = of(90_000, 10_000);
+    assert_eq!(kinds(&f), ["too_early"], "{f:?}");
+    assert_eq!(
+        (&f[0]["level"], &f[0]["takes_s"]),
+        (&json!("error"), &json!(1.0 / 128.0))
+    );
+    assert_eq!(kinds(&of(10_000, 90_000)), ["too_early"]);
+}
+
+#[test]
 fn a_memory_that_is_writing_does_not_answer() {
     let mut b = Bus::new();
     b.write(0x50, &[0x10, 0x55], 0);

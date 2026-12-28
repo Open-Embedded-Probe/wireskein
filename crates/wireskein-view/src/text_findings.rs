@@ -221,6 +221,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "ページの終わりを過ぎた: {past} バイトが {at} に書かれた",
     ),
     (
+        "finding.not_kept",
+        "Not written: is the memory write-protected?",
+        "書き込まれていない: 書き込みが無効（WP ピン）？",
+    ),
+    (
+        "finding.too_early",
+        "Read before the measurement was over",
+        "測定が終わる前の読み出し",
+    ),
+    (
+        "finding.too_early.n",
+        "Read too early: after {waited}, it takes {takes}",
+        "測定が終わる前の読み出し: 待ったのは {waited}、必要なのは {takes}",
+    ),
+    (
         "finding.time_lost",
         "The clock had stopped: not the right time",
         "時計が止まっていた: 正しい時刻ではない",

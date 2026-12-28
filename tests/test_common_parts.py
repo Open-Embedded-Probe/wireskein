@@ -549,6 +549,19 @@ def test_a_memory():
     assert not found([W(0x50, 0x10, *TEXT), W(0x50, 0x10), R(0x50, *TEXT[::-1])])
 
 
+def test_a_memory_that_takes_no_writing():
+    """Its WP pin is high: it answers, and what is read is what was there before."""
+    ask, old = W(0x50, 0, 0x10), R(0x50, *[0xFF] * 10)
+    (d,) = found([W(0x50, 0, 0x10, *TEXT), ask, old, W(0x50, 0, 0x10, *TEXT[::-1]), ask, old])
+    assert (d["device"], d["evidence"]["pointer_bytes"], d["evidence"]["not_kept"]) == ("EEPROM (24Cxx)", 2, 20)
+    assert [m.get("not_kept", False) for m in d["messages"]] == [True, False, True, False]
+    assert d["messages"][0]["text"] == (
+        "write at 0x0010: 77 69 72 65 73 6b 65 69 ... (10 bytes), not kept: read back as before")
+    # what is read changed between: something was written; a few bytes; it was once silent
+    assert not found([W(0x50, 0, 0x10, *TEXT), ask, old, ask, R(0x50, *TEXT[::-1])])
+    assert not found([W(0x50, 0, 0x10, 1, 2), ask, old])
+
+
 def test_a_writing_past_the_page_of_a_memory():
     """Its last bytes land at the page's start, as what is read back tells: old bytes after the page's end."""
     said = b"ssid=home;pass=secret;"
