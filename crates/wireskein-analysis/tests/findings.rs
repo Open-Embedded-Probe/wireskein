@@ -206,6 +206,34 @@ fn a_uart_off_the_usual_speed() {
     assert_eq!((&f[0]["usual"], &f[0]["percent"]), (&json!(115200), &json!(-6.0)));
 }
 
+#[test]
+fn a_gps_that_looks_for_its_satellites() {
+    let sent = |said: &[&str]| {
+        let (mut t, mut e, mut was) = (200_000.0, vec![], 1u8);
+        for s in said {
+            let sum = s.bytes().fold(0u8, |a, c| a ^ c);
+            for c in format!("${s}*{sum:02X}\r\n").bytes() {
+                for b in std::iter::once(0).chain((0..8).map(|k| c >> k & 1)).chain([1]) {
+                    if b != was {
+                        e.push(t as i64);
+                        was = b;
+                    }
+                    t += HZ / 9600.0;
+                }
+            }
+        }
+        found(vec![line("TX", 1, e)], t as i64 + 200_000)
+    };
+    let none = "GNGGA,031530.00,,,,,0,00,99.99,,,,,,";
+    let some = "GNGGA,031630.00,3540.8800,N,13946.0200,E,1,08,1.01,12.3,M,39.5,M,,";
+    let seen = "GPGSV,1,1,02,05,,,24,13,,,19";
+    assert_eq!(sent(&[some, seen]), Vec::<Value>::new());
+    let f = sent(&[none, seen, none, some]);
+    assert_eq!(kinds(&f), ["no_fix"], "{f:?}");
+    assert_eq!((&f[0]["in_view"], &f[0]["level"]), (&json!(2), &json!("note")));
+    assert!(sent(&[none])[0]["in_view"].is_null());
+}
+
 /// An infrared link's zeros are pulses of 1.6 us on a line at rest low: nothing of it is inverted, thin or late.
 #[test]
 fn an_infrared_link_has_nothing_to_say() {
@@ -850,6 +878,39 @@ fn a_bus_with_nobody_on_it() {
     assert_eq!(kinds(&read(true)), Vec::<&str>::new());
     let f = read(false);
     assert_eq!(kinds(&f), ["nobody_answers"], "{f:?}");
+}
+
+#[test]
+fn a_writing_past_the_end_of_a_memorys_page() {
+    // 22 bytes from 0x0018 of a memory of 32 bytes a page: the last 14 go to 0x0000, and the next page is as it was
+    let said = b"ssid=home;pass=secret;";
+    let of = |back: &[u8]| {
+        let mut b = Bus::new();
+        b.write(0x50, &[&[0, 0x18], &said[..]].concat(), 0);
+        b.t += 5_000_000;
+        b.write(0x50, &[0, 0x18], 0);
+        b.read(0x50, back, 0);
+        found(vec![line("SCL", 1, b.scl), line("SDA", 1, b.sda)], b.t)
+    };
+    assert_eq!(of(said), Vec::<Value>::new());
+    let f = of(&[&said[..8], &[0xFF; 14]].concat());
+    assert_eq!(kinds(&f), ["page_wrap"], "{f:?}");
+    let more = ["addr", "page", "bytes", "at"].map(|k| f[0][k].clone());
+    assert_eq!(more, [json!(0x50), json!(32), json!(14), json!("0x0000")]);
+}
+
+#[test]
+fn a_memory_that_is_writing_does_not_answer() {
+    let mut b = Bus::new();
+    b.write(0x50, &[0x10, 0x55], 0);
+    b.nobody(0x50);
+    b.nobody(0x50);
+    b.t += 5_000_000;
+    b.write(0x50, &[0x10], 0);
+    b.read(0x50, &[0x55], 0);
+    let f = b.found();
+    assert_eq!(kinds(&f), ["address_busy"; 2], "{f:?}");
+    assert!(f.iter().all(|f| f["writing"] == json!(true)), "{f:?}");
 }
 
 #[test]

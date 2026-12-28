@@ -21,6 +21,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("finding.no_answer.n", "No answer from {addr}", "{addr} の応答なし"),
     ("finding.address_busy", "No answer this time", "今回は応答なし"),
     (
+        "finding.still_writing",
+        "Still writing: no answer",
+        "書き込み中で応答なし",
+    ),
+    (
         "finding.address_busy.n",
         "No answer from {addr} this time",
         "{addr} が今回は応答なし",
@@ -205,6 +210,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Every checksum wrong: two parts at one address?",
         "どのチェックサムも合わない: 同じアドレスの部品が 2 つ？",
     ),
+    (
+        "finding.page_wrap",
+        "Past the page's end",
+        "ページの終わりを過ぎた書き込み",
+    ),
+    (
+        "finding.page_wrap.n",
+        "Past the page's end: {past} bytes written at {at}",
+        "ページの終わりを過ぎた: {past} バイトが {at} に書かれた",
+    ),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (
         "finding.power_on_value",
@@ -216,6 +231,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "finding.rc_failsafe.n",
         "Failsafe {time}: the receiver does not hear its transmitter",
         "フェイルセーフ {time}（送信機の電波が受信機に届いていない）",
+    ),
+    ("finding.no_fix", "GPS: no position yet", "GPS: まだ位置が出ていない"),
+    (
+        "finding.no_fix.n",
+        "GPS: no position yet, {in_view} satellites in view",
+        "GPS: まだ位置が出ていない（見えているのは {in_view} 個）",
     ),
     ("finding.rc_lost", "Radio frames lost", "受信機のフレーム落ち"),
     (

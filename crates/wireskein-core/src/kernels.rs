@@ -272,10 +272,43 @@ pub fn quantile(sorted: &[f64], q: f64) -> f64 {
     sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo as f64)
 }
 
+/// The middle value (of an even number, the middle of the two), found without sorting the rest: a long recording's
+/// readers ask it of a million runs again and again.
 pub fn median(v: &[f64]) -> f64 {
+    if v.is_empty() {
+        return f64::NAN;
+    }
     let mut s = v.to_vec();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    quantile(&s, 0.5)
+    let (below, &mut hi, _) = s.select_nth_unstable_by(v.len() / 2, |a, b| a.partial_cmp(b).unwrap());
+    if v.len() % 2 == 1 {
+        return hi;
+    }
+    let lo = below.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    lo + (hi - lo) * 0.5
+}
+
+/// How many of the ordered `at` come before a time, asked for one time after another: from where the last one was, so
+/// a line's changes in their order are placed among a clock's edges in one walk along both.
+pub struct Along<'a> {
+    at: &'a [i64],
+    j: usize,
+}
+
+impl<'a> Along<'a> {
+    pub fn new(at: &'a [i64]) -> Self {
+        Along { at, j: 0 }
+    }
+
+    /// How many are less than `v`.
+    pub fn below(&mut self, v: i64) -> usize {
+        while self.j < self.at.len() && self.at[self.j] < v {
+            self.j += 1;
+        }
+        while self.j > 0 && self.at[self.j - 1] >= v {
+            self.j -= 1;
+        }
+        self.j
+    }
 }
 
 /// Changes within this many ticks of each other merged, at most, where a line is looked at as a divided clock
@@ -540,5 +573,16 @@ pub(crate) mod tests {
         assert_eq!((s, l, v), (vec![0, 3, 5], vec![3, 2, 5], vec![1, 0, 1]));
         assert_eq!(chain(&[0.0, 1.0, 5.0, 6.0], &[4.0, 5.0, 9.0, 10.0]), vec![0, 2]);
         assert_eq!(quantile(&[1.0, 2.0, 3.0, 4.0], 0.5), 2.5);
+        assert!(median(&[]).is_nan());
+        let some = [7.0, 1.0, 3.0, 3.0, 9.0, 2.0, 3.0, 8.0, 0.5];
+        for n in 1..=some.len() {
+            let mut sorted = some[..n].to_vec();
+            sorted.sort_by(f64::total_cmp);
+            assert_eq!(median(&some[..n]), quantile(&sorted, 0.5), "of {n}");
+        }
+        let (at, mut along) = ([10, 20, 20, 30], Along::new(&[10, 20, 20, 30]));
+        for v in [5, 20, 21, 40, 10, 11, 30, 0] {
+            assert_eq!(along.below(v), at.partition_point(|&e| e < v), "before {v}");
+        }
     }
 }

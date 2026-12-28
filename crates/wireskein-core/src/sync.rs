@@ -68,8 +68,9 @@ pub fn phase_concentration(x: &[i64], r: &[i64]) -> f64 {
     }
     let iv: Vec<f64> = r.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
     let (mut c1, mut s1, mut c2, mut s2, mut n) = (0.0, 0.0, 0.0, 0.0, 0usize);
+    let mut along = crate::kernels::Along::new(r);
     for &v in x {
-        let j = r.partition_point(|&e| e <= v);
+        let j = along.below(v + 1);
         if j == 0 || j >= r.len() {
             continue;
         }
@@ -110,14 +111,16 @@ pub fn keeping(line: &[i64], clock: &Channel) -> f64 {
     let med = crate::kernels::median(&per_len);
     // changes in each period of the clock's own length
     let mut per = vec![0usize; rise.len() + 1];
-    let mut inside = 0usize;
+    let mut within: Vec<i64> = vec![];
+    let mut along = crate::kernels::Along::new(&rise);
     for &v in line {
-        let j = rise.partition_point(|&e| e < v);
+        let j = along.below(v);
         if j > 0 && j < rise.len() && per_len[j - 1] <= 2.0 * med {
             per[j] += 1;
-            inside += 1;
+            within.push(v);
         }
     }
+    let inside = within.len();
     if inside == 0 {
         return 0.0;
     }
@@ -127,14 +130,6 @@ pub fn keeping(line: &[i64], clock: &Channel) -> f64 {
     }
     // only the changes inside the clock's periods count, weighed by their share of the line's (a line changing
     // mostly where the clock rests is no data of it) and by how many they are (a few gather by chance)
-    let within: Vec<i64> = line
-        .iter()
-        .copied()
-        .filter(|&v| {
-            let j = rise.partition_point(|&e| e < v);
-            j > 0 && j < rise.len() && per_len[j - 1] <= 2.0 * med
-        })
-        .collect();
     let co = inside as f64 / line.len() as f64;
     let quantity = 1.0 - (-(inside as f64) / 8.0).exp();
     let pr = phase_concentration(&within, &rise);

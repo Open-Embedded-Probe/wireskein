@@ -329,9 +329,8 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
     candidates_of(view, &h)
 }
 
-/// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
-/// framing are left out where others read their lines, so they are read with every other).
-pub const ALONE: [&str; 36] = [
+/// The protocols whose readings stand alone: no other reading leaves them out.
+const ALONE: [&str; 36] = [
     "mdio",
     "jtag",
     "sdmmc",
@@ -370,79 +369,42 @@ pub const ALONE: [&str; 36] = [
     "i3c",
 ];
 
-/// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
-/// read (a decode spec of one RVSWD bus reads no UART on its two million changes); else every reader does, the
-/// lines read under the settings the hints give them (a UART's baud and character, an SPI's mode, I2C's SCL rate),
-/// the I2C buses they name (`Hints::i2c_named`) read whether or not SDA keeps to SCL. A reading the hints refuse
+/// The generic readers' protocols, but the unknown framing's.
+const GENERIC_READ: [&str; 5] = ["uart", "lin", "dmx512", "i2c", "spi"];
+
+/// The readings of the protocols the hints name (none: all), by their readers alone: a decode spec of one RVSWD bus
+/// reads no UART on its two million changes. An unknown framing, or a protocol of a table, is read beside every other.
+/// The lines are read under the settings the hints give them (a UART's baud and character, an SPI's mode, I2C's SCL
+/// rate), the I2C buses they name (`Hints::i2c_named`) whether or not SDA keeps to SCL. A reading the hints refuse
 /// (a protocol not asked for, a line named for another, a reading refused, a setting it does not keep to) takes
 /// no line from another.
 pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     let only = &h.protocols;
-    if !only.is_empty() && only.iter().all(|p| ALONE.contains(&p.as_str())) {
-        let want = |p: &str| only.contains(p);
-        // (the clocked groups only for the readers of them)
-        let groups = if ["jtag", "sdmmc", "i2s"].iter().any(|p| want(p)) {
-            clocked::groups(view)
-        } else {
-            vec![]
-        };
-        let readers: [(&str, &dyn Fn() -> Vec<Candidate>); 37] = [
-            ("mdio", &|| mdio::candidates(view)),
-            ("jtag", &|| jtag::candidates_of(&groups)),
-            ("jtag", &|| cjtag::candidates(view)),
-            ("sdmmc", &|| sdmmc::candidates_of(&groups, view)),
-            ("i2s", &|| i2s::candidates_of(&groups, view)),
-            ("usb", &|| usb::candidates(view)),
-            ("cec", &|| cec::candidates(view)),
-            ("dali", &|| dali::candidates(view)),
-            ("dcc", &|| dcc::candidates(view)),
-            ("j1850", &|| j1850::candidates(view)),
-            ("sent", &|| sent::candidates(view)),
-            ("spdif", &|| spdif::candidates(view)),
-            ("swim", &|| swim::candidates(view)),
-            ("usb_pd", &|| usbpd::candidates(view)),
-            ("wiegand", &|| wiegand::candidates(view)),
-            ("onewire", &|| onewire::candidates(view)),
-            ("ir_nec", &|| irnec::candidates(view)),
-            ("dht", &|| dht::candidates(view)),
-            ("rvswd", &|| rvswd::candidates(view)),
-            ("swio", &|| swio::candidates(view)),
-            ("rgb_led", &|| rgbled::candidates(view)),
-            ("ps2", &|| ps2::candidates(view)),
-            ("swd", &|| swd::candidates(view)),
-            ("hx711", &|| hx711::candidates(view, h)),
-            ("microwire", &|| microwire::candidates(view)),
-            ("caliper", &|| caliper::candidates(view)),
-            ("joybus", &|| joybus::candidates(view)),
-            ("hub75", &|| hub75::candidates(view)),
-            ("ssi", &|| ssi::candidates(view)),
-            ("i3c", &|| i3c::candidates(view)),
-            ("sht1x", &|| sht1x::candidates(view)),
-            ("dshot", &|| pwmcode::dshot(view)),
-            ("ook", &|| pwmcode::ook(view)),
-            ("hd44780", &|| lcdbus::candidates(view, h)),
-            ("lcd8080", &|| lcd8080::candidates(view, h)),
-            ("parallel", &|| parallel::candidates(view, h, &[])),
-            ("can", &|| can::candidates_given(view, &h.can_bitrates())),
-        ];
-        let mut cands: Vec<Candidate> = (readers.iter())
-            .filter(|(p, _)| want(p))
-            .flat_map(|(_, read)| read())
-            .collect();
-        let given = jtag_given(view, h, &cands);
-        cands.extend(given);
-        return cands;
+    let every = only.is_empty()
+        || only
+            .iter()
+            .any(|p| !ALONE.contains(&p.as_str()) && !GENERIC_READ.contains(&p.as_str()));
+    let want = |p: &str| every || only.contains(p);
+    let mut cands = vec![];
+    if ["uart", "lin", "dmx512"].iter().any(|p| want(p)) {
+        cands.extend(uart::candidates_with(view, &h.uart_given()));
     }
-    let mut cands = uart::candidates_with(view, &h.uart_given());
-    cands.extend(i2c::candidates_named(
-        view,
-        &h.i2c_named,
-        &h.i2c_freq(),
-        &h.i2c_ten_bit_lines(),
-    ));
+    // (an SPI's display is none on an I2C's clock)
+    if want("i2c") || want("spi") {
+        cands.extend(i2c::candidates_named(
+            view,
+            &h.i2c_named,
+            &h.i2c_freq(),
+            &h.i2c_ten_bit_lines(),
+        ));
+    }
     // (an I2C's transactions are clocked in nines as well: no display's on its clock, but where the hints say so)
     let given = h.spi_given();
-    let mut spis = spi::candidates_given(view, &given);
+    let mut spis = if want("spi") {
+        spi::candidates_given(view, &given)
+    } else {
+        vec![]
+    };
     spis.retain(|c| {
         let clk = c.roles.get("clk");
         !c.params.contains_key("dc")
@@ -453,13 +415,23 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     });
     shiftin::settle(view, &mut spis);
     cands.extend(spis);
-    let groups = clocked::groups(view);
-    let mut specific = mdio::candidates(view);
-    specific.extend(jtag::candidates_of(&groups));
-    specific.extend(cjtag::candidates(view));
-    specific.extend(sdmmc::candidates_of(&groups, view));
-    specific.extend(i2s::candidates_of(&groups, view));
-    specific.extend(usb::candidates(view));
+    let groups = match ["jtag", "sdmmc", "i2s"].iter().any(|p| want(p)) {
+        true => clocked::groups(view),
+        false => vec![],
+    };
+    type Readers<'a> = Vec<(&'a str, &'a dyn Fn() -> Vec<Candidate>)>;
+    let read = |readers: Readers| -> Vec<Candidate> {
+        let asked = readers.iter().filter(|(p, _)| want(p));
+        asked.flat_map(|(_, read)| read()).collect()
+    };
+    let mut specific = read(vec![
+        ("mdio", &|| mdio::candidates(view)),
+        ("jtag", &|| jtag::candidates_of(&groups)),
+        ("jtag", &|| cjtag::candidates(view)),
+        ("sdmmc", &|| sdmmc::candidates_of(&groups, view)),
+        ("i2s", &|| i2s::candidates_of(&groups, view)),
+        ("usb", &|| usb::candidates(view)),
+    ]);
     specific.retain(|c| h.allows(c));
     let sure: Vec<(Option<&str>, std::collections::BTreeSet<&str>)> = specific
         .iter()
@@ -484,40 +456,44 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     // bytes; not an LED string's, whose bits carry no check): a line one of them reads
     // surely carries that protocol, and a generic reading using it (a UART of its pulses, an I2C or SPI taking it as
     // data beside some clock) is left out, as SPI on MDIO's lines above
-    let mut own = cec::candidates(view);
-    own.extend(dali::candidates(view));
-    own.extend(dcc::candidates(view));
-    own.extend(j1850::candidates(view));
-    own.extend(sent::candidates(view));
-    own.extend(spdif::candidates(view));
-    own.extend(swim::candidates(view));
-    own.extend(usbpd::candidates(view));
-    own.extend(wiegand::candidates(view));
-    own.extend(onewire::candidates(view));
-    own.extend(irnec::candidates(view));
-    own.extend(dht::candidates(view));
-    own.extend(rvswd::candidates(view));
-    own.extend(swio::candidates(view));
-    own.extend(hx711::candidates(view, h));
-    own.extend(microwire::candidates(view));
-    own.extend(caliper::candidates(view));
-    own.extend(joybus::candidates(view));
-    own.extend(ssi::candidates(view));
-    own.extend(i3c::candidates(view));
-    let panels = hub75::candidates(view);
-    own.extend(sht1x::candidates(view));
-    own.extend(pwmcode::dshot(view));
-    own.extend(pwmcode::ook(view));
-    let letters = lcdbus::candidates(view, h);
-    let lcds = lcd8080::candidates(view, h);
-    let strobe = |c: &Candidate| c.roles.get("wr").or(c.roles.get("e")).cloned();
-    let mut strobes: Vec<String> = lcds.iter().chain(&letters).filter_map(strobe).collect();
-    strobes.extend(panels.iter().map(|c| c.roles["clk"].clone()));
-    own.extend(panels);
-    own.extend(letters);
-    own.extend(lcds);
-    own.extend(parallel::candidates(view, h, &strobes));
-    own.extend(can::candidates_given(view, &h.can_bitrates()));
+    let mut own = read(vec![
+        ("cec", &|| cec::candidates(view)),
+        ("dali", &|| dali::candidates(view)),
+        ("dcc", &|| dcc::candidates(view)),
+        ("j1850", &|| j1850::candidates(view)),
+        ("sent", &|| sent::candidates(view)),
+        ("spdif", &|| spdif::candidates(view)),
+        ("swim", &|| swim::candidates(view)),
+        ("usb_pd", &|| usbpd::candidates(view)),
+        ("wiegand", &|| wiegand::candidates(view)),
+        ("onewire", &|| onewire::candidates(view)),
+        ("ir_nec", &|| irnec::candidates(view)),
+        ("dht", &|| dht::candidates(view)),
+        ("rvswd", &|| rvswd::candidates(view)),
+        ("swio", &|| swio::candidates(view)),
+        ("hx711", &|| hx711::candidates(view, h)),
+        ("microwire", &|| microwire::candidates(view)),
+        ("caliper", &|| caliper::candidates(view)),
+        ("joybus", &|| joybus::candidates(view)),
+        ("ssi", &|| ssi::candidates(view)),
+        ("i3c", &|| i3c::candidates(view)),
+        ("sht1x", &|| sht1x::candidates(view)),
+        ("dshot", &|| pwmcode::dshot(view)),
+        ("ook", &|| pwmcode::ook(view)),
+    ]);
+    let wide = read(vec![
+        ("hub75", &|| hub75::candidates(view)),
+        ("hd44780", &|| lcdbus::candidates(view, h)),
+        ("lcd8080", &|| lcd8080::candidates(view, h)),
+    ]);
+    // (a clock that is one of these buses' strobe is no parallel bus's)
+    let strobe = |c: &Candidate| ["wr", "e", "clk"].iter().find_map(|r| c.roles.get(*r)).cloned();
+    let strobes: Vec<String> = wide.iter().filter_map(strobe).collect();
+    own.extend(wide);
+    own.extend(read(vec![
+        ("parallel", &|| parallel::candidates(view, h, &strobes)),
+        ("can", &|| can::candidates_given(view, &h.can_bitrates())),
+    ]));
     own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own
         .iter()
@@ -526,9 +502,16 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         .collect();
     cands.retain(|c| !(generic(c) && c.roles.values().any(|l| taken.contains(l))));
     cands.extend(own);
-    cands.extend(rgbled::candidates(view));
-    cands.extend(ps2::candidates(view));
-    cands.extend(swd::candidates(view));
+    cands.extend(read(vec![
+        ("rgb_led", &|| rgbled::candidates(view)),
+        ("ps2", &|| ps2::candidates(view)),
+        ("swd", &|| swd::candidates(view)),
+    ]));
+    if !every {
+        let given = fixed(view, h, &cands);
+        cands.extend(given);
+        return cands;
+    }
     // (an unknown framing has no check of its own: not on a clock put on a grid, which any clock fits - the known
     // framings' checks tell there whether the grid was the clock's)
     let plain: Vec<clocked::Group> = groups.into_iter().filter(|g| g.how != spi::GRIDDED).collect();

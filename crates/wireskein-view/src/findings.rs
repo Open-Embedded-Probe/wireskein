@@ -87,11 +87,12 @@ fn short_time(s: f64) -> String {
 }
 
 impl Finding {
-    /// Its words' key: its kind, a character's by what was wrong of it, uneven bits' by which way comes late, an LED
+    /// Its words' key: its kind, a character's by what was wrong of it, a memory's silence while it writes, uneven bits' by which way comes late, an LED
     /// pulse's by which bit.
     fn key(&self) -> &str {
         match self.kind.as_str() {
             "bad_character" if self.more["parity"] == Value::Bool(true) => "bad_parity",
+            "address_busy" if self.more["writing"] == Value::Bool(true) => "still_writing",
             "uneven_bits" if self.more["late"] == "fall" => "late_fall",
             "uneven_bits" => "late_rise",
             "led_timing" if self.more["bit"] == 1 => "led_1_short",
@@ -112,7 +113,8 @@ impl Finding {
     pub fn words(&self, tick_hz: f64, layout: &Layout, lang: Lang) -> String {
         let k = format!("finding.{}.n", self.key());
         let t = tr(&k, lang);
-        if t == k {
+        // (a GPS that has not said yet how many satellites it sees)
+        if t == k || (self.kind == "no_fix" && self.more["in_view"].is_null()) {
             return self.title(lang);
         }
         let m = &self.more;
@@ -149,6 +151,9 @@ impl Finding {
                 ("byte", int("byte")),
                 ("n", int("silent")),
                 ("led", int("led")),
+                ("in_view", int("in_view")),
+                ("past", int("bytes")),
+                ("at", m["at"].as_str().unwrap_or("").to_string()),
                 ("clocks", int("clocks")),
                 ("hz", int("hz")),
                 ("word", int("word")),

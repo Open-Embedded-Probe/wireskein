@@ -525,6 +525,22 @@ def test_a_memory():
     assert not found([W(0x50, 0x10, *TEXT), W(0x50, 0x10), R(0x50, *TEXT[::-1])])
 
 
+def test_a_writing_past_the_page_of_a_memory():
+    """Its last bytes land at the page's start, as what is read back tells: old bytes after the page's end."""
+    said = b"ssid=home;pass=secret;"
+    (d,) = found([W(0x50, 0, 0x18, *said), W(0x50, 0, 0x18), R(0x50, *said[:8], *[0xFF] * 14)])
+    assert (d["device"], d["evidence"]["pointer_bytes"], d["evidence"]["page"]) == ("EEPROM (24Cxx)", 2, 32)
+    m = d["messages"][0]
+    assert (m["write"], m["past_page"], m["lands_at"]) == ("0x0018", 14, "0x0000")
+    assert m["text"] == ("write at 0x0018: 73 73 69 64 3d 68 6f 6d ... (22 bytes), 14 past the end of its page of 32 "
+                         "bytes: they go to 0x0000")
+    (d,) = found([W(0x50, 0x0C, *TEXT), W(0x50, 0x08), R(0x50, *b"skein!re")])         # (a small part: 8 bytes a page)
+    assert (d["evidence"]["page"], d["messages"][0]["lands_at"]) == (8, "0x08")
+    (d,) = found([W(0x50, 0, 0x10, *said[:16]), W(0x50, 0, 0x10), R(0x50, *said[:16])])       # (up to its end)
+    assert "page" not in d["evidence"]
+    assert not found([W(0x50, 0, 0x18, *said), W(0x50, 0, 0x18), R(0x50, *said[:5], *[0xFF] * 17)])
+
+
 def test_what_a_monitor_says():
     (d,) = found([W(0x50, 0), R(0x50, *MONITOR)])
     assert (d["device"], d["level"]) == ("EDID", "identified")

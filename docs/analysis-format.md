@@ -260,8 +260,8 @@ Every message of a device has `s`, `e` and `text`; of one on SPI also `frame`, t
 `values` (`name`, `value`, `unit`) are there where the definition says what the answer is worth, `time` (`2026-12-27 15:31:05`) where a clock was read or set.
 A part with no identity (LM75 / TMP102, AS5600, INA219, PCA9685, a Wii Nunchuk) is `consistent` by the bits of its registers that must be so, `evidence.fixed_bits` of them;
 an MLX90614 is `identified` by the check after each word (`crc_passed`). A memory (`EEPROM (24Cxx)`, an FRAM alike) has `write` / `read` with its place (`0x0010`) and
-`value`, and `BUSY` with `count` where it was asked in vain while it writes; `evidence`: `pointer_bytes` (1 or 2), `read_back` (the bytes read as they were written) and
-`busy`. A monitor's (`EDID`) says what it is: `read at 0x00: monitor DELL U2415 (DEL), 1920 x 1080`.
+`value`, and `BUSY` with `count` where it was asked in vain while it writes; `evidence`: `pointer_bytes` (1 or 2), `read_back` (the bytes read as they were written),
+`busy`, and `page` where a writing went past the end of the memory's page (what is read back tells): that writing has `past_page` (how many bytes) and `lands_at` (where they went). A monitor's (`EDID`) says what it is: `read at 0x00: monitor DELL U2415 (DEL), 1920 x 1080`.
 
 The lower layers of a clocked bus (I2C, SPI, RVSWD, `sync_unknown`), in `--mode all` and when a spec's `layers` names
 them; where the bus was cut, not what was read:
@@ -435,7 +435,7 @@ What analyze found by itself, from what it read and from the lines: each with it
 | --- | --- | --- | --- |
 | `clock_stretch` | note | I2C's SCL was low for more than four times the transaction's usual low: the target made the controller wait, or the controller paused (the lines do not tell which) | `addr`, `rw`, `after` (the byte it came after: 0 the address, -1 inside it), `bit` |
 | `no_answer` | error | Nobody answered at that address, here or anywhere in the recording | `addr`, `rw`; of a chip with no address (a TM1637), `device`; so is a DHT that is asked and does not answer (`other_lines` `asked`, `claim` null) |
-| `address_busy` | note | No answer here, but one elsewhere in the recording (it was busy, say) | `addr`, `rw` |
+| `address_busy` | note | No answer here, but one elsewhere in the recording (it was busy, say) | `addr`, `rw`; `writing`: true where it is a memory that is still writing |
 | `address_scan` | note | Eight silent addresses or more: a scan for devices, told once | `silent` (how many), `answered` (the addresses that did) |
 | `data_nak` | warn | The target did not take a byte written to it | `addr`, `byte` (which) |
 | `sda_held`, `scl_held` | error | SDA (SCL) low for more than about ten clocks with nothing being sent | |
@@ -464,10 +464,12 @@ What analyze found by itself, from what it read and from the lines: each with it
 | `nobody_answers` | error | MDIO, SWD, SD: the host asks and nobody ever answers: no PHY, no target, no card in the slot. Once for the recording | |
 | `bad_checksum` | error | The checksum of a LIN, J1850, DCC, DShot or NEC frame, of a DHT's reading, of a 1-Wire device's bytes or of what a known I2C part answers does not hold (LIN's: its sync or identifier's parity as well) | of an I2C part `device`, `addr` |
 | `never_right` | error | A known I2C part answers as long as it should, and none of its checksums holds, of two answers or more: two parts of one address answer at once (each bit is low where either has it low), or the part is a different one. Once for the recording, at the first of them | `device`, `addr`, `answers` (how many) |
+| `page_wrap` | error | Bytes written to a memory on I2C (24Cxx) past the end of its page: they go to that page's start, over what is there, and the next page is left as it was. Told where what is read back shows it | `addr`, `page` (its bytes), `bytes` (how many went past the end), `at` (where they are: the page's start) |
 | `no_device` | error | A 1-Wire reset that no device answers (`claim` null where nothing but resets is on the line: `other_lines` `asked`) | |
 | `power_on_value` | warning | A 1-Wire thermometer reads 85 °C, the value it has at power-on: read before its first conversion was over, or its supply dropped out during it | `value` |
 | `rc_failsafe` | error | A radio receiver says in SBUS that it is in failsafe: it hears its transmitter no more, and sends the values set for that. Frames next to each other are one | `frames` (how many) |
 | `rc_lost` | warning | A radio receiver says in SBUS that it lost frames, and is not in failsafe. Frames next to each other are one | `frames` |
+| `no_fix` | note | A GPS says in its sentences (NMEA) that it has no position yet: it is still looking for satellites. Sentences one after another are one | `in_view` (the satellites it says it sees, where it has said) |
 | `chip_off` | error | An HX711's clock stays high for 60 us or more inside a reading (an interrupt, say): the chip turns itself off, and the value is wrong | `bit` (the one it happened in, from 0), `high_ns`, `limit_ns` |
 | `out_of_range` | warn | An HX711's value at one end of its 24 bits: the sensor's wires off or crossed, or more than it can measure | `value` |
 | `low_high` | note | A line made of a voltage whose high is under 2.0 V: an input of 3.3 V or 5 V logic may not take it as one. Or (warn) some of its highs, three or more in a row, do while the others are higher | `volts` (its high); of some of them also `usual_volts` (the others') and `runs` (how many) |

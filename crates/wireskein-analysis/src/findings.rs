@@ -163,12 +163,14 @@ impl Pieces {
                 i2c(b, lines, n, self);
                 ten_bits(b, &mut self.out);
                 self.checked(b);
+                memory(b, &mut self.out);
                 setup(b, lines, rate, &mut self.out);
             }
             "uart" => {
                 uart(b, lines, rate, n, &mut self.out);
                 modbus(b, &mut self.out);
                 receiver(b, &mut self.out);
+                gps(b, &mut self.out);
                 uneven(b, lines, "baud", rate, &mut self.out);
             }
             "can" => {
@@ -1323,6 +1325,39 @@ fn crossed(b: &Bus, n: i64, out: &mut Vec<Found>) {
     });
 }
 
+/// Of a memory on I2C: the writings that went past the end of its page (`page_wrap`), as what is read back tells, and
+/// the addresses not answered while it wrote.
+fn memory(b: &Bus, out: &mut Vec<Found>) {
+    for d in items(b.lay, "devices")
+        .iter()
+        .filter(|d| !d["evidence"]["pointer_bytes"].is_null())
+    {
+        let ev = &d["evidence"];
+        for m in d["messages"].as_array().into_iter().flatten() {
+            if m["command"] == "BUSY" {
+                let of = |f: &&mut Found| (f.kind, f.claim) == ("no_answer", b.i) && f.more["addr"] == ev["address"];
+                for f in out.iter_mut().filter(of) {
+                    if (tick(m, "s")..tick(m, "e")).contains(&f.s) {
+                        f.more["writing"] = json!(true);
+                    }
+                }
+            }
+            if m["past_page"].is_null() {
+                continue;
+            }
+            out.push(Found {
+                kind: "page_wrap",
+                level: ERROR,
+                claim: b.i,
+                lines: b.roles.values().cloned().collect(),
+                s: tick(m, "s"),
+                e: tick(m, "e"),
+                more: json!({"addr": ev["address"], "page": ev["page"], "bytes": m["past_page"], "at": m["lands_at"]}),
+            });
+        }
+    }
+}
+
 /// What came with a checksum that does not hold (`bad_checksum`), where a bus's frames have one each.
 fn checksums(b: &Bus, out: &mut Vec<Found>) {
     let (layer, field) = match b.protocol {
@@ -1389,6 +1424,45 @@ fn receiver(b: &Bus, out: &mut Vec<Found>) {
             more: json!({"frames": run.len()}),
         });
     }
+}
+
+/// The sentences in which a GPS says that it has no position yet (`no_fix`), one after another as one; `in_view`: how
+/// many satellites it says it sees, of all its systems.
+fn gps(b: &Bus, out: &mut Vec<Found>) {
+    let mut searching: Option<Found> = None;
+    let mut seen: BTreeMap<String, i64> = BTreeMap::new();
+    for m in items(b.lay, "nmea") {
+        let said = |k: &str| m[k].as_str().unwrap_or("");
+        let (kind, text) = (said("text").get(..3).unwrap_or(""), said("text"));
+        if kind == "GSV" {
+            let mut f = said("sentence").split(',');
+            if let (Some(who), Some(n)) = (f.next(), f.nth(2).and_then(|n| n.parse().ok())) {
+                seen.insert(who.into(), n);
+            }
+        }
+        if !["GGA", "RMC", "GSA"].contains(&kind) {
+            // (a sentence of neither: it may be between two that say so)
+        } else if text.contains("no fix") {
+            let f = searching.get_or_insert_with(|| Found {
+                kind: "no_fix",
+                level: NOTE,
+                claim: b.i,
+                lines: b.roles.values().cloned().collect(),
+                s: tick(m, "s"),
+                e: 0,
+                more: json!({}),
+            });
+            f.e = tick(m, "e");
+        } else {
+            out.extend(searching.take());
+        }
+        if let Some(f) = &mut searching
+            && !seen.is_empty()
+        {
+            f.more["in_view"] = json!(seen.values().sum::<i64>());
+        }
+    }
+    out.extend(searching);
 }
 
 /// The ends of an HX711's 24 bits: what it gives for a voltage past them.
@@ -1489,7 +1563,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 52] = [
+pub const NAMES: [(&str, &str); 54] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1517,12 +1591,14 @@ pub const NAMES: [(&str, &str); 52] = [
     ("nobody_answers", "nobody ever answers"),
     ("bad_checksum", "checksum wrong"),
     ("never_right", "every checksum wrong: two parts of one address?"),
+    ("page_wrap", "written past the end of a memory's page"),
     ("names_crossed", "lines read in other roles than their names say"),
     ("ten_bit_address", "perhaps an address of ten bits"),
     ("no_device", "no device answers the reset"),
     ("power_on_value", "85 degrees, the value at power-on"),
     ("rc_failsafe", "receiver in failsafe"),
     ("rc_lost", "radio frames lost"),
+    ("no_fix", "GPS without a position yet"),
     ("chip_off", "clock high too long, chip off"),
     ("out_of_range", "at the end of its range"),
     ("id_no_answer", "no answer to 9F"),
