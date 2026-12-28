@@ -1173,8 +1173,11 @@ pub fn analyze_file_asked(
                 )?
             };
             match got {
-                split::Split::Pieces(claims, sp, worth) => {
+                split::Split::Pieces(claims, sp, worth, does) => {
                     let mut d = head;
+                    if shape.mode != "select" && (!does.is_empty() || claims.is_empty()) {
+                        d.insert("other_lines".into(), Value::Array(does));
+                    }
                     d.insert("claims".into(), Value::Array(claims));
                     d.insert("split".into(), sp);
                     if !worth.is_empty() && shape.mode != "select" {

@@ -483,6 +483,7 @@ const SPLIT: &[&str] = &[
     "trembling",
     "doubtful",
     "roles_from",
+    "other_lines_to",
     "no_roles",
     "not_carried",
 ];

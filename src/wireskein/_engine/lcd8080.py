@@ -22,6 +22,9 @@ ENOUGH = 16               # (else all: a screen filled is three commands and its
 COMMAND_BITS = 2.5        # what a known command tells
 DISPLAY_BITS = 12.0       # and what the settings (display.SURE of them) given as many bytes as they take do
 EVIDENCE_BITS = 8.0
+COMMANDS = 64             # more commands than data are a display's settings, so many at most
+AGAIN = 16                # one command over and over with nothing between: so many times at most
+SERIAL = ("PCD8544",)     # what has no such bus
 UNSURE = 0.8              # the score's part left where another order says as much
 DATA = tuple(f"d{k}" for k in range(8))
 
@@ -50,8 +53,9 @@ def words(fall, rise, command, value) -> list[dict]:
 
 def read(writes: list[dict]) -> tuple[str, str, dict, list[dict]] | None:
     """(name, level, evidence, messages) of what is written, where it works a display."""
-    return display.said([Run("data" in w, list(bytes.fromhex(w.get("data") or w.get("command") or "")),
+    got = display.said([Run("data" in w, list(bytes.fromhex(w.get("data") or w.get("command") or "")),
                              lambda i, w=w: w["s"], lambda i, w=w: w["e"]) for w in writes])
+    return None if got and got[0] in SERIAL else got
 
 
 def _orders(n: int) -> list[tuple[int, ...]]:
@@ -61,6 +65,13 @@ def _orders(n: int) -> list[tuple[int, ...]]:
         for of in combinations([i for i in range(n) if i != dc], 8):
             out += [(dc, *of), (dc, *of[::-1])]
     return out
+
+
+def _again(o: tuple[int, ...], level: list) -> int:
+    """How many times over the same command is written, at most, with nothing between."""
+    v = np.where(level[o[0]] == 0, sum(level[i].astype(np.int64) << k for k, i in enumerate(o[1:])), -1)
+    k = np.flatnonzero(np.r_[True, np.diff(v) != 0, True])
+    return int(np.max(np.diff(k)[v[k[:-1]] >= 0], initial=0))
 
 
 def _reading(wr, others: list, given: list[list[str]]):
@@ -109,6 +120,10 @@ def _reading(wr, others: list, given: list[list[str]]):
     w = writes(o)
     got = read(w)
     if got is None or got[1] != "identified":
+        return None
+    n = int(np.count_nonzero(level[o[0]] == 0))
+    # (words with a bit taken for D/C, a camera's)
+    if not given and (n > max(COMMANDS, m - n) or _again(o, level) > AGAIN):
         return None
     known, unknown = got[2]["known_commands"], got[2]["unknown_commands"]
     score = known / (known + unknown) * (1 - 0.5 ** ((known * COMMAND_BITS + DISPLAY_BITS) / EVIDENCE_BITS))

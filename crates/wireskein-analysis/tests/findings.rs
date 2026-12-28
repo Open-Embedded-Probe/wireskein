@@ -423,7 +423,7 @@ fn a_part_read_in_pieces_says_the_same() {
         "protocol",
         &Default::default(),
     );
-    let Split::Pieces(claims, split, found) = got.unwrap() else {
+    let Split::Pieces(claims, split, found, _) = got.unwrap() else {
         panic!("read whole")
     };
     assert!(split["pieces"].as_array().is_some_and(|p| p.len() > 3), "{split}");
@@ -466,7 +466,7 @@ fn a_stretch_not_read_is_said() {
         "protocol",
         &Default::default(),
     );
-    let Split::Pieces(_, split, found) = got.unwrap() else {
+    let Split::Pieces(_, split, found, _) = got.unwrap() else {
         panic!("read whole")
     };
     let at: Vec<(i64, i64)> = found

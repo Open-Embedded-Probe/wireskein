@@ -1,6 +1,7 @@
 //! A parallel bus (Python's `_engine/parallel.py`): eight lines or more that a clock or a strobe takes together, a word
 //! at each of its edges. Nothing in it is checked, so what tells one is that all of them keep clear of that edge,
-//! change for change; `likely` at most. A bus the hints name is read of any number of lines.
+//! change for change; `likely` at most. A line that says when the words are good (a camera's HREF) is no bit of them:
+//! each time it does is a transfer. A bus the hints name is read of any number of lines.
 
 use crate::Candidate;
 use crate::pulse::{evidence, obj};
@@ -14,10 +15,20 @@ const LINES: (usize, usize) = (8, 32); // so many lines
 /// So many of them change once in so many clocks or more while the clock runs (an SPI's selects and resets do not, nor
 /// the lines of other buses, which move in its rests).
 const BUSY: (usize, usize) = (5, 16);
+/// And where a line named so says when the words are good (a picture hardly changes).
+const SHOWN: (usize, usize) = (3, 64);
 const ODD: f64 = 0.02; // the share of a line's changes that may be anywhere
 const FREE: f64 = 0.25; // the part of the clock's period, about its edge, that they all keep clear of, at least
 const SURE: f64 = 0.79; // the score, at most (no margin makes that `confirmed`)
 const GAP: f64 = 8.0; // a rest of this many clocks parts two transfers
+/// The line that says when the words are good, by the last word of its name or as the others rest while it does not:
+const ENABLES: [&str; 17] = [
+    "href", "hsync", "h_sync", "hs", "hact", "de", "den", "dval", "dvalid", "valid", "lval", "lv", "vsync", "v_sync",
+    "vs", "fval", "fv",
+];
+const HELD: usize = 8; // so many clocks at a time, the middle one, at least
+const STILL: f64 = 0.02; // the share of the others' changes that may be while it does not ...
+const MISSED: f64 = 16.0; // ... where so many would be, went they on
 
 /// The clock's edges of a kind.
 fn ticks(clk: &Channel, rise: bool) -> Vec<i64> {
@@ -77,14 +88,39 @@ fn steps(t: &[i64]) -> Vec<i64> {
     t.windows(2).map(|w| w[1] - w[0]).collect()
 }
 
+/// A name that ends in a number: what is before it, and the number.
+fn parts(name: &str) -> Option<(&str, u64)> {
+    let head = name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    Some((&name[..head], name[head..].parse().ok()?))
+}
+
+/// What the names of the bus's lines begin with (the D of D0 to D7), of as many lines the first; none where the clock
+/// is named so too (a device's own names).
+fn named<'a>(clk: &Channel, lines: &[&Channel<'a>]) -> Option<&'a str> {
+    let heads: Vec<&str> = lines.iter().filter_map(|c| Some(parts(c.name)?.0)).collect();
+    let many = |h: &str| heads.iter().filter(|x| **x == h).count();
+    let head = heads.iter().rev().max_by_key(|h| many(h))?;
+    (many(head) >= SHOWN.0 && parts(clk.name).is_none_or(|p| p.0 != *head)).then_some(*head)
+}
+
+/// The lines that change too seldom to tell, or never, and by their names are of the bus: of the numbers up to the
+/// next eight (D6 and D7, where D0 to D5 are of it).
+fn quiet<'a, 'b>(clk: &Channel, lines: &[&'b Channel<'a>], others: &[&'b Channel<'a>]) -> Vec<&'b Channel<'a>> {
+    let Some(head) = named(clk, lines) else { return vec![] };
+    let of = |c: &Channel| parts(c.name).filter(|p| p.0 == head).map(|p| p.1);
+    let first = others.iter().filter_map(|c| of(c)).min().unwrap_or(0);
+    let last = lines.iter().filter_map(|c| of(c)).max().unwrap_or(0);
+    let few = |c: &&&Channel| {
+        c.edges.len() < CHANGES
+            && of(c).is_some_and(|n| (n - first) / LINES.0 as u64 <= (last - first) / LINES.0 as u64)
+    };
+    others.iter().filter(few).copied().collect()
+}
+
 /// The lines from the lowest bit up: by the numbers their names end in where they are named alike (D0, D1, ...), else
 /// as they come in the recording.
 fn in_order(lines: &mut [&Channel]) {
-    let parts = |n: &str| {
-        let head = n.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-        Some((n[..head].to_string(), n[head..].parse::<u64>().ok()?))
-    };
-    let named: Option<Vec<(String, u64)>> = lines.iter().map(|c| parts(c.name)).collect();
+    let named: Option<Vec<(&str, u64)>> = lines.iter().map(|c| parts(c.name)).collect();
     let Some(named) = named else { return };
     let numbers: std::collections::BTreeSet<u64> = named.iter().map(|n| n.1).collect();
     if numbers.len() == named.len() && named.iter().all(|n| n.0 == named[0].0) {
@@ -92,22 +128,103 @@ fn in_order(lines: &mut [&Channel]) {
     }
 }
 
-fn read(
+/// By its name a line that says when the words are good.
+fn enables(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ENABLES.iter().any(|w| {
+        let head = name.strip_suffix(w);
+        head.is_some_and(|h| !h.ends_with(|c: char| c.is_ascii_lowercase()))
+    })
+}
+
+/// A line that says when the words are good, and the level it does it at.
+type Enable<'a, 'b> = (&'b Channel<'a>, bool);
+
+/// The line that says when the words are good, the lines of the words, and whether it is named so.
+fn enable<'a, 'b>(
     clk: &Channel,
-    lines: &[&Channel],
+    kept: &[&'b Channel<'a>],
+    others: &[&'b Channel<'a>],
+    t: &[i64],
+) -> Option<(Enable<'a, 'b>, Vec<&'b Channel<'a>>, bool)> {
+    let level: Vec<(&str, Vec<bool>)> = kept.iter().map(|c| (c.name, sampled(c, t))).collect();
+    let mut fits: Vec<(usize, Enable, bool)> = vec![];
+    for c in others {
+        let v = sampled(c, t);
+        // (how long it is low, high, each time; how often the others change meanwhile)
+        let (mut runs, mut a): ([Vec<usize>; 2], usize) = ([vec![], vec![]], 0);
+        for z in 1..=v.len() {
+            if z == v.len() || v[z] != v[a] {
+                runs[v[a] as usize].push(z - a);
+                a = z;
+            }
+        }
+        if runs.iter().any(|r| r.is_empty()) {
+            continue;
+        }
+        let mut rate = [(0usize, 0usize); 2];
+        for i in (1..v.len()).filter(|&i| v[i] == v[i - 1]) {
+            let r = &mut rate[v[i] as usize];
+            r.0 += level.iter().filter(|(n, x)| *n != c.name && x[i] != x[i - 1]).count();
+            r.1 += 1;
+        }
+        let is_named = enables(c.name);
+        for on in [true, false] {
+            let ((m, n), (m_off, n_off)) = (rate[on as usize], rate[!on as usize]);
+            let r = &mut runs[on as usize];
+            r.sort_unstable();
+            if n == 0 || r[r.len() / 2] < HELD {
+                continue;
+            }
+            let missed = m as f64 / n as f64 * n_off as f64;
+            let rests = r.len() > 1 && missed >= MISSED && m_off as f64 <= STILL * m as f64;
+            if rests || is_named && (2 * m * n_off.max(1) >= m_off * n || !on) {
+                fits.push((r.len(), (*c, on), is_named));
+                break;
+            }
+        }
+    }
+    // (a bit of the words may go as that line does: one named so is taken first, then one not named as they are)
+    let head = named(clk, kept);
+    let apart = |c: &Channel| head.is_none_or(|h| parts(c.name).is_none_or(|p| p.0 != h));
+    if fits.iter().any(|f| f.2) {
+        fits.retain(|f| f.2);
+    } else if fits.iter().any(|f| apart(f.1.0)) {
+        fits.retain(|f| apart(f.1.0));
+    }
+    // (of as many times, the first in the recording)
+    let &(_, best, is_named) = fits.iter().rev().max_by_key(|f| f.0)?;
+    let is_one = |c: &Channel| fits.iter().any(|f| f.1.0.name == c.name);
+    let words: Vec<&Channel> = kept.iter().filter(|c| !is_one(c)).copied().collect();
+    Some((best, words, is_named))
+}
+
+/// How a bus is read: its lines, the edge its words are taken on, its select, when they are good.
+struct Lines<'a, 'b> {
+    data: &'b [&'b Channel<'a>],
     rise: bool,
-    select: Option<&Channel>,
-    score: f64,
-    evidence: Map<String, Value>,
-) -> Option<Candidate> {
-    let (e, t) = (clk.edges, ticks(clk, rise));
+    select: Option<&'b Channel<'a>>,
+    enable: Option<Enable<'a, 'b>>,
+}
+
+fn read(clk: &Channel, of: &Lines, score: f64, evidence: Map<String, Value>) -> Option<Candidate> {
+    let Lines {
+        data: lines,
+        rise,
+        select,
+        enable,
+    } = *of;
+    let (e, all) = (clk.edges, ticks(clk, rise));
+    let period = median(steps(&all));
+    let good = enable.map(|(c, on)| sampled(c, &all).iter().map(|v| *v == on).collect::<Vec<_>>());
+    let on: Vec<usize> = (0..all.len()).filter(|&i| good.as_ref().is_none_or(|g| g[i])).collect();
+    let t: Vec<i64> = on.iter().map(|&i| all[i]).collect();
     if t.is_empty() {
         return None;
     }
     let level: Vec<Vec<bool>> = lines.iter().map(|c| sampled(c, &t)).collect();
     let word = |i: usize| (level.iter().enumerate()).fold(0u32, |w, (k, v)| w | (v[i] as u32) << k);
     let words: Vec<u32> = (0..t.len()).map(word).collect();
-    let period = median(steps(&t));
     // (a transfer to each select)
     let turns = |t: i64| select.map(|s| s.edges.partition_point(|&x| x < t));
     let size = lines.len().div_ceil(8);
@@ -125,8 +242,11 @@ fn read(
         .collect();
     let (mut transfers, mut a) = (vec![], 0);
     for z in 1..=t.len() {
-        let on = z < t.len() && (t[z] - t[z - 1]) as f64 <= GAP * period && turns(t[z]) == turns(t[z - 1]);
-        if !on {
+        let goes_on = z < t.len()
+            && on[z] == on[z - 1] + 1
+            && (t[z] - t[z - 1]) as f64 <= GAP * period
+            && turns(t[z]) == turns(t[z - 1]);
+        if !goes_on {
             let data: String = words[a..z].iter().map(hex).collect();
             transfers.push(json!({"s": each[a]["s"], "e": each[z - 1]["e"], "words": z - a, "data": data}));
             a = z;
@@ -141,6 +261,7 @@ fn read(
             .map(|(k, c)| (format!("data{k}"), c.name.to_string())),
     );
     roles.extend(select.map(|c| ("cs".to_string(), c.name.to_string())));
+    roles.extend(enable.map(|(c, _)| ("en".to_string(), c.name.to_string())));
     let names: Vec<&str> = lines.iter().map(|c| c.name).collect();
     let values: Vec<Vec<u8>> = level.iter().map(|v| v.iter().map(|&b| b as u8).collect()).collect();
     let lay = json!({
@@ -148,12 +269,14 @@ fn read(
         "words": each,
         "transfers": transfers,
     });
+    let mut params = vec![("data_bits", json!(lines.len())), ("sample_edge", json!(edge))];
+    params.extend(enable.map(|(_, on)| ("en_active", json!(on as u8))));
     Some(Candidate {
         protocol: "parallel".into(),
         roles,
         score,
         alt: None,
-        params: obj(vec![("data_bits", json!(lines.len())), ("sample_edge", json!(edge))]),
+        params: obj(params),
         evidence,
         layers: crate::claim::raw(lay.to_string()),
     })
@@ -169,7 +292,8 @@ struct Kept<'a, 'b> {
     words: usize,
 }
 
-fn keep<'a, 'b>(clk: &Channel, lines: &[&'b Channel<'a>], rise: bool) -> Option<Kept<'a, 'b>> {
+/// `need`: so many lines, at least and at most.
+fn keep<'a, 'b>(clk: &Channel, lines: &[&'b Channel<'a>], need: (usize, usize), rise: bool) -> Option<Kept<'a, 'b>> {
     let t = ticks(clk, rise);
     let (mut vary, mut select): (Vec<(&Channel, [i64; 2])>, _) = (vec![], None);
     for c in lines {
@@ -182,12 +306,12 @@ fn keep<'a, 'b>(clk: &Channel, lines: &[&'b Channel<'a>], rise: bool) -> Option<
             vary.push((*c, m));
         }
     }
-    if vary.len() < LINES.0 {
+    if vary.len() < need.0 {
         return None;
     }
     let usual = [0, 1].map(|k| median(vary.iter().map(|v| v.1[k]).collect()));
     vary.retain(|(_, m)| (0..2).all(|k| m[k] as f64 >= usual[k] / 2.0));
-    if !(LINES.0..=LINES.1).contains(&vary.len()) {
+    if !(need.0..=need.1).contains(&vary.len()) {
         return None;
     }
     let [a, b] = [0, 1].map(|k| vary.iter().map(|v| v.1[k]).min().unwrap_or(0));
@@ -206,10 +330,18 @@ fn found(clk: &Channel, others: &[&Channel]) -> Option<Candidate> {
     let most = FEW * clk.edges.len() as f64 / 2.0 + 2.0;
     let some = |c: &&&Channel| c.edges.len() >= CHANGES && c.edges.len() as f64 <= most;
     let lines: Vec<&Channel> = others.iter().filter(some).copied().collect();
-    if clk.edges.len() < 2 * PULSES || lines.len() < LINES.0 {
+    if clk.edges.len() < 2 * PULSES || lines.len() < SHOWN.0 {
         return None;
     }
-    let (up, down) = (keep(clk, &lines, true), keep(clk, &lines, false));
+    let more = quiet(clk, &lines, others);
+    let need = (
+        LINES.0.saturating_sub(more.len()).max(SHOWN.0),
+        LINES.1.saturating_sub(more.len()),
+    );
+    if lines.len() < need.0 {
+        return None;
+    }
+    let (up, down) = (keep(clk, &lines, need, true), keep(clk, &lines, need, false));
     let mut k = match (up, down) {
         (Some(u), Some(d)) => {
             if d.near > u.near {
@@ -222,23 +354,40 @@ fn found(clk: &Channel, others: &[&Channel]) -> Option<Candidate> {
     };
     let t = ticks(clk, k.rise);
     let period = median(steps(&t));
-    let often = |c: &&&Channel| running(c.edges, &t, period) * BUSY.1 >= k.words;
-    let busy = k.lines.iter().filter(often).count();
-    if k.free < FREE || busy < BUSY.0 {
+    let rest: Vec<&Channel> = (others.iter().filter(|c| !more.iter().any(|q| q.name == c.name)))
+        .copied()
+        .collect();
+    let slow = |c: &&&Channel| c.edges.len() as f64 <= clk.edges.len() as f64 / 2.0 / HELD as f64 + 2.0;
+    let slow: Vec<&Channel> = rest.iter().filter(slow).copied().collect();
+    let on = enable(clk, &k.lines, &slow, &t).filter(|e| e.1.len() >= need.0);
+    let (lively, often) = if on.as_ref().is_some_and(|e| e.2) { SHOWN } else { BUSY };
+    let moves = |c: &&&Channel| running(c.edges, &t, period) * often >= k.words;
+    if k.free < FREE || k.lines.iter().filter(moves).count() < lively {
         return None;
     }
     let changes: usize = k.lines.iter().map(|c| c.edges.len()).sum();
     let told = -(1.0 - k.free.min(0.9)).log2() * changes as f64 / k.lines.len() as f64;
     // (a select may change twice a recording)
-    let quiet = |c: &&&Channel| c.edges.len() < CHANGES && !sampled(c, &t).contains(&true);
-    let select = k.select.or_else(|| others.iter().find(quiet).copied());
+    let low = |c: &&&Channel| (1..CHANGES).contains(&c.edges.len()) && !sampled(c, &t).contains(&true);
+    let select = k.select.or_else(|| rest.iter().find(low).copied());
+    let on = on.map(|(best, words, _)| {
+        k.lines = words;
+        best
+    });
+    k.lines.extend(more);
     in_order(&mut k.lines);
     let ev = obj(vec![
         ("words", json!(k.words)),
         ("changes", json!(changes)),
         ("clear", json!((k.free.min(1.0) * 1e3).round() / 1e3)),
     ]);
-    read(clk, &k.lines, k.rise, select, SURE * evidence(told), ev)
+    let of = Lines {
+        data: &k.lines,
+        rise: k.rise,
+        select,
+        enable: on,
+    };
+    read(clk, &of, SURE * evidence(told), ev)
 }
 
 /// A bus the hints name, on the edge they say (else a strobe's or a clock's rise), however little it says.
@@ -254,7 +403,14 @@ fn given(b: &crate::Setting, view: &View) -> Option<Candidate> {
     let rise = b.params.get("sample_edge").and_then(|v| v.as_str()) != Some("fall");
     let select = b.roles.get("cs").and_then(|l| view.channel(l));
     let ev = obj(vec![("given", json!(true))]);
-    read(view.channel(b.roles.get("clk")?)?, &lines, rise, select, SURE, ev)
+    let on = b.params.get("en_active").and_then(|v| v.as_i64()) != Some(0);
+    let of = Lines {
+        data: &lines,
+        rise,
+        select,
+        enable: b.roles.get("en").and_then(|l| view.channel(l)).map(|c| (c, on)),
+    };
+    read(view.channel(b.roles.get("clk")?)?, &of, SURE, ev)
 }
 
 /// The parallel buses of a part; `taken`: the clocks another reader read.
@@ -265,11 +421,11 @@ pub fn candidates(view: &View, h: &crate::Hints, taken: &[String]) -> Vec<Candid
         .chain(taken.iter().cloned())
         .collect();
     let moving: Vec<&Channel> = view.channels.iter().filter(|c| !c.edges.is_empty()).collect();
-    if moving.len() <= LINES.0 {
+    if view.channels.len() <= LINES.0 || moving.len() <= SHOWN.0 {
         return out;
     }
     for clk in moving.iter().filter(|c| !done.iter().any(|d| d == c.name)) {
-        let others: Vec<&Channel> = moving.iter().filter(|c| c.name != clk.name).copied().collect();
+        let others: Vec<&Channel> = view.channels.iter().filter(|c| c.name != clk.name).collect();
         out.extend(found(clk, &others));
     }
     out

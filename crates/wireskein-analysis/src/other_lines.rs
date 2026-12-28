@@ -1440,8 +1440,9 @@ pub fn stations(d: &Value, or: &str) -> String {
 }
 
 /// In words for the command lines (Python's `summary.other_lines_text`): what the lines in no bus do, those that do the
-/// same together; where no bus was found (`buses` false) that first, and why where it is plain.
-pub fn text(does: &[Value], buses: bool) -> Vec<String> {
+/// same together; where no bus was found (`buses` false) that first, and why where it is plain. `to_s`: they were
+/// looked at in so many seconds of a long recording alone.
+pub fn text(does: &[Value], buses: bool, to_s: Option<f64>) -> Vec<String> {
     let still = !does.is_empty() && does.iter().all(|d| d["does"] == "still");
     let head = match (buses, still) {
         (true, _) if does.is_empty() => return vec![],
@@ -1449,7 +1450,14 @@ pub fn text(does: &[Value], buses: bool) -> Vec<String> {
         (_, true) => "no bus found: no line moves",
         _ => "no bus found",
     };
-    let mut out = vec![head.to_string()];
+    let head = match to_s {
+        Some(s) => {
+            let end = if buses { ":" } else { "" };
+            format!("{} (in the first {}){end}", head.trim_end_matches(':'), time(s))
+        }
+        None => head.to_string(),
+    };
+    let mut out = vec![head];
     let told = alike(does, what);
     let (said, rest) = told.split_at(told.len().min(MOST_SAID));
     out.extend(
@@ -1501,7 +1509,7 @@ mod tests {
             line("L", 1, ups(20, &|k| [1000 * k + 105, 1000 * k + 595])),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             [
                 "  TRIG: the trigger of an ultrasonic distance sensor, 6 times (its echo: ECHO)",
                 "  ECHO: the echo of an ultrasonic distance sensor: 8.6 to 17.2 cm, the last 17.2 cm",
@@ -1523,7 +1531,7 @@ mod tests {
             press(1_000_000, &[0, 15, 60]),
         ]
         .concat();
-        let of_one = |e: Vec<i64>| text(&of(&[line("KEY", 1, e)], &[], None, &[], 1e6), false)[1].clone();
+        let of_one = |e: Vec<i64>| text(&of(&[line("KEY", 1, e)], &[], None, &[], 1e6), false, None)[1].clone();
         assert_eq!(
             of_one(e.clone()),
             "  KEY: a button's or a switch's contact, 2 times for 100 ms to 300 ms, bouncing up to 1.9 ms"
@@ -1539,7 +1547,7 @@ mod tests {
         let far: Vec<i64> = (0..5).flat_map(|k| [1470 + 60_000 * k, 39_470 + 60_000 * k]).collect();
         let lines = [line("T", 0, t), line("E", 0, far)];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[2],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[2],
             "  E: the echo of an ultrasonic distance sensor: no distance, 5 times nothing came back"
         );
     }
@@ -1561,7 +1569,7 @@ mod tests {
             line("W", 0, square(&[(262.0, 200)])),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             [
                 "  BUZ: a square wave whose frequency changes, 262 Hz to 330 Hz, the notes C4 D4 E4 C4",
                 "  TACH: a square wave whose frequency changes, 30.49 Hz to 87.99 Hz",
@@ -1585,7 +1593,7 @@ mod tests {
             line("C1", 1, column),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             [
                 "  R0, R1, R2, R3: the rows of a key matrix, read 183.8 times a second",
                 "  C0: stays high",
@@ -1621,7 +1629,7 @@ mod tests {
         let named = ["DIG1", "DIG2", "DIG3", "DIG4", "A", "B", "C", "D", "E", "F", "G", "DP"];
         let lines: Vec<Line> = named.iter().zip(&e).map(|(n, e)| line(n, 0, e.clone())).collect();
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             [
                 "  DIG1, DIG2, DIG3, DIG4: the digits of a display, lit in turn 122 times a second; it shows '12.34', '12.35'",
                 "  A, B, C, D, E, F, G, DP: the segments of a display",
@@ -1670,7 +1678,7 @@ mod tests {
             line(&format!("H{i}"), turn[0] >> i & 1, e.map(|k| 1000 * k as i64).collect())
         };
         let step = (0..30).flat_map(|k| [1000 * k + 500, 1000 * k + 505]).collect();
-        let said = |l: &[Line]| text(&of(l, &[], None, &[], 1e6), false)[1..].to_vec();
+        let said = |l: &[Line]| text(&of(l, &[], None, &[], 1e6), false, None)[1..].to_vec();
         assert_eq!(
             said(&[hall(0), hall(1), hall(2)]),
             [
@@ -1700,7 +1708,7 @@ mod tests {
         let [a, b] = e;
         let lines = [line("CLK", 1, a), line("DT", 1, b)];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             ["  CLK, DT: a rotary encoder: 60 steps, 40 one way, 20 the other, its contacts bouncing up to 260 us"]
         );
         let mut found = vec![];
@@ -1725,7 +1733,7 @@ mod tests {
             line("X", 1, lows(100_000, 4)),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             [
                 "  DHT: a DHT sensor is asked 4 times (low for 20 ms), and nothing answers",
                 "  DQ: 1-Wire devices are asked who is there 8 times (low for 480 us), and nothing answers",
@@ -1765,7 +1773,7 @@ mod tests {
             let d = of(&lines, &[], None, &[], 1e6);
             let ring = json!(["IN1", "IN2", "IN3", "IN4"]);
             assert!(d[0]["does"] != "phases" || d[0]["phases"] == ring, "{}", d[0]);
-            text(&d, false)[1].clone()
+            text(&d, false, None)[1].clone()
         };
         assert_eq!(
             told(&[1, 3, 2, 6, 4, 12, 8, 9], 0),
@@ -1801,7 +1809,7 @@ mod tests {
             line("SAME", 0, tck),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &["TCK"], 24e6), true)[1..],
+            text(&of(&lines, &[], None, &["TCK"], 24e6), true, None)[1..],
             [
                 "  RTCK: the same as TCK, 83.3 ns after it",
                 "  OUT: the same as TCK, 41.7 ns before it",
@@ -1821,7 +1829,7 @@ mod tests {
             line("PWM", 0, square(1000, 20, 50)),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 24.576e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 24.576e6), false, None)[1..],
             [
                 "  BCLK, WS: an I2S's clocks, 48 kHz with 32 bits a slot, and no data: its data line silent, or not captured",
                 "  SD: stays low",
@@ -1852,7 +1860,7 @@ mod tests {
         }
         for idle in [0, 1] {
             assert_eq!(
-                text(&of(&[line("IR", idle, e.clone())], &[], None, &[], 1e6), false)[1],
+                text(&of(&[line("IR", idle, e.clone())], &[], None, &[], 1e6), false, None)[1],
                 "  IR: 7 bursts of a wave of 38.46 kHz (an infrared remote's carrier?), each 598 us to 2.39 ms long"
             );
         }
@@ -1881,7 +1889,7 @@ mod tests {
             line("E", 1, vec![100, 230, 700, 790, 1500, 1610]),
         ];
         assert_eq!(
-            text(&of(&lines, &[], None, &[], 1e6), false)[1..],
+            text(&of(&lines, &[], None, &[], 1e6), false, None)[1..],
             [
                 "  A: 24 changes; read as a UART at 9600 baud: 'A' x4",
                 "  B: 6 changes; read as a UART at 115200 baud: '.'",
@@ -1911,7 +1919,7 @@ mod tests {
             line("RST", 0, vec![500]),
             line("X", 0, vec![500, 900, 1500, 1800]),
         ];
-        let got = text(&of(&lines, &[], None, &[], 1e6), false);
+        let got = text(&of(&lines, &[], None, &[], 1e6), false, None);
         assert_eq!(
             got,
             [
@@ -1925,12 +1933,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            text(&of(&lines[..2], &[], None, &[], 1e6), false)[0],
+            text(&of(&lines[..2], &[], None, &[], 1e6), false, None)[0],
             "no bus found: no line moves"
         );
         // beside a bus: the lines it has not, those that do the same together
         let bus = [json!({"protocol": "uart", "roles": {"data": "CLK"}})];
-        let got = text(&of(&lines[1..6], &[], None, &used(&bus), 1e6), true);
+        let got = text(&of(&lines[1..6], &[], None, &used(&bus), 1e6), true, None);
         assert_eq!(
             got,
             [
@@ -1940,7 +1948,7 @@ mod tests {
                 "  RST: 1 change"
             ]
         );
-        assert!(text(&[], true).is_empty());
+        assert!(text(&[], true, None).is_empty());
         // a servo's, a motor's, a radio receiver's (its pulses low as well)
         let ups = |n: i64, per: i64, high: &dyn Fn(i64) -> i64| -> Vec<i64> {
             (0..n).flat_map(|k| [per * k + 100, per * k + 100 + high(k)]).collect()
@@ -1961,7 +1969,7 @@ mod tests {
             line("RXN", 1, rx),
         ];
         assert_eq!(
-            text(&of(&got, &[], None, &[], 1e6), true)[1..],
+            text(&of(&got, &[], None, &[], 1e6), true, None)[1..],
             [
                 "  S1: a servo's pulses of 1.2 to 1.77 ms, at 50 Hz",
                 "  S2: a servo's pulses of 1.5 ms, at 50 Hz",

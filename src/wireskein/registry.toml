@@ -291,7 +291,7 @@ engines = ["main"]
 
 [protocols.parallel]
 kind = "bus"                     # eight lines or more that a clock or a strobe takes together (named: any number)
-roles = ["clk", "data+", "cs?"]
+roles = ["clk", "data+", "cs?", "en?"]
 layers = ["bits", "words", "transfers"]
 result = ["transfers"]
 engines = ["main"]

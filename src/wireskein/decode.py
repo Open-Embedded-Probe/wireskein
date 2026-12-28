@@ -1004,13 +1004,16 @@ def _analyze_split(source, hints, opts, depth: str, head: dict, items=None) -> d
     claims = [{**c, "result": b.get("result", {}), "fit_pieces": b.get("fit", {}).get("pieces"),
                **({"uninterpreted": b["uninterpreted"]} if b.get("uninterpreted") else {}),
                "uninterpreted_summary": b.get("uninterpreted_summary")} for c, b in zip(keep, joined["buses"])]
-    return {"claims": claims, "split": {**joined["split"], "roles_from": [p0.s, p0.e],
-                                        **({} if keep else {"no_roles": f"no bus claimed in the first {len(tried)} pieces "
-                                                                         "(roles_from): analyse a stretch with --from / "
-                                                                         "--to, or decode with a spec"}),
-                                        "not_carried": [{"protocol": c["protocol"], "roles": c["roles"],
-                                                         "verdict": c.get("verdict")} for c in ex["claims"]
-                                                        if c not in keep]}}
+    # (what the lines in no bus do, as far as the first piece goes)
+    seen, first = tried[0]
+    does = _other_lines(keep + [c for c in ex["claims"] if c not in keep], first, "final", None)
+    return {"claims": claims, **does,
+            "split": {**joined["split"], "roles_from": [p0.s, p0.e], **({"other_lines_to": int(seen.b)} if does else {}),
+                      **({} if keep else {"no_roles": f"no bus claimed in the first {len(tried)} pieces "
+                                                       "(roles_from): analyse a stretch with --from / "
+                                                       "--to, or decode with a spec"}),
+                      "not_carried": [{"protocol": c["protocol"], "roles": c["roles"],
+                                       "verdict": c.get("verdict")} for c in ex["claims"] if c not in keep]}}
 
 
 def _apart(buses: list[dict]) -> list[list[dict]]:

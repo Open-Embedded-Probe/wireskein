@@ -164,6 +164,7 @@ ONEWIRE_ROM = frozenset((0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F))
 ONEWIRE_CHECKED = 2      # resets with a CRC that holds, at least, for the lows' lengths to say nothing ...
 ONEWIRE_CHECKED_VALUES = 5   # ... each with bytes of so many values
 ONEWIRE_ALONE = 0.75     # no presence pulse at all, but a command a master opens with after each reset: as many answered
+ONEWIRE_UNOPENED = 0.7   # one reset alone and no command a master opens with after it: the score's part left
 ONEWIRE_PRESENCE = 2     # presence pulses seen: this many count as every reset answered
 ONEWIRE_PACE = 0.25   # a slot period within this of the median keeps the master's pace
 
@@ -250,6 +251,9 @@ class OneWirePlugin:
             few = 1.0 if _onewire_checked(rs) else pc.few(
                 [x for _, x in r["low_0"] + r["low_1"]], 3, 1.4, max(1e-6 * float(c.cap.rate), 2))
             score *= float(np.clip((few - 0.7) / 0.15, 0, 1))
+            # (one reset alone, and what follows is no command a master opens with: a motor's PWM may read so)
+            if len(rs) == 1 and not opened:
+                score *= ONEWIRE_UNOPENED
             if score >= 0.2 and (best is None or score > best[0]):
                 best = (score, speed, r, dg)
         if best is None:

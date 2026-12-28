@@ -419,7 +419,8 @@ def _warn(doc: dict, key: str) -> None:
             _warn_one(x, prefix, "window" in p, split)
         if key == "claims" and "other_lines" in p:
             from .summary import other_lines_text
-            for line in other_lines_text(p["other_lines"], bool(p[key])):
+            to, hz = (p.get("split") or {}).get("other_lines_to"), (doc.get("capture") or {}).get("tick_hz")
+            for line in other_lines_text(p["other_lines"], bool(p[key]), to * hz[1] / hz[0] if to and hz else None):
                 print(prefix + line, file=sys.stderr)
         _say_doubtful(p, prefix)
         _say_findings(p, prefix, (doc.get("capture") or {}).get("tick_hz"))

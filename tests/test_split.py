@@ -1,6 +1,7 @@
 """Cutting a long capture into pieces (wireskein.split): where it cuts on lines made here, and that a capture read in
 pieces reads as it does whole (tests/data/rvswd_long_truth, real captures)."""
 
+import importlib.util
 import os
 from pathlib import Path
 
@@ -341,3 +342,30 @@ def test_of_many_doubtful_pieces_those_at_spread_points_are_analysed_again():
     assert len(picked) == decode.REANALYSES
     assert picked == [p for p in reversed(pieces) if decode._sampled(p, span)][::-1]
     assert decode._sampled(pieces[3], None)              # no span given: every piece
+
+
+@pytest.mark.parametrize("engine", ["none", "rust"] if importlib.util.find_spec("wireskein._core") else ["none"])
+def test_the_lines_in_no_bus_are_told_as_far_as_the_first_piece_goes(tmp_path, monkeypatch, engine):
+    """A PWM beside a UART that sends on and on, read in pieces: it is said, and up to where it was looked at."""
+    from wireskein import cli
+    from wireskein._engine import fileio, gen
+    monkeypatch.setenv("WIRESKEIN_RUST", "none" if engine == "none" else "analyze")
+    tx, pwm = gen.Wave(1), gen.Wave(0)
+    t = gen.uart(tx, 1e-3, bytes(range(32, 127)) * 12, 115200)
+    for k in range(int(t * 1000)):
+        pwm.set(k * 1e-3 + 1e-4, 1)
+        pwm.set(k * 1e-3 + 4e-4, 0)
+    cap = gen.quantize({"TX": tx, "PWM": pwm}, 2e6, t + 1e-3, np.random.default_rng(0))
+    path = tmp_path / "long.wireskein"
+    fileio.save(path, cap)
+    doc = analyze_file(path, split="max_edges=3000,min_edges=300,overlap_edges=100")
+    part = doc["parts"][0]
+    assert len(part["split"]["pieces"]) > 2 and [c["protocol"] for c in part["claims"]] == ["uart"]
+    (d,) = part["other_lines"]
+    assert (d["line"], d["does"]) == ("PWM", "clock") and round(d["freq_hz"]) == 1000
+    to = part["split"]["other_lines_to"]
+    assert part["split"]["pieces"][0]["e"] <= to < cap.n_samples / 2
+    said = []
+    monkeypatch.setattr("builtins.print", lambda *a, **k: said.append(a[0]))
+    cli._warn(doc, "claims")
+    assert any("in no bus (in the first " in x for x in said), said

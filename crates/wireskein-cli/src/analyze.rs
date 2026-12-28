@@ -154,7 +154,14 @@ fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
         }
         if key == "claims" && p.has("other_lines") {
             let does: Vec<serde_json::Value> = serde_json::from_str(&p.get("other_lines").dumps()).unwrap_or_default();
-            for x in wireskein_analysis::other_lines::text(&does, !p.get(key).list().is_empty()) {
+            let hz = doc.get("capture").get("tick_hz").list();
+            let to = p
+                .get("split")
+                .get("other_lines_to")
+                .f()
+                .zip(hz.first().and_then(|x| x.f()));
+            let to = to.map(|(t, a)| t * hz.get(1).and_then(|x| x.f()).unwrap_or(1.0) / a);
+            for x in wireskein_analysis::other_lines::text(&does, !p.get(key).list().is_empty(), to) {
                 eprintln!("{prefix}{x}");
             }
         }

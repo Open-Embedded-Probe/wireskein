@@ -51,6 +51,9 @@ pub struct Summary {
     /// what each line in no bus does (docs/analysis-format.md §4.3)
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "does_in_order")]
     pub other_lines: Vec<Value>,
+    /// of a long recording: they were looked at in so many seconds from its start alone
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_lines_s: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<Quality>,
     pub verdict: Option<Verdict>,
@@ -1136,6 +1139,7 @@ impl Summary {
             buses: analysed.map(|a| buses_of(a, s)),
             quality: analysed.map(quality_of),
             other_lines: if analysing { vec![] } else { other_lines_of(s) },
+            other_lines_s: None,
             verdict: verdict_of(s, lang),
             analysing,
             analysis_error: a.and_then(|a| a.error.clone()),
@@ -1150,6 +1154,7 @@ impl Summary {
             buses: None,
             quality: None,
             other_lines: vec![],
+            other_lines_s: None,
             verdict: run_verdict(r),
             analysing: !r.verified,
             analysis_error: r.error.clone(),
@@ -1641,6 +1646,7 @@ impl Summary {
             ),
             quality: Some(q),
             other_lines: p.and_then(|p| p["other_lines"].as_array()).cloned().unwrap_or_default(),
+            other_lines_s: p.and_then(|p| p["split"]["other_lines_to"].as_f64()).map(|t| t / rate),
             verdict: None,
             analysing: false,
             analysis_error: None,
@@ -1655,6 +1661,7 @@ impl Summary {
             buses: None,
             quality: None,
             other_lines: vec![],
+            other_lines_s: None,
             verdict: Some(verdict_of_report(rep)),
             analysing: false,
             analysis_error: None,
@@ -1708,7 +1715,11 @@ impl Summary {
         }
         if let Some(bs) = &self.buses {
             if bs.is_empty() {
-                out.extend(wireskein_analysis::other_lines::text(&self.other_lines, false));
+                out.extend(wireskein_analysis::other_lines::text(
+                    &self.other_lines,
+                    false,
+                    self.other_lines_s,
+                ));
             }
             let pw = bs.iter().map(|b| b.protocol.chars().count()).max().unwrap_or(0);
             let said = |v: &str| (if v == "named" { "by name" } else { v }).to_string();
@@ -1771,7 +1782,11 @@ impl Summary {
                 out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, said(&b.verdict)));
             }
             if !bs.is_empty() {
-                out.extend(wireskein_analysis::other_lines::text(&self.other_lines, true));
+                out.extend(wireskein_analysis::other_lines::text(
+                    &self.other_lines,
+                    true,
+                    self.other_lines_s,
+                ));
             }
         }
         if let Some(q) = &self.quality {

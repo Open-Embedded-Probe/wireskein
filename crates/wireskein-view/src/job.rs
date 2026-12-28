@@ -449,7 +449,7 @@ impl AnalysisWork {
                 "protocol",
                 &p.volts,
             )? {
-                wireskein_analysis::split::Split::Pieces(c, _, f) => claims = Some((c, f)),
+                wireskein_analysis::split::Split::Pieces(c, _, f, _) => claims = Some((c, f)),
                 wireskein_analysis::split::Split::Whole(ls) => lines_owned = Some(ls),
             }
         }

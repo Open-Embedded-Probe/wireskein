@@ -113,6 +113,7 @@ wireskein survey long.sr --json --plan         # 文書（wireskein-survey/1）�
 | `options` | 使用したオプション |
 | `pieces` | `[{"s", "e", "edges", "cut", "ratio"?, "read"?}]`: 各チャンク自身の tick の範囲、エッジ数、終わり方（`quiet`、`data_quiet`、`forced`、`given`、`end`）、アイドル期間の長さが通常の間隔の何倍だったか、自身の範囲を越えて読んだ場合に読んだ tick の範囲 |
 | `trembling` | 間隔が 1〜2 tick のものが多いチャンネル: 名前 → 割合（知らせるだけで、対象から外さない） |
+| `other_lines_to` | バスに入らない線（区画の `other_lines`）を、どの tick まで見たか（最初のチャンクの終わり） |
 | `doubtful` | 決めた役割ではうまく読めなかったチャンク（そこでバスがデコードされない、適合度が 0.3 未満、またはチャンク自身の tick の範囲でうまく読めたものがない）と、その位置、それぞれを単独で解析して見つかったもの（`holds`: 主張が confirmed か likely のもの）。取り込みの途中で状況が変わった（別のバス、別の速度）可能性がある |
 
 バスごとに `uninterpreted_summary`（`count`、`edges`、`sizes`（2 のべき乗のビン）、`largest`）を出します。長い取り込み

@@ -108,6 +108,7 @@ The part has `split`:
 | `options` | The options used |
 | `pieces` | `[{"s", "e", "edges", "cut", "ratio"?, "read"?}]`: each piece's own ticks, its changes, how it ends (`quiet`, `data_quiet`, `forced`, `given`, `end`), the quiet's length over the usual interval, and the ticks read when past its own |
 | `trembling` | Lines with many intervals of a tick or two: name → share (told, not left out) |
+| `other_lines_to` | Up to which tick the lines in no bus were looked at for the part's `other_lines` (the first piece's end) |
 | `doubtful` | Pieces the roles read badly (a bus not decoded there, a fit under 0.3, or nothing read well in the piece's own ticks), with where they are, and what each holds analysed on its own (`holds`: the claims confirmed or likely): the capture may change on the way (another bus, another speed) |
 
 Each bus gives `uninterpreted_summary`: `count`, `edges`, `sizes` (in bins of powers of two), `largest`. A long

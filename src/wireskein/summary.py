@@ -412,7 +412,8 @@ def of_document(rec: dict, doc: dict) -> dict:
         if found:
             b["findings"] = found
     return {"format": FORMAT, "recording": rec, "buses": buses,
-            **({"other_lines": p["other_lines"]} if p.get("other_lines") else {}), "quality": q, "verdict": None}
+            **({"other_lines": p["other_lines"]} if p.get("other_lines") else {}),
+            **({"other_lines_s": to / rec["rate_hz"]} if (to := (p.get("split") or {}).get("other_lines_to")) else {}), "quality": q, "verdict": None}
 
 
 def verdict_of_report(rep: dict) -> dict:
@@ -553,14 +554,16 @@ def _time_text(s: float) -> str:
     return f"{v:.3g} {u}"
 
 
-def other_lines_text(does: list, buses: bool) -> list[str]:
+def other_lines_text(does: list, buses: bool, to_s: float | None = None) -> list[str]:
     """In words for the command line (Rust's `other_lines::text`): what the lines in no bus do (the part's `other_lines`,
     docs/analysis-format.md §4.3), those that do the same together; where no bus was found (`buses` false) that first,
-    and why where it is plain."""
+    and why where it is plain. `to_s`: they were looked at in so many seconds of a long recording alone."""
     if buses:
         out = ["in no bus:"] if does else []
     else:
         out = ["no bus found: no line moves" if does and all(d["does"] == "still" for d in does) else "no bus found"]
+    if to_s is not None and out:
+        out[0] = f"{out[0].removesuffix(':')} (in the first {_time_text(to_s)}){':' if buses else ''}"
     rows: dict[str, list[str]] = {}
     for d in does:
         if d["does"] == "still":
@@ -758,7 +761,7 @@ def text(s: dict) -> list[str]:
     bs = s.get("buses")
     if bs is not None:
         if not bs:
-            out += other_lines_text(s.get("other_lines") or [], False)
+            out += other_lines_text(s.get("other_lines") or [], False, s.get("other_lines_s"))
         pw = max((len(b["protocol"]) for b in bs), default=0)
         said = {"named": "by name"}
         vw = max((len(said.get(b["verdict"], b["verdict"])) for b in bs), default=0)
@@ -794,7 +797,7 @@ def text(s: dict) -> list[str]:
                 tail += f"; worth a look: {', '.join(look)}"
             out.append(f"{b['protocol']:{pw}}  {said.get(b['verdict'], b['verdict']):{vw}}  {what}  {tail}")
         if bs:
-            out += other_lines_text(s.get("other_lines") or [], True)
+            out += other_lines_text(s.get("other_lines") or [], True, s.get("other_lines_s"))
     q = s.get("quality")
     if q is not None:
         def name(i):

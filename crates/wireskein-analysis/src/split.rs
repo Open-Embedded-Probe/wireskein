@@ -606,8 +606,8 @@ pub(crate) fn unread_summary(items: &[Value]) -> Value {
 /// What a part read in pieces gives: its whole lines when it is one piece (read as usual), else its claims and split.
 pub enum Split {
     Whole(Vec<Line>),
-    /// the claims, the split, what is worth a look (`findings`)
-    Pieces(Vec<Value>, Value, Vec<Value>),
+    /// the claims, `split`, the findings, what the lines in no bus do as far as the first piece goes
+    Pieces(Vec<Value>, Value, Vec<Value>, Vec<Value>),
 }
 
 /// A claim's roles: role -> line.
@@ -727,6 +727,15 @@ pub fn analyze(
         };
         found.levels(&b, &tried[k0].1, volts, rate);
     }
+    // (what the lines in no bus do, as far as the first piece goes)
+    let seen = tried[0].0.b;
+    let used: Vec<String> = keep
+        .iter()
+        .chain(&first_claims)
+        .flat_map(|c| roles_of(c).into_values())
+        .collect();
+    let used: Vec<&str> = used.iter().map(String::as_str).collect();
+    let does = crate::other_lines::of(&tried[0].1, &[], None, &used, rate);
     for (p, w) in tried.into_iter().chain(&mut sp) {
         let mut here = crate::findings::Pieces::default();
         let mut d = decode::piece(&p, &w, rate, &spec, head, o.reanalyze, &edges, n, gf, Some(&mut here))?;
@@ -771,6 +780,9 @@ pub fn analyze(
         .collect();
     let mut split = joined.get("split").cloned().unwrap_or(json!({}));
     split["roles_from"] = json!([roles_piece.0, roles_piece.1]);
+    if !does.is_empty() {
+        split["other_lines_to"] = json!(seen);
+    }
     if keep.is_empty() {
         split["no_roles"] = json!(format!(
             "no bus claimed in the first {} pieces (roles_from): analyse a stretch with --from / --to, or decode with a spec",
@@ -794,7 +806,7 @@ pub fn analyze(
             }
         }
     }
-    Ok(Split::Pieces(claims, split, found.end(None)))
+    Ok(Split::Pieces(claims, split, found.end(None), does))
 }
 
 #[cfg(test)]

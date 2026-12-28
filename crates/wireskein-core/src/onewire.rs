@@ -45,6 +45,7 @@ const ROM: [u8; 9] = [0x33, 0x55, 0xCC, 0xF0, 0xEC, 0xA5, 0x3C, 0x69, 0x0F];
 const OVERDRIVE_ROM: [u8; 2] = [0x3C, 0x69]; // Overdrive Skip ROM, Overdrive Match ROM
 const OVERDRIVE_LOOK: usize = 8; // lows after such a command whose pace tells the switch
 const PRESENCE: f64 = 2.0; // presence pulses seen: this many count as every reset answered
+const UNOPENED: f64 = 0.7; // one reset alone and no command a master opens with after it: the score's part left
 const ALONE: f64 = 0.75; // no presence pulse at all, but a command a master opens with after each reset: as many answered
 const PACE: f64 = 0.25; // a slot period within this of the median keeps the master's pace
 
@@ -216,6 +217,8 @@ fn score_of(r: &Read, n: i64, rate: f64) -> Option<f64> {
         few(lows, 3, 1.4, (1e-6 * rate).max(2.0))
     };
     let told = if n_pres > 0.0 && opened { 2.0 } else { 1.0 };
+    // (one reset alone, and what follows is no command a master opens with: a motor's PWM may read so)
+    let guess = rs.len() == 1 && !opened;
     Some(
         (0.6 + 0.4 * pres)
             * whole
@@ -223,7 +226,8 @@ fn score_of(r: &Read, n: i64, rate: f64) -> Option<f64> {
             * q(told * rs.len() as f64, 1.0)
             * ((paced - 0.5) / 0.3).clamp(0.0, 1.0)
             * degenerate(&data)
-            * ((alike - 0.7) / 0.15).clamp(0.0, 1.0),
+            * ((alike - 0.7) / 0.15).clamp(0.0, 1.0)
+            * if guess { UNOPENED } else { 1.0 },
     )
 }
 

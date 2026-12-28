@@ -183,7 +183,10 @@ impl ExportWork {
                 "protocol",
                 &p.volts,
             )? {
-                wireskein_analysis::split::Split::Pieces(claims, sp, findings) => {
+                wireskein_analysis::split::Split::Pieces(claims, sp, findings, does) => {
+                    if !does.is_empty() || claims.is_empty() {
+                        part.insert("other_lines".into(), Value::Array(does));
+                    }
                     part.insert("claims".into(), Value::Array(claims));
                     part.insert("split".into(), sp);
                     part.insert("findings".into(), Value::Array(findings));

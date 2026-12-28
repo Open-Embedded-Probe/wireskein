@@ -71,6 +71,15 @@ def test_other_lines_beside_a_strobe_are_none(engine, kind):
     assert "lcd8080" not in [c["protocol"] for c in _claims(said)]
 
 
+def test_one_command_over_and_over_is_none(engine):
+    """A camera's blank rows, where one of its lines is taken for D/C; lines the hints name are read as they are."""
+    said = [*BEGIN, *[(0x00, [])] * 40, *_area(0, 0, 16, 16)]
+    assert "lcd8080" not in [c["protocol"] for c in _claims(said)]
+    pins = {"wr": "WR", "dc": "DC", **{f"d{k}": f"D{k}" for k in range(8)}}
+    (c,) = _claims(said, hints={"buses": [{"protocol": "lcd8080", "pins": pins}], "protocols": ["lcd8080"]})
+    assert c["protocol"] == "lcd8080"
+
+
 def test_the_lines_the_hints_name_are_kept_to(engine):
     pins = {"wr": "WR", "dc": "DC", **{f"d{k}": f"D{k}" for k in range(8)}}
     (c,) = _claims(BEGIN + _area(10, 20, 8, 4), ("D3", "WR", "D0", "D1", "DC", "D2", "D4", "D7", "D6", "D5"),

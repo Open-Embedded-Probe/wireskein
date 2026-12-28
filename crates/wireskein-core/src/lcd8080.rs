@@ -20,6 +20,9 @@ const LOOKED: usize = 4000; // the bytes the orders are compared on, where comma
 const ENOUGH: usize = 16;
 const COMMAND_BITS: f64 = 2.5; // what a known command tells
 const DISPLAY_BITS: f64 = 12.0; // and what the settings given as many bytes as they take do
+const COMMANDS: usize = 64; // more commands than data are a display's settings, so many at most
+const AGAIN: usize = 16; // one command over and over with nothing between: so many times at most
+const SERIAL: &str = "PCD8544"; // what has no such bus
 const UNSURE: f64 = 0.8; // the score's part left where another order says as much
 const ROLES: [&str; 9] = ["dc", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"];
 
@@ -56,6 +59,24 @@ fn bytes(taken: &Taken, o: &Order, n: usize) -> Vec<u8> {
     taken.levels[..n].iter().map(byte).collect()
 }
 
+/// How many times over the same command is written, at most, with nothing between.
+fn again(taken: &Taken, o: &Order, values: &[u8]) -> usize {
+    let command = |i: usize| taken.levels[i] >> o[0] & 1 == 0;
+    let (mut most, mut run) = (0, 0);
+    for i in 0..values.len() {
+        let same = i > 0 && command(i - 1) && values[i] == values[i - 1];
+        run = if !command(i) {
+            0
+        } else if same {
+            run + 1
+        } else {
+            1
+        };
+        most = most.max(run);
+    }
+    most
+}
+
 /// What an order's bytes tell a display, where they surely do (else: a few words again and again are some commands in
 /// some order).
 fn told(taken: &Taken, o: &Order, n: usize) -> Option<Match> {
@@ -69,7 +90,7 @@ fn told(taken: &Taken, o: &Order, n: usize) -> Option<Match> {
         },
     };
     let runs: Vec<Run> = rows(taken, o[0], n).iter().map(run).collect();
-    crate::display::said(&runs).filter(|m| m.level == "identified")
+    crate::display::said(&runs).filter(|m| m.level == "identified" && m.device != SERIAL)
 }
 
 /// D/C and the eight data lines among `n` (9 or 10): the eight as they come in the recording, or the other way round.
@@ -174,10 +195,14 @@ fn reading(wr: &Channel, view: &View, given: &[[&str; 9]]) -> Option<Candidate> 
         }
     }
     let (_, o) = best?;
+    let n = taken.levels.iter().filter(|l| *l >> o[0] & 1 == 0).count();
+    let values = bytes(&taken, &o, m);
+    if given.is_empty() && (n > COMMANDS.max(m - n) || again(&taken, &o, &values) > AGAIN) {
+        return None; // (words with a bit taken for D/C, a camera's)
+    }
     let (known, unknown) = known(&told(&taken, &o, m)?);
     let share = known as f64 / (known - unknown) as f64;
     let score = share * evidence(known as f64 * COMMAND_BITS + DISPLAY_BITS) * if alike > 1 { UNSURE } else { 1.0 };
-    let values = bytes(&taken, &o, m);
     let (mut writes, mut words) = (vec![], vec![]);
     for (data, a, z) in rows(&taken, o[0], m) {
         let what = if data { "data" } else { "command" };
