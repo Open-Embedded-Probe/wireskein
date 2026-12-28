@@ -76,7 +76,7 @@ cat > checks.json <<'EOF'
  {"kind": "i2c", "scl": "SCL", "sda": "SDA",
   "transactions": [{"addr": 80, "rw": "write", "bytes": [0]}, {"addr": 80, "rw": "read", "bytes": [18, 52]}]}]
 EOF
-wireskein verify boot.wireskein --checks @checks.json; echo "exit $?"
+wireskein verify boot.wireskein --checks checks.json; echo "exit $?"
 ```
 
 ```text
@@ -128,7 +128,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 ```
 
 ```text
-buses.wireskein: 8 logic (8 as changes at a coarser step) channels, 100000 ticks at 1e+06 Hz (0.1 s)
+buses.wireskein: 8 logic channels, 100000 ticks at 1 MS/s (0.1 s)
 link: opened in 0.00 s, read 100.0 KB in 0.10 s (961.5 KB/s)
 ```
 
@@ -153,7 +153,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 ```
 
 ```text
-trig.wireskein: 8 logic (7 as changes at a coarser step) channels, 3 parts, 3600 ticks taken at 1e+06 Hz (0.0036 s)
+trig.wireskein: 8 logic channels, 3 parts, 3600 ticks taken at 1 MS/s (0.0036 s)
 ...
 soft trigger: i2c(SCL,SDA)=0x50/r: 3 windows kept, 65536 samples evaluated (13 matches)
 ```
@@ -379,7 +379,7 @@ $ jq -c '.results[] | select(.check=="uart") | .measured | {baud, baud_error, ch
 ```sh
 wireskein capture --source 'demo:buses?lines=8' --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 \
     --rate 1M --samples 5k -o boot.wireskein
-wireskein verify boot.wireskein --checks @checks.json --junit boot.xml
+wireskein verify boot.wireskein --checks checks.json --junit boot.xml
 ```
 
 ```text
@@ -588,7 +588,7 @@ wireskein-rs capture --source 'demo:buses?lines=8' \
     --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 \
     --rate 1M --samples 5k --note "build $(git rev-parse --short HEAD)" -o "$out/boot.wireskein"
 
-wireskein-rs verify "$out/boot.wireskein" --checks @checks.json --json "$out/report.json" --junit "$out/report.xml"
+wireskein-rs verify "$out/boot.wireskein" --checks checks.json --json "$out/report.json" --junit "$out/report.xml"
 wireskein-rs decode "$out/boot.wireskein" --spec @spec.json --out "$out/decoded.json"
 
 # 起動時にターゲットが出した行をログに

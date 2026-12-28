@@ -14,6 +14,28 @@ pub fn fmt_g(x: f64) -> String {
     wireskein_io::pyfmt::g(x, 6)
 }
 
+/// A rate as text: "10 MS/s", "115.2 kS/s".
+pub fn fmt_rate(hz: f64) -> String {
+    let (v, u) = match hz {
+        _ if hz >= 1e9 => (hz / 1e9, "GS/s"),
+        _ if hz >= 1e6 => (hz / 1e6, "MS/s"),
+        _ if hz >= 1e3 => (hz / 1e3, "kS/s"),
+        _ => (hz, "S/s"),
+    };
+    let s = format!("{v:.3}");
+    format!("{} {u}", s.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// How many channels, in words: "1 logic channel", "8 logic + 1 analog channels".
+pub fn channels_said(logic: usize, analog: usize) -> String {
+    let said = match (logic, analog) {
+        (n, 0) => format!("{n} logic"),
+        (0, a) => format!("{a} analog"),
+        (n, a) => format!("{n} logic + {a} analog"),
+    };
+    format!("{said} channel{}", if logic + analog != 1 { "s" } else { "" })
+}
+
 /// A part's length: the probe's (its samples) when a line runs at a coarser step, else its channels' latest end
 /// (an analog line's at `tick`).
 fn part_ticks(p: &Part, tick: ratio::Ratio) -> i64 {

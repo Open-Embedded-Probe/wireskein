@@ -6,8 +6,8 @@ use crate::error::{Error, Result};
 use std::path::PathBuf;
 
 pub const REDUCTIONS: [&str; 4] = ["sample", "any_high", "any_low", "change_latch"];
-pub const TRIGGERS: [&str; 5] = ["high", "low", "rise", "fall", "both"];
-pub const ANALOG_TRIGGERS: [&str; 4] = ["high", "low", "rise", "fall"];
+pub const TRIGGERS: [&str; 5] = ["rise", "fall", "both", "high", "low"];
+pub const ANALOG_TRIGGERS: [&str; 4] = ["rise", "fall", "high", "low"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -309,14 +309,17 @@ impl Request {
     pub fn check_field(&self) -> std::result::Result<(), Refused> {
         let names: Vec<&str> = self.channels.iter().map(|(n, _)| n.as_str()).collect();
         let anames = self.analog_names();
-        let mut all: Vec<&str> = names.iter().chain(anames.iter()).copied().collect();
-        let given = all.clone();
-        all.sort();
-        all.dedup();
-        if given.is_empty() || all.len() != given.len() {
+        let given: Vec<&str> = names.iter().chain(anames.iter()).copied().collect();
+        if given.is_empty() {
             return Err(Refused::new(
                 Field::Lines,
-                format!("channel names must be given and differ: {given:?}"),
+                "no channels to take: name at least one".to_string(),
+            ));
+        }
+        if let Some((_, twice)) = given.iter().enumerate().find(|(i, n)| given[..*i].contains(n)) {
+            return Err(Refused::new(
+                Field::Lines,
+                format!("two channels have the name {twice}: each needs its own"),
             ));
         }
         if let Some((name, kind)) = &self.trigger {
@@ -331,18 +334,19 @@ impl Request {
                         ),
                     ));
                 }
-            } else if !names.contains(&name.as_str())
-                || !TRIGGERS.contains(&kind.as_str())
-                || self.trigger_volts.is_some()
-            {
-                return Err(Refused::new(
-                    Field::Trigger,
-                    format!(
-                        "trigger {name}:{kind}: the channel must be one captured, the kind one of {} (volts only for an \
-                     analog channel)",
-                        TRIGGERS.join(", ")
-                    ),
-                ));
+            } else {
+                let wrong = if !names.contains(&name.as_str()) {
+                    format!("no channel {name} is captured (those that are: {})", given.join(", "))
+                } else if !TRIGGERS.contains(&kind.as_str()) {
+                    format!("no such kind (one of {})", TRIGGERS.join(", "))
+                } else if self.trigger_volts.is_some() {
+                    "volts are for an analog channel only".to_string()
+                } else {
+                    String::new()
+                };
+                if !wrong.is_empty() {
+                    return Err(Refused::new(Field::Trigger, format!("trigger {name}:{kind}: {wrong}")));
+                }
             }
         }
         if self.mode == Mode::Repeat

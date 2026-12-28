@@ -715,7 +715,7 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
     open(&mut s, "demo:?type=memory&pace=fast&analog=2");
     let f = s.capture.form(Lang::En);
     assert_eq!(f.analog, ["A0", "A1"]);
-    assert_eq!(f.analog_triggers, ["high", "low", "rise", "fall"]);
+    assert_eq!(f.analog_triggers, ["rise", "fall", "high", "low"]);
     let keys: Vec<&str> = f.options.iter().map(|o| o.key.as_str()).collect();
     assert_eq!(keys, ["analog_rate_hz", "analog_samples", "arm_now", "timeout_s"]);
     assert!(s.capture.settings.analog.iter().all(|l| !l.on));

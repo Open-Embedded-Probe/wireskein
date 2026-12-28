@@ -420,6 +420,10 @@ pub fn verify_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) ->
         }
         for x in spec.get("checks").list() {
             let kind = x.get("kind").s().unwrap_or("").to_string();
+            if let Some(wrong) = checks::wrong_keys(&kind, x) {
+                results.push(Res::new(path, None, &kind, V::Ng, x.clone(), J::dict(), wrong));
+                continue;
+            }
             let pins = checks::pins_of(x);
             let mut hit: Vec<&Loaded> = loaded
                 .iter()

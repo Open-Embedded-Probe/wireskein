@@ -320,13 +320,18 @@ pub fn read(path: &Path) -> Result<Capture, String> {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
             waves::read(&t).map_err(at)
         }
-        None => Err(at(match not_read_at(path).unwrap_or(NotRead::Other) {
-            NotRead::Other => format!(
-                "{} (another format: convert it to a WireSkein file with wireskein.capture)",
-                NotRead::Other
-            ),
-            why => why.to_string(),
-        })),
+        None => Err(at(not_known(path))),
+    }
+}
+
+/// Why a file is none `sniff_path` knows, in words, and what to do (Python's `_fileformat.not_known`).
+pub fn not_known(path: &Path) -> String {
+    match not_read_at(path).unwrap_or(NotRead::Other) {
+        NotRead::Other => format!(
+            "{} (another format: convert it to a WireSkein file with wireskein.capture)",
+            NotRead::Other
+        ),
+        why => why.to_string(),
     }
 }
 

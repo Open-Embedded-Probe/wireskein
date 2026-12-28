@@ -249,6 +249,8 @@ def test_gui_tools_ask_the_app(mcp):
     r = mcp.call("gui_analyze", hints={"protocols": ["uart"]}, tab=0)["structuredContent"]
     assert _App.seen[0][3]["command"] == {"Analyze": {"hints": {"protocols": ["uart"]}}}
     assert _App.seen[0][2] == {"tab": "0"} and r["claims"]["claims"]
+    r = mcp.call("gui_analyze", hints={"protocols": ["uatr"]}, tab=0)
+    assert r["isError"] and "no protocol uatr, did you mean uart?" in r["content"][0]["text"]
     assert mcp.call("gui_note", text="seen")["structuredContent"]["ok"]
     r = mcp.call("gui_command", command={"OpenPart": 9})
     assert r["isError"] and "no part 9" in r["content"][0]["text"]

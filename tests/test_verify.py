@@ -83,7 +83,7 @@ def test_cli_a_path_that_is_not_a_run(tmp_path):
     for p in (f, tmp_path / "missing"):
         r = subprocess.run([sys.executable, "-m", "wireskein", "verify", str(p)], capture_output=True, text=True)
         assert r.returncode == 1 and r.stderr.startswith("wireskein verify: "), r.stderr
-        assert "Traceback" not in r.stderr
+        assert "Traceback" not in r.stderr and ("--checks" in r.stderr) == (p == f)
 
 
 @pytest.mark.parametrize("engine", ["none", "verify"])
@@ -153,3 +153,28 @@ def test_a_uart_s_bytes_wanted_as_text():
     assert ok is False and "data differs from byte 4" in why
     with pytest.raises(ValueError):
         runlog.uart("TX", 115200, data="41", text="A")
+
+
+def test_a_key_a_check_does_not_take_fails_it(tmp_path):
+    """A slip of the pen (`txt` for `text`) left that part out, and the check was OK."""
+    from wireskein import sources, verify as v
+    file = tmp_path / "a.wireskein"
+    sources.capture("demo:buses?lines=8&pace=fast", sources.Request([("TX", "D0")], 1_000_000, 5000), file)
+
+    def said(**x):
+        r, = v.verify(v.checks_run(file, [{"kind": "uart", "pin": "TX", "baud": 115200, **x}], tmp_path))["results"]
+        return r["status"], r["reason"]
+    assert said(text="Hello, wireskein!\r\n", note="the banner") == ("ok", "")
+    status, why = said(txt="Hello")
+    assert status == "ng" and why.startswith("no key txt in uart (it takes: pin, baud, data,") and "text" in why
+    assert said(pin=None) == ("ng", "uart needs pin")
+
+
+def test_the_keys_of_the_checks_are_their_builders():
+    import inspect
+    from wireskein import runlog, verify as v
+    table = v._check_keys()
+    assert set(table) == set(v.CHECKS)
+    for kind, of in table.items():
+        params = inspect.signature(getattr(runlog, kind)).parameters
+        assert set(params) - {"threshold"} <= set(of["takes"]) and set(of["needs"]) <= set(of["takes"]), kind

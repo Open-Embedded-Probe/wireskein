@@ -248,6 +248,39 @@ pub const CHECKS: [&str; 27] = [
     "qspi",
 ];
 
+/// The keys any check takes beside its own (`ANY_CHECK`).
+const ANY_CHECK: [&str; 6] = ["kind", "threshold", "trim_s", "trim_periods", "notices", "note"];
+
+/// What is wrong with a check's keys (`_wrong_keys`): one it does not take (a slip of the pen would otherwise leave that
+/// part of the check out, and the rest OK), or one it cannot go without.
+pub fn wrong_keys(kind: &str, x: &J) -> Option<String> {
+    static KEYS: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/wireskein/decl/check_keys.json"))
+            .expect("the table of the keys")
+    });
+    let of = KEYS.get(kind)?;
+    let names = |k: &str| {
+        of[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+    };
+    let takes = names("takes");
+    let given = x.items().iter().map(|(k, _)| k.as_str());
+    let odd: Vec<&str> = given.filter(|k| !takes.contains(k) && !ANY_CHECK.contains(k)).collect();
+    if !odd.is_empty() {
+        return Some(format!(
+            "no key {} in {kind} (it takes: {})",
+            odd.join(", "),
+            takes.join(", ")
+        ));
+    }
+    let miss: Vec<&str> = names("needs").into_iter().filter(|k| x.get(k).is_null()).collect();
+    (!miss.is_empty()).then(|| format!("{kind} needs {}", miss.join(", ")))
+}
+
 /// The notice kinds a check finds (`NOTICES`).
 pub fn notice_kinds(kind: &str) -> &'static [&'static str] {
     match kind {

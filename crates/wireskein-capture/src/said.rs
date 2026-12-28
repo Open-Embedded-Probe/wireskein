@@ -34,7 +34,7 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     let (what, n_parts, total) = if let Some(t) = tally {
         let n = t["channels"].as_array().map(|a| a.len()).unwrap_or(0);
         (
-            format!("{n} logic channels"),
+            crate::channels_said(n, 0),
             t["stretches"].as_u64().unwrap_or(0) as usize,
             t["ticks"].as_i64().unwrap_or(0),
         )
@@ -44,50 +44,36 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
             .first()
             .map(|p| p.get("channels").list().to_vec())
             .unwrap_or_default();
-        let coarse = chans.iter().filter(|c| c.get("encoding").s() == Some("events")).count();
         let n_analog = chans
             .iter()
             .filter(|c| c.get("encoding").s().is_some_and(|e| e.starts_with("analog")))
             .count();
-        let what = format!(
-            "{} logic{}{} channels",
-            chans.len() - n_analog,
-            if coarse > 0 {
-                format!(" ({coarse} as changes at a coarser step)")
-            } else {
-                String::new()
-            },
-            if n_analog > 0 {
-                format!(" + {n_analog} analog")
-            } else {
-                String::new()
-            }
-        );
+        let what = crate::channels_said(chans.len() - n_analog, n_analog);
         let total: i64 = ps.iter().map(|p| p.get("ticks").i().unwrap_or(0)).sum();
         (what, ps.len(), total)
     } else {
         let n = parts.first().map(|p| p.channels.len()).unwrap_or(0);
         let total = parts.iter().map(|p| p.samples.unwrap_or(0) as i64).sum();
-        (format!("{n} logic channels"), parts.len(), total)
+        (crate::channels_said(n, 0), parts.len(), total)
     };
     let g = |x: f64| crate::fmt_g(x);
     if tally.is_some() {
         println!(
-            "{shown}: a tally of {what}, {total} ticks received at {} Hz ({} s), in {n_parts} stretch{}; no samples kept",
-            g(rate),
+            "{shown}: a tally of {what}, {total} ticks received at {} ({} s), in {n_parts} stretch{}; no samples kept",
+            crate::fmt_rate(rate),
             g(total as f64 / rate),
             if n_parts != 1 { "es" } else { "" }
         );
     } else if n_parts > 1 {
         println!(
-            "{shown}: {what}, {n_parts} parts, {total} ticks taken at {} Hz ({} s)",
-            g(rate),
+            "{shown}: {what}, {n_parts} parts, {total} ticks taken at {} ({} s)",
+            crate::fmt_rate(rate),
             g(total as f64 / rate)
         );
     } else {
         println!(
-            "{shown}: {what}, {total} ticks at {} Hz ({} s)",
-            g(rate),
+            "{shown}: {what}, {total} ticks at {} ({} s)",
+            crate::fmt_rate(rate),
             g(total as f64 / rate)
         );
         if let Some(p) = parts.first() {
@@ -144,8 +130,8 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     if (rate - req.rate_hz as f64).abs() > 1e-6 * req.rate_hz as f64 {
         println!(
             "note: the probe took {} Hz (asked {}): the nearest it keeps",
-            g(rate),
-            g(req.rate_hz as f64)
+            wireskein_io::pyfmt::g(rate, 10),
+            wireskein_io::pyfmt::g(req.rate_hz as f64, 10)
         );
     }
     if let Some(ms) = probe

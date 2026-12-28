@@ -253,7 +253,11 @@ pub fn info(args: &[String]) -> ExitCode {
         return usage_error("info", "give FILE (one)");
     };
     let path = Path::new(file);
-    if wireskein_io::sniff_path(path).is_some_and(|k| k != Kind::WireSkein) {
+    let kind = wireskein_io::sniff_path(path);
+    if kind.is_none() {
+        return fail("info", &format!("{file}: {}", wireskein_io::not_known(path)));
+    }
+    if kind != Some(Kind::WireSkein) {
         let e = "`info` shows a WireSkein file (.wireskein), and this is another format's: `wireskein FILE` says what \
                  it holds";
         return fail("info", &format!("{file}: {e}"));
@@ -402,14 +406,7 @@ fn window_events(t: &wireskein_io::Events, s0: i64, s1: i64) -> wireskein_io::Ev
 fn count(p: &Part) -> String {
     let kept: Vec<&str> = p.events.iter().map(|e| e.name.as_str()).collect();
     let logic = p.lines.iter().filter(|l| !kept.contains(&l.name.as_str())).count() + p.events.len();
-    let mut s = format!("{logic} logic");
-    if !p.events.is_empty() {
-        s += &format!(" ({} as changes at a coarser step)", p.events.len());
-    }
-    if !p.analog.is_empty() {
-        s += &format!(" + {} analog", p.analog.len());
-    }
-    s + " channels"
+    wireskein_capture::channels_said(logic, p.analog.len())
 }
 
 /// `wireskein convert IN OUT`.
@@ -558,7 +555,10 @@ fn convert_file(
         s0 = (t0.unwrap_or(0.0) * rate).round_ties_even() as i64;
         s1 = t1.map_or(p.ticks, |t| p.ticks.min((t * rate).round_ties_even() as i64));
         if !(0 <= s0 && s0 < s1) {
-            return Err(format!("--from / --to: no ticks between them in {} ticks", p.ticks));
+            return Err(format!(
+                "--from / --to: nothing between them (the recording is {} s long)",
+                g(p.ticks as f64 / rate, 6)
+            ));
         }
         p.lines = p.lines.iter().map(|l| window_line(l, s0, s1)).collect();
         p.events = p.events.iter().map(|t| window_events(t, s0, s1)).collect();
@@ -689,12 +689,12 @@ fn convert_file(
     let p = &cap.parts[0];
     if straight {
         println!(
-            "{} -> {}: {} logic channels, {} ticks at {} Hz",
+            "{} -> {}: {}, {} ticks at {}",
             input.display(),
             output.display(),
-            p.lines.len(),
+            wireskein_capture::channels_said(p.lines.len(), 0),
             p.ticks,
-            g(rate, 6)
+            wireskein_capture::fmt_rate(rate)
         );
         return Ok(());
     }
@@ -706,12 +706,12 @@ fn convert_file(
         .map(|l| format!("{}/{}", l.name, l.step))
         .collect();
     println!(
-        "{} -> {}: {}, {} ticks at {} Hz{}",
+        "{} -> {}: {}, {} ticks at {}{}",
         said.join(", "),
         output.display(),
         count(p),
         p.ticks,
-        g(rate, 6),
+        wireskein_capture::fmt_rate(rate),
         if slow.is_empty() {
             String::new()
         } else {

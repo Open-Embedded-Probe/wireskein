@@ -614,9 +614,21 @@ pub fn decode(args: &[String]) -> ExitCode {
     } else {
         match std::fs::read_to_string(src) {
             Ok(t) => t,
-            Err(e) => return fail("decode", &format!("[Errno] {e}: {src:?}")),
+            Err(_) => return fail("decode", &format!("--spec: neither JSON nor a file: {src}")),
         }
     };
+    let named: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => return fail("decode", &format!("--spec: not JSON: {e}")),
+    };
+    if !named.is_object() {
+        return fail("decode", "--spec: not an object: {\"buses\": [...]}");
+    }
+    let buses = named["buses"].as_array().into_iter().flatten();
+    let protocols = buses.filter_map(|b| b["protocol"].as_str()).filter(|n| !n.is_empty());
+    if let Err(e) = crate::known_protocols(protocols, "--spec") {
+        return fail("decode", &e);
+    }
     let mut spec = match wireskein_analysis::decode::Spec::parse(&text) {
         Ok(v) => v,
         Err(e) => return fail("decode", &e),

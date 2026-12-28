@@ -499,19 +499,7 @@ pub struct Row {
     pub rate_hz: Option<u64>,
 }
 
-/// A rate as text: "10 MS/s", "115.2 kS/s".
-pub fn fmt_rate(hz: f64) -> String {
-    let (v, u) = if hz >= 1e9 {
-        (hz / 1e9, "GS/s")
-    } else if hz >= 1e6 {
-        (hz / 1e6, "MS/s")
-    } else if hz >= 1e3 {
-        (hz / 1e3, "kS/s")
-    } else {
-        (hz, "S/s")
-    };
-    format!("{} {u}", trim(v, 3))
-}
+pub use wireskein_capture::fmt_rate;
 
 /// Seconds as text, short: "0.1 s", "2.5 ms".
 pub fn fmt_secs(s: f64) -> String {

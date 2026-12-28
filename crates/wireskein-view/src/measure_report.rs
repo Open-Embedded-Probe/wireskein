@@ -326,7 +326,9 @@ impl Report {
         let t = crate::time::fmt_time;
         let mut out = format!("part {}, {} .. {}\n", self.part, t(self.range.0), t(self.range.1));
         if self.items.is_empty() {
-            out.push_str("no items of one's own (view/measures.json)\n");
+            out.push_str(
+                "nothing to measure: the recording keeps no items (add them in the app, or give --measures FILE.py)\n",
+            );
         }
         let w = self
             .items

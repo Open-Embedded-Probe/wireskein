@@ -13,6 +13,7 @@ much evidence, but it is what the test asked for).
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -2463,6 +2464,30 @@ def with_defaults(x: dict) -> dict:
     return {**full, **x}
 
 
+# the keys any check takes beside its own (runlog.trim's, the notices' limits, and a note, read by nobody)
+ANY_CHECK = ("kind", "threshold", "trim_s", "trim_periods", "notices", "note")
+
+
+@functools.cache
+def _check_keys() -> dict:
+    """The keys each kind of check needs and takes, as its builder in wireskein.runlog names them (the Rust verify's
+    too; tests/test_verify.py holds the file to the builders)."""
+    return json.loads((Path(__file__).parent / "decl/check_keys.json").read_text(encoding="utf-8"))
+
+
+def _wrong_keys(x: dict) -> str | None:
+    """What is wrong with a check's keys, or None: one it does not take (a slip of the pen would otherwise leave that
+    part of the check out, and the rest OK), or one it cannot go without."""
+    of = _check_keys().get(x["kind"])
+    if of is None:
+        return None
+    odd = [k for k in x if k not in of["takes"] and k not in ANY_CHECK]
+    if odd:
+        return f"no key {', '.join(odd)} in {x['kind']} (it takes: {', '.join(of['takes'])})"
+    miss = [k for k in of["needs"] if x.get(k) is None]
+    return f"{x['kind']} needs {', '.join(miss)}" if miss else None
+
+
 def _judge(cap: Capture, x: dict, pins: set[str]):
     x = with_defaults(x)
     """(ok, measured, why) of one check on one capture."""
@@ -2696,6 +2721,9 @@ def _verify(run_dir: Path, step=None) -> dict:
             if not first.meta.get("complete", True):
                 results.append(Result(path, c, "capture", False, reason=_lost(first)))
         for x in spec["checks"]:
+            if (wrong := _wrong_keys(x)) is not None:
+                results.append(Result(path, None, x["kind"], False, x, reason=wrong))
+                continue
             pins = _pins_of(x)
             hit = [(c, cap, alt, clipped) for c, cap, alt, clipped in loaded
                    if pins <= {ch.name for ch in cap.channels} | {a.name for a in cap.analog}

@@ -255,7 +255,7 @@ impl Args {
                 continue;
             }
             if a == "-h" || a == "--help" {
-                print_usage(takes);
+                print_usage();
                 std::process::exit(0);
             }
             let (name, inline) = match a.split_once('=') {
@@ -300,7 +300,7 @@ impl Args {
 }
 
 /// A subcommand's -h / --help: what it takes, on stdout (exit 0, as argparse's).
-fn print_usage(takes: &Takes) {
+fn print_usage() {
     let mut it = std::env::args().skip(1);
     let mut cmd = String::new();
     while let Some(a) = it.next() {
@@ -311,22 +311,10 @@ fn print_usage(takes: &Takes) {
             break;
         }
     }
-    println!("usage: {PROG} {cmd} [options] ...");
-    let mut opts: Vec<String> = takes.flags.iter().map(|f| f.to_string()).collect();
-    opts.extend(takes.values.iter().map(|v| format!("{v} VALUE")));
-    opts.extend(takes.lists.iter().map(|(l, n)| match n {
-        Some(n) => format!("{l} VALUE x{n}"),
-        None => format!("{l} VALUE ..."),
-    }));
-    if !opts.is_empty() {
-        println!();
-        println!("options:");
-        for o in opts {
-            println!("  {o}");
-        }
+    match help_of(&cmd) {
+        Some(all) => print!("{}", all.replace("{PROG}", PROG)),
+        None => println!("usage: {PROG} {cmd} [options] ..."),
     }
-    println!();
-    println!("What each one means: `wireskein {cmd} -h` and docs/interface.md.");
 }
 
 /// A usage error (argparse's): exit 2.
@@ -336,7 +324,9 @@ pub fn usage_error(cmd: &str, msg: &str) -> ExitCode {
     } else {
         format!("{PROG} {cmd}")
     };
-    eprintln!("usage: {at} ... (see {PROG} --help)");
+    if !cmd.is_empty() {
+        eprintln!("usage: {at} ... (see {at} -h)");
+    }
     eprintln!("{at}: error: {msg}");
     ExitCode::from(2)
 }
@@ -404,17 +394,69 @@ pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
     };
     let t = body.trim();
     if t.starts_with('{') || t.starts_with('[') {
-        return serde_json::from_str(t)
-            .map_err(|e| format!("--hint: not JSON ({e}); give JSON, @file.json or protocol names"));
+        let doc: serde_json::Value = serde_json::from_str(t)
+            .map_err(|e| format!("--hint: not JSON ({e}); give JSON, @file.json or protocol names"))?;
+        let names = doc["protocols"].as_array().into_iter().flatten();
+        known_protocols(names.filter_map(|x| x.as_str()), "--hint")?;
+        return Ok(doc);
     }
     let names: Vec<&str> = t.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
-    if names.is_empty() || !names.iter().all(|x| x.chars().all(|c| c == '_' || c.is_alphanumeric())) {
+    if names.is_empty()
+        || !names
+            .iter()
+            .all(|x| x.chars().all(|c| matches!(c, '_' | '.') || c.is_alphanumeric()))
+    {
         return Err(format!(
             "--hint: {} is neither JSON nor protocol names",
             wireskein_io::j::py_str_repr(text)
         ));
     }
+    known_protocols(names.iter().copied(), "--hint")?;
     Ok(serde_json::json!({ "protocols": names }))
+}
+
+/// A protocol name that is none of WireSkein's buses, nor a definitions directory's (one with a dot), is refused: the
+/// analysis would look for nothing and say that there is no bus. `given`: the option it came by.
+pub fn known_protocols<'a>(names: impl Iterator<Item = &'a str>, given: &str) -> Result<(), String> {
+    let mut buses: Vec<String> = wireskein_view::protocols::protocols()
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    buses.sort_unstable();
+    let names: Vec<&str> = names.collect();
+    if names.iter().any(|n| n.contains('.')) {
+        let text = |t: &serde_json::Value, k: &str| t[k].as_str().unwrap_or("").to_string();
+        let mut own: Vec<String> = defs()
+            .tables
+            .iter()
+            .filter_map(|t| wireskein_core::declared::Declared::parse(&text(t, "text"), &text(t, "path")).ok())
+            .map(|t| t.name.clone())
+            .collect();
+        own.sort_unstable();
+        buses.extend(own);
+    }
+    let there: Vec<&str> = buses.iter().map(String::as_str).collect();
+    for n in names {
+        if there.contains(&n) {
+            continue;
+        }
+        if n.ends_with(".json") {
+            return Err(format!("{given}: a file is written with an @: {given} @{n}"));
+        }
+        let over = wireskein_view::protocols::over(n);
+        if !over.is_empty() {
+            return Err(format!(
+                "{given}: {n} is read from what a bus carries: name the bus ({})",
+                over.join(", ")
+            ));
+        }
+        return Err(format!(
+            "{given}: no protocol {n}{} (those there are: {})",
+            meant(n, &there),
+            there.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// The hints a recording keeps (`view/hints.json`, docs/wireskein-format.md §5.6: its `hints`); None when it keeps
@@ -463,17 +505,29 @@ pub fn hint_j(text: Option<&str>, hints: &serde_json::Value) -> wireskein_io::j:
     .unwrap_or_else(|| wireskein_io::write::j_of(hints))
 }
 
+/// The commands, then each one's options, each after a line `%% COMMAND` (written by tools/cli_help.py from Python's
+/// parser).
+const HELP: &str = include_str!("help.txt");
+
+/// A command's help; the list of the commands for "".
+fn help_of(cmd: &str) -> Option<&'static str> {
+    let mut each = HELP.split("%% ").filter_map(|x| x.split_once('\n'));
+    Some(each.find(|(name, _)| *name == cmd)?.1)
+}
+
 fn help() {
-    println!(
-        "usage: {PROG} [--version] {{analyze,decode,segments,verify,survey,convert,info,states,annotate,align,note,attach,capture,measure,summary,image}} ..."
-    );
+    println!("usage: {PROG} FILE");
+    println!("       {PROG} [--definitions DIR] COMMAND ...");
     println!();
-    println!("WireSkein's command line in Rust: the subcommands of `wireskein` with the same arguments and output.");
+    println!("FILE alone is what `summary FILE` says: what the recording holds. The commands:");
+    println!();
+    println!("{}", help_of("").unwrap_or_default());
+    println!("{PROG} COMMAND --help: the command's options.");
     println!(
-        "--definitions DIR (repeatable, before the subcommand; WIRESKEIN_DEFINITIONS too): a definitions directory's \
-         device packs (devices/), protocol tables (protocols/) and marker dialects (markers/)."
+        "--definitions DIR (repeatable; WIRESKEIN_DEFINITIONS too): a definitions directory's device packs (devices/), \
+         protocol tables (protocols/) and marker dialects (markers/)."
     );
-    println!("Python's only (use `wireskein`): gui, mcp; capture from a probe only oep-client-python reaches.");
+    println!("Only in Python's `wireskein`: gui, mcp, and capture from a probe only oep-client-python reaches.");
 }
 
 /// `wireskein verify`: the lines, the summary, the report and JUnit when asked; 1 when the run fails.
@@ -486,16 +540,17 @@ impl Drop for TempDir {
     }
 }
 
-/// `verify --checks`: JSON or @FILE, an array of checks or {"checks": [...]} (run format §2.3; Python's `_checks`).
+/// `verify --checks`: JSON, @FILE or FILE, an array of checks or {"checks": [...]} (run format §2.3; Python's `_checks`).
 fn checks_of(text: &str) -> Result<wireskein_verify::J, String> {
     use wireskein_verify::J;
-    let text = match text.strip_prefix('@') {
+    let bare = !text.trim_start().starts_with(['[', '{']) && std::path::Path::new(text).is_file();
+    let text = match text.strip_prefix('@').or(bare.then_some(text)) {
         Some(f) => {
             std::fs::read_to_string(f).map_err(|e| wireskein_io::attach::os_error(&e, std::path::Path::new(f)))?
         }
         None => text.to_string(),
     };
-    let doc = J::parse(&text).map_err(|_| "argument --checks: not JSON".to_string())?;
+    let doc = J::parse(&text).map_err(|_| "argument --checks: not JSON, nor a file".to_string())?;
     let doc = match doc.get("checks") {
         J::List(_) if matches!(doc, J::Dict(_)) => doc.get("checks").clone(),
         _ => doc,
@@ -539,6 +594,10 @@ fn verify_cmd(args: &[String]) -> ExitCode {
     // one capture against a list of checks: a run of its own in a directory let go after
     let mut tmp = None;
     let at = match a.get("--checks") {
+        None if run.is_file() && run.file_name().is_some_and(|n| n != "run.json") => {
+            let why = "is a capture, not a run: say what to check with --checks";
+            return fail("verify", &format!("{} {why}", run.display()));
+        }
         None => run.to_path_buf(),
         Some(text) => {
             if run.is_dir() || run.file_name().is_some_and(|n| n == "run.json") {
@@ -636,7 +695,7 @@ const COMMANDS: [&str; 18] = [
 ];
 
 /// The command a word that is none was meant to be: two letters apart at most (Python's `cli._with_command`).
-fn meant(word: &str) -> Option<&'static str> {
+fn meant(word: &str, choices: &[&str]) -> String {
     let apart = |to: &str| {
         let to: Vec<char> = to.chars().collect();
         let mut row: Vec<usize> = (0..=to.len()).collect();
@@ -649,12 +708,12 @@ fn meant(word: &str) -> Option<&'static str> {
         }
         row[to.len()]
     };
-    COMMANDS
+    choices
         .iter()
         .map(|c| (apart(c), *c))
         .filter(|(d, _)| *d <= 2)
         .min()
-        .map(|(_, c)| c)
+        .map_or(String::new(), |(_, c)| format!(", did you mean {c}?"))
 }
 
 fn main() -> ExitCode {
@@ -763,7 +822,7 @@ fn run() -> ExitCode {
             &format!(
                 "no such command: {}{} (choose from {})",
                 wireskein_io::j::py_str_repr(cmd),
-                meant(cmd).map_or(String::new(), |m| format!(", did you mean {m}?")),
+                meant(cmd, &COMMANDS),
                 COMMANDS.join(", ")
             ),
         ),

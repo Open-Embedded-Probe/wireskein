@@ -1,0 +1,396 @@
+%% 
+  analyze    find the buses by itself and decode them, as JSON (wireskein-analysis/1)
+  decode     decode the buses you name, on the lines you name, as JSON (wireskein-analysis/1)
+  segments   the marker segment tree with per-segment activity and decoded items
+  verify     check a recorded test run, or one capture (--checks), against what should be there: OK
+             / NG
+  survey     an overview of a capture read once (any length): how each line moves, its stills,
+             free-running lines, trembling ones (wireskein-survey/1)
+  convert    convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT
+             ends in .sr / .vcd / .csv, else WireSkein)
+  capture    capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)
+  states     each logic line as its stretches (levels, waves) and the odd pulses between them
+  measure    the measurements set up in the app and kept in a recording (or given by --setup),
+             worked out and held to their limits; exit 1 on one outside
+  image      a recording's waveform alone as a picture (SVG): the ruler, the lanes, the buses read;
+             in color on white or black, or black and greys for print
+  summary    a recording's or a test run's summary (wireskein-summary/1): the recording, the buses
+             found, how well they read, the verdict; exit 1 on lost data or a verdict that fails
+  info       what a WireSkein file holds: channels, rates, metadata, attachments, notes
+  note       append a note to a WireSkein file (its log is append-only)
+  attach     store a free-form file in a WireSkein file as attach/NAME
+  annotate   decoding results as rows for the viewer (decode/annotations.json)
+  align      align analog tracks to the logic ticks by a signal on both (attach/alignment.json)
+
+%% analyze
+usage: {PROG} analyze CAPTURE [options]
+
+find the buses by itself and decode them, as JSON (wireskein-analysis/1)
+
+options:
+  --mode {final,all,select}
+                          final (default): each bus's last layer, what it says; all: every layer
+                          below it as well, with the evidence; select: the layers --select names
+  --select [PROTOCOL.LAYER ...]
+                          the layers to give, such as i2c.transactions uart.lines "spi.*"
+  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
+                          [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
+                          or saved (the hints the recording keeps, view/hints.json)
+  --alternatives          give the other readings each bus's lines could have as well
+  --depth {transport,frames,protocol,device}
+                          how far up the interpretation goes in final mode
+  --devices [PATTERN ...]
+                          device packs to use, paths under decl/devices: "i2c/**" "i2c/sensirion/*"
+                          "!spi/**"
+  --out OUT               write the document to this file, not to stdout
+  --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
+                          read this analog channel as logic at V (repeatable; those that are digital
+                          signals are read at a threshold found from their samples unless off)
+  --window FROM TO        only items inside this time range (e.g. 1ms 5ms; a plain number is
+                          seconds)
+  --segment PATH          only items inside a marker segment, e.g. "session/pwm/1kHz-25[1]" (glob;
+                          first match)
+  --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} (default: found
+                          automatically)
+  --split SPLIT           a capture of more changes than max_edges is read in pieces cut where the
+                          lines are quiet: "off" (read whole), or KEY=VALUE,... of max_edges,
+                          search_from, gap_min, similar, min_edges, overlap_edges, noise_max,
+                          noise_share, watch=A;B, ignore=A;B, cuts=T1;T2 (wireskein.split)
+  --items ITEMS           a capture read in pieces: write the decoded items here as they are read
+                          (ndjson)
+  --pins PINS             only these channels, comma-separated (the others are dropped before
+                          anything reads them)
+  --part PART             only this part (from 0) of a capture in parts; needed for --window /
+                          --segment when there are several
+  --events                with --segment: include text lines as events (always included in --mode
+                          all)
+  --require PROTOCOL[(ROLE=LINE,...)]
+                          a bus that must be found in every part read (a claim confirmed or likely,
+                          on those lines when given); one not found is said on stderr and the exit
+                          is 1, the document written all the same (repeatable)
+
+%% decode
+usage: {PROG} decode CAPTURE --spec JSON [options]
+
+decode the buses you name, on the lines you name, as JSON (wireskein-analysis/1)
+
+options:
+  --spec JSON             {"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]};
+                          @FILE or a file path
+  --out OUT               write the document to this file, not to stdout
+  --split SPLIT           a capture of more changes than max_edges is read in pieces cut where the
+                          lines are quiet: "off" (read whole), or KEY=VALUE,... of max_edges,
+                          search_from, gap_min, similar, min_edges, overlap_edges, noise_max,
+                          noise_share, watch=A;B, ignore=A;B, cuts=T1;T2 (wireskein.split)
+  --items ITEMS           write the decoded items to this file as they are read (one JSON object a
+                          line: bus, layer, the item), the document giving their counts: a capture
+                          whose items are more than memory
+  --pins PINS             only these channels, comma-separated (the others are dropped before
+                          anything reads them)
+  --threshold NAME=V|NAME=LOW,HIGH
+                          read this analog channel as logic at V (repeatable; the spec's
+                          `thresholds`; one the spec names is read at a threshold found from its
+                          samples otherwise)
+
+%% segments
+usage: {PROG} segments CAPTURE [options]
+
+the marker segment tree with per-segment activity and decoded items
+
+options:
+  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
+                          [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
+                          or saved (the hints the recording keeps, view/hints.json)
+  --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
+                          read this analog channel as logic at V (repeatable; those that are digital
+                          signals are read at a threshold found from their samples unless off)
+  --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} (default: found
+                          automatically)
+  --results               include the decoded items of each segment
+  --events                include text lines (commands, responses, child markers) as events
+  --out OUT               write the document to this file, not to stdout
+
+%% verify
+usage: {PROG} verify RUN [options]
+
+check a recorded test run, or one capture (--checks), against what should be there: OK / NG
+
+  RUN                     run directory with run.json, or a capture file with --checks
+
+options:
+  --checks JSON|FILE      check this capture file against these checks (an array, or {"checks":
+                          [...]}; run format 2.3): one section named after the file
+  -q, --quiet             only the results that are not OK, and the summary line
+  --suite NAME            the JUnit test suite's name (default: wireskein verify and the run's own
+                          name)
+  --junit JUNIT           also write JUnit XML; - for stdout
+  --json JSON             write the full report (with measured values); - for stdout
+  --log                   include the host log (markers, commands, replies) in --json
+  --allow-unchecked       checks that could not be made (a pin not captured, ...) do not fail the
+                          run
+  -v, --verbose           list each notice under its result
+  --mark                  write the notices and the changes found into the capture files' markers
+                          (for the viewer)
+
+%% survey
+usage: {PROG} survey CAPTURE [options]
+
+an overview of a capture read once (any length): how each line moves, its stills, free-running
+lines, trembling ones (wireskein-survey/1)
+
+options:
+  --part PART             the part surveyed (a capture of several parts needs it)
+  --pins PINS             only these channels, comma-separated (the others are dropped before
+                          anything reads them)
+  --bins BINS             activity bins over the time
+  --top TOP               longest stills kept
+  --plan                  also the pieces a long capture is cut into
+  --split SPLIT           with --plan: a capture of more changes than max_edges is read in pieces
+                          cut where the lines are quiet: "off" (read whole), or KEY=VALUE,... of
+                          max_edges, search_from, gap_min, similar, min_edges, overlap_edges,
+                          noise_max, noise_share, watch=A;B, ignore=A;B, cuts=T1;T2
+                          (wireskein.split)
+  --json                  the document (default: lines to read)
+  --out OUT               write the document here
+
+%% convert
+usage: {PROG} convert input [input ...] OUTPUT [options]
+
+convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr
+/ .vcd / .csv, else WireSkein)
+
+  input [input ...]       a recording; or CSVs saved at one time, a file a channel (an
+                          oscilloscope's), made one
+  OUTPUT                  the file to write: its extension says the format
+
+options:
+  --from FROM_S           seconds from the capture's start: write from there (an excerpt;
+                          meta.excerpt says where)
+  --to TO_S               seconds from the capture's start: write up to there
+  --pins PINS             only these channels, comma-separated (the others are dropped before
+                          anything reads them); written without the others
+  --part PART             of a capture in parts (wireskein-format §3.4): write this one (from 0) on
+                          its own; .sr and VCD hold one gapless run
+  --every EVERY           seconds: a CSV (OUT.csv) of a row at each such interval (rounded to whole
+                          ticks), each line's level and value there, instead of a row where any
+                          changes
+
+%% capture
+usage: {PROG} capture [options]
+
+capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)
+
+options:
+  --list                  list the devices the Rust drivers see now (SOURCE<TAB>LABEL; --source KIND
+                          narrows) and stop
+  --source SOURCE         oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|tty:PATH], a
+                          serial port, tcp://HOST:PORT), sigrok:<driver> or demo:<options> (the demo
+                          device, no hardware: the Rust core's)
+  --fast FAST             oep: the rates a UART probe's link is raised to for reading back (default:
+                          1.5M / 921600 / 500000 as the client's record of this port and probe says;
+                          0 keeps the boot speed; RATE,RATE tries those)
+  --channels CHANNELS     logic: "NAME=ID,..." (ID: an OEP probe channel name or line label, GPIO47
+                          / x035.scl; a sigrok channel) or "ID,..."; NAME=ID/MODE:D reduces a line
+                          over intervals of D samples (OEP capture format 1): sample (every Dth),
+                          any_high, any_low, change_latch - e.g. CS=5/any_low:8
+  --analog ANALOG         analog: "NAME=ID[@FRONTEND],..." (FRONTEND: the input range number, OEP)
+  --analog-rate ANALOG_RATE
+                          analog samples per second (default: --rate)
+  --analog-samples ANALOG_SAMPLES
+                          default: as long as the logic capture
+  --rate RATE             logic samples per second, e.g. 20M, 500k (analog too unless --analog-rate)
+  --samples SAMPLES       logic samples, e.g. 1M, 200000 (analog only: --analog-samples does)
+  --trigger TRIGGER       NAME:rise|fall|both|high|low on a logic channel, or
+                          NAME:rise|fall|high|low:VOLTS on an analog one (crossing or staying beyond
+                          it); with analog channels every track is cut on the one event (OEP
+                          capture-group trigger source). Default: start at once
+  --mode {oneshot,stream,repeat}
+                          oneshot (--samples, in the probe's memory), stream (--duration, sent as it
+                          is taken: longer than the probe's memory; logic channels started at once)
+                          or repeat (--segments acquisitions of --samples: with --trigger one per
+                          trigger, into one file as its parts); default oneshot, stream with
+                          --soft-trigger
+  --segments SEGMENTS     repeat: how many acquisitions; --soft-trigger: how many windows (default
+                          1; 0: until --duration)
+  --soft-trigger SPEC     a stream's trigger decided on the host, for a device that streams (the
+                          Rust drivers): a pattern 'A=rise,B=1', a width 'A=fall,pulse(A)>10us',
+                          stages 'A=rise; B=fall,within=5us', a decoded value
+                          'uart(RX,115200)=0x55', 'i2c(SCL,SDA)=0x50/w', 'spi(CLK,MOSI,CS)=0xa5';
+                          only the windows around it are kept (docs/capturing.md)
+  --post POST             --soft-trigger: samples (or a time, 1ms) kept after each trigger
+  --duration DURATION     stream: how long, e.g. 2s, 500ms
+  --glitch-filter NS      oep: the probe drops pulses shorter than NS on every logic line (steadier
+                          reading; spikes under it are not seen, so not judged: the width used goes
+                          to meta.probe.glitch_filter_ns); a probe takes only the widths it has (a
+                          P4 / P4X: 25), another is refused when the acquisition is configured
+  --on-loss {stop,continue}
+                          stream: when the probe drops data, stop there (default) or go on to the
+                          end; either way what was taken is kept and the capture fails (exit 1)
+  --keep {all,losses}     stream: keep every line's samples (default), or only the tally of what
+                          came and what was lost - each loss's place, length and cause, the link's
+                          counts - as JSON in -o (.json), nothing written to disk while it runs (the
+                          Rust drivers; docs/interface.md)
+  --pretrigger PRETRIGGER
+                          samples kept before the trigger (with --soft-trigger: or a time, 20us)
+  --arm {pretrigger,now}  look for the trigger once the pretrigger is there (default: always that
+                          many samples before it) or at once (an early trigger leaves fewer; OEP
+                          trigger_opts arm 0)
+  --timeout TIMEOUT       seconds to wait for the capture (default 10)
+  --preset FILE           capture as a preset of the app's presets file says (its device unless
+                          --source, its lines, rate, length, mode and trigger; what to measure and
+                          the pass conditions kept in the recording and judged, exit 1 when they
+                          fail: docs/app.md §3.3)
+  --preset-name NAME      --preset: the preset of that name (needed when the file has more than one)
+  --note NOTE             a note stored with the capture
+  --threshold VOLTS       the logic threshold, for a device that sets one (the Rust drivers; e.g.
+                          1.4 or 1.4V)
+  -o, --output OUTPUT     OUT.wireskein (or OUT.sr)
+
+%% states
+usage: {PROG} states FILE [options]
+
+each logic line as its stretches (levels, waves) and the odd pulses between them
+
+  FILE                    a capture, or a run directory (with --section)
+
+options:
+  --section SECTION       a run's segments by path (a glob, e.g. 'pwm*/value=*'): each on the
+                          capture that holds it
+  --pin PIN               only this channel (repeatable)
+  --part PART             only this part (from 0)
+  --tol TOL               pulses alike within this share of the period (default 0.02)
+  --min-periods MIN_PERIODS
+                          periods that make a wave (default 3)
+  --max-odd MAX_ODD       odd pulses in a row kept one by one up to this many, more as one stretch
+                          of activity (0: always one by one; default 3)
+  --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
+                          read this analog channel of a capture as logic at V (repeatable; those
+                          that are digital signals are read at a threshold found from their samples
+                          unless off)
+  --json                  the stretches as JSON
+
+%% measure
+usage: {PROG} measure FILE [options]
+
+the measurements set up in the app and kept in a recording (or given by --setup), worked out and
+held to their limits; exit 1 on one outside
+
+  FILE                    a recording, or a run's directory (each of its sections)
+
+options:
+  --part PART             the part (from 0)
+  --sections              each section the recording keeps (verify/verdicts.json, written by verify
+                          --mark) as a window
+  --section GLOB          only the sections whose path matches (a glob, e.g. 'pwm*/value=*'; by
+                          section by itself)
+  --from START            the window's start, seconds (by section: from each section's start)
+  --to END                the window's end, seconds (by section: from each section's start, cut at
+                          its end)
+  --measures FILE.py      a file of Python's functions for the items of provider python (repeatable;
+                          else WIRESKEIN_MEASURES)
+  --json                  as JSON (wireskein-measures/1)
+  --all                   the whole table too (JSON)
+  --setup FILE            the items, quantities and limits of this wireskein-view-measures/1 file in
+                          place of the recording's view/measures.json (as unzip -p FILE
+                          view/measures.json gives it)
+  --save                  write the --setup into the recording (view/measures.json)
+  --out OUT               write it to this file
+
+%% image
+usage: {PROG} image FILE -o, --output OUT.svg [options]
+
+a recording's waveform alone as a picture (SVG): the ruler, the lanes, the buses read; in color on
+white or black, or black and greys for print
+
+options:
+  -o, --output OUT.svg    - for stdout
+  --part PART             the part (from 0)
+  --from T                from this time (1.5ms; default: the start)
+  --to T                  to this time (default: the end)
+  --lines D0,D1           only these channels, in this order
+  --plain                 the lines alone, no bus read
+  --theme {light,dark,mono,auto}
+                          color on white, color on black, black and greys on white (print), or as
+                          the reader's system (default: light)
+  --width WIDTH           px (default: 1000)
+  --height HEIGHT         px (default: as tall as its lanes)
+  --lang {en,ja}          the language of the words in it (default: en)
+
+%% summary
+usage: {PROG} summary TARGET [TARGET ...] [options]
+
+a recording's or a test run's summary (wireskein-summary/1): the recording, the buses found, how
+well they read, the verdict; exit 1 on lost data or a verdict that fails
+
+  TARGET [TARGET ...]     a recording, or a run's directory (its verdict); several are read one
+                          after another
+
+options:
+  --json                  the document, one a line for each target (default: lines to read)
+  --part PART             the part (from 0) of a recording in parts (default: 0)
+  --window FROM TO        only the items inside this time range of the part
+  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
+                          [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
+                          or saved (the hints the recording keeps, view/hints.json)
+  --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
+                          read this analog channel as logic at V (repeatable; those that are digital
+                          signals are read at a threshold found from their samples unless off)
+  --allow-unchecked       a run's checks not made do not fail it
+
+%% info
+usage: {PROG} info FILE [options]
+
+what a WireSkein file holds: channels, rates, metadata, attachments, notes
+
+options:
+
+%% note
+usage: {PROG} note FILE TEXT [options]
+
+append a note to a WireSkein file (its log is append-only)
+
+options:
+  --json                  TEXT is JSON, stored as such
+  --kind KIND             a label stored with the note (e.g. analysis, setup)
+
+%% attach
+usage: {PROG} attach FILE NAME [SRC] [options]
+
+store a free-form file in a WireSkein file as attach/NAME
+
+  FILE
+  NAME                    the name it is kept under: attach/NAME
+  [SRC]                   the file to store (or --text)
+
+options:
+  --text TEXT             store this text, in place of a file
+  --replace               in place of what is kept under the name now
+
+%% annotate
+usage: {PROG} annotate FILE [options]
+
+decoding results as rows for the viewer (decode/annotations.json)
+
+options:
+  --save                  store them in the file
+  --hint HINT             as for analyze: JSON or @file.json
+  --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
+                          read this analog channel as logic at V (repeatable; those that are digital
+                          signals are read at a threshold found from their samples unless off)
+
+%% align
+usage: {PROG} align FILE --reference REFERENCE --via VIA [options]
+
+align analog tracks to the logic ticks by a signal on both (attach/alignment.json)
+
+options:
+  --to TO                 another WireSkein file to align this one onto (its --reference)
+  --reference REFERENCE   the logic channel (of --to, when given)
+  --via VIA               this file's channel with the same signal
+  --threshold THRESHOLD   volts for an analog --via: V, or LOW,HIGH for hysteresis
+  --max-ppm MAX_PPM       with --to: how far the two clocks may differ
+  --max-offset MAX_OFFSET
+                          how far off the start may be (e.g. 300us; a plain number is seconds;
+                          default from the probe)
+  --apply-to APPLY_TO     analog channels that get the result (default: all)
+  --save                  store it in the file as attach/alignment.json

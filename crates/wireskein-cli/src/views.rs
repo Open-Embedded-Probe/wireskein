@@ -22,7 +22,7 @@ fn survey_text(doc: &J) -> Vec<String> {
     let ticks = doc.get("ticks").f().unwrap_or(0.0);
     let part = doc.get("capture").get("part");
     let mut out = vec![format!(
-        "{}{}: {} ticks at {} Hz ({} s)",
+        "{}{}: {} ticks at {} ({} s)",
         py_str(doc.get("capture").get("file")),
         if part.is_null() {
             String::new()
@@ -30,7 +30,7 @@ fn survey_text(doc: &J) -> Vec<String> {
             format!(" part {}", py_str(part))
         },
         py_str(doc.get("ticks")),
-        g(rate, 6),
+        wireskein_capture::fmt_rate(rate),
         g(ticks / rate, 6)
     )];
     for ln in doc.get("lines").list() {

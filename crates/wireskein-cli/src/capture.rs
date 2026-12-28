@@ -32,9 +32,10 @@ pub fn parse_fast(text: Option<&str>) -> Result<Option<Vec<u32>>, String> {
         .map_err(|_| format!("ValueError: --fast {t}: 0, 1, or link rates (1500000,921600)"))
 }
 
-/// "20M", "250k", "1000" -> a count (only k / K, M and G).
+/// "20M", "250k", "1000" -> a count, a rate's unit after it or not ("20MHz", "20 MS/s"); only k / K, M and G.
 pub fn parse_count(text: &str) -> Result<u64, String> {
     let t = text.trim();
+    let t = ["Hz", "S/s", "Sps"].iter().find_map(|u| t.strip_suffix(u)).unwrap_or(t);
     let (num, suf) = match t.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
         Some((i, _)) => (t[..i].trim(), t[i..].trim()),
         None => (t, ""),
@@ -191,13 +192,28 @@ pub fn capture(args: &[String]) -> ExitCode {
         .or(preset.as_ref().map(|s| s.source.as_str()))
         .filter(|s| !s.is_empty())
     else {
-        return usage_error("capture", "the following arguments are required: --source, -o/--output");
+        let both = a.get("--output").or(a.get("-o")).is_none();
+        return usage_error(
+            "capture",
+            &format!(
+                "the following arguments are required: --source{}",
+                if both { ", -o/--output" } else { "" }
+            ),
+        );
     };
     let source = source.to_string();
     let source = source.as_str();
     let Some(output) = a.get("--output").or(a.get("-o")) else {
         return usage_error("capture", "the following arguments are required: -o/--output");
     };
+    // told before the probe is opened, not after the capture
+    let folder = match Path::new(output).parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    if !folder.is_dir() {
+        return fail(&format!("{output}: there is no folder {}", folder.display()));
+    }
     for (opt, choices) in [
         ("--mode", &["oneshot", "stream", "repeat"][..]),
         ("--on-loss", &["stop", "continue"]),
@@ -313,6 +329,17 @@ fn args_request(a: &Args) -> Result<Request, String> {
     let samples = a
         .get("--samples")
         .or(if logic { None } else { a.get("--analog-samples") });
+    if !logic && a.get("--analog").is_none() {
+        return Err(format!(
+            "give the lines to take{}, such as --channels TX=D0,RX=D1{}",
+            if stream || rate.is_some() && samples.is_some() {
+                ""
+            } else {
+                ", --rate and --samples"
+            },
+            if stream { "" } else { " --rate 1M --samples 100k" }
+        ));
+    }
     if stream && soft.is_some() && rate.is_none() {
         return Err("--soft-trigger: give --rate".into());
     }
@@ -402,7 +429,12 @@ fn args_request(a: &Args) -> Result<Request, String> {
             req.trigger = Some((parts[0].to_string(), parts[1].to_string()));
             req.trigger_volts = Some(v);
         } else {
-            let (name, kind) = t.rsplit_once(':').unwrap_or(("", t));
+            let Some((name, kind)) = t.rsplit_once(':') else {
+                return Err(format!(
+                    "trigger {t}: write NAME:KIND, such as {t}:fall (the kinds: {})",
+                    wireskein_capture::request::TRIGGERS.join(", ")
+                ));
+            };
             req.trigger = Some((name.to_string(), kind.to_string()));
         }
     }

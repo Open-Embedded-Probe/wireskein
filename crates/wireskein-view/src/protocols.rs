@@ -242,6 +242,20 @@ fn parse() -> Vec<Protocol> {
     out
 }
 
+/// The buses an upper protocol is read from (`modbus_rtu`: uart); none for a bus, or for no protocol of the ledger.
+pub fn over(name: &str) -> Vec<String> {
+    let doc: toml::Table = toml::from_str(REGISTRY).unwrap_or_default();
+    let over = doc
+        .get("protocols")
+        .and_then(|p| p.get(name))
+        .and_then(|p| p.get("over"));
+    over.and_then(|o| o.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect()
+}
+
 /// Every protocol a bus can be decoded as (the ledger's buses), the common ones first.
 pub fn protocols() -> &'static [Protocol] {
     static P: OnceLock<Vec<Protocol>> = OnceLock::new();

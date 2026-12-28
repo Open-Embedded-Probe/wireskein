@@ -45,7 +45,7 @@
 
 `checks` の各要素は `{"kind": ..., ...}` というオブジェクトです。`kind` は `becomes`、`square`、`level`、`starts`、`ends`、`only_moving`、`pulses`、`i2c`、`spi`、`qspi`、`uart`、`rs485`、`can`、`voltage`、`phase`、`skew`、`dead_time`、`i2c_timing`、`rgb_led`、`onewire`、`ir`、`lin`、`i2s`、`spdif`、`quadrature`、`sd_spi`、`protocol` のいずれかです。各チェックのキーと意味は [取り込みデータを使ったテスト](capture-test-guide.ja.md) §4 にあります（Python の `wireskein.runlog` にある同名の関数が、これらのオブジェクトを作ります）。
 
-チェックで省いたキーは、その組み立て関数（`wireskein.runlog` の同じ名前の関数）の既定値になります: `{"kind": "square", "pin": "PA1", "freq_hz": 1000}` は `square("PA1", 1000)` と同じに判定します（`freq_rel` は 0.02 など）。組み立て関数に欠かせないキー（ここでは `pin` と `freq_hz`）は書く必要があります。ほかの道具が書いたテスト実行や `wireskein verify CAPTURE --checks` では、意味のあるキーだけを書けば足ります。
+チェックで省いたキーは、その組み立て関数（`wireskein.runlog` の同じ名前の関数）の既定値になります: `{"kind": "square", "pin": "PA1", "freq_hz": 1000}` は `square("PA1", 1000)` と同じに判定します（`freq_rel` は 0.02 など）。組み立て関数に欠かせないキー（ここでは `pin` と `freq_hz`）は書く必要があります。ほかの道具が書いたテスト実行や `wireskein verify CAPTURE --checks` では、意味のあるキーだけを書けば足ります。チェックが受け取らないキー（`text` を `txt` と書いたなど）や、必要なキーの抜けは `ng` になり、理由にそのキーが出ます。チェックの一部が黙って抜け落ちることはありません。`note` は自由に使えるメモで、何も判定しません。
 
 チェックが比較する値の名前（すべてのチェックで共通の規則）:
 

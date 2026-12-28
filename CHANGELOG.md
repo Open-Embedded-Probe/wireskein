@@ -529,6 +529,16 @@
 - (JA) 直した: バスが見つからない長い記録で、区切って読むたびに全プロトコルを探し直していた。バスを探すのは最初の数区切りだけにした。
 - (EN) Fixed: a UART whose bytes are not those a check wants was told as `data differs` and nothing more. The NG says from which byte, what was wanted and what was there.
 - (JA) 直した: UART のチェックで内容が違うとき、`data differs` としか出なかった。何バイト目から違うか、期待した内容と実際の内容を示す。
+- (EN) Fixed: a key a check does not take (`txt` for `text`) was passed over in silence, and the check was OK without that part. It is an NG now that names the key and the keys the check takes; so is a needed key left out.
+- (JA) 直した: チェックのキーを打ち間違えると（`text` を `txt` など）黙って無視され、その部分を確かめないまま OK になっていた。いまは NG にして、間違ったキーと使えるキーを示す。必要なキーが抜けているときも同じ。
+- (EN) Fixed: `wireskein-rs COMMAND --help` listed the options without saying what they do.
+- (JA) 直した: `wireskein-rs コマンド --help` に、オプションの名前だけが並び、説明がなかった。
+- (EN) Fixed: a protocol name mistyped in `--hint` made the analysis say that no bus was found, and one in `decode --spec` was passed over with exit 0. It is refused now, with the name nearest to it and those there are.
+- (JA) 直した: `--hint` のプロトコル名を打ち間違えるとバスが見つからないという結果になり、`decode --spec` では読まないまま終了コード 0 になっていた。いまはエラーにして、近い名前と使える名前を示す。
+- (EN) Fixed: `capture` into a folder that is not there said so only after the capture. It says so before the probe is opened; a trigger written wrong, a channel named twice and lines left out are each told on their own.
+- (JA) 直した: `capture` の保存先のフォルダがないとき、取り込みが終わってからエラーになっていた。プローブを開く前に知らせる。トリガーの書き間違い、チャンネル名の重複、チャンネルの指定忘れも、それぞれ何が違うかを示す。
+- (EN) Fixed: the line that sums up a capture or a conversion gave its rate as `1e+06 Hz`; it says `1 MS/s`.
+- (JA) 直した: 取り込みや変換の結果の行で、サンプリングレートが `1e+06 Hz` と表示されていた。`1 MS/s` と表示する。
 
 ## 0.1.5
 - (EN) Fix, capture from an OEP probe over USB: the IN transfers fit the host's usbfs limit, and a transfer refused for its memory is tried again (rust plan notes §92; [oep]'s WeAct LA V2 at 16 x 200 MS/s, `--keep losses` for 120 s, ended after 63 s with `the link failed: USB write: unknown (errno 12)` - usbfs_memory_mb was 16, shared by the host's processes, and 60 x 256 KiB IN transfers held 15 MiB of it). On Linux the depth and size come from `/sys/module/usbcore/parameters/usbfs_memory_mb` (the limit less a quarter of it, 2 MiB at least, and 64 KiB for the writes: 47 x 256 KiB at 16 MiB; a SuperSpeed device's transfers halved, to 32 KiB, before fewer than 16 fit; never more than before; not read, or 0, as before: `transport::urbs_within`); meta.probe.link.usb says `usbfs_limit_mb`, `urb_budget` and `plan`. An OUT write (a command, a keepalive) or an IN transfer refused with ENOMEM is tried again, 5-100 ms apart, for 2 s at most (`no_room`: `in_again`, `out_again`, `wait_ms`, `given_up`); only then does the write fail (its error now says usbfs had no room) or the IN side end (`failed`, and the link's error says why). The USB gaps (`gap_max_ms`, `gap_max_at_ms`, `gap_max_after`, `gap_tail_ms`) are a stream's only, from its start to its last byte: a keepalive's answers while the record was put together after it were counted (`gap_max_ms` 1011.6 at 85 s of a 30 s stream). New `gaps`: the five longest, each with the host's clock (`unix_ms`), where (`at_ms`, `after`) and the transfers queued through it and when it ended (`inflight_before`, `inflight_after`), so a host that stopped taking transfers back can be found later

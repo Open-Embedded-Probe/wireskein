@@ -208,9 +208,10 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
 
 def text(doc: dict) -> list[str]:
     """The overview as lines to read."""
+    from .summary import fmt_rate
     rate = doc["rate_hz"]
     part = f" part {doc['capture']['part']}" if doc["capture"].get("part") is not None else ""
-    out = [f"{doc['capture']['file']}{part}: {doc['ticks']} ticks at {rate:g} Hz ({doc['ticks'] / rate:.6g} s)"]
+    out = [f"{doc['capture']['file']}{part}: {doc['ticks']} ticks at {fmt_rate(rate)} ({doc['ticks'] / rate:.6g} s)"]
     for ln in doc["lines"]:
         act = np.asarray(ln["activity"])
         busy = float(np.mean(act > 0)) if len(act) else 0.0

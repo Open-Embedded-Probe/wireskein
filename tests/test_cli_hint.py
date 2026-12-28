@@ -15,7 +15,23 @@ def test_names_and_json(tmp_path):
 
 
 def test_bad_hint_says_why():
-    with pytest.raises(SystemExit, match="not JSON"):
+    with pytest.raises(ValueError, match="not JSON"):
         parse_hint('{"protocols": [')
-    with pytest.raises(SystemExit, match="neither JSON nor protocol names"):
+    with pytest.raises(ValueError, match="neither JSON nor protocol names"):
         parse_hint("rv swd!")
+    with pytest.raises(ValueError, match="no protocol uatr, did you mean uart"):
+        parse_hint("spi,uatr")
+    with pytest.raises(ValueError, match="no protocol nosuch \\(those there are: "):
+        parse_hint('{"protocols": ["nosuch"]}')
+    with pytest.raises(ValueError, match="modbus_rtu is read from what a bus carries: name the bus \\(uart\\)"):
+        parse_hint("modbus_rtu")
+    with pytest.raises(ValueError, match="--hint @hints.json"):
+        parse_hint("hints.json")
+
+
+def test_a_definitions_directorys_protocol_is_a_name(monkeypatch):
+    from wireskein import plugins
+    monkeypatch.setattr(plugins, "protocols", lambda: {"acme.link": None})
+    assert parse_hint("acme.link") == {"protocols": ["acme.link"]}
+    with pytest.raises(ValueError, match="no protocol acme.lnk, did you mean acme.link"):
+        parse_hint("acme.lnk")

@@ -61,6 +61,7 @@ from ._engine import export, markers
 
 
 
+OUT_HELP = "write the document to this file, not to stdout"
 HINT_HELP = ('protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols": [...], "pins": {pin: {"protocol", '
              '"role", "baud"}}, ...}), or @file.json, or saved (the hints the recording keeps, view/hints.json)')
 
@@ -74,13 +75,42 @@ def parse_hint(text: str | None) -> dict | None:
     t = text.strip()
     if t[:1] in "{[":
         try:
-            return json.loads(t)
+            doc = json.loads(t)
         except json.JSONDecodeError as e:
-            raise SystemExit(f"--hint: not JSON ({e.msg} at {e.pos}); give JSON, @file.json or protocol names")
+            raise ValueError(f"--hint: not JSON ({e.msg} at {e.pos}); give JSON, @file.json or protocol names")
+        names = doc.get("protocols") if isinstance(doc, dict) else None
+        _known_protocols(names if isinstance(names, list) else [])
+        return doc
     names = [x.strip() for x in t.split(",") if x.strip()]
-    if not names or not all(x.replace("_", "").isalnum() for x in names):
-        raise SystemExit(f"--hint: {text!r} is neither JSON nor protocol names")
+    if not names or not all(x.replace("_", "").replace(".", "").isalnum() for x in names):
+        raise ValueError(f"--hint: {text!r} is neither JSON nor protocol names")
+    _known_protocols(names)
     return {"protocols": names}
+
+
+def _known_protocols(names: list, given: str = "--hint") -> None:
+    """A protocol name that is none of WireSkein's buses, nor a definitions directory's (one with a dot), is refused:
+    the analysis would look for nothing and say that there is no bus. `given`: the option it came by."""
+    from . import plugins
+    buses = plugins.buses()
+    if any(isinstance(n, str) and "." in n for n in names):
+        buses += sorted(plugins.protocols())
+    for n in names:
+        if not isinstance(n, str) or n in buses:
+            continue
+        if n.endswith(".json"):
+            raise ValueError(f"{given}: a file is written with an @: {given} @{n}")
+        over = plugins.registry().get(n, {}).get("over")
+        if over:
+            raise ValueError(f"{given}: {n} is read from what a bus carries: name the bus ({', '.join(over)})")
+        raise ValueError(f"{given}: no protocol {n}{_meant(n, buses)} (those there are: {', '.join(buses)})")
+
+
+def _meant(word: str, choices) -> str:
+    """", did you mean X?" of the choice nearest a word mistyped; "" when none is near."""
+    near = min(((_apart(word, c), c) for c in choices), default=(9, ""))
+    return f", did you mean {near[1]}?" if near[0] <= 2 else ""
+
 
 def load(path: Path):
     from .decode import _load
@@ -144,7 +174,9 @@ def image_cmd(args) -> None:
 
 def info(args) -> None:
     from . import _fileformat as fileformat
-    if fileformat.sniff(args.file) not in ("wireskein", None):
+    if fileformat.sniff(args.file) is None:
+        raise ValueError(f"{args.file}: {fileformat.not_known(args.file)}")
+    if fileformat.sniff(args.file) != "wireskein":
         raise ValueError(f"{args.file}: `info` shows a WireSkein file (.wireskein), and this is another format's: "
                          "`wireskein FILE` says what it holds")
     raw = fileformat.read_header(args.file)
@@ -303,7 +335,18 @@ def decode_cmd(args) -> None:
     from .decode import decode_file
     src = args.spec[1:] if args.spec.startswith("@") else args.spec
     try:
-        spec = json.loads(Path(src).read_text(encoding="utf-8") if not src.lstrip().startswith("{") else src)
+        if not src.lstrip().startswith("{"):
+            if not Path(src).is_file():
+                raise ValueError(f"--spec: neither JSON nor a file: {src}")
+            src = Path(src).read_text(encoding="utf-8")
+        try:
+            spec = json.loads(src)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"--spec: not JSON: {e}") from None
+        if not isinstance(spec, dict):
+            raise ValueError('--spec: not an object: {"buses": [...]}')
+        _known_protocols([b.get("protocol") for b in spec.get("buses") or [] if isinstance(b, dict)
+                          and b.get("protocol")], "--spec")
         if args.threshold:
             spec = {**spec, "thresholds": {**(spec.get("thresholds") or {}), **_decode_thresholds(args.threshold)}}
         doc = decode_file(args.capture, spec, args.split, _pins(args.pins), args.items)
@@ -623,11 +666,17 @@ def align_cmd(args) -> None:
         print(f"saved as attach/{align.NAME}")
 
 
+def _channels(logic: int, analog: int = 0) -> str:
+    """How many channels, in words: "1 logic channel", "8 logic + 1 analog channels"."""
+    kinds = [f"{analog} analog"] if analog else []
+    if logic or not analog:
+        kinds.insert(0, f"{logic} logic")
+    return f"{' + '.join(kinds)} channel{'s' if logic + analog != 1 else ''}"
+
+
 def _count(cap) -> str:
     kept = {t.name for t in cap.events}
-    return (f"{len([c for c in cap.channels if c.name not in kept]) + len(cap.events)} logic"
-            + (f" ({len(cap.events)} as changes at a coarser step)" if cap.events else "")
-            + (f" + {len(cap.analog)} analog" if cap.analog else "") + " channels")
+    return _channels(len([c for c in cap.channels if c.name not in kept]) + len(cap.events), len(cap.analog))
 
 
 def gui_cmd(args) -> None:
@@ -854,6 +903,9 @@ def capture_cmd(args) -> None:
         raise SystemExit(_usage_error("capture", "the following arguments are required: "
                                       + ", ".join(n for n, v in (("--source", args.source), ("-o/--output", args.output))
                                                   if not v)))
+    folder = Path(args.output).parent
+    if not folder.is_dir():         # told before the probe is opened, not after the capture
+        raise ValueError(f"{args.output}: there is no folder {folder}")
     if by_rust:
         fast = sources.parse_fast(args.fast)
         return _capture_by_rust(args, {"channels": [], "rate_hz": 0, "timeout_s": float(args.timeout),
@@ -864,6 +916,9 @@ def capture_cmd(args) -> None:
     soft = _soft_trigger(args)
     mode = args.mode or ("stream" if soft else "oneshot")     # a software trigger is a stream's
     stream = mode == "stream"
+    if not (logic or args.analog):
+        raise ValueError("give the lines to take" + ("" if rate and samples or stream else ", --rate and --samples")
+                         + ", such as --channels TX=D0,RX=D1" + ("" if stream else " --rate 1M --samples 100k"))
     if stream and soft is not None and not rate:
         raise ValueError("--soft-trigger: give --rate")
     if stream and soft is None and not (rate and args.duration):
@@ -904,20 +959,19 @@ def capture_cmd(args) -> None:
     if raw:                 # from the header alone: a long stream's channels are not read back to say what it holds
         chans = [c for p in raw["parts"][:1] for c in p["channels"]]
         rate, meta = float(Fraction(*raw["tick_hz"])), raw.get("meta", {})
-        coarse = sum(c.get("encoding") == "events" for c in chans)
         n_analog = sum(str(c.get("encoding", "")).startswith("analog") for c in chans)
-        what = (f"{len(chans) - n_analog} logic" + (f" ({coarse} as changes at a coarser step)" if coarse else "")
-                + (f" + {n_analog} analog" if n_analog else "") + " channels")
+        what = _channels(len(chans) - n_analog, n_analog)
     else:
         from .decode import _load as load
         cap = load(out)
         rate, meta, what = cap.rate, cap.meta, _count(cap)
+    from .summary import fmt_rate
     n_parts = len(raw["parts"]) if raw else 1
     total = sum(p["ticks"] for p in raw["parts"]) if raw else cap.n_samples
     if n_parts > 1:
-        print(f"{out}: {what}, {n_parts} parts, {total} ticks taken at {rate:g} Hz ({total / rate:.6g} s)")
+        print(f"{out}: {what}, {n_parts} parts, {total} ticks taken at {fmt_rate(rate)} ({total / rate:.6g} s)")
     else:
-        print(f"{out}: {what}, {total} ticks at {rate:g} Hz ({total / rate:.6g} s)")
+        print(f"{out}: {what}, {total} ticks at {fmt_rate(rate)} ({total / rate:.6g} s)")
         if raw:
             _fewer(raw, req)
     link = (meta.get("probe") or {}).get("link")
@@ -934,7 +988,7 @@ def capture_cmd(args) -> None:
         print(f"data rate: {data_rate / 1e6:.3g} MB/s")
     asked = meta.get("requested_rate")
     if asked and abs(rate - asked) > 1e-6 * asked:   # the probe rounds to a rate it keeps (capture §3.3)
-        print(f"note: the probe took {rate:g} Hz (asked {asked:g}): the nearest it keeps")
+        print(f"note: the probe took {rate:.10g} Hz (asked {asked:.10g}): the nearest it keeps")
     buf = (meta.get("probe") or {}).get("stream_buffer")
     if buf and buf.get("tolerable_delay_s") is not None:
         ms = buf["tolerable_delay_s"] * 1e3
@@ -1144,6 +1198,7 @@ def _fewer(raw: dict, req) -> None:
 
 def convert(args) -> None:
     from .decode import _load as load_file, _save as save
+    from .summary import fmt_rate
     inputs = getattr(args, "inputs", None) or [args.input]
     args.input, said = inputs[0], ", ".join(map(str, inputs))
     part = getattr(args, "part", None)
@@ -1183,7 +1238,7 @@ def convert(args) -> None:
                                   pins=_pins(getattr(args, "pins", None)))
             if got is not None:
                 out, n, names, r = got
-                print(f"{args.input} -> {out}: {len(names)} logic channels, {n} ticks at {r:g} Hz")
+                print(f"{args.input} -> {out}: {_channels(len(names))}, {n} ticks at {fmt_rate(r)}")
                 return
     if cap is None or len(inputs) > 1:
         if cap is None:
@@ -1197,7 +1252,8 @@ def convert(args) -> None:
             s0 = int(round((t0 or 0) * cap.rate))
             s1 = min(cap.n_samples, int(round(t1 * cap.rate))) if t1 is not None else cap.n_samples
             if not 0 <= s0 < s1:
-                raise ValueError(f"--from / --to: no ticks between them in {cap.n_samples} ticks")
+                raise ValueError(f"--from / --to: nothing between them (the recording is "
+                                 f"{cap.n_samples / cap.rate:.6g} s long)")
             meta0 = dict(cap.meta)
             cap = _window(cap, s0, s1)
             cap.meta = {**meta0, "excerpt": {"from_tick": s0, "to_tick": s1}}
@@ -1234,7 +1290,7 @@ def convert(args) -> None:
     else:
         out = save(args.output, cap, **meta)
     slow = [f"{c.name}/{c.step}" for c in cap.channels if c.step != 1]
-    print(f"{said} -> {out}: {_count(cap)}, {cap.n_samples} ticks at {cap.rate:g} Hz"
+    print(f"{said} -> {out}: {_count(cap)}, {cap.n_samples} ticks at {fmt_rate(cap.rate)}"
           + (f", decimated: {', '.join(slow)}" if slow else ""))
     for c in cap.meta.get("vcd_not_read", []):
         print(f"note: {c['name']} not read ({c['encoding']})")
@@ -1273,7 +1329,9 @@ def segments(args) -> None:
 
 
 def _checks(text: str) -> list:
-    """`verify --checks`: JSON or @FILE, an array of checks or {"checks": [...]} (run format §2.3)."""
+    """`verify --checks`: JSON, @FILE or FILE, an array of checks or {"checks": [...]} (run format §2.3)."""
+    if not text.startswith("@") and text.strip()[:1] not in ("[", "{") and Path(text).is_file():
+        text = "@" + text
     if text.startswith("@"):
         try:
             text = Path(text[1:]).read_text(encoding="utf-8")
@@ -1282,7 +1340,7 @@ def _checks(text: str) -> list:
     try:
         doc = json.loads(text)
     except json.JSONDecodeError:
-        raise ValueError("argument --checks: not JSON") from None
+        raise ValueError("argument --checks: not JSON, nor a file") from None
     if isinstance(doc, dict) and isinstance(doc.get("checks"), list):
         doc = doc["checks"]
     if not isinstance(doc, list) or not all(isinstance(c, dict) and isinstance(c.get("kind"), str) for c in doc):
@@ -1305,6 +1363,8 @@ def verify_cmd(args) -> None:
         with tempfile.TemporaryDirectory(prefix="wireskein-verify-") as d:
             rep = verify.as_capture(verify.verify(verify.checks_run(args.run, checks, d), mark=args.mark), args.run)
     else:
+        if args.run.is_file() and args.run.name != "run.json":
+            sys.exit(f"wireskein verify: {args.run} is a capture, not a run: say what to check with --checks")
         rep = verify.verify(args.run, mark=args.mark)
     if not args.log:
         rep.pop("log")
@@ -1355,9 +1415,7 @@ def _with_command(argv: list[str], commands) -> list[str]:
     if a not in commands and not a.startswith("-") and (set(a) & set("./\\") or Path(a).is_file()):
         return [*argv[:k], "summary", *argv[k:]]
     if a not in commands and not a.startswith("-"):
-        meant = [c for _, c in sorted((_apart(a, c), c) for c in commands) if _apart(a, c) <= 2][:1]
-        said = f", did you mean {meant[0]}?" if meant else ""
-        print(f"wireskein: error: no such command: {a!r}{said} (choose from {', '.join(commands)})", file=sys.stderr)
+        print(f"wireskein: error: no such command: {a!r}{_meant(a, commands)} (choose from {', '.join(commands)})", file=sys.stderr)
         sys.exit(2)
     return argv
 
@@ -1387,23 +1445,28 @@ def main() -> None:
         sys.exit(141)
 
 
-def _main() -> None:
+def _parser():
+    """The parser, and its commands' (tools/cli_help.py writes wireskein-rs's help from them)."""
     ap = argparse.ArgumentParser(prog="wireskein")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("--definitions", action="append", default=[], metavar="DIR", type=Path,
                     help="a definitions directory: protocols, devices/, markers/ (repeatable)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("analyze", help="find the buses and decode them (wireskein-analysis/1)")
+    a = sub.add_parser("analyze", help="find the buses by itself and decode them, as JSON (wireskein-analysis/1)")
     a.add_argument("capture", type=Path)
-    a.add_argument("--mode", choices=["final", "all", "select"], default="final")
-    a.add_argument("--select", nargs="*", default=[])
+    a.add_argument("--mode", choices=["final", "all", "select"], default="final",
+                   help="final (default): each bus's last layer, what it says; all: every layer below it as well, with "
+                        "the evidence; select: the layers --select names")
+    a.add_argument("--select", nargs="*", default=[], metavar="PROTOCOL.LAYER",
+                   help='the layers to give, such as i2c.transactions uart.lines "spi.*"')
     a.add_argument("--hint", default=None, help=HINT_HELP)
-    a.add_argument("--alternatives", action="store_true")
+    a.add_argument("--alternatives", action="store_true",
+                   help="give the other readings each bus's lines could have as well")
     a.add_argument("--depth", choices=["transport", "frames", "protocol", "device"], default="protocol",
                    help="how far up the interpretation goes in final mode")
     a.add_argument("--devices", nargs="*", default=None, metavar="PATTERN",
                    help='device packs to use, paths under decl/devices: "i2c/**" "i2c/sensirion/*" "!spi/**"')
-    a.add_argument("--out", type=Path, default=None)
+    a.add_argument("--out", type=Path, default=None, help=OUT_HELP)
     a.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")
@@ -1425,11 +1488,11 @@ def _main() -> None:
                    help="a bus that must be found in every part read (a claim confirmed or likely, on those lines when "
                         "given); one not found is said on stderr and the exit is 1, the document written all the same "
                         "(repeatable)")
-    dc = sub.add_parser("decode", help="decode the buses a spec names with exactly those roles (wireskein-analysis/1)")
+    dc = sub.add_parser("decode", help="decode the buses you name, on the lines you name, as JSON (wireskein-analysis/1)")
     dc.add_argument("capture", type=Path)
     dc.add_argument("--spec", required=True, metavar="JSON",
                     help='{"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]}; @FILE or a file path')
-    dc.add_argument("--out", type=Path, default=None)
+    dc.add_argument("--out", type=Path, default=None, help=OUT_HELP)
     dc.add_argument("--split", default=None, help=SPLIT_HELP)
     dc.add_argument("--items", type=Path, default=None,
                     help="write the decoded items to this file as they are read (one JSON object a line: bus, layer, "
@@ -1444,13 +1507,14 @@ def _main() -> None:
     sg.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                     help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")
-    sg.add_argument("--markers", default=None, metavar="JSON")
+    sg.add_argument("--markers", default=None, metavar="JSON",
+                    help='marker source: {"pin": "D6", "dialect": "heading"} (default: found automatically)')
     sg.add_argument("--results", action="store_true", help="include the decoded items of each segment")
     sg.add_argument("--events", action="store_true", help="include text lines (commands, responses, child markers) as events")
-    sg.add_argument("--out", type=Path, default=None)
-    vf = sub.add_parser("verify", help="check a recorded run (wireskein.runlog) against its expectations")
+    sg.add_argument("--out", type=Path, default=None, help=OUT_HELP)
+    vf = sub.add_parser("verify", help="check a recorded test run, or one capture (--checks), against what should be there: OK / NG")
     vf.add_argument("run", type=Path, help="run directory with run.json, or a capture file with --checks")
-    vf.add_argument("--checks", default=None, metavar="JSON|@FILE",
+    vf.add_argument("--checks", default=None, metavar="JSON|FILE",
                     help='check this capture file against these checks (an array, or {"checks": [...]}; run '
                          'format 2.3): one section named after the file')
     vf.add_argument("-q", "--quiet", action="store_true", help="only the results that are not OK, and the summary line")
@@ -1479,7 +1543,7 @@ def _main() -> None:
     cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr / .vcd / .csv, else WireSkein)")
     cv.add_argument("inputs", type=Path, nargs="+", metavar="input",
                     help="a recording; or CSVs saved at one time, a file a channel (an oscilloscope's), made one")
-    cv.add_argument("output", type=Path)
+    cv.add_argument("output", type=Path, help="the file to write: its extension says the format")
     cv.add_argument("--from", dest="from_s", type=_time, default=None,
                     help="seconds from the capture's start: write from there (an excerpt; meta.excerpt says where)")
     cv.add_argument("--to", dest="to_s", type=_time, default=None, help="seconds from the capture's start: write up to there")
@@ -1576,8 +1640,8 @@ def _main() -> None:
                     help="read this analog channel of a capture as logic at V (repeatable; those that are digital "
                          "signals are read at a threshold found from their samples unless off)")
     st.add_argument("--json", action="store_true", help="the stretches as JSON")
-    ms = sub.add_parser("measure", help="the items of one's own a recording keeps (view/measures.json) worked out "
-                                        "as the apps work them out, with their limits")
+    ms = sub.add_parser("measure", help="the measurements set up in the app and kept in a recording (or given by "
+                                        "--setup), worked out and held to their limits; exit 1 on one outside")
     ms.add_argument("file", type=Path, help="a recording, or a run's directory (each of its sections)")
     ms.add_argument("--part", type=int, default=0, help="the part (from 0)")
     ms.add_argument("--sections", action="store_true",
@@ -1614,7 +1678,7 @@ def _main() -> None:
                          "system (default: light)")
     im.add_argument("--width", type=float, default=1000.0, help="px (default: 1000)")
     im.add_argument("--height", type=float, default=None, help="px (default: as tall as its lanes)")
-    im.add_argument("--lang", choices=("en", "ja"), default="en")
+    im.add_argument("--lang", choices=("en", "ja"), default="en", help="the language of the words in it (default: en)")
     sm = sub.add_parser("summary", help="a recording's or a test run's summary (wireskein-summary/1): the recording, "
                                         "the buses found, how well they read, the verdict; exit 1 on lost data or a "
                                         "verdict that fails")
@@ -1639,10 +1703,10 @@ def _main() -> None:
     nt.add_argument("--kind", default=None, help="a label stored with the note (e.g. analysis, setup)")
     at = sub.add_parser("attach", help="store a free-form file in a WireSkein file as attach/NAME")
     at.add_argument("file", type=Path)
-    at.add_argument("name")
-    at.add_argument("src", type=Path, nargs="?", default=None)
-    at.add_argument("--text", default=None)
-    at.add_argument("--replace", action="store_true")
+    at.add_argument("name", help="the name it is kept under: attach/NAME")
+    at.add_argument("src", type=Path, nargs="?", default=None, help="the file to store (or --text)")
+    at.add_argument("--text", default=None, help="store this text, in place of a file")
+    at.add_argument("--replace", action="store_true", help="in place of what is kept under the name now")
     an = sub.add_parser("annotate", help="decoding results as rows for the viewer (decode/annotations.json)")
     an.add_argument("file", type=Path)
     an.add_argument("--save", action="store_true", help="store them in the file")
@@ -1661,6 +1725,11 @@ def _main() -> None:
                     help="how far off the start may be (e.g. 300us; a plain number is seconds; default from the probe)")
     al.add_argument("--apply-to", default=None, help="analog channels that get the result (default: all)")
     al.add_argument("--save", action="store_true", help="store it in the file as attach/alignment.json")
+    return ap, sub
+
+
+def _main() -> None:
+    ap, sub = _parser()
     args, extra = ap.parse_known_args(_with_command(sys.argv[1:], sub.choices))
     if extra:
         # said by the subcommand's parser, as every other usage error: "wireskein CMD: error: ..." (interface §3)
@@ -1704,13 +1773,11 @@ def _main() -> None:
     if args.cmd == "decode":
         return decode_cmd(args)
 
-    hints = None
-    if args.hint:
-        hints = hint_or_saved(args.hint, args.capture)
-    if args.devices is not None:
-        hints = (hints or {}) | {"devices": args.devices}
     from .decode import analyze_file
     try:
+        hints = hint_or_saved(args.hint, args.capture) if args.hint else None
+        if args.devices is not None:
+            hints = (hints or {}) | {"devices": args.devices}
         doc = analyze_file(args.capture, hints, args.mode, args.select, args.alternatives, args.depth, args.window,
                            args.segment, json.loads(args.markers) if args.markers else None, args.events,
                            _thresholds(getattr(args, "threshold", None)), args.part, args.split, _pins(args.pins),

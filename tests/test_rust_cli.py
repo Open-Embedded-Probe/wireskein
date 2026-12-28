@@ -1835,7 +1835,7 @@ def _captured(o) -> dict:
 ])
 def test_capture_the_same(env, tmp_path, args, code):
     """`wireskein capture` is the Rust core's as `wireskein-rs capture` is (_rust.capture_file): the same lines on
-    stdout and stderr (the coarser step said: `8 logic (8 as changes at a coarser step)`), the same exit code, the
+    stdout and stderr, the same exit code, the
     same recording but for its id and the link's times (guide-advanced §3.2, §3.3)."""
     got = {}
     for name, run in (("py", py), ("rs", rs)):
@@ -1846,7 +1846,7 @@ def test_capture_the_same(env, tmp_path, args, code):
                      _captured(o))
     assert got["py"] == got["rs"]
     if code == 0:
-        assert got["py"][0].startswith("OUT: 8 logic (8 as changes at a coarser step) channels, 100000 ticks"), got
+        assert got["py"][0].startswith("OUT: 8 logic channels, 100000 ticks"), got
 
 
 @engine
@@ -1863,8 +1863,8 @@ def test_capture_a_soft_trigger_the_same(env, tmp_path):
         assert c == 0, (name, out, err)
         firsts.append(_timeless(out, o).splitlines()[0])
         assert "soft trigger: i2c(SCL,SDA)=0x50/r: 3 windows kept, " in out, out
-    assert firsts[0] == firsts[1] == ("OUT: 8 logic (7 as changes at a coarser step) channels, 3 parts, 3600 ticks "
-                                      "taken at 1e+06 Hz (0.0036 s)"), firsts
+    assert firsts[0] == firsts[1] == ("OUT: 8 logic channels, 3 parts, 3600 ticks "
+                                      "taken at 1 MS/s (0.0036 s)"), firsts
 
 
 @engine
@@ -1980,7 +1980,7 @@ def _probe_timeless(doc: dict) -> dict:
 ], ids=["oneshot", "analog", "stream"])
 def test_capture_from_an_oep_probe_the_same(env, tmp_path, virtual_probe, args):
     """`wireskein capture --source oep:...` on a route the Rust client opens is the Rust core's (_rust.capture_file)
-    as `wireskein-rs capture` is: the same lines (the coarser step said; the link's and the stream's times and counts
+    as `wireskein-rs capture` is: the same lines (the link's and the stream's times and counts
     aside), exit code and recording (its id, the probe's clock and the link aside). A stream runs on until it is
     stopped, its length a little past --duration as the host's pace has it: the same lines and channels but for
     their length."""
@@ -2193,7 +2193,7 @@ def test_a_tally_of_a_stream_s_losses_the_same(env, tmp_path):
                                                                                 (1, 7 * 65536, 65536)]
     assert doc["lost_total"] == {"count": 2, "ticks": 2 * 65536, "without_length": 0}
     assert doc["received"]["ticks"] == doc["meta"]["stream"]["bytes"]
-    assert out.startswith("OUT: a tally of 1 logic channels, "), out
+    assert out.startswith("OUT: a tally of 1 logic channel, "), out
     assert "INCOMPLETE: 2 losses" in err and "OUT: the losses tallied; the capture failed" in err, err
     assert sorted(p.name for p in tmp_path.iterdir()) == ["py.json", "rs.json"]
     out, err, c = rs("capture", *args, "-o", tmp_path / "t.wireskein")

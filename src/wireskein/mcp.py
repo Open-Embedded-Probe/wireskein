@@ -616,6 +616,11 @@ class Server:
         return {"commands": cat}
 
     def t_analyze(self, a: dict) -> Any:
+        from .cli import parse_hint
+        try:
+            parse_hint(json.dumps(a.get("hints") or {}))
+        except ValueError as e:                     # a protocol there is not: no bus found would be said of it
+            raise ToolError(str(e).removeprefix("--hint: ")) from None
         r = self.command([{"Analyze": {"hints": a.get("hints") or {}}}], a.get("tab"), wait=True,
                          timeout=float(a.get("timeout", 600)))
         out = {k: r.get(k) for k in ("ok", "busy", "error", "jobs_failed") if k in r}

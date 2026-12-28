@@ -922,7 +922,7 @@ def test_wireskein_rs_chooses_by_the_kind(tmp_path):
     r = subprocess.run([rs, "capture", "--source", "demo:counter?lines=8&pace=fast", "--channels", "A=D2,B=D7",
                         "--rate", "1M", "--samples", "20k", "-o", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert r.stdout.startswith(f"{out}: 2 logic") and "20000 ticks at 1e+06 Hz" in r.stdout
+    assert r.stdout.startswith(f"{out}: 2 logic") and "20000 ticks at 1 MS/s" in r.stdout
     _, n = _counter_lines(out, [2, 7])
     assert n == 20_000
     r = subprocess.run([rs, "capture", "--source", "demo:?lines=8&pace=fast&chunk=4096&drop=1", "--channels", "A=D0",

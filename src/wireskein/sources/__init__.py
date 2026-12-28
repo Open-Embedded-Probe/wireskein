@@ -84,17 +84,23 @@ class Request:
 
     def __post_init__(self):
         names = [n for n, _ in self.channels] + [n for n, *_ in self.analog]
-        if not names or len(set(names)) != len(names):
-            raise ValueError(f"channel names must be given and differ: {names}")
+        if not names:
+            raise ValueError("no channels to take: name at least one")
+        twice = next((n for i, n in enumerate(names) if n in names[:i]), None)
+        if twice is not None:
+            raise ValueError(f"two channels have the name {twice}: each needs its own")
         if self.trigger is not None:
             name, kind, *volts = self.trigger
             if name in [n for n, *_ in self.analog]:
                 if kind not in ANALOG_TRIGGERS or len(volts) != 1:
                     raise ValueError(f"trigger {name}:{kind}: an analog channel takes {'/'.join(ANALOG_TRIGGERS)} and "
                                      f"the volts it crosses or stays beyond ({name}:fall:2.9)")
-            elif name not in [n for n, _ in self.channels] or kind not in TRIGGERS or volts:
-                raise ValueError(f"trigger {name}:{kind}: the channel must be one captured, the kind one of {', '.join(TRIGGERS)} "
-                                 f"(volts only for an analog channel)")
+            elif name not in [n for n, _ in self.channels]:
+                raise ValueError(f"trigger {name}:{kind}: no channel {name} is captured (those that are: {', '.join(names)})")
+            elif kind not in TRIGGERS:
+                raise ValueError(f"trigger {name}:{kind}: no such kind (one of {', '.join(TRIGGERS)})")
+            elif volts:
+                raise ValueError(f"trigger {name}:{kind}: volts are for an analog channel only")
         if self.mode not in ("oneshot", "stream", "repeat") or self.on_loss not in ("stop", "continue"):
             raise ValueError(f"mode {self.mode!r} / on_loss {self.on_loss!r}: oneshot, stream or repeat / stop or continue")
         if self.mode == "repeat":
@@ -220,8 +226,9 @@ def parse_fast(text: str | None) -> list[int] | None:
 
 
 def parse_count(text: str) -> int:
-    """"20M", "250k", "1000" -> int. Only k / K, M and G: a lowercase m would read as milli."""
-    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]?)\s*", text)
+    """"20M", "250k", "1000" -> int, a rate's unit after it or not ("20MHz", "20 MS/s"). Only k / K, M and G: a
+    lowercase m would read as milli."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]?)(?:Hz|S/s|Sps)?\s*", text)
     if not m or m.group(2) not in _SUFFIX:
         hint = " (M for mega)" if m and m.group(2) == "m" else ""
         raise ValueError(f"not a count: {text!r}{hint}; use a number with k, M or G")
@@ -275,5 +282,7 @@ def parse_trigger(text: str) -> tuple:
             return parts[0], parts[1], float(parts[2].rstrip("Vv"))
         except ValueError:
             raise ValueError(f"trigger {text}: NAME:KIND:VOLTS (VDD:fall:2.9)") from None
-    name, _, kind = text.rpartition(":")
+    name, colon, kind = text.rpartition(":")
+    if not colon:
+        raise ValueError(f"trigger {text}: write NAME:KIND, such as {text}:fall (the kinds: {', '.join(TRIGGERS)})")
     return name, kind
