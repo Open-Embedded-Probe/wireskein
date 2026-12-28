@@ -48,3 +48,24 @@ def one_counter(channels) -> bool:
             if all(k == 1 or k and count > LINES for k in by):
                 return True
     return False
+
+
+def upper_bits(channels) -> list[str]:
+    """The bits of a counter beside other lines, all but its lowest: where the line that changes the most is a clock
+    with no gaps, and three lines and more are each half the one before. (Not a display's row lines, whose clock is
+    faster; not an I2S's, divided further. The lowest may be the clock of what is beside them.)"""
+    low = min(channels, key=lambda c: (-len(c.edges), c.name), default=None)
+    if low is None or len(low.edges) < CHANGES << LINES or not _steady(np.asarray(low.edges, np.int64)):
+        return []
+    found: list[str] = []
+    for end in (0, 1):
+        of = [low]
+        while True:
+            last = of[-1]
+            of += [c for c in channels if len(c.edges) >= CHANGES
+                   and abs(2 * len(c.edges) - len(last.edges)) <= 2 and all(o.name != c.name for o in of)
+                   and _halves(last, c, end) == 1][:1]
+            if of[-1] is last:
+                break
+        found = max(found, [c.name for c in of[1:]], key=len)
+    return found if len(found) >= LINES else []

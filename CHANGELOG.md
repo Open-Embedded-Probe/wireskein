@@ -523,8 +523,8 @@
 - (JA) 直した: 長い記録や、バスを手で設定した記録の解析に必要以上の時間がかかっていた。UART・I2C・SPI を指定しても、ほかの全プロトコルを一緒に探していた。いまは指定したプロトコルだけを読む。
 - (EN) Fixed: text sent by a UART without any line end (`print("T=25.4 ")`, a command typed) was shown as hex. It is text now, a row for each piece sent in one go.
 - (JA) 直した: UART で改行を一度も付けずに送った文字列（`print("T=25.4 ")` や、手で打ったコマンド）が 16 進で表示されていた。続けて送られたひとかたまりごとに、文字で表示する。
-- (EN) Fixed: the analysis of a free-running counter's lines (the demo device's counter, a timer's or a divider's outputs) took a minute and more for ten milliseconds. Where every line is a bit of one counter, that is told at once.
-- (JA) 直した: カウンターの出力だけを取った記録（デモデバイスのカウンター、タイマーや分周器の出力）の解析に、10 ms の記録でも 1 分以上かかっていた。すべての線が 1 つのカウンターのビットなら、すぐにそう表示する。
+- (EN) Fixed: the analysis of a free-running counter's lines (the demo device's counter, a timer's or a divider's outputs) took a minute and more for ten milliseconds. Where every line is a bit of one counter, that is told at once. With other lines beside it (a UART next to a fast counter) the counter's upper bits are left out of the search for buses.
+- (JA) 直した: カウンターの出力だけを取った記録（デモデバイスのカウンター、タイマーや分周器の出力）の解析に、10 ms の記録でも 1 分以上かかっていた。すべての線が 1 つのカウンターのビットなら、すぐにそう表示する。ほかの線も一緒に取ったとき（高速なカウンターの横の UART など）は、カウンターの上位ビットをバスの探索から外す。
 - (EN) Fixed: a long recording no bus is found in was searched for every protocol again in each of the pieces it is read in. It is searched as often as before a bus is found, and no more.
 - (JA) 直した: バスが見つからない長い記録で、区切って読むたびに全プロトコルを探し直していた。バスを探すのは最初の数区切りだけにした。
 - (EN) Fixed: a UART whose bytes are not those a check wants was told as `data differs` and nothing more. The NG says from which byte, what was wanted and what was there.

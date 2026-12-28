@@ -2777,10 +2777,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     settings = _settings(hints)
     if excluded:
         cap = Capture(cap.rate, cap.n_samples, [x for x in cap.channels if x.name not in excluded])
-    # (a counter's bits and nothing else, no hint naming anything to be read of them: no bus is looked for)
-    if not (allowed or pin_hint or (hints or {}).get("buses") or (hints or {}).get("groups")) \
-            and halved.one_counter(cap.channels):
-        cap = Capture(cap.rate, cap.n_samples, [])
+    # (a counter's upper bits, or all of them where nothing is beside them, no hint naming anything to be read: no bus
+    # is looked for on them)
+    if not (allowed or pin_hint or (hints or {}).get("buses") or (hints or {}).get("groups")):
+        gone = halved.upper_bits(cap.channels)
+        gone = [c.name for c in cap.channels] if halved.one_counter(cap.channels) else gone
+        if gone:
+            cap = Capture(cap.rate, cap.n_samples, [c for c in cap.channels if c.name not in gone])
     pre = methods.get("preclean", None)       # none of the engine's own: the lines as captured
     if pre is not None:
         cap = pre(cap)

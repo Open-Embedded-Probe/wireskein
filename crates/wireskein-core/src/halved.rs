@@ -28,6 +28,39 @@ pub fn one_counter(view: &View) -> bool {
     })
 }
 
+/// The bits of a counter beside other lines, all but its lowest: where the line that changes the most is a clock with
+/// no gaps, and three lines and more are each half the one before. (Not a display's row lines, whose clock is faster;
+/// not an I2S's, divided further. The lowest may be the clock of what is beside them.)
+pub fn upper_bits<'a>(view: &View<'a>) -> Vec<&'a str> {
+    let Some(low) = view
+        .channels
+        .iter()
+        .max_by_key(|c| (c.edges.len(), std::cmp::Reverse(c.name)))
+    else {
+        return vec![];
+    };
+    if low.edges.len() < CHANGES << LINES || !steady(low.edges) {
+        return vec![];
+    }
+    let chain = |end: u8| {
+        let mut of = vec![*low];
+        while let Some(next) = view.channels.iter().find(|c| {
+            let last = of[of.len() - 1];
+            let half = c.edges.len() >= CHANGES && (2 * c.edges.len()).abs_diff(last.edges.len()) <= 2;
+            half && of.iter().all(|o| o.name != c.name) && halves(&last, c, end) == Some(1)
+        }) {
+            of.push(*next);
+        }
+        of.iter().skip(1).map(|c| c.name).collect::<Vec<_>>()
+    };
+    let found = [0, 1]
+        .map(chain)
+        .into_iter()
+        .max_by_key(|x| x.len())
+        .unwrap_or_default();
+    if found.len() >= LINES { found } else { vec![] }
+}
+
 fn steady(e: &[i64]) -> bool {
     let periods = || e.windows(3).map(|w| w[2] - w[0]);
     periods().max() <= periods().min().map(|p| 2 * p)
@@ -65,6 +98,13 @@ mod tests {
         one_counter(&View::new(1e6, N, channels.collect()).unwrap())
     }
 
+    fn upper(lines: &[(u8, Vec<i64>)]) -> Vec<String> {
+        let names: Vec<String> = (0..lines.len()).map(|k| format!("D{k}")).collect();
+        let channels = lines.iter().zip(&names).map(|((l, e), n)| Channel::new(n, *l, e));
+        let view = View::new(1e6, N, channels.collect()).unwrap();
+        upper_bits(&view).into_iter().map(str::to_string).collect()
+    }
+
     /// The bits of a number at each tick.
     fn bits(of: &[u32], number: impl Fn(i64) -> i64) -> Vec<(u8, Vec<i64>)> {
         let level = |k: u32, t: i64| (number(t) >> k & 1) as u8;
@@ -93,6 +133,17 @@ mod tests {
         let mut lines = bits(&[0, 1, 2, 3, 4], |t| t);
         lines.push((1, vec![1001, 1010, 1022]));
         assert!(!told(&lines));
+        assert_eq!(upper(&lines), ["D1", "D2", "D3", "D4"]);
+        // a display's rows, slower than its clock; an I2S's clocks and one more
+        let mut rows = bits(&[0, 1, 2, 3], |t| t / 100);
+        rows.push((
+            0,
+            (0..N / 100)
+                .flat_map(|k| (0..32).map(move |i| 100 * k + 10 + 2 * i))
+                .collect(),
+        ));
+        assert!(upper(&rows).is_empty());
+        assert!(upper(&bits(&[0, 2, 7, 8], |t| t)).is_empty());
         // a clock in bursts of eight, as an SPI's, however its data count
         let burst = |t: i64| t / 40 * 16 + (t % 40).min(16);
         assert!(!told(&bits(&[0, 1, 2, 3], burst)));

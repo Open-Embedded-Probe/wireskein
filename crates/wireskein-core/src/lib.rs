@@ -1042,22 +1042,30 @@ pub fn analyze_with_packs(
 /// The engine's claims under the hints, before the upper stage (for a caller with an upper stage of its own:
 /// Python's, with its device packs and definitions directories).
 pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
-    if only_a_counter(view, hints) {
+    let Some(view) = &without_a_counter(view, hints) else {
         return vec![];
-    }
+    };
     let read = |v: &View| read_once(v, hints);
     let mut claims = copies::settle(view, hints, read(view), read);
     named::add(view, hints, &mut claims);
     claims
 }
 
-/// Whether the lines are a counter's bits and nothing else (`halved`), and the hints name nothing to be read of them.
-fn only_a_counter(view: &View, hints: &serde_json::Value) -> bool {
+/// The lines a bus is looked for on: without a counter's upper bits (`halved`; none left where the lines are one
+/// counter's and nothing else), where the hints name nothing to be read.
+fn without_a_counter<'a>(view: &View<'a>, hints: &serde_json::Value) -> Option<View<'a>> {
     let h = Hints::from_json(hints);
-    let named = !(h.protocols.is_empty() && h.pins.is_empty() && h.buses.is_empty() && h.groups.is_empty());
     let mut of = view.clone();
+    if !(h.protocols.is_empty() && h.pins.is_empty() && h.buses.is_empty() && h.groups.is_empty()) {
+        return Some(of);
+    }
     of.channels.retain(|c| !h.exclude.contains(c.name));
-    !named && halved::one_counter(&of)
+    if halved::one_counter(&of) {
+        return None;
+    }
+    let upper = halved::upper_bits(&of);
+    of.channels.retain(|c| !upper.contains(&c.name));
+    Some(of)
 }
 
 fn read_once(view: &View, hints: &serde_json::Value) -> Vec<Claim> {

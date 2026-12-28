@@ -27,7 +27,7 @@ def test_a_counter_is_no_bus():
 def test_a_counter_alone_is_told_before_any_bus_is_looked_for():
     """One changing line beside it, or a line left out: the first is looked at as ever, the second is a counter still
     (`halved`; ten milliseconds of demo:counter took over a minute)."""
-    from wireskein._engine.halved import one_counter
+    from wireskein._engine.halved import one_counter, upper_bits
     bits = tuple(range(12))
     n = 5000
 
@@ -46,7 +46,25 @@ def test_a_counter_alone_is_told_before_any_bus_is_looked_for():
     assert not one_counter(of(bits[:5], lambda t: t ^ t >> 1))
     assert not one_counter(of(bits[:4], lambda t: t % 10))
     assert not one_counter(of(bits[:4], lambda t: t // 40 * 16 + np.minimum(t % 40, 16)))
-    assert not one_counter([*of(bits, lambda t: t), Channel("RX", 1, np.array([1001, 1010, 1022]))])
+    beside = [*of(bits[:5], lambda t: t), Channel("RX", 1, np.array([1001, 1010, 1022]))]
+    assert not one_counter(beside)
+    assert upper_bits(beside) == ["D1", "D2", "D3", "D4"]
+    clock = np.concatenate([100 * k + 10 + 2 * np.arange(32) for k in range(n // 100)])
+    assert upper_bits([*of(bits[:4], lambda t: t // 100), Channel("CLK", 0, clock)]) == []     # a display's rows
+    assert upper_bits(of((0, 2, 7, 8), lambda t: t)) == []
+
+
+def test_a_uart_beside_a_fast_counter_is_read():
+    w = gen.Wave(1)
+    t = 50e-6
+    for _ in range(4):
+        t = gen.uart(w, t, b"ok 12.5\r\n", 921600) + 50e-6
+    cap = gen.quantize({"TX": w}, 20e6, t, np.random.default_rng(3))
+    n = cap.n_samples
+    cap = Capture(cap.rate, n, [*cap.channels, *(Channel(f"D{k}", 0, np.arange(2 << k, n, 2 << k, dtype=np.int64))
+                                                 for k in range(6))])
+    ex = decode.export(decode.analyze(cap), cap, mode="final")
+    assert [(c["protocol"], c["roles"]) for c in ex["claims"]] == [("uart", {"data": "TX"})]
 
 
 def test_a_counter_beside_a_bus_leaves_the_bus():
