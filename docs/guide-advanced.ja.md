@@ -110,6 +110,8 @@ exit 1
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 | `demo:analog` | デモデバイスの電圧（実機なし） | `A0` … `A3`（`--analog` で指定） |
 
+デモデバイスは名前だけで取り込めます。`wireskein capture --source demo:buses -o first.wireskein` は、流れている信号の名前（`TX`、`SCL` など）を付けた線を 10 MS/s で 0.1 秒取り、そう決めたことを表示します。`--channels`・`--rate`・`--samples` を書けば、そのとおりに取ります。実機では 3 つとも指定します。
+
 `capture --list` は、いまドライバーから見えるものを 1 行に 1 つ `SOURCE<TAB>LABEL` で出すので、スクリプトからプローブを選べます。
 
 ```sh

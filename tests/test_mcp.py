@@ -646,6 +646,10 @@ def test_recording_from_a_device(tmp_path):
         assert s["summary"]["format"] == "wireskein-summary/1"
         assert [c if isinstance(c, str) else c["name"] for c in s["summary"]["recording"]["channels"]] == [
             "A", "B", "C"]
+        r = m.call("capture", source="demo:buses", path=str(tmp_path / "b.wireskein"))["structuredContent"]
+        assert {b["protocol"] for b in r["summary"]["buses"]} == {"uart", "i2c", "spi"}     # (its lines chosen)
+        r = m.call("capture", source="oep:none", path=str(tmp_path / "c.wireskein"))
+        assert r["isError"] and "channels" in r["content"][0]["text"]
         before = f.read_bytes()
         r = m.call("capture", **want)
         assert r["isError"] and "overwrite" in r["content"][0]["text"] and f.read_bytes() == before

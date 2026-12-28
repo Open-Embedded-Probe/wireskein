@@ -51,6 +51,7 @@ import argparse
 import json
 import math
 import os
+import re
 import zipfile
 import sys
 from fractions import Fraction
@@ -845,6 +846,41 @@ def _capture_by_rust(args, request: dict, preset: dict | None) -> None:
         raise SystemExit(1)
 
 
+# what the demo device is taken with where the options do not say: its lines by what is on them, a rate that reads them,
+# a tenth of a second
+DEMO = {"buses": ("channels", "TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7", "10M"),
+        "counter": ("channels", "D0,D1,D2,D3,D4,D5,D6,D7", "1M"),
+        "analog": ("analog", "TX=A0,SCL=A1,SDA=A2,SINE=A3", "5M")}
+
+
+def _demo_filled(args) -> None:
+    """The demo device's options with what was not given filled in (`DEMO`), told on stderr."""
+    from . import sources
+    kind, _, of = args.source.partition(":")
+    name, _, query = of.partition("?")
+    if kind != "demo":
+        return
+    if (name or "counter") not in DEMO:
+        raise ValueError(f"demo:{name}: the demo device's waveform is `counter`, `buses` or `analog`")
+    option, lines, rate = DEMO[name or "counter"]
+    filled = {}
+    if args.channels is None and args.analog is None:
+        there = next((int(o[6:]) for o in query.split("&") if re.fullmatch(r"lines=\d+", o)), 8)
+        filled[option] = ",".join(lines.split(",")[:there])
+    given_rate = args.rate or args.analog_rate
+    if not given_rate:
+        filled["rate"] = rate
+    once = args.mode in (None, "oneshot") and args.soft_trigger is None
+    if once and not (args.samples or args.analog_samples or args.duration):
+        filled["samples"] = str(max(sources.parse_count(given_rate or rate) // 10, 1))
+    if args.mode == "stream" and args.soft_trigger is None and not args.duration:
+        filled["duration"] = "0.1"
+    if filled:
+        print("not given, so taken with " + " ".join(f"--{k} {v}" for k, v in filled.items()), file=sys.stderr)
+        for k, v in filled.items():
+            setattr(args, k, v)
+
+
 def capture_cmd(args) -> None:
     from . import _rust, sources
     preset = None
@@ -889,6 +925,7 @@ def capture_cmd(args) -> None:
         fast = sources.parse_fast(args.fast)
         return _capture_by_rust(args, {"channels": [], "rate_hz": 0, "timeout_s": float(args.timeout),
                                        "fast": None if fast is None else list(fast)}, preset)
+    _demo_filled(args)
     logic = sources.parse_channels(args.channels or "")
     rate = args.rate or (args.analog_rate if not logic else None)        # analog only: its own rate / samples do
     samples = args.samples or (args.analog_samples if not logic else None)

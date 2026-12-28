@@ -153,6 +153,7 @@ pytest では、[pytest-embedded-wireskein](https://github.com/Open-Embedded-Pro
 `wireskein capture` は、デバイスからデジタルチャンネルを取り込み、`.wireskein` として保存します。
 
 ```sh
+wireskein capture --source demo:buses -o demo.wireskein     # 機材なし: デモデバイス。線とレートは自動
 pip install "wireskein[oep]"      # OEP のプローブ用（oep-client-python）。sigrok には PATH 上の sigrok-cli が必要
 wireskein capture --source oep:oep://30eda0123456 --channels SDA=GPIO47,SCL=x035.scl --rate 20M --samples 200k -o i2c.wireskein
 wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --samples 1M \

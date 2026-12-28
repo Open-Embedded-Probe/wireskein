@@ -75,3 +75,22 @@ def test_capture_list_and_threshold(cli, tmp_path):
     import zipfile
     with zipfile.ZipFile(o) as z:
         assert json.loads(z.read("capture.json"))["meta"]["probe"]["threshold_v"] == 1.4
+
+
+@pytest.mark.parametrize("cli", CLIS)
+@pytest.mark.parametrize("source, told, held", [
+    ("demo:buses", "--channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 --rate 10M --samples 1000000",
+     "8 logic channels, 1000000 ticks at 10 MS/s (0.1 s)"),
+    ("demo:buses?lines=2 --rate 2M", "--channels TX=D0,SCL=D1 --samples 200000",
+     "2 logic channels, 200000 ticks at 2 MS/s (0.1 s)"),
+    ("demo:analog --samples 1k", "--analog TX=A0,SCL=A1,SDA=A2,SINE=A3 --rate 5M",
+     "4 analog channels, 1000 ticks at 5 MS/s (0.0002 s)"),
+    ("demo:counter --channels D3 --rate 1M --samples 100", None, "1 logic channel, 100 ticks at 1 MS/s (0.0001 s)")])
+def test_the_demo_device_needs_its_name_only(cli, tmp_path, source, told, held):
+    """What the options do not say of the demo device is chosen, and told; what they say is taken as said."""
+    out = tmp_path / "a.wireskein"
+    code, stdout, stderr = run(cli, "capture", "--source", *source.split(), "-o", out)
+    assert code == 0, stderr
+    said = [x for x in stderr.splitlines() if x.startswith("not given")]
+    assert said == ([f"not given, so taken with {told}"] if told else [])
+    assert stdout.splitlines()[0] == f"{out}: {held}"

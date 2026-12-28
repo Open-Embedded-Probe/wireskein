@@ -314,8 +314,78 @@ fn list(kind: Option<&str>) -> ExitCode {
     }
 }
 
+/// What the demo device is taken with where the options do not say: its lines by what is on them, a rate that reads them,
+/// a tenth of a second.
+const DEMO: [(&str, &str, &str, &str); 3] = [
+    (
+        "buses",
+        "--channels",
+        "TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7",
+        "10M",
+    ),
+    ("counter", "--channels", "D0,D1,D2,D3,D4,D5,D6,D7", "1M"),
+    ("analog", "--analog", "TX=A0,SCL=A1,SDA=A2,SINE=A3", "5M"),
+];
+
+/// The demo device's options with what was not given filled in (`DEMO`), and what that was; None: all was given, or
+/// another source.
+fn demo_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
+    let Some(of) = a.get("--source").and_then(|s| s.strip_prefix("demo:")) else {
+        return Ok(None);
+    };
+    let (name, query) = of.split_once('?').unwrap_or((of, ""));
+    let name = if name.is_empty() { "counter" } else { name };
+    let Some((_, option, lines, rate)) = DEMO.into_iter().find(|d| d.0 == name) else {
+        return Err(format!(
+            "demo:{name}: the demo device's waveform is `counter`, `buses` or `analog`"
+        ));
+    };
+    let mut filled: Vec<(&str, String)> = vec![];
+    if a.get("--channels").is_none() && a.get("--analog").is_none() {
+        let there = query.split('&').find_map(|o| o.strip_prefix("lines=")?.parse().ok());
+        let lines: Vec<&str> = lines.split(',').take(there.unwrap_or(8)).collect();
+        filled.push((option, lines.join(",")));
+    }
+    let given = a.get("--rate").or(a.get("--analog-rate"));
+    if given.is_none() {
+        filled.push(("--rate", rate.into()));
+    }
+    let once = a.get("--mode").is_none_or(|m| m == "oneshot") && a.get("--soft-trigger").is_none();
+    if once
+        && ["--samples", "--analog-samples", "--duration"]
+            .iter()
+            .all(|k| a.get(k).is_none())
+    {
+        filled.push((
+            "--samples",
+            (parse_count(given.unwrap_or(rate))? / 10).max(1).to_string(),
+        ));
+    }
+    if a.get("--mode") == Some("stream") && a.get("--soft-trigger").is_none() && a.get("--duration").is_none() {
+        filled.push(("--duration", "0.1".into()));
+    }
+    if filled.is_empty() {
+        return Ok(None);
+    }
+    let said: Vec<String> = filled.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    let mut vals = a.vals.clone();
+    vals.extend(filled.into_iter().map(|(k, v)| (k.to_string(), v)));
+    let args = Args {
+        pos: a.pos.clone(),
+        vals,
+        flags: a.flags.clone(),
+        lists: a.lists.clone(),
+    };
+    Ok(Some((args, said.join(" "))))
+}
+
 /// The request the options make (no preset).
 fn args_request(a: &Args) -> Result<Request, String> {
+    let filled = demo_filled(a)?;
+    if let Some((_, said)) = &filled {
+        eprintln!("not given, so taken with {said}");
+    }
+    let a = filled.as_ref().map_or(a, |f| &f.0);
     let (chans, resolution) = parse_channels(a.get("--channels").unwrap_or(""))?;
     let logic = !chans.is_empty();
     let soft = a.get("--soft-trigger");

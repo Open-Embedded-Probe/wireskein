@@ -110,6 +110,8 @@ The line says where it differs and how, and the exit code is 1: that is all a sc
 | `demo:buses`, `demo:counter` (`?lines=8`, ...) | The demo device, no hardware | `D0` ... |
 | `demo:analog` | The demo device's voltages, no hardware | `A0` ... `A3` (by `--analog`) |
 
+The demo device needs no more than its name: `wireskein capture --source demo:buses -o first.wireskein` takes its lines by what is on them (`TX`, `SCL`, ...) at 10 MS/s for 0.1 s, and says so. What you give (`--channels`, `--rate`, `--samples`) is taken as given; a real device is told all three.
+
 `capture --list` lists what the drivers see now, one `SOURCE<TAB>LABEL` a line, so a script can pick its probe:
 
 ```sh

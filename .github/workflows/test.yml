@@ -141,7 +141,7 @@ jobs:
         shell: bash
         run: |
           cargo build -p wireskein-cli --bin wireskein-rs --locked
-          uv run --python 3.13 pytest tests/test_rust_cli.py 2>&1 | tee "${{ runner.temp }}/said.log"
+          uv run --python 3.13 pytest tests/test_rust_cli.py tests/test_cli_contract.py 2>&1 | tee "${{ runner.temp }}/said.log"
 
       - name: What failed, beside the run
         if: failure()

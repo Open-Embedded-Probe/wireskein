@@ -153,6 +153,7 @@ For pytest, [pytest-embedded-wireskein](https://github.com/Open-Embedded-Probe/p
 `wireskein capture` takes logic channels from a device and saves a `.wireskein`:
 
 ```sh
+wireskein capture --source demo:buses -o demo.wireskein     # no hardware: the demo device, its lines and rate chosen
 pip install "wireskein[oep]"      # for OEP probes (oep-client-python); sigrok needs sigrok-cli on PATH
 wireskein capture --source oep:oep://30eda0123456 --channels SDA=GPIO47,SCL=x035.scl --rate 20M --samples 200k -o i2c.wireskein
 wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --samples 1M \

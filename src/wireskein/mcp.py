@@ -876,7 +876,7 @@ class Server:
             raise ToolError(f"{out} is there already: another path, or overwrite true")
         if not out.parent.is_dir():
             raise ToolError(f"no directory {out.parent}")
-        if not (a.get("channels") or a.get("analog")):
+        if not (a.get("channels") or a.get("analog") or str(a["source"]).startswith("demo:")):
             raise ToolError("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}")
         args = ["capture", f"--source={a['source']}", f"--output={out}"]
         for k in CAPTURE_OPTIONS:
@@ -1573,7 +1573,8 @@ TOOLS: dict[str, dict] = {
         "slow) and how long: samples (into "
         "the device's memory) or mode stream with duration. trigger waits for an edge or a level. complete false: "
         "data was lost, the capture failed (what was taken is kept): a lower rate or fewer lines.",
-        _obj({"source": {"type": "string", "description": "As list_devices gives it, e.g. demo:buses."},
+        _obj({"source": {"type": "string", "description": "As list_devices gives it, e.g. demo:buses (the demo device needs no "
+                                                              "more: its lines, rate and length are chosen)."},
               "path": {"type": "string", "description": "The file to write, .wireskein (or .sr)."},
               "channels": {"type": ["object", "array", "string"],
                            "description": "Logic lines: {name: the device's line}, e.g. {\"SCL\": \"D0\"}, or the "
