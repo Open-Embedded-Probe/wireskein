@@ -247,7 +247,9 @@ fn warn_one(x: &J, prefix: &str, window: bool, split: bool, order: &dyn Fn(&J) -
             );
         }
         if !r.truthy() && x.get("decoded") == &J::Bool(false) {
-            eprintln!("{name}: not read");
+            let roles: Vec<String> = pins.iter().map(|(k, _)| k.clone()).collect();
+            let why = crate::given::roles(&py_str(x.get("protocol")), &roles).filter(|_| !ru.truthy());
+            eprintln!("{name}: not read{}", why.map_or(String::new(), |w| format!(": {w}")));
             return;
         }
         if !r.truthy() && !split {
@@ -544,6 +546,9 @@ pub fn analyze(args: &[String]) -> ExitCode {
     };
     let pins = names(a.get("--pins"));
     let select: Vec<String> = a.list("--select").map(|s| s.to_vec()).unwrap_or_default();
+    if let Err(e) = crate::given::select(&select, "--select") {
+        return fail("analyze", &e);
+    }
     let items = a.get("--items");
     // the marker dialects of the definitions directories, read for a segment (as Python reads them)
     let dialects = match a.get("--segment").map(|_| crate::dialects()) {
@@ -621,12 +626,7 @@ pub fn decode(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(e) => return fail("decode", &format!("--spec: not JSON: {e}")),
     };
-    if !named.is_object() {
-        return fail("decode", "--spec: not an object: {\"buses\": [...]}");
-    }
-    let buses = named["buses"].as_array().into_iter().flatten();
-    let protocols = buses.filter_map(|b| b["protocol"].as_str()).filter(|n| !n.is_empty());
-    if let Err(e) = crate::known_protocols(protocols, "--spec") {
+    if let Err(e) = crate::given::spec(&named, "--spec") {
         return fail("decode", &e);
     }
     let mut spec = match wireskein_analysis::decode::Spec::parse(&text) {

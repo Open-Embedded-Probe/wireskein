@@ -1047,7 +1047,7 @@ pub fn lines_asked(
         out.extend(extra);
         return Ok(out);
     };
-    let names: std::collections::BTreeSet<&str> = p
+    let names: Vec<&str> = p
         .lines
         .iter()
         .map(|l| l.name.as_str())
@@ -1057,7 +1057,7 @@ pub fn lines_asked(
         .collect();
     let miss: Vec<&str> = pins.iter().map(|x| x.as_str()).filter(|x| !names.contains(x)).collect();
     if !miss.is_empty() {
-        return Err(format!("pins not in the capture: {}", miss.join(", ")));
+        return Err(wireskein_io::not_there("pins", &miss, &names));
     }
     Ok(p.lines
         .iter()
@@ -1312,7 +1312,7 @@ pub fn analyze_file_asked(
     if let Some(k) = part
         && parts.is_empty()
     {
-        return Err(at(format!("part {k} of {}", cap.n_parts)));
+        return Err(at(wireskein_io::no_part(k, cap.n_parts)));
     }
     Ok(
         json!({"format": FORMAT, "wireskein": env!("CARGO_PKG_VERSION"), "hints": hints,

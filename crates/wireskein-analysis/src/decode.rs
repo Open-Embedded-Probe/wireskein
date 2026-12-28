@@ -1068,6 +1068,7 @@ fn part_found(
     mut found: Option<&mut crate::findings::Pieces>,
 ) -> Result<Map<String, Value>, String> {
     let names: Vec<String> = lines.iter().map(|l| l.name.clone()).collect();
+    let there: Vec<&str> = names.iter().map(String::as_str).collect();
     for b in &spec.buses {
         let miss: Vec<&str> = b
             .pins
@@ -1076,7 +1077,7 @@ fn part_found(
             .filter(|p| !names.iter().any(|x| x == p))
             .collect();
         if !miss.is_empty() {
-            return Err(format!("{}: pins not in the capture: {}", b.protocol, miss.join(", ")));
+            return Err(wireskein_io::not_there(&format!("{}: pins", b.protocol), &miss, &there));
         }
     }
     let miss: Vec<&str> = spec
@@ -1086,7 +1087,7 @@ fn part_found(
         .filter(|p| !names.iter().any(|x| x == p))
         .collect();
     if !miss.is_empty() {
-        return Err(format!("lines not in the capture: {}", miss.join(", ")));
+        return Err(wireskein_io::not_there("lines", &miss, &there));
     }
     let view = split::view_of(lines, rate, n)?;
     // (a piece of a long part no bus was found in: nothing to read, and what else it holds is not asked of a piece)
@@ -2137,7 +2138,7 @@ fn only(p: &wireskein_io::Part, pins: Option<&[String]>) -> Result<Vec<Line>, St
     let Some(pins) = pins.filter(|p| !p.is_empty()) else {
         return Ok(p.lines.clone());
     };
-    let names: BTreeSet<&str> = p
+    let names: Vec<&str> = p
         .lines
         .iter()
         .map(|l| l.name.as_str())
@@ -2146,7 +2147,7 @@ fn only(p: &wireskein_io::Part, pins: Option<&[String]>) -> Result<Vec<Line>, St
         .collect();
     let miss: Vec<&str> = pins.iter().map(|s| s.as_str()).filter(|x| !names.contains(x)).collect();
     if !miss.is_empty() {
-        return Err(format!("pins not in the capture: {}", miss.join(", ")));
+        return Err(wireskein_io::not_there("pins", &miss, &names));
     }
     Ok(p.lines.iter().filter(|l| pins.contains(&l.name)).cloned().collect())
 }

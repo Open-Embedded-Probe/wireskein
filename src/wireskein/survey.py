@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .given import no_part
+
 FORMAT = "wireskein-survey/1"
 SAMPLE = 200_000          # intervals kept per line for its median (the first ones)
 
@@ -184,23 +186,30 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
         if part is not None:
             index = next((k for k, h in enumerate(heads) if h.get("part", k) == part), None)
             if index is None:
-                raise ValueError(f"{path}: part {part} of {len(heads)}")
+                raise ValueError(f"{path}: {no_part(part, len(heads))}")
         srcs = _file_sources(path, pins) if len(heads) > 1 else None
         src = srcs[index] if srcs else (_file_source(path, pins) if len(heads) == 1 else None)
     else:
         if part not in (None, 0):
-            raise ValueError(f"{path}: part {part} of 1")
+            raise ValueError(f"{path}: {no_part(part, 1)}")
         src = _file_source(path, pins)
+
+    def kept(cap):
+        try:
+            return only(_with_analog(cap, None, pins), pins)
+        except ValueError as e:
+            raise ValueError(f"{path}: {e}") from None
+
     if src is None and part is not None and sniff(path) == "wireskein":
         # (parts that follow on are read joined: the run holding it)
         from ._fileformat import read_header
         from .decode import _runs
         raw = read_header(path)
         hit = [c for first, span, c in _runs(path, raw) if (span and span[0] <= part <= span[1]) or first == part]
-        cap = only(_with_analog(hit[0], None, pins), pins)
+        cap = kept(hit[0])
         src = split.CaptureSource(cap)
     elif src is None:
-        cap = only(_with_analog(load(path), None, pins), pins)
+        cap = kept(load(path))
         src = split.CaptureSource(cap)
         tick = cap.meta.get("tick_hz") or cap.rate
         from fractions import Fraction

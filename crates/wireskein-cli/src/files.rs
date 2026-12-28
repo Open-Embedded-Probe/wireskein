@@ -504,7 +504,7 @@ fn convert_file(
         Some(k) => {
             let c = wireskein_io::read_parts(input, Some(k))?;
             if c.parts.is_empty() {
-                return Err(format!("{}: part {k} of {}", input.display(), c.n_parts));
+                return Err(format!("{}: {}", input.display(), wireskein_io::no_part(k, c.n_parts)));
             }
             c
         }
@@ -532,7 +532,7 @@ fn convert_file(
             .collect();
         let miss: Vec<&str> = pins.iter().map(|x| x.as_str()).filter(|x| !have.contains(x)).collect();
         if !miss.is_empty() {
-            return Err(format!("pins not in the capture: {}", miss.join(", ")));
+            return Err(wireskein_io::not_there("pins", &miss, &have));
         }
         p.lines.retain(|l| pins.contains(&l.name));
         p.analog.retain(|x| pins.contains(&x.name));

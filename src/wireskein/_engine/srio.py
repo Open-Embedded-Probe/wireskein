@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import _fileformat as fileformat, _rust
+from ..given import not_there
 from .fileio import sound
 from .model import AnalogTrace, Capture, Channel, edges_from_dense
 
@@ -401,7 +402,7 @@ def convert_sr(path: Path, out: Path, start: int = 0, end: int | None = None, ex
             have = {names.get(b + 1, f"bit{b}"): b for b in bits}
             miss = [p for p in pins if p not in have]
             if miss:
-                raise ValueError(f"pins not in the capture: {', '.join(miss)}")
+                raise ValueError(not_there("pins", miss, have))
             bits = [have[p] for p in pins]
         if excerpt:                          # where the excerpt was in the source, from the chunks' sizes
             whole = sum(z.getinfo(n).file_size for n in chunks) // unitsize

@@ -56,7 +56,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-from . import __version__
+from . import __version__, given
 from ._engine import export, markers
 
 
@@ -78,38 +78,13 @@ def parse_hint(text: str | None) -> dict | None:
             doc = json.loads(t)
         except json.JSONDecodeError as e:
             raise ValueError(f"--hint: not JSON ({e.msg} at {e.pos}); give JSON, @file.json or protocol names")
-        names = doc.get("protocols") if isinstance(doc, dict) else None
-        _known_protocols(names if isinstance(names, list) else [])
+        given.hints(doc)
         return doc
     names = [x.strip() for x in t.split(",") if x.strip()]
     if not names or not all(x.replace("_", "").replace(".", "").isalnum() for x in names):
         raise ValueError(f"--hint: {text!r} is neither JSON nor protocol names")
-    _known_protocols(names)
+    given.known_protocols(names)
     return {"protocols": names}
-
-
-def _known_protocols(names: list, given: str = "--hint") -> None:
-    """A protocol name that is none of WireSkein's buses, nor a definitions directory's (one with a dot), is refused:
-    the analysis would look for nothing and say that there is no bus. `given`: the option it came by."""
-    from . import plugins
-    buses = plugins.buses()
-    if any(isinstance(n, str) and "." in n for n in names):
-        buses += sorted(plugins.protocols())
-    for n in names:
-        if not isinstance(n, str) or n in buses:
-            continue
-        if n.endswith(".json"):
-            raise ValueError(f"{given}: a file is written with an @: {given} @{n}")
-        over = plugins.registry().get(n, {}).get("over")
-        if over:
-            raise ValueError(f"{given}: {n} is read from what a bus carries: name the bus ({', '.join(over)})")
-        raise ValueError(f"{given}: no protocol {n}{_meant(n, buses)} (those there are: {', '.join(buses)})")
-
-
-def _meant(word: str, choices) -> str:
-    """", did you mean X?" of the choice nearest a word mistyped; "" when none is near."""
-    near = min(((_apart(word, c), c) for c in choices), default=(9, ""))
-    return f", did you mean {near[1]}?" if near[0] <= 2 else ""
 
 
 def load(path: Path):
@@ -343,10 +318,7 @@ def decode_cmd(args) -> None:
             spec = json.loads(src)
         except json.JSONDecodeError as e:
             raise ValueError(f"--spec: not JSON: {e}") from None
-        if not isinstance(spec, dict):
-            raise ValueError('--spec: not an object: {"buses": [...]}')
-        _known_protocols([b.get("protocol") for b in spec.get("buses") or [] if isinstance(b, dict)
-                          and b.get("protocol")], "--spec")
+        given.spec(spec)
         if args.threshold:
             spec = {**spec, "thresholds": {**(spec.get("thresholds") or {}), **_decode_thresholds(args.threshold)}}
         doc = decode_file(args.capture, spec, args.split, _pins(args.pins), args.items)
@@ -507,7 +479,9 @@ def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
         print(f"{name}: {', '.join(ru['given'])} not a role of {x['protocol']} (its roles: "
               f"{', '.join(ru['roles'])})", file=sys.stderr)
     if not r and x.get("decoded") is False:
-        print(f"{name}: not read", file=sys.stderr)        # a bus the spec names: said, never left out
+        why = None if ru else given.roles(x["protocol"], x.get("pins") or {})
+        # (a bus the spec names: said, never left out)
+        print(f"{name}: not read{': ' + why if why else ''}", file=sys.stderr)
         return
     if not r and not split:
         return
@@ -925,6 +899,8 @@ def capture_cmd(args) -> None:
         raise ValueError("--mode stream: give --rate and --duration")
     if not stream and (not rate or not samples):
         need = "--rate and --samples" if logic else "--analog-rate (or --rate) and --analog-samples (or --samples)"
+        if logic and args.duration and not samples:
+            raise ValueError("--duration is of a stream: give --mode stream with it, or --samples")
         raise ValueError(f"give {need}")
     req = sources.Request(
         channels=logic, rate_hz=sources.parse_count(rate),
@@ -1109,7 +1085,7 @@ def _summary_of_file(target: Path, part: int | None, hint: str | None, window, t
     rec = summary.rec_of(target)
     n, k = len(rec["ticks"]), part or 0
     if k >= max(n, 1):
-        raise ValueError(f"{target}: no part {k} ({n} parts)")
+        raise ValueError(f"{target}: {given.no_part(k, n)}")
     hints = hint_or_saved(hint, target)
     from .decode import analyze_file
     doc = analyze_file(target, hints, "final", [], False, "protocol", window, None, None, False, thresholds or {},
@@ -1417,19 +1393,25 @@ def _with_command(argv: list[str], commands) -> list[str]:
     if a not in commands and not a.startswith("-") and (set(a) & set("./\\") or Path(a).is_file()):
         return [*argv[:k], "summary", *argv[k:]]
     if a not in commands and not a.startswith("-"):
-        print(f"wireskein: error: no such command: {a!r}{_meant(a, commands)} (choose from {', '.join(commands)})", file=sys.stderr)
+        print(f"wireskein: error: no such command: {a!r}{given.meant(a, commands)} (choose from "
+              f"{', '.join(commands)})", file=sys.stderr)
         sys.exit(2)
     return argv
 
 
-def _apart(a: str, b: str) -> int:
-    """How many letters two words are apart: put in, left out or changed."""
-    row = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        last, row[0] = row[0], i
-        for j, y in enumerate(b, 1):
-            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
-    return row[-1]
+def _mistyped_option(argv: list[str], commands: dict) -> None:
+    """An option a letter or two from one of the command's: told with that one, exit 2 (argparse would say that it is
+    not recognized, or that the one meant is required)."""
+    at = next((k for k, a in enumerate(argv) if a in commands), None)
+    if at is None:
+        return
+    parser = commands[argv[at]]
+    there = sorted(o for o in parser._option_string_actions if o.startswith("--"))
+    for a in argv[at + 1:argv.index("--") if "--" in argv else None]:
+        name = a.partition("=")[0]
+        if name.startswith("--") and not any(o.startswith(name) for o in there):
+            if near := given.meant(name, there):
+                parser.error(f"unrecognized arguments: {name}{near}")
 
 
 def main() -> None:
@@ -1732,7 +1714,9 @@ def _parser():
 
 def _main() -> None:
     ap, sub = _parser()
-    args, extra = ap.parse_known_args(_with_command(sys.argv[1:], sub.choices))
+    argv = _with_command(sys.argv[1:], sub.choices)
+    _mistyped_option(argv, sub.choices)
+    args, extra = ap.parse_known_args(argv)
     if extra:
         # said by the subcommand's parser, as every other usage error: "wireskein CMD: error: ..." (interface §3)
         sub.choices[args.cmd].error(f"unrecognized arguments: {' '.join(extra)}")
@@ -1780,6 +1764,7 @@ def _main() -> None:
         hints = hint_or_saved(args.hint, args.capture) if args.hint else None
         if args.devices is not None:
             hints = (hints or {}) | {"devices": args.devices}
+        given.select(args.select or [])
         doc = analyze_file(args.capture, hints, args.mode, args.select, args.alternatives, args.depth, args.window,
                            args.segment, json.loads(args.markers) if args.markers else None, args.events,
                            _thresholds(getattr(args, "threshold", None)), args.part, args.split, _pins(args.pins),

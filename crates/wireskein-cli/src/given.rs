@@ -1,0 +1,284 @@
+//! What was given to an analysis, looked at before it runs: --hint, --spec and --select (Python's `given`: the same
+//! words). A key that is none, a protocol there is not: refused with those there are, as the analysis would pass them
+//! by without a word and answer something else than was asked.
+
+use serde_json::{Map, Value};
+use wireskein_io::meant;
+use wireskein_view::protocols;
+
+const A_BUS: &str = r#"{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}"#;
+const HINTS_LOOK: &str = r#"{"protocols": ["i2c"], "pins": {"TX": {"protocol": "uart", "baud": 9600}}}"#;
+
+/// The keys hints, a spec and a spec's bus take, and the settings of the protocols that have some
+/// (docs/analysis-format.md §1, §4.1).
+struct Keys(Value);
+
+impl Keys {
+    fn read() -> Keys {
+        let text = include_str!("../../../src/wireskein/decl/given_keys.json");
+        Keys(serde_json::from_str(text).expect("given_keys.json"))
+    }
+
+    fn of(&self, what: &str) -> Vec<&str> {
+        words(&self.0[what])
+    }
+
+    /// A protocol's settings; none for one that has none of its own.
+    fn settings(&self, protocol: &str) -> Vec<&str> {
+        words(&self.0["settings"][protocol])
+    }
+}
+
+fn words(v: &Value) -> Vec<&str> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// A protocol name that is none of WireSkein's buses, nor a definitions directory's (one with a dot), is refused: the
+/// analysis would look for nothing and say that there is no bus. `given`: the option it came by.
+pub fn known_protocols<'a>(names: impl Iterator<Item = &'a str>, given: &str) -> Result<(), String> {
+    let mut buses: Vec<String> = wireskein_view::protocols::protocols()
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    buses.sort_unstable();
+    let names: Vec<&str> = names.collect();
+    if names.iter().any(|n| n.contains('.')) {
+        let text = |t: &serde_json::Value, k: &str| t[k].as_str().unwrap_or("").to_string();
+        let mut own: Vec<String> = crate::defs()
+            .tables
+            .iter()
+            .filter_map(|t| wireskein_core::declared::Declared::parse(&text(t, "text"), &text(t, "path")).ok())
+            .map(|t| t.name.clone())
+            .collect();
+        own.sort_unstable();
+        buses.extend(own);
+    }
+    let there: Vec<&str> = buses.iter().map(String::as_str).collect();
+    for n in names {
+        if there.contains(&n) {
+            continue;
+        }
+        if n.ends_with(".json") {
+            return Err(format!("{given}: a file is written with an @: {given} @{n}"));
+        }
+        let over = wireskein_view::protocols::over(n);
+        if !over.is_empty() {
+            return Err(format!(
+                "{given}: {n} is read from what a bus carries: name the bus ({})",
+                over.join(", ")
+            ));
+        }
+        return Err(format!(
+            "{given}: no protocol {n}{} (those there are: {})",
+            meant(n, &there),
+            there.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn keys_of(doc: &Map<String, Value>, there: &[&str], given: &str) -> Result<(), String> {
+    match doc.keys().find(|k| !there.contains(&k.as_str())) {
+        Some(k) => Err(format!(
+            "{given}: no key {k}{} (those there are: {})",
+            meant(k, there),
+            there.join(", ")
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A setting a protocol has not: told on stderr (it changes nothing).
+fn settings<'a>(all: &Keys, protocol: &Value, params: impl Iterator<Item = &'a String>, given: &str) {
+    let name = protocol.as_str().unwrap_or("");
+    let there = all.settings(name);
+    if there.is_empty() {
+        return;
+    }
+    for k in params.filter(|k| !there.contains(&k.as_str())) {
+        eprintln!(
+            "note: {given}: {name} has no setting {k}{} (those there are: {})",
+            meant(k, &there),
+            there.join(", ")
+        );
+    }
+}
+
+fn named(x: &Value) -> Option<&str> {
+    x["protocol"].as_str().filter(|n| !n.is_empty())
+}
+
+/// Hints as written (analysis-format §4.1).
+pub fn hints(doc: &Value, given: &str) -> Result<(), String> {
+    let Some(d) = doc.as_object() else {
+        return Err(format!("{given}: not an object: {HINTS_LOOK}"));
+    };
+    let all = Keys::read();
+    keys_of(d, &all.of("hints"), given)?;
+    for k in ["protocols", "buses", "exclude_pins", "reject", "groups", "devices"] {
+        if d.get(k).is_some_and(|v| !v.is_null() && !v.is_array()) {
+            return Err(format!("{given}: {k}: not a list"));
+        }
+    }
+    let pins = &doc["pins"];
+    if !pins.is_null() && !pins.as_object().is_some_and(|p| p.values().all(Value::is_object)) {
+        return Err(format!(
+            "{given}: pins: not {{line: {{\"protocol\": ..., \"role\": ...}}}}"
+        ));
+    }
+    let list = |k: &str| doc[k].as_array().into_iter().flatten();
+    let of_pins = || pins.as_object().into_iter().flat_map(|p| p.values());
+    if !list("buses").chain(list("reject")).all(Value::is_object) {
+        return Err(format!("{given}: buses, reject: not a list of objects"));
+    }
+    known_protocols(
+        list("protocols")
+            .filter_map(Value::as_str)
+            .chain(of_pins().chain(list("buses")).chain(list("reject")).filter_map(named)),
+        given,
+    )?;
+    for x in of_pins().filter_map(Value::as_object) {
+        let params = x.keys().filter(|k| !["protocol", "role"].contains(&k.as_str()));
+        settings(&all, x.get("protocol").unwrap_or(&Value::Null), params, given);
+    }
+    for b in list("buses") {
+        settings(
+            &all,
+            &b["protocol"],
+            b["params"].as_object().into_iter().flat_map(|p| p.keys()),
+            given,
+        );
+    }
+    Ok(())
+}
+
+/// A decode's spec as written (analysis-format §1).
+pub fn spec(doc: &Value, given: &str) -> Result<(), String> {
+    let look = format!("{{\"buses\": [{A_BUS}]}}");
+    let Some(d) = doc.as_object() else {
+        return Err(format!("{given}: not an object: {look}"));
+    };
+    if !d.contains_key("buses") && !d.contains_key("lines") {
+        return Err(format!("{given}: names no bus: {look}"));
+    }
+    let all = Keys::read();
+    keys_of(d, &all.of("spec"), given)?;
+    let none = vec![];
+    let buses = match &doc["buses"] {
+        Value::Null => &none,
+        Value::Array(b) if b.iter().all(Value::is_object) => b,
+        _ => return Err(format!("{given}: buses: not a list of buses: {look}")),
+    };
+    for b in buses.iter().filter_map(Value::as_object) {
+        keys_of(b, &all.of("bus"), &format!("{given}: a bus"))?;
+    }
+    known_protocols(buses.iter().filter_map(named), given)?;
+    for b in buses {
+        settings(
+            &all,
+            &b["protocol"],
+            b["params"].as_object().into_iter().flat_map(|p| p.keys()),
+            given,
+        );
+    }
+    Ok(())
+}
+
+/// The layers named, PROTOCOL.LAYER: a protocol there is not is refused, a layer a protocol has not told on stderr (it
+/// picks nothing).
+pub fn select(paths: &[String], given: &str) -> Result<(), String> {
+    let wild = |s: &str| s.contains(['*', '?', '[']);
+    let own: Vec<String> = crate::defs()
+        .tables
+        .iter()
+        .filter_map(|t| t["path"].as_str().zip(t["text"].as_str()))
+        .filter_map(|(p, t)| wireskein_core::declared::Declared::parse(t, p).ok())
+        .map(|t| t.name.split('.').next().unwrap_or("").to_string())
+        .collect();
+    for p in paths {
+        let (protocol, layer) = p.split_once('.').unwrap_or((p, ""));
+        if wild(protocol) || own.iter().any(|x| x == protocol) {
+            continue;
+        }
+        let Some(there) = protocols::layers(protocol) else {
+            known_protocols(std::iter::once(protocol), given)?;
+            continue;
+        };
+        let near: Vec<&str> = there.iter().map(String::as_str).collect();
+        if !(layer.is_empty() || wild(layer) || ["final", "devices"].contains(&layer) || near.contains(&layer)) {
+            eprintln!(
+                "note: {given}: {protocol} has no layer {layer}{} (those there are: {})",
+                meant(layer, &near),
+                there.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// What is wrong with the roles a bus was given, when it was not read: one its protocol has not, or one missing.
+pub fn roles(protocol: &str, pins: &[String]) -> Option<String> {
+    let sets = protocols::ledger_roles(protocol);
+    let fits = |r: &str, x: &protocols::Role| {
+        let n = r.strip_prefix(x.name.as_str());
+        n == Some("") || x.many && n.is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit()))
+    };
+    let odd: Vec<Vec<&str>> = sets
+        .iter()
+        .map(|s| {
+            let given = pins.iter().map(String::as_str);
+            given.filter(|r| !s.iter().any(|x| fits(r, x))).collect()
+        })
+        .collect();
+    let least = odd.iter().min_by_key(|o| o.len())?;
+    if !least.is_empty() {
+        let mut names: Vec<String> = vec![];
+        for x in sets.iter().flatten() {
+            let n = if x.many {
+                format!("{0}0, {0}1 ...", x.name)
+            } else {
+                x.name.clone()
+            };
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        return Some(format!(
+            "{} not a role of {protocol} (its roles: {}){}",
+            least.join(", "),
+            names.join(", "),
+            if names.len() == 1 && pins.len() > 1 {
+                "; a line is a bus of its own"
+            } else {
+                ""
+            }
+        ));
+    }
+    let lacks = sets
+        .iter()
+        .zip(&odd)
+        .filter(|(_, o)| o.is_empty())
+        .map(|(s, _)| {
+            let needed = s.iter().filter(|x| !x.optional);
+            let lacks = needed.filter(|x| !pins.iter().any(|r| r.starts_with(x.name.as_str())));
+            lacks.map(|x| x.name.as_str()).collect::<Vec<_>>()
+        })
+        .min_by_key(|l| l.len())?;
+    (!lacks.is_empty()).then(|| format!("{protocol} needs {} too", lacks.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_are_those_a_form_offers_and_more() {
+        let all = Keys::read();
+        for p in protocols::protocols() {
+            let there = all.settings(&p.name);
+            for s in p.settings.iter().filter(|s| s.key != "idle_s") {
+                assert!(there.contains(&s.key), "{} {}", p.name, s.key);
+            }
+        }
+    }
+}

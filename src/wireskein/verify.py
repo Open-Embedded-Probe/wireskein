@@ -26,6 +26,7 @@ import numpy as np
 from ._engine import analog, events, markers, periph, pulsecode, timing
 from . import runlog
 from ._engine.model import AnalogTrace, Capture, Channel, EventTrace
+from .given import meant
 from .runlog import FORMAT
 
 
@@ -2500,7 +2501,9 @@ def _judge(cap: Capture, x: dict, pins: set[str]):
     x = with_defaults(x)
     """(ok, measured, why) of one check on one capture."""
     if x["kind"] not in CHECKS:
-        return False, {}, f"no check named {x['kind']!r}"
+        there = sorted(CHECKS)
+        return False, {}, (f"no check named {x['kind']!r}{meant(str(x['kind']), there)} (those there are: "
+                           f"{', '.join(there)})")
     cap, why = _as_logic(cap, x)
     if cap is None:
         return None, {}, why
@@ -2546,6 +2549,17 @@ def as_capture(rep: dict, capture: str | Path) -> dict:
         if r.get("capture") and r["capture"].startswith(full):
             r["capture"] = given + r["capture"][len(full):]
     return rep
+
+
+def _run_doc(run_dir: Path) -> dict:
+    """A run's run.json."""
+    try:
+        return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if not run_dir.is_dir():
+            raise
+        raise FileNotFoundError(f"{run_dir}: no run.json in it (a directory is read as a test run; for a recording, "
+                                "name its file)") from None
 
 
 def verify(run_dir: str | Path, mark: bool = False, step=None) -> dict:
@@ -2677,7 +2691,7 @@ def sections(run_dir: str | Path, doc: dict | None = None, step=None) -> list[di
     step: called as step(done, total) before each segment (the root's excepted) and once after the last, as the Rust
     `sections_with` calls it; a false answer stops it (`Cancelled`). The sections are the same with it or not."""
     run_dir = Path(run_dir)
-    doc = doc if doc is not None else json.loads((run_dir / "run.json").read_text(encoding="utf-8"))   # doc: a run not written yet
+    doc = doc if doc is not None else _run_doc(run_dir)   # doc: a run not written yet
     if doc.get("format") != FORMAT:
         raise ValueError(f"{run_dir}: format {doc.get('format')!r}, expected {FORMAT!r}")
     tree = segment_tree(doc)
@@ -2704,7 +2718,7 @@ def sections(run_dir: str | Path, doc: dict | None = None, step=None) -> list[di
 
 
 def _verify(run_dir: Path, step=None) -> dict:
-    doc = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    doc = _run_doc(run_dir)
     if doc.get("format") != FORMAT:
         raise ValueError(f"{run_dir}: format {doc.get('format')!r}, expected {FORMAT!r}")
     tree = segment_tree(doc)
@@ -2743,6 +2757,9 @@ def _verify(run_dir: Path, step=None) -> dict:
                 if pins & set(skipped):
                     why += " (" + ", ".join(f"{p} has encoding {skipped[p]!r}, not read by this version"
                                             for p in sorted(pins & set(skipped))) + ")"
+                else:
+                    there = {t.name for _, cap, *_ in loaded for t in (*cap.channels, *cap.analog, *cap.events)}
+                    why += f" (those there are: {', '.join(sorted(there))})"
                 results.append(Result(path, None, x["kind"], None, x, reason=why))
                 continue
             for c, cap, alt, clipped in hit:

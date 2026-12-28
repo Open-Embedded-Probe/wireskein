@@ -38,6 +38,7 @@
 mod analyze;
 mod capture;
 mod files;
+mod given;
 mod image;
 mod interrupt;
 mod measure;
@@ -292,7 +293,18 @@ impl Args {
                 }
                 out.lists.push((name, vs));
             } else {
-                return Err(format!("unrecognized arguments: {a}"));
+                let lists = takes.lists.iter().map(|(k, _)| *k);
+                let mut there: Vec<&str> = takes.flags.iter().chain(takes.values).copied().chain(lists).collect();
+                there.retain(|o| o.starts_with("--"));
+                there.sort_unstable();
+                let near = match name.starts_with("--") {
+                    true => wireskein_io::meant(&name, &there),
+                    false => String::new(),
+                };
+                return Err(format!(
+                    "unrecognized arguments: {}{near}",
+                    if near.is_empty() { a } else { &name }
+                ));
             }
         }
         Ok(out)
@@ -396,8 +408,7 @@ pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
     if t.starts_with('{') || t.starts_with('[') {
         let doc: serde_json::Value = serde_json::from_str(t)
             .map_err(|e| format!("--hint: not JSON ({e}); give JSON, @file.json or protocol names"))?;
-        let names = doc["protocols"].as_array().into_iter().flatten();
-        known_protocols(names.filter_map(|x| x.as_str()), "--hint")?;
+        given::hints(&doc, "--hint")?;
         return Ok(doc);
     }
     let names: Vec<&str> = t.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
@@ -411,52 +422,8 @@ pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
             wireskein_io::j::py_str_repr(text)
         ));
     }
-    known_protocols(names.iter().copied(), "--hint")?;
+    given::known_protocols(names.iter().copied(), "--hint")?;
     Ok(serde_json::json!({ "protocols": names }))
-}
-
-/// A protocol name that is none of WireSkein's buses, nor a definitions directory's (one with a dot), is refused: the
-/// analysis would look for nothing and say that there is no bus. `given`: the option it came by.
-pub fn known_protocols<'a>(names: impl Iterator<Item = &'a str>, given: &str) -> Result<(), String> {
-    let mut buses: Vec<String> = wireskein_view::protocols::protocols()
-        .iter()
-        .map(|p| p.name.clone())
-        .collect();
-    buses.sort_unstable();
-    let names: Vec<&str> = names.collect();
-    if names.iter().any(|n| n.contains('.')) {
-        let text = |t: &serde_json::Value, k: &str| t[k].as_str().unwrap_or("").to_string();
-        let mut own: Vec<String> = defs()
-            .tables
-            .iter()
-            .filter_map(|t| wireskein_core::declared::Declared::parse(&text(t, "text"), &text(t, "path")).ok())
-            .map(|t| t.name.clone())
-            .collect();
-        own.sort_unstable();
-        buses.extend(own);
-    }
-    let there: Vec<&str> = buses.iter().map(String::as_str).collect();
-    for n in names {
-        if there.contains(&n) {
-            continue;
-        }
-        if n.ends_with(".json") {
-            return Err(format!("{given}: a file is written with an @: {given} @{n}"));
-        }
-        let over = wireskein_view::protocols::over(n);
-        if !over.is_empty() {
-            return Err(format!(
-                "{given}: {n} is read from what a bus carries: name the bus ({})",
-                over.join(", ")
-            ));
-        }
-        return Err(format!(
-            "{given}: no protocol {n}{} (those there are: {})",
-            meant(n, &there),
-            there.join(", ")
-        ));
-    }
-    Ok(())
 }
 
 /// The hints a recording keeps (`view/hints.json`, docs/wireskein-format.md §5.6: its `hints`); None when it keeps
@@ -697,28 +664,6 @@ const COMMANDS: [&str; 18] = [
     "image", "summary", "info", "note", "attach", "annotate", "align",
 ];
 
-/// The command a word that is none was meant to be: two letters apart at most (Python's `cli._with_command`).
-fn meant(word: &str, choices: &[&str]) -> String {
-    let apart = |to: &str| {
-        let to: Vec<char> = to.chars().collect();
-        let mut row: Vec<usize> = (0..=to.len()).collect();
-        for (i, x) in word.chars().enumerate() {
-            let mut last = std::mem::replace(&mut row[0], i + 1);
-            for (j, y) in to.iter().enumerate() {
-                let new = (row[j + 1] + 1).min(row[j] + 1).min(last + usize::from(x != *y));
-                last = std::mem::replace(&mut row[j + 1], new);
-            }
-        }
-        row[to.len()]
-    };
-    choices
-        .iter()
-        .map(|c| (apart(c), *c))
-        .filter(|(d, _)| *d <= 2)
-        .min()
-        .map_or(String::new(), |(_, c)| format!(", did you mean {c}?"))
-}
-
 fn main() -> ExitCode {
     // the reader of stdout gone: no more to say, and no fault of the command's. Ended quietly, with the code a shell
     // gives a program SIGPIPE ends (141)
@@ -825,7 +770,7 @@ fn run() -> ExitCode {
             &format!(
                 "no such command: {}{} (choose from {})",
                 wireskein_io::j::py_str_repr(cmd),
-                meant(cmd, &COMMANDS),
+                wireskein_io::meant(cmd, &COMMANDS),
                 COMMANDS.join(", ")
             ),
         ),

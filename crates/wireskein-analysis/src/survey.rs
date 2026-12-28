@@ -322,7 +322,8 @@ fn pick<'a>(src: Box<dyn Source + 'a>, pins: Option<&[String]>) -> Result<Box<dy
         .map(|s| s.as_str())
         .collect();
     if !miss.is_empty() {
-        return Err(format!("pins not in the capture: {}", miss.join(", ")));
+        let there: Vec<&str> = src.names().iter().map(|s| s.as_str()).collect();
+        return Err(wireskein_io::not_there("pins", &miss, &there));
     }
     // in the capture's order, as Python's FileSource and `only` keep them
     let keep: Vec<usize> = (0..src.names().len())
@@ -393,7 +394,7 @@ pub fn survey_file(
                     .parts
                     .iter()
                     .position(|p| p.part == k)
-                    .ok_or_else(|| at(format!("part {k} of {}", c.n_parts)))?;
+                    .ok_or_else(|| at(wireskein_io::no_part(k, c.n_parts)))?;
             }
         }
         Some(c)
@@ -417,7 +418,7 @@ pub fn survey_file(
                     let (a, b) = p.parts.unwrap_or((p.part, p.part));
                     a <= k && k <= b
                 })
-                .ok_or_else(|| at(format!("part {k} of {}", c.n_parts)))?,
+                .ok_or_else(|| at(wireskein_io::no_part(k, c.n_parts)))?,
             None if c.parts.len() != 1 => {
                 return Err(at(format!("{} parts: survey one (--part K)", c.parts.len())));
             }

@@ -68,6 +68,8 @@ import os
 from fractions import Fraction
 from pathlib import Path
 
+from .given import no_part
+
 RUST_ENV = "WIRESKEIN_RUST"
 PARTS = ("engine", "io", "write", "verify", "analyze", "decode", "split", "mark", "states", "survey", "annotate",
          "align", "segments", "note", "attach", "capture")
@@ -177,7 +179,7 @@ def load(path, part: int | None = None):
             raise ValueError(f"{path}: {n} parts ({raw.get('layout')}): read one with part=, or all with read_parts()")
         part = 0
     if not 0 <= part < n:
-        raise ValueError(f"{path}: part {part} of {n}")
+        raise ValueError(f"{path}: {no_part(part, n)}")
     head = fileformat.part_view(raw, part)
     got = core().read_file(str(path), part=part)
     return fileio.view(head, _decoded(head, got["parts"][0]), path)
@@ -454,7 +456,7 @@ def read_wave(path, part: int | None = None):
     if part is None and len(all) > 1:
         raise ValueError(f"{path}: {len(all)} parts ({all[0].meta['layout']}): name one (--part K, part=K, from 0)")
     if not 0 <= (part or 0) < len(all):
-        raise ValueError(f"{path}: part {part} of {len(all)}")
+        raise ValueError(f"{path}: {no_part(part, len(all))}")
     return all[part or 0]
 
 

@@ -42,6 +42,8 @@ from ._engine import views as V
 from ._engine.export import dumps
 from ._engine.model import Capture, Channel
 from ._engine.srio import read_sr, write_sr
+from . import given
+from .given import no_part, not_there
 
 __all__ = ["analyze", "analyze_file", "annotations", "annotations_file", "as_logic", "decode_file", "dumps", "export",
            "states", "states_file"]
@@ -1054,10 +1056,10 @@ def _part(cap: Capture, spec: dict, head: dict, strict: bool = False) -> dict:
     for b in spec["buses"]:
         miss = [p for p in b["pins"].values() if p not in names]
         if miss:
-            raise ValueError(f"{b['protocol']}: pins not in the capture: {', '.join(miss)}")
+            raise ValueError(not_there(f"{b['protocol']}: pins", miss, [c.name for c in cap.channels]))
     miss = [p for p in spec["lines"] if p not in names]
     if miss:
-        raise ValueError(f"lines not in the capture: {', '.join(miss)}")
+        raise ValueError(not_there("lines", miss, [c.name for c in cap.channels]))
     # a pin named by buses of two protocols (one line read as RVSWD and as SWIO) is hinted once a reading: each set
     # of buses that names no pin under two protocols is analyzed on its own
     # (a piece of a long part no bus was found in: nothing to read, and what else it holds is not asked of a piece)
@@ -1155,6 +1157,7 @@ def decode_file(path: str | Path, spec: dict, split=None, pins: list[str] | None
     `thresholds`, else at a threshold found from its samples (thresholds_found in the part)."""
     from . import _rust, split as _split
     path = Path(path)
+    given.spec(spec, "spec", note=False)
     if _rust.decodes(path, spec, split):                # WIRESKEIN_RUST=decode (wireskein._rust)
         return _rust.decode_file(path, spec, split, pins, items)
     spec = _spec(spec)
@@ -1218,6 +1221,8 @@ def _file_sources(path: Path, pins):
     out = []
     for k in range(len(parts)):
         head = fileformat.part_view(raw, k)
+        if pins and not {c["name"] for c in head["channels"]}.issuperset(pins):
+            return None                             # (a line that is not there: `only` says so)
         if any(c.get("encoding") not in ("bits", "events") for c in head["channels"]
                if not pins or c["name"] in pins):
             return None
@@ -1243,10 +1248,10 @@ def only(cap: Capture, pins: list[str] | None) -> Capture:
     """The capture with only these channels (the others dropped before anything reads them)."""
     if not pins:
         return cap
-    names = {c.name for c in cap.channels} | {a.name for a in cap.analog} | {t.name for t in cap.events}
+    names = [x.name for x in (*cap.channels, *cap.analog, *cap.events)]
     miss = [p for p in pins if p not in names]
     if miss:
-        raise ValueError(f"pins not in the capture: {', '.join(miss)}")
+        raise ValueError(not_there("pins", miss, names))
     keep = set(pins)
     return Capture(cap.rate, cap.n_samples, [c for c in cap.channels if c.name in keep], cap.meta,
                    [a for a in cap.analog if a.name in keep], [t for t in cap.events if t.name in keep])
@@ -1678,6 +1683,8 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
     the others that are digital signals are read at a threshold found from their samples (thresholds_found in the
     part), unless "*" is None."""
     import time
+    if hints is not None:
+        given.hints(hints, "hints", note=False)
     from . import _rust
     if _rust.analyzes(path, hints, mode, select, alternatives, depth, window_s, segment, markers_hint, events,
                       thresholds, split, pins, items):                # WIRESKEIN_RUST=analyze (wireskein._rust)
@@ -1720,7 +1727,7 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
     if part is not None:                       # the stretch holding that part
         hit = [i for i, (f, s) in enumerate(zip(firsts, spans)) if (s and s[0] <= part <= s[1]) or f == part]
         if not hit:
-            raise ValueError(f"{path}: part {part} of {len(raw['parts'])}")
+            raise ValueError(f"{path}: {no_part(part, len(raw['parts']))}")
         ks = hit
     else:
         ks = range(len(heads))

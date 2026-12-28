@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
-from . import gui_remote
+from . import given, gui_remote
 
 __all__ = ["PROMPTS", "RESOURCE_TEMPLATES", "Server", "TOOLS", "main", "serve"]
 
@@ -81,6 +81,8 @@ def _log(*a: Any) -> None:
 TAB = {"type": "integer", "minimum": 0, "description": "The app's tab (an index of gui_tabs); the one in front "
        "when left out."}
 TIME = {"type": "string", "description": 'A time from the part\'s start as typed: "1ms", "250 us", "0.002" (seconds).'}
+WINDOW = {"type": "array", "items": {"type": ["number", "string"]}, "minItems": 2, "maxItems": 2,
+          "description": "[from, to] from the part's start: seconds, or times as typed (\"1.5ms\")."}
 TICK = {"type": "integer", "description": "A tick of the part (an integer)."}
 PANEL = {"type": "string", "description": "One of the desktop app's panels, as the web app names them: persist, xy, "
          "spectrum, stats (the measurements table), periods, delays, pattern, measure, markers, channels, claims, "
@@ -110,6 +112,85 @@ def parse_seconds(text: str) -> float:
     if not m:
         raise ToolError(f"not a time: {text!r} (a number with s, ms, us, ns or ps)")
     return float(m.group(1)) * _UNITS[m.group(2) or ""]
+
+
+KINDS = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
+SAID = {"string": "a text", "integer": "a whole number", "number": "a number", "boolean": "true or false",
+        "array": "a list", "object": "an object"}
+
+
+def _is(v: Any, kind: str) -> bool:
+    return isinstance(v, KINDS[kind]) and (kind == "boolean" or not isinstance(v, bool))
+
+
+def _value(name: str, schema: dict, v: Any) -> Any:
+    """An argument as its schema has it. What is meant without a doubt is taken: a list or an object written as JSON
+    text, names in one text ("SCL,SDA"), one item for a list of them, a number in quotes."""
+    kinds = schema.get("type")
+    if kinds is None:
+        return v
+    kinds = kinds if isinstance(kinds, list) else [kinds]
+    if not any(_is(v, k) for k in kinds):
+        v = _meant_value(schema, kinds, v)
+        if not any(_is(v, k) for k in kinds):
+            raise ToolError(f"{name}: {' or '.join(SAID[k] for k in kinds)}, not {json.dumps(v, ensure_ascii=False)}. "
+                            f"{schema.get('description', '')}".rstrip(" ."))
+    if isinstance(v, list) and "array" in kinds:
+        items = schema.get("items") or {}
+        v = [_value(f"{name}[{i}]", items, x) for i, x in enumerate(v)]
+        lo, hi = schema.get("minItems", 0), schema.get("maxItems", len(v))
+        if not lo <= len(v) <= hi:
+            raise ToolError(f"{name}: {lo} items, not {len(v)}. {schema.get('description', '')}".strip())
+    there = schema.get("enum")
+    if there and v not in there:
+        raise ToolError(f"{name}: no {v}{given.meant(str(v), there)} (those there are: {', '.join(map(str, there))})")
+    if "minimum" in schema and _is(v, "number") and v < schema["minimum"]:
+        raise ToolError(f"{name}: {schema['minimum']} at least, not {v}")
+    return v
+
+
+def _meant_value(schema: dict, kinds: list, v: Any) -> Any:
+    if isinstance(v, str):
+        for k in kinds:
+            if k == "integer" and re.fullmatch(r"[-+]?\d+", v.strip()):
+                return int(v)
+            if k == "boolean" and v.lower() in ("true", "false"):
+                return v.lower() == "true"
+            try:
+                got = json.loads(v)
+            except ValueError:
+                got = None
+            if got is not None and _is(got, k) and k != "string":
+                return got
+        if "array" in kinds and (schema.get("items") or {}).get("type") == "string" and v.strip():
+            return [x.strip() for x in v.split(",") if x.strip()]
+    elif isinstance(v, float) and "integer" in kinds and v.is_integer():
+        return int(v)
+    elif isinstance(v, (int, float)) and not isinstance(v, bool) and "string" in kinds:
+        return repr(v)
+    elif isinstance(v, dict) and "array" in kinds and (schema.get("items") or {}).get("type") == "object":
+        return [v]
+    return v
+
+
+def arguments(schema: dict, args: dict) -> dict:
+    """A tool's arguments as its schema has them; one it has not is refused (the tool would pass it by without a word
+    and answer something else than was asked). null: not given."""
+    props = schema.get("properties") or {}
+    for k in args:
+        if k not in props:
+            raise ToolError(f"no argument {k}{given.meant(k, props)} (those there are: {', '.join(props)})")
+    missing = [k for k in schema.get("required", []) if args.get(k) is None]
+    if missing:
+        raise ToolError(f"missing: {', '.join(missing)}")
+    return {k: _value(k, props[k], v) for k, v in args.items() if v is not None}
+
+
+def _fields(fields: list, items: list) -> None:
+    """The keys asked for, one of them at least in the items."""
+    there = list(dict.fromkeys(k for x in items if isinstance(x, dict) for k in x))
+    if there and not any(f in there for f in fields):
+        raise ToolError(f"fields: no {', '.join(fields)} (those there are: {', '.join(there)})")
 
 
 def _abs(p: str | None) -> str | None:
@@ -453,8 +534,7 @@ class Server:
             try:
                 self._client = gui_remote.connect(self.file, timeout=self.timeout)
             except gui_remote.RemoteError as e:
-                raise ToolError(f"the desktop app is not serving its API ({e.message}): start it with "
-                                "`wireskein-gui --listen` (or Settings -> Automation API)") from None
+                raise ToolError(f"the desktop app is not serving its API ({e.message})") from None
             except (OSError, ValueError, KeyError) as e:
                 raise ToolError(f"the app's token file could not be read: {e}; start `wireskein-gui --listen`") \
                     from None
@@ -617,11 +697,12 @@ class Server:
 
     def t_analyze(self, a: dict) -> Any:
         from .cli import parse_hint
+        h = a.get("hints") or {}
         try:
-            parse_hint(json.dumps(a.get("hints") or {}))
+            h = parse_hint(h if isinstance(h, str) else json.dumps(h))
         except ValueError as e:                     # a protocol there is not: no bus found would be said of it
             raise ToolError(str(e).removeprefix("--hint: ")) from None
-        r = self.command([{"Analyze": {"hints": a.get("hints") or {}}}], a.get("tab"), wait=True,
+        r = self.command([{"Analyze": {"hints": h}}], a.get("tab"), wait=True,
                          timeout=float(a.get("timeout", 600)))
         out = {k: r.get(k) for k in ("ok", "busy", "error", "jobs_failed") if k in r}
         out["claims"] = self.t_claims(a)
@@ -742,15 +823,12 @@ class Server:
         """The command line's arguments for what narrows a reading: hints, part, window, pins, thresholds, segment."""
         args = []
         if a.get("hints"):
-            h = a["hints"]
-            args += ["--hint", h if h == "saved" else json.dumps(h)]
+            h = a["hints"]                                       # (names, JSON or `saved` as --hint takes them)
+            args += [f"--hint={h if isinstance(h, str) else json.dumps(h)}"]
         if a.get("part") is not None:
             args += ["--part", str(int(a["part"]))]
         if a.get("window"):
-            w = a["window"]
-            if len(w) != 2:
-                raise ToolError("window: [from, to] in seconds")
-            args += ["--window", repr(float(w[0])), repr(float(w[1]))]
+            args += ["--window", *(repr(parse_seconds(x)) for x in a["window"])]
         if a.get("pins"):
             args += ["--pins", ",".join(a["pins"])]
         th = a.get("threshold") or {}
@@ -834,7 +912,7 @@ class Server:
             out = Path(d) / "report.json"
             args = ["verify", _abs(a["path"]), "--json", str(out)]
             if a.get("checks") is not None:          # one capture against a list of checks
-                args += ["--checks", json.dumps(a["checks"])]
+                args += [f"--checks={json.dumps(a['checks'])}"]
             p = self._cli(args, float(a.get("timeout", 600)))
             if not out.exists():
                 raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
@@ -846,9 +924,12 @@ class Server:
             results = [r for r in results if r.get("status") != "ok"]
         fields = a.get("fields")
         if fields:
+            _fields(fields, results)
             results = [{k: r[k] for k in fields if k in r} for r in results]
+        notes = [ln for ln in p.stderr.splitlines() if ln.startswith("note:")]
         return {"run": rep.get("run"), "summary": s,
-                "passed": not (s.get("ng") or (s.get("unchecked") and not allow)), "results": results}
+                "passed": not (s.get("ng") or (s.get("unchecked") and not allow)), "results": results,
+                **({"notes": notes} if notes else {})}
 
     def t_read_items(self, a: dict) -> Any:
         """A claim's layer's items, a page at a time: {"total", "first", "items"}."""
@@ -865,7 +946,9 @@ class Server:
         claims = (p or {}).get("claims") or []
         k = int(a.get("claim", 0))
         if not 0 <= k < len(claims):
-            raise ToolError(f"claim {k}: the part has {len(claims)} claims (summarize_file lists them)")
+            there = ", ".join(f"{i} {x.get('protocol')}({', '.join(map(str, (x.get('roles') or {}).values()))})"
+                              for i, x in enumerate(claims))
+            raise ToolError(f"claim {k}: " + (f"the part's are {there}" if there else "no bus was found in the part"))
         c = claims[k]
         lay = {**(c.get("layers") or {}), **(c.get("result") or {})}
         name = a.get("layer")
@@ -874,12 +957,14 @@ class Server:
             if name is None and names:
                 name = names[0]
             else:
-                raise ToolError(f"layer {name!r}: the claim's layers are {', '.join(names)}")
+                raise ToolError(f"layer {name!r}{given.meant(str(name), names)}: the claim's layers are "
+                                f"{', '.join(names)}")
         items = _rows(lay[name])
         first, count = int(a.get("first", 0)), int(a.get("count", 50))
         page = items[first:first + count]
         fields = a.get("fields")
         if fields:
+            _fields(fields, page)
             page = [{f: x[f] for f in fields if f in x} if isinstance(x, dict) else x for x in page]
         return {"claim": k, "protocol": c.get("protocol"), "layer": name, "total": len(items), "first": first,
                 "items": page}
@@ -907,8 +992,13 @@ class Server:
         if a.get("section"):
             args += ["--section", a["section"]]
         if a.get("setup"):
+            if not os.path.isfile(_abs(a["setup"])):
+                raise ToolError(f"setup: {_abs(a['setup'])}: no such file")
             args += ["--setup", _abs(a["setup"])]
         doc, _, notes = self._cli_json(args, float(a.get("timeout", 600)))
+        if not (doc.get("items") or doc.get("sections")) and not a.get("setup"):
+            notes = [*notes, "the recording keeps no measurements: setup names a file of them "
+                             "(wireskein-view-measures/1), or the desktop app sets them up"]
         return {**doc, **({"notes": notes} if notes else {})}
 
     def t_decode_file(self, a: dict) -> Any:
@@ -1062,7 +1152,10 @@ class Server:
                     return _error(mid, -32602, "arguments: an object")
                 tool = TOOLS.get(params["name"])
                 if tool is None:
-                    return _result(mid, _tool_result({"error": f"no tool {params['name']}"}, True))
+                    name = params["name"]
+                    return _result(mid, _tool_result(
+                        {"error": f"no tool {name}{given.meant(name, TOOLS)} (those there are: {', '.join(TOOLS)})"},
+                        True))
                 return _result(mid, self.call(tool, args))
             if method == "resources/list":
                 return _result(mid, {"resources": self.resources()})
@@ -1122,11 +1215,8 @@ class Server:
             return _error(mid, -32603, f"{type(e).__name__}: {e}")
 
     def call(self, tool: dict, args: dict) -> dict:
-        missing = [k for k in tool["schema"].get("required", []) if k not in args]
-        if missing:
-            return _tool_result({"error": f"missing: {', '.join(missing)}"}, True)
         try:
-            v = tool["fn"](self, args)
+            v = tool["fn"](self, arguments(tool["schema"], args))
             if isinstance(v, Image):
                 return {"content": [{"type": "image", "data": base64.b64encode(v.png).decode("ascii"),
                                      "mimeType": "image/png"},
@@ -1326,7 +1416,7 @@ TOOLS: dict[str, dict] = {
         "The tab's part analysed again, steered by hints (as `wireskein analyze --hint` takes them: protocols, "
         "pins {line: {protocol, role, baud}}, buses, exclude_pins, reject [{protocol, lines}], groups [[lines]]), "
         "waited for; answers with the claims.",
-        _obj({"hints": {"type": "object", "default": {}}, "timeout": {"type": "number", "default": 600}}),
+        _obj({"hints": {"description": "As analyze_file's.", "default": {}}, "timeout": {"type": "number", "default": 600}}),
         Server.t_analyze, RW),
     "gui_marker": _tool(
         "Add a marker",
@@ -1358,11 +1448,12 @@ TOOLS: dict[str, dict] = {
         "(each part's claims: protocol, verdict, roles, params, layers with their item counts and first max_items "
         "items; mode all: every layer), or detail full: the whole wireskein-analysis/1 document (max_chars); out: "
         "the document written there. Narrow with select, window, pins, part, segment.",
-        _obj({"path": {"type": "string"}, "hints": {"type": "object"},
+        _obj({"path": {"type": "string"},
+              "hints": {"description": "What to try: {\"protocols\": [\"i2c\"], \"pins\": {\"TX\": {\"protocol\": "
+                                       "\"uart\", \"baud\": 9600}}}, or \"saved\" (the hints the recording keeps)."},
               "mode": {"type": "string", "enum": ["final", "all"], "default": "final"},
               "part": {"type": "integer", "minimum": 0},
-              "window": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
-                         "description": "[from, to] seconds from the part's start."},
+              "window": WINDOW,
               "pins": {"type": "array", "items": {"type": "string"}},
               "depth": {"type": "string", "enum": ["transport", "frames", "protocol", "device"]},
               "select": {"type": "array", "items": {"type": "string"},
@@ -1388,8 +1479,7 @@ TOOLS: dict[str, dict] = {
         "lost data is a failed capture (recording.complete false).",
         _obj({"path": {"type": "string", "description": "A recording, or a test run's directory."},
               "part": {"type": "integer", "minimum": 0},
-              "window": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
-                         "description": "[from, to] seconds from the part's start."},
+              "window": WINDOW,
               "hints": {"description": "As analyze_file's, or \"saved\" (the hints the recording keeps)."},
               "threshold": {"type": "object", "description": "As analyze_file's."},
               "allow_unchecked": {"type": "boolean", "default": False},
@@ -1459,7 +1549,9 @@ TOOLS: dict[str, dict] = {
         "[{\"protocol\", \"pins\": {role: line}, \"params\"}], \"lines\": [...], \"thresholds\": {line: V or "
         "[LOW, HIGH]}}. An analog line named is read as logic, at `thresholds` or at one found from its samples. Summary or full as "
         "analyze_file.",
-        _obj({"path": {"type": "string"}, "spec": {"type": "object"},
+        _obj({"path": {"type": "string"},
+              "spec": {"type": "object", "description": "{\"buses\": [{\"protocol\": \"i2c\", \"pins\": {\"scl\": "
+                                                        "\"SCL\", \"sda\": \"SDA\"}}]}"},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},
               "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},

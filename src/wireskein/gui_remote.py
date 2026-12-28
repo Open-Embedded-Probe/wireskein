@@ -205,6 +205,6 @@ def connect(file: str | os.PathLike | None = None, timeout: float = 30.0) -> Cli
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise RemoteError(0, f"{p}: no token file (start the app with --listen, or File -> Serve the local API)") \
+        raise RemoteError(0, f"{p}: no token file (start the app with `wireskein-gui --listen`, or Settings -> Automation API)") \
             from None
     return Client(doc["url"], doc["token"], timeout=timeout)

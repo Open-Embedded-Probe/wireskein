@@ -1,0 +1,12 @@
+{
+"hints": ["protocols", "pins", "buses", "exclude_pins", "reject", "groups", "devices", "names"],
+"spec": ["buses", "lines", "devices", "depth", "thresholds", "split"],
+"bus": ["protocol", "pins", "params", "idle_s", "layers"],
+"settings": {
+"uart": ["baud", "data_bits", "parity", "stop_bits", "idle"],
+"spi": ["mode", "cpol", "cpha", "sample_edge", "cs_active", "word_bits", "bit_order", "freq_hz"],
+"i2c": ["freq_hz", "addr_bits"],
+"can": ["bitrate"],
+"parallel": ["sample_edge", "en_active"]
+}
+}

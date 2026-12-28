@@ -33,6 +33,8 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 | `devices` | Device packs to try on the buses (as `analyze --devices`) |
 | `depth` | How far up the results go: `transport`, `frames`, `protocol`, `device` (default) |
 
+On the command line a key that is none of these is refused, and a spec with neither `buses` nor `lines`; a setting in `params` that the protocol does not have is noted on stderr and changes nothing.
+
 ## 2. Document
 
 ```json
@@ -388,7 +390,8 @@ engine (`WIRESKEIN_RUST=none`).
 ### 4.1 The hints
 
 `--hint` (and `hints` of `analyze_file`) is an object; every key is optional, and each only narrows what is tried: a
-reading is still claimed only on its evidence.
+reading is still claimed only on its evidence. On the command line a key that is none of these is refused; a setting the
+protocol does not have is noted on stderr and changes nothing.
 
 | Key | Meaning |
 | --- | --- |

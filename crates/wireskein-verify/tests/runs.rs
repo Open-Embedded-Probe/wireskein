@@ -156,7 +156,10 @@ fn waveforms_buses_and_sections() {
         .find(|r| r.get("expected").get("pin").s() == Some("X"))
         .unwrap();
     assert_eq!(x.get("status").s(), Some("unchecked"));
-    assert_eq!(x.get("reason").s(), Some("pins not in any capture: X"));
+    assert_eq!(
+        x.get("reason").s(),
+        Some("pins not in any capture: X (those there are: L, P, U)")
+    );
     assert_eq!(why("t/pwm", "only_moving"), "other pins moved: U");
     assert_eq!(why("t/quiet", "capture"), "no capture inside the segment");
     assert_eq!(why("t/missing", "segment"), "no segment with this path in the log");

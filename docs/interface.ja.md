@@ -213,6 +213,8 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 
 `wireskein mcp [--file PATH] [--timeout S]`（`--timeout`: アプリへの 1 回の要求にかけてよい秒数。既定 30。待機するコマンドには別の時間がある）。`python -m wireskein.mcp` も同じで、コマンドラインのほかのモジュールを import しません。応答は標準出力だけに、メッセージは標準エラー出力に出します。
 
+ツールにない引数や、受け取れない値はエラーになり、使える引数や値を示します。意味がはっきりしているものはそのまま受け取ります: 1 つの文字列に並べた名前（`"SCL,SDA"`）、リストの代わりの 1 項目、JSON の文字列で書いたリストやオブジェクト、引用符で囲んだ数、指定なしとしての `null`。
+
 | ツール | 動作 |
 | --- | --- |
 | `gui_tabs` | アプリのタブ（index、title、recording、file、front、busy、unsaved）とアプリの情報 |

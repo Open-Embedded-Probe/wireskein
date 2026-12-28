@@ -242,6 +242,50 @@ fn parse() -> Vec<Protocol> {
     out
 }
 
+/// The ledger's entry of a protocol, a bus or an upper one.
+fn ledger(name: &str) -> Option<toml::Value> {
+    let doc: toml::Table = toml::from_str(REGISTRY).ok()?;
+    doc.get("protocols")?.get(name).cloned()
+}
+
+/// A protocol's sets of roles as the ledger writes them (a claim's names; `protocols` has a decode's); none for a
+/// protocol it does not have.
+pub fn ledger_roles(name: &str) -> Vec<Vec<Role>> {
+    let p = ledger(name);
+    let Some(roles) = p.as_ref().and_then(|p| p.get("roles")).and_then(|r| r.as_array()) else {
+        return vec![];
+    };
+    let strs = |a: &[toml::Value]| a.iter().filter_map(|x| x.as_str()).map(role).collect::<Vec<_>>();
+    if roles.iter().all(|r| r.is_array()) {
+        roles.iter().filter_map(|r| r.as_array()).map(|a| strs(a)).collect()
+    } else {
+        vec![strs(roles)]
+    }
+}
+
+/// The layers a protocol can have: its own, then those of the protocols read from it; None for no protocol of the
+/// ledger.
+pub fn layers(name: &str) -> Option<Vec<String>> {
+    let doc: toml::Table = toml::from_str(REGISTRY).unwrap_or_default();
+    let all = doc.get("protocols")?.as_table()?;
+    let strs = |p: &toml::Value, k: &str| -> Vec<String> {
+        let a = p.get(k).and_then(|x| x.as_array());
+        a.into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect()
+    };
+    let mut out = strs(all.get(name)?, "layers");
+    for p in all.values().filter(|p| strs(p, "over").iter().any(|o| o == name)) {
+        for l in strs(p, "layers") {
+            if !out.contains(&l) {
+                out.push(l);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// The buses an upper protocol is read from (`modbus_rtu`: uart); none for a bus, or for no protocol of the ledger.
 pub fn over(name: &str) -> Vec<String> {
     let doc: toml::Table = toml::from_str(REGISTRY).unwrap_or_default();

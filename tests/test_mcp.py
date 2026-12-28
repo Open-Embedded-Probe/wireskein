@@ -269,6 +269,38 @@ def test_no_app(tmp_path):
         m.close()
 
 
+def test_an_argument_mistyped_is_told(tmp_path):
+    """What a tool does not take is refused with what it does; what is meant without a doubt is taken."""
+    fake = tmp_path / "fake.py"
+    fake.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]), file=sys.stderr)\nprint('{}')\n")
+    m = Mcp(env={"WIRESKEIN_MCP_CLI": f"{sys.executable} {fake}"})
+    try:
+        for tool, args, said in (
+                ("summarise_file", {"path": "x"}, "no tool summarise_file, did you mean summarize_file?"),
+                ("summarize_file", {}, "missing: path"),
+                ("summarize_file", {"path": "x", "windw": [0, 1]}, "no argument windw, did you mean window? ("),
+                ("summarize_file", {"path": "x", "window": [0]}, "window: 2 items, not 1"),
+                ("summarize_file", {"path": "x", "window": ["0", "soon"]}, "not a time: 'soon'"),
+                ("analyze_file", {"path": "x", "mode": "fast"}, "mode: no fast (those there are: final, all)"),
+                ("read_items", {"path": "x", "claim": "i2c"}, 'claim: a whole number, not "i2c"'),
+                ("read_items", {"path": "x", "claim": 3}, "claim 3: no bus was found in the part"),
+                ("survey_file", {"path": "x", "bins": 0}, "bins: 1 at least, not 0"),
+                ("decode_file", {"path": "x", "spec": [1]}, 'spec: an object, not [1]. {"buses": ['),
+                ("measure_file", {"path": "x", "setup": "gone.json"}, "gone.json: no such file")):
+            r = m.call(tool, **args)
+            assert r["isError"] and said in r["content"][0]["text"], (tool, args, r)
+        for args, opt, had in (
+                ({"pins": "SCL, SDA"}, "--pins", "SCL,SDA"), ({"select": "i2c.final"}, "--select", "i2c.final"),
+                ({"hints": "uart,spi"}, "--hint=uart,spi", None), ({"part": "2"}, "--part", "2"),
+                ({"hints": '{"protocols": ["i2c"]}'}, '--hint={"protocols": ["i2c"]}', None),
+                ({"window": ["1ms", 0.5], "part": None}, "--window", "0.001")):
+            argv = json.loads(m.call("analyze_file", path="x", **args)["structuredContent"]["notes"][0])
+            assert opt in argv and (had is None or argv[argv.index(opt) + 1] == had), (args, argv)
+            assert ("--part" in argv) == (args.get("part") is not None)
+    finally:
+        m.close()
+
+
 def test_analyze_without_the_app(tmp_path):
     fake = tmp_path / "fake.py"
     doc = {"format": "wireskein-analysis/1", "capture": {"file": "x", "tick_hz": [1000000, 1]},
@@ -285,7 +317,7 @@ def test_analyze_without_the_app(tmp_path):
         s = r["structuredContent"]
         args = json.loads(s["notes"][0])
         assert args[0] == "analyze" and args[1].endswith("c.wireskein")
-        assert args[args.index("--hint") + 1] == '{"protocols": ["uart"]}'
+        assert '--hint={"protocols": ["uart"]}' in args
         assert args[args.index("--window") + 1:args.index("--window") + 3] == ["0.001", "0.002"]
         assert args[args.index("--pins") + 1] == "tx,rx"
         c = s["summary"]["parts"][0]["claims"][0]

@@ -347,7 +347,9 @@ fn args_request(a: &Args) -> Result<Request, String> {
         return Err("--mode stream: give --rate and --duration".into());
     }
     if !stream && (rate.is_none() || samples.is_none()) {
-        return Err(if logic {
+        return Err(if logic && samples.is_none() && a.get("--duration").is_some() {
+            "--duration is of a stream: give --mode stream with it, or --samples".into()
+        } else if logic {
             "give --rate and --samples".into()
         } else {
             "give --analog-rate (or --rate) and --analog-samples (or --samples)".into()

@@ -335,6 +335,52 @@ pub fn not_known(path: &Path) -> String {
     }
 }
 
+/// ", did you mean X?" of the choice nearest a word mistyped (two letters apart at most); "" when none is near.
+pub fn meant(word: &str, choices: &[&str]) -> String {
+    let apart = |to: &str| {
+        let to: Vec<char> = to.chars().collect();
+        let mut row: Vec<usize> = (0..=to.len()).collect();
+        for (i, x) in word.chars().enumerate() {
+            let mut last = std::mem::replace(&mut row[0], i + 1);
+            for (j, y) in to.iter().enumerate() {
+                let new = (row[j + 1] + 1).min(row[j] + 1).min(last + usize::from(x != *y));
+                last = std::mem::replace(&mut row[j + 1], new);
+            }
+        }
+        row[to.len()]
+    };
+    choices
+        .iter()
+        .map(|c| (apart(c), *c))
+        .filter(|(d, _)| *d <= 2)
+        .min()
+        .map_or(String::new(), |(_, c)| format!(", did you mean {c}?"))
+}
+
+/// A part asked for that a recording has not, with those it has (Python's `given.no_part`).
+pub fn no_part(k: usize, n: usize) -> String {
+    match n {
+        1 => format!("no part {k} (its parts: 0)"),
+        _ => format!("no part {k} (its parts: 0 to {})", n.saturating_sub(1)),
+    }
+}
+
+/// Names asked for that are not in a recording, with those that are (Python's `given.not_there`).
+pub fn not_there(what: &str, miss: &[&str], there: &[&str]) -> String {
+    // (an analog line read as logic is there twice)
+    let mut each: Vec<&str> = vec![];
+    for x in there {
+        if !each.contains(x) {
+            each.push(x);
+        }
+    }
+    format!(
+        "{what} not in the capture: {} (those there are: {})",
+        miss.join(", "),
+        each.join(", ")
+    )
+}
+
 /// A capture file read with a WireSkein file's parts each on its own (none joined: Python's `fileio.load_parts`), or
 /// only part `only` of it; a .sr or a VCD (one part) as `read` reads it.
 pub fn read_parts(path: &Path, only: Option<usize>) -> Result<Capture, String> {

@@ -27,6 +27,11 @@ def test_bad_hint_says_why():
         parse_hint("modbus_rtu")
     with pytest.raises(ValueError, match="--hint @hints.json"):
         parse_hint("hints.json")
+    for wrong, said in (('{"protocol": ["i2c"]}', "no key protocol, did you mean protocols"),
+                        ('["i2c"]', "not an object"), ('{"protocols": "i2c"}', "protocols: not a list"),
+                        ('{"pins": {"TX": {"protocol": "uatr"}}}', "no protocol uatr, did you mean uart")):
+        with pytest.raises(ValueError, match=said):
+            parse_hint(wrong)
 
 
 def test_a_definitions_directorys_protocol_is_a_name(monkeypatch):

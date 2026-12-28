@@ -606,7 +606,7 @@ def test_files_of_one_time_are_joined(tmp_path):
     for run, name in ((py, "py"), (rs, "rs")):
         o = tmp_path / f"{name}.wireskein"
         r = run("convert", a, b, o)
-        assert r[1:] == ("", 0) and "0 logic + 2 analog channels" in r[0], r
+        assert r[1:] == ("", 0) and ": 2 analog channels, 1750 ticks at 2 MS/s" in r[0], r
         out.append((r[0].replace(str(o), "OUT"), _view(o)))
     assert out[0] == out[1]
     c = tmp_path / "c.csv"
@@ -638,9 +638,56 @@ def test_what_cannot_be_done_is_said_plainly(tmp_path):
                        (["convert", f, tmp_path / "a.sr", "--from", "1 apple"], "--from: not a time: 1 apple"),
                        (["summary", f, "--window", "0", "x"], "--window: not a time: "),
                        (["summary", tmp_path / "run"], "no run.json in it"),
-                       (["summary", tmp_path / "gone.csv"], "gone.csv: no such file")):
+                       (["summary", tmp_path / "gone.csv"], "gone.csv: no such file"),
+                       (["survey", f, "--part", "7"], ": no part 7 (its parts: 0)"),
+                       (["summary", f, "--part", "7"], ": no part 7 (its parts: 0)"),
+                       (["analyze", f, "--pins", "NOPE"], "pins not in the capture: NOPE (those there are: "),
+                       (["survey", f, "--pins", "NOPE"], "pins not in the capture: NOPE (those there are: "),
+                       (["analyze", f, "--hint", '{"protocol": ["i2c"]}'], "no key protocol, did you mean protocols? ("),
+                       (["analyze", f, "--hint", '["i2c"]'], '--hint: not an object: {"protocols": '),
+                       (["analyze", f, "--hint", '{"protocols": "i2c"}'], "--hint: protocols: not a list"),
+                       (["analyze", f, "--hint", '{"pins": {"TX": "uart"}}'], "--hint: pins: not {line: {"),
+                       (["analyze", f, "--hint", '{"buses": [{"protocol": "i2cc"}]}'], "no protocol i2cc, did you mean"),
+                       (["analyze", f, "--select", "i2cc.final"], "--select: no protocol i2cc, did you mean i2c? ("),
+                       (["decode", f, "--spec", '{"protocol": "i2c"}'], '--spec: names no bus: {"buses": [{'),
+                       (["decode", f, "--spec", '{"buses": [], "windw": 1}'], "--spec: no key windw (those there are: "),
+                       (["decode", f, "--spec", '{"buses": [{"protocol": "i2c", "pin": {}}]}'],
+                        "--spec: a bus: no key pin, did you mean pins? (")):
         for out, err, code in (py(*args), rs(*args)):
             assert code and said in err and not out, (args, err)
+
+
+def test_an_option_mistyped_is_told_with_the_one_meant():
+    f = EXAMPLES[0]
+    for args, said in ((["summary", f, "--windw", "0", "1"], "--windw, did you mean --window?"),
+                       (["analyze", "--hnt=uart", f], "--hnt, did you mean --hint?"),
+                       (["decode", f, "--sepc", "x"], "--sepc, did you mean --spec?"),
+                       (["capture", "--chanels", "A=D0"], "--chanels, did you mean --channels?")):
+        for out, err, code in (py(*args), rs(*args)):
+            assert code == 2 and err.endswith(f"error: unrecognized arguments: {said}\n") and not out, (args, err)
+    p, r = py("summary", f, "--frobnicate"), rs("summary", f, "--frobnicate")
+    assert p[2] == r[2] == 2 and "did you mean" not in p[1] + r[1]
+
+
+def test_what_changes_nothing_is_noted(tmp_path):
+    """A setting or a layer a protocol has not, a role a bus cannot have: the document written, and why on stderr."""
+    f = EXAMPLES[0]
+    line = json.loads(py("survey", f, "--json")[0])["lines"][0]["name"]
+
+    def bus(protocol, pins, **params):
+        return json.dumps({"buses": [{"protocol": protocol, "pins": pins, "params": params}]})
+
+    for args, said in ((["analyze", f, "--select", "i2c.transaction"],
+                        "note: --select: i2c has no layer transaction, did you mean transactions? ("),
+                       (["analyze", f, "--hint", json.dumps({"pins": {line: {"protocol": "uart", "baudrate": 9600}}})],
+                        "note: --hint: uart has no setting baudrate (those there are: baud, "),
+                       (["decode", f, "--spec", bus("uart", {"data": line}, buad=9600)],
+                        "note: --spec: uart has no setting buad, did you mean baud? ("),
+                       (["decode", f, "--spec", bus("uart", {"rx": line})], "rx not a role of uart (its roles: data)"),
+                       (["decode", f, "--spec", bus("i2c", {"scl": line})], "not read: i2c needs sda too"),
+                       (["decode", f, "--spec", bus("parallel", {"clk": line})], "not read: parallel needs data too")):
+        p, r = py(*args), rs(*args)
+        assert p[2] == r[2] and said in p[1] and p[1] == r[1], (args, p[1], r[1])
 
 
 def test_a_time_is_written_with_its_unit_or_in_seconds(tmp_path):
@@ -1599,7 +1646,7 @@ def test_lost_data_is_said_and_fails(env, tmp_path):
     assert code == 1 and "INCOMPLETE" in err and out.splitlines()[0].startswith(f"{f.name} part 1: "), out
     doc = json.loads(same("survey", f, "--part", "2", "--json", stdout_json=True)[0])
     assert doc["capture"]["part"] == 2 and doc["capture"]["parts"] == 3
-    assert "part 5 of 3" in same("survey", f, "--part", "5")[1]
+    assert "no part 5 (its parts: 0 to 2)" in same("survey", f, "--part", "5")[1]
 
 
 @engine

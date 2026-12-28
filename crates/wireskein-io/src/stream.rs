@@ -127,6 +127,14 @@ pub fn file_source_of(path: &Path, part: usize, pins: Option<&[String]>) -> Resu
     };
     let n = p["ticks"].as_i64().ok_or("a part without its ticks")?;
     crate::sound::span(n, p["tick0"].as_i64())?;
+    if let Some(ps) = pins.filter(|p| !p.is_empty()) {
+        let all = p["channels"].as_array().into_iter().flatten();
+        let there: Vec<&str> = all.filter_map(|c| c["name"].as_str()).collect();
+        let miss: Vec<&str> = ps.iter().map(String::as_str).filter(|x| !there.contains(x)).collect();
+        if !miss.is_empty() {
+            return Err(crate::not_there("pins", &miss, &there));
+        }
+    }
     let chans: Vec<Value> = p["channels"]
         .as_array()
         .cloned()
@@ -328,7 +336,8 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
             .map(|s| s.as_str())
             .collect();
         if !miss.is_empty() {
-            return Err(format!("pins not in the capture: {}", miss.join(", ")));
+            let there: Vec<&str> = plan.iter().map(|(n, _)| n.as_str()).collect();
+            return Err(crate::not_there("pins", &miss, &there));
         }
         plan = ps
             .iter()

@@ -213,6 +213,8 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 
 `wireskein mcp [--file PATH] [--timeout S]` (`--timeout`: seconds a request to the app may take, 30 by default; a command that waits has its own). `python -m wireskein.mcp` is the same without the command line's other imports. Answers go to stdout only, messages to stderr.
 
+An argument a tool does not have is refused, with those it has; so is a value that cannot be one. What is meant without a doubt is taken: names in one text (`"SCL,SDA"`), one item for a list of them, a list or an object written as JSON text, a number in quotes, `null` as not given.
+
 | Tool | What it does |
 | --- | --- |
 | `gui_tabs` | The app's tabs (index, title, recording, file, front, busy, unsaved) and the app |

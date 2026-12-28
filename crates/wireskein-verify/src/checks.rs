@@ -315,7 +315,15 @@ fn run(kind: &str, cap: &Cap, x: &J) -> Out {
 pub fn judge(cap: &Rc<Cap>, x: &J, pins: &BTreeSet<String>) -> Out {
     let kind = s(x, "kind");
     if !CHECKS.contains(&kind) {
-        return out(V::Ng, J::dict(), format!("no check named {}", x.get("kind").repr()));
+        let mut there = CHECKS.to_vec();
+        there.sort_unstable();
+        let why = format!(
+            "no check named {}{} (those there are: {})",
+            x.get("kind").repr(),
+            wireskein_io::meant(kind, &there),
+            there.join(", ")
+        );
+        return out(V::Ng, J::dict(), why);
     }
     let as_logic;
     let cap = if LOGIC.contains(&kind) {

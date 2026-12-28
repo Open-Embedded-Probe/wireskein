@@ -458,6 +458,10 @@ pub fn verify_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) ->
                     .collect();
                 if !named.is_empty() {
                     why += &format!(" ({})", named.join(", "));
+                } else {
+                    let there: std::collections::BTreeSet<&str> = loaded.iter().flat_map(|l| l.cap.names()).collect();
+                    let there: Vec<&str> = there.into_iter().collect();
+                    why += &format!(" (those there are: {})", there.join(", "));
                 }
                 results.push(Res::new(path, None, &kind, V::Unchecked, x.clone(), J::dict(), why));
                 continue;

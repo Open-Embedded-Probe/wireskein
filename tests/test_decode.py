@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from wireskein import _fileformat as fileformat
-from wireskein.decode import FORMAT, decode_file
+from wireskein.decode import FORMAT, analyze_file, decode_file
 from wireskein._engine import fileio, gen
 
 SPEC = {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}], "lines": ["DRDY"]}
@@ -63,6 +63,10 @@ def test_a_bus_that_is_not_there(tmp_path):
     p = _file(tmp_path / "c.wireskein")
     with pytest.raises(ValueError, match="pins not in the capture: CS"):
         decode_file(p, {"buses": [{"protocol": "spi", "pins": {"clk": "SCL", "mosi": "SDA", "cs": "CS"}}]})
+    with pytest.raises(ValueError, match="spec: a bus: no key pin, did you mean pins"):
+        decode_file(p, {"buses": [{"protocol": "spi", "pin": {"clk": "SCL", "mosi": "SDA"}}]})
+    with pytest.raises(ValueError, match="hints: no key protocol, did you mean protocols"):
+        analyze_file(p, {"protocol": ["spi"]})
     # pins there but no such bus on them: said, not left out
     doc = decode_file(p, {"buses": [{"protocol": "spi", "pins": {"clk": "DRDY", "mosi": "X"}}]})
     b = doc["parts"][1]["buses"][0]

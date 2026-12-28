@@ -53,6 +53,8 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
+from .given import no_part
+
 FORMAT = "wireskein/1"
 SUFFIX = ".wireskein"
 IDENT = "wireskein.json"          # what the file is; the first entry, stored (wireskein-format §2.1)
@@ -1231,7 +1233,7 @@ def read(path: str | Path, analog: bool = True, part: int | None = None,
             raise ValueError(f"{path}: {n} parts ({raw.get('layout')}): read one with part=, or all with read_parts()")
         part = 0
     if not 0 <= part < n:
-        raise ValueError(f"{path}: part {part} of {n}")
+        raise ValueError(f"{path}: {no_part(part, n)}")
     with readable(path):
         head = part_view(raw, part)
     chans = []

@@ -30,6 +30,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .given import not_there
+
 DEFAULTS = {"max_edges": 1_000_000, "search_from": 0.5, "gap_min": 4.0, "similar": 0.5, "min_edges": 50_000,
             "overlap_edges": 10_000, "noise_max": 1, "noise_share": 0.3, "workers": 1, "roles_from": 3,
             "reanalyze": 1}
@@ -581,7 +583,7 @@ class SrSource(Source):
             if pins:
                 miss = [p for p in pins if p not in self.bits]
                 if miss:
-                    raise ValueError(f"pins not in the capture: {', '.join(miss)}")
+                    raise ValueError(not_there("pins", miss, self.bits))
                 self.bits = {p: self.bits[p] for p in pins}
             self.n = sum(z.getinfo(c).file_size for c in self.chunks) // self.unitsize
             self.rate = srio.rate_of(dev, path)

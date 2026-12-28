@@ -109,7 +109,7 @@ pub fn of_file(
     let n = rec.ticks.len();
     let k = part.unwrap_or(0);
     if k >= n.max(1) {
-        return Err(format!("{target}: no part {k} ({n} parts)"));
+        return Err(format!("{target}: {}", wireskein_io::no_part(k, n)));
     }
     let hints = crate::hint_or_saved(hint, path)?;
     let asked = wireskein_analysis::Asked {
