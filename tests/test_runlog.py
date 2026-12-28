@@ -106,3 +106,36 @@ def test_capture_from_a_source_into_the_run(tmp_path):
     rep = verify(run)
     assert [(r["check"], r["status"]) for r in rep["results"]] == [("uart", "ok"), ("i2c", "ok"), ("spi", "ok"),
                                                                   ("only_moving", "ok")], rep["results"]
+
+
+def test_what_is_wanted_is_given_as_bytes_or_hex():
+    from wireskein import runlog as R
+    want = b"Hello".hex()
+    assert R.uart("TX", 115200, data=b"Hello")["data"] == R.uart("TX", 115200, text="Hello")["data"] == want
+    assert R.uart("TX", 115200, data="48 65 6C 6C 6F")["data"] == want and R.uart("TX", 115200)["data"] is None
+    assert R.spi("SCK", mosi_bytes=b"\x9f")["mosi_bytes"] == "9f"
+    assert R.rgb_led("D", data=[b"\x01", "02ff"])["data"] == ["01", "02ff"]
+    assert R.i2c("SCL", "SDA", [{"addr": 0x50, "rw": "write", "bytes": b"\x00\x01"}])["transactions"][0]["bytes"] == [0, 1]
+
+
+def test_a_slip_in_a_check_is_told_where_it_is_written(tmp_path):
+    from wireskein import runlog as R
+    for make, said in ((lambda: R.uart("TX", 115200, data="Hello"), "text goes in text='Hello'"),
+                       (lambda: R.spi("SCK", mosi_bytes="9f0"), "mosi_bytes: bytes, or hex"),
+                       (lambda: R.square("P", 1000, 50), "a share from 0 to 1"),
+                       (lambda: R.becomes("P", freq_hz=1000, duty=50), "a share from 0 to 1"),
+                       (lambda: R.level("P", "high"), "P: a level is 0 or 1"),
+                       (lambda: R.ends({"CS": 3}), "CS: a level is 0 or 1"),
+                       (lambda: R.i2c("SCL", "SDA", [{"addr": 0xA0, "rw": "write"}]), "left out, 0x50"),
+                       (lambda: R.i2c("SCL", "SDA", [{"addr": 0x50, "rw": "w"}]), "rw is"),
+                       (lambda: R.i2c("SCL", "SDA", [{"address": 0x50}]), "no key address")):
+        with pytest.raises(ValueError, match=said.replace("(", r"\(")):
+            make()
+    assert R.only_moving("TX") == R.only_moving(["TX"])
+    rec = Recorder(tmp_path / "r")
+    with rec.section(1, "one", expect=level("P", 1)):               # one check alone, not in a list
+        pass
+    with pytest.raises(TypeError, match="a list of checks"):
+        rec.expect("one", ["uart"])
+    doc = json.loads(rec.close().read_text(encoding="utf-8"))
+    assert doc["expect"]["one"]["checks"] == [level("P", 1)]

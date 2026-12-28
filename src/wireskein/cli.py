@@ -1371,6 +1371,8 @@ def verify_cmd(args) -> None:
     for line in verify.lines(rep, ok=not args.quiet, notices=args.verbose):
         print(line)
     print(verify.summary_line(rep))
+    if not rep["results"]:
+        print("note: nothing was checked: the run has no expectations", file=sys.stderr)
     for f, text in ((args.json, lambda: verify.dumps(rep)),
                     (args.junit, lambda: verify.junit(rep, args.allow_unchecked, args.suite))):
         if f is None:

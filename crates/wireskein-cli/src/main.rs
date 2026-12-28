@@ -641,6 +641,9 @@ fn verify_cmd(args: &[String]) -> ExitCode {
         println!("{line}");
     }
     println!("{}", wireskein_verify::summary_line(&rep));
+    if rep.get("results").list().is_empty() {
+        eprintln!("note: nothing was checked: the run has no expectations");
+    }
     let allow = a.has("--allow-unchecked");
     let write = |f: &str, text: String| -> Result<(), String> {
         if f == "-" {

@@ -946,6 +946,14 @@ fn check_i2c(cap: &Cap, x: &J) -> Out {
         if !diff.is_empty() {
             ok = Some(false);
             why.push(format!("transactions differ: {diff}"));
+            // on an I2C bus the clock moves the most
+            if sda.edges.len() > scl.edges.len() {
+                why.push(format!(
+                    "SDA's line changes more than SCL's ({} times, {}): the two may be exchanged",
+                    sda.edges.len(),
+                    scl.edges.len()
+                ));
+            }
         } else if !open.is_empty() {
             // a clock lost in a wait: neither a match nor a difference
             ok = None;

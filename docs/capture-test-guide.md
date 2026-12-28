@@ -26,7 +26,36 @@ The most effective check is **"every pin other than the ones allowed to move in 
 
 ## 2. Making a run
 
-### 2.1 Recorder
+### 2.1 Once around
+
+This script runs as it stands, with no board and no probe: it captures from the demo device and records the capture with what is expected of it in `out/first`.
+
+```python
+from wireskein import sources
+from wireskein.runlog import Recorder, i2c, only_moving, uart
+
+rec = Recorder("out/first")
+with rec.section(1, "boot", expect=[
+        uart("TX", 115200, text="Hello, wireskein!\r\n"),
+        i2c("SCL", "SDA", [{"addr": 0x50, "rw": "write", "bytes": [0x00]},
+                           {"addr": 0x50, "rw": "read", "bytes": [0x12, 0x34]}]),
+        only_moving(["TX", "SCL", "SDA"])]):
+    lines = [("TX", "D0"), ("SCL", "D1"), ("SDA", "D2")]
+    rec.capture_from("demo:buses", sources.Request(lines, rate_hz=1_000_000, samples=5_000))
+rec.close()
+```
+
+```console
+$ wireskein verify out/first
+OK  boot  uart  c0001.wireskein  [a bit 8.681 us: 8.68 samples of 1 us]
+OK  boot  i2c  c0001.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 notice]
+OK  boot  only_moving  c0001.wireskein
+3 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
+```
+
+Change one thing in `expect` (a letter of `text`, an `addr`) and run both again: the NG says where it differs. For a real board, put your probe in place of `"demo:buses"` (`wireskein capture --list` names it) and your wiring in `lines`.
+
+### 2.2 Recorder
 
 The test script records into one directory with `wireskein.runlog.Recorder`. The run format is described in [Run format](run-format.md).
 
@@ -36,14 +65,14 @@ The test script records into one directory with `wireskein.runlog.Recorder`. The
 | Commands sent | `PWM 64` | `command(text)` |
 | Replies received | `PWM duty=64` | `reply(text)` |
 | Notes | `capture incomplete` | `note(text)` |
-| Captures | `c0001.wireskein` | `capture(t, rate, interleaved=data, names=[...])` after `t = armed()`, or `capture(t, tick_hz, channels=[...])` |
+| Captures | `c0001.wireskein` | `capture_from(source, request)`: WireSkein captures. For data captured by the test itself, `capture(t, rate, interleaved=data, names=[...])` after `t = armed()`, or `capture(t, tick_hz, channels=[...])` |
 
 - Markers are written to the PC-side log. They are not sent to the DUT, so the DUT firmware does not need to change ([Markers](markers.md) §3.1).
 - A capture is assigned to the segment that is open when it is taken.
 - Commands and replies remain as events inside the segment (include them in the report with `wireskein verify --json OUTPUT --log`).
 - If you also pass the start time returned by the probe and its uncertainty, they are kept in the file: `capture(..., start_ns=seg.start_ns, start_uncertainty_ns=seg.start_uncertainty_ns)`.
 
-### 2.2 One condition per step
+### 2.3 One condition per step
 
 ```python
 from wireskein.runlog import Recorder, square, level, only_moving
@@ -68,7 +97,7 @@ rec.close()
 - A capture that comes whole - in parts, with what was lost (a stream, a repeat) - is added as it is: `rec.add(t, cap)` with a `wireskein.capture.Capture` (on an OEP probe, `wireskein.sources.oep.capture_of(acquire.capture(hst, req))` on the session the test holds), or the path of a `.wireskein` already written.
 - Once `rec.close()` has written the run (pytest-embedded-wireskein closes it when the test body ends), anything more raises: nothing is silently left out of the run.
 
-### 2.3 Checking
+### 2.4 Checking
 
 ```sh
 wireskein verify out/run1 --junit out/run1/report.xml --json out/run1/report.json
@@ -143,7 +172,7 @@ rec.add(t, capture_of(acquire.capture(hst, req)))
 - **A released pin.** Once the pin is an input again, the line is at whatever the board pulls it to; without a pull it is not defined, and the probe cannot tell a line left low from one driven low. Check the release with a level only where the board or the probe pulls the line; elsewhere the release segment has `only_moving` (nothing else moved) and the level is not asserted.
 - **The file** is one capture, `c0001.wireskein`, with the headings as its markers, which the viewer shows on the waveform. `wireskein verify` reports each segment with the stretch it judged (`c0001.wireskein@A:B`), and `wireskein states` lists what the line did (§3.3).
 - **Losses:** with `on_loss="stop"` (the default), a loss raises out of `wait` and the stream ends there. What was taken is kept, and the run fails.
-- A stream needs the probe's pushes. Through a relay that refuses subscriptions (OEP core §10.3), a stream cannot run; take one single-shot capture per condition (§2.2) instead.
+- A stream needs the probe's pushes. Through a relay that refuses subscriptions (OEP core §10.3), a stream cannot run; take one single-shot capture per condition (§2.3) instead.
 
 ### 3.2 Which check for which signal
 

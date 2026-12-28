@@ -178,3 +178,26 @@ def test_the_keys_of_the_checks_are_their_builders():
     for kind, of in table.items():
         params = inspect.signature(getattr(runlog, kind)).parameters
         assert set(params) - {"threshold"} <= set(of["takes"]) and set(of["needs"]) <= set(of["takes"]), kind
+
+
+def test_an_ng_says_the_likely_slip(tmp_path):
+    """Another baud, SCL and SDA the other way round: on the demo device's buses, known (not a DUT's output)."""
+    from wireskein import sources
+    from wireskein.runlog import i2c, uart
+    rec = Recorder(tmp_path / "run")
+    with rec.section(1, "t", expect=[uart("TX", 9600), i2c("SDA", "SCL", [{"addr": 0x50, "rw": "write", "bytes": [0]}])]):
+        rec.capture_from("demo:buses?lines=8", sources.Request([("TX", "D0"), ("SCL", "D1"), ("SDA", "D2")],
+                                                               rate_hz=1_000_000, samples=5_000))
+    rec.close()
+    u, b = verify(tmp_path / "run")["results"]
+    assert u["status"] == "ng" and "; at 115" in u["reason"] and u["reason"].endswith(" baud there are"), u["reason"]
+    assert b["status"] == "ng" and "the two may be exchanged" in b["reason"], b["reason"]
+
+
+def test_a_run_with_nothing_to_check_says_so(tmp_path):
+    rec = Recorder(tmp_path / "run")
+    with rec.section(1, "t"):
+        pass
+    rec.close()
+    r = subprocess.run([sys.executable, "-m", "wireskein", "verify", str(tmp_path / "run")], capture_output=True, text=True)
+    assert r.returncode == 0 and "nothing was checked" in r.stderr

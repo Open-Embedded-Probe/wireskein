@@ -26,7 +26,36 @@
 
 ## 2. テスト実行を記録する
 
-### 2.1 Recorder
+### 2.1 まず動かす
+
+次のスクリプトは、実機もプローブもなしでそのまま動きます。デモデバイスから取り込み、期待値と一緒に `out/first` に記録します。
+
+```python
+from wireskein import sources
+from wireskein.runlog import Recorder, i2c, only_moving, uart
+
+rec = Recorder("out/first")
+with rec.section(1, "boot", expect=[
+        uart("TX", 115200, text="Hello, wireskein!\r\n"),
+        i2c("SCL", "SDA", [{"addr": 0x50, "rw": "write", "bytes": [0x00]},
+                           {"addr": 0x50, "rw": "read", "bytes": [0x12, 0x34]}]),
+        only_moving(["TX", "SCL", "SDA"])]):
+    lines = [("TX", "D0"), ("SCL", "D1"), ("SDA", "D2")]
+    rec.capture_from("demo:buses", sources.Request(lines, rate_hz=1_000_000, samples=5_000))
+rec.close()
+```
+
+```console
+$ wireskein verify out/first
+OK  boot  uart  c0001.wireskein  [a bit 8.681 us: 8.68 samples of 1 us]
+OK  boot  i2c  c0001.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 notice]
+OK  boot  only_moving  c0001.wireskein
+3 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
+```
+
+`expect` を 1 か所変えて（`text` の文字や `addr` など）もう一度実行すると、どこが違うかが NG として出ます。実機で使うときは、`"demo:buses"` をプローブ（`wireskein capture --list` で表示されるもの）に、`lines` を実際の配線に替えます。
+
+### 2.2 Recorder
 
 テストのスクリプトは、`wireskein.runlog.Recorder` を使って 1 つのディレクトリに記録します。テスト実行の形式は [テスト実行の形式](run-format.ja.md) で説明しています。
 
@@ -36,14 +65,14 @@
 | 送ったコマンド | `PWM 64` | `command(text)` |
 | 受け取った応答 | `PWM duty=64` | `reply(text)` |
 | メモ | `capture incomplete` | `note(text)` |
-| 取り込みデータ | `c0001.wireskein` | `t = armed()` の後に `capture(t, rate, interleaved=data, names=[...])`、または `capture(t, tick_hz, channels=[...])` |
+| 取り込みデータ | `c0001.wireskein` | `capture_from(source, request)`（WireSkein が取り込む）。自分で取り込んだデータなら、`t = armed()` の後に `capture(t, rate, interleaved=data, names=[...])`、または `capture(t, tick_hz, channels=[...])` |
 
 - マーカーは PC 側のログに書きます。DUT には送らないので、DUT のファームウェアを変える必要はありません（[マーカー](markers.ja.md) §3.1）。
 - 取り込みデータは、取ったときに開いている区間に割り当てられます。
 - コマンドと応答は、区間の中のイベントとして残ります（`wireskein verify --json 出力 --log` でレポートに含められます）。
 - プローブが返す開始時刻とその不確かさも渡すと、ファイルに残ります: `capture(..., start_ns=seg.start_ns, start_uncertainty_ns=seg.start_uncertainty_ns)`。
 
-### 2.2 1 つの条件を 1 つのステップに
+### 2.3 1 つの条件を 1 つのステップに
 
 ```python
 from wireskein.runlog import Recorder, square, level, only_moving
@@ -68,7 +97,7 @@ rec.close()
 - 区画に分かれ、欠落の情報も含めてひとまとまりで届く取り込みデータ（ストリーム、繰り返し）は、そのまま追加します: `rec.add(t, cap)`。`cap` は `wireskein.capture.Capture`（OEP プローブなら、テストが持つセッションで `wireskein.sources.oep.capture_of(acquire.capture(hst, req))`）か、書き出し済みの `.wireskein` のパスです。
 - `rec.close()` がテスト実行を書き出した後は（pytest-embedded-wireskein はテスト本体が終わったときに閉じます）、何を追加しようとしても例外になります。テスト実行から黙って抜け落ちるものはありません。
 
-### 2.3 検証
+### 2.4 検証
 
 ```sh
 wireskein verify out/run1 --junit out/run1/report.xml --json out/run1/report.json
@@ -143,7 +172,7 @@ rec.add(t, capture_of(acquire.capture(hst, req)))
 - **解放したピン。** ピンを入力に戻すと、信号線はボードがプルしている値になります。プルがなければ値は決まらず、プローブからは「Low のまま放置された」のか「Low を出力している」のかを区別できません。解放をレベルで確かめるのは、ボードかプローブが信号線をプルしている場合だけにします。それ以外の場所では、解放の区間には `only_moving`（ほかが動かないこと）を付け、レベルは問いません。
 - **ファイル**は 1 つの取り込みデータ `c0001.wireskein` で、見出しがそのマーカーになり、ビューアで波形の上に表示されます。`wireskein verify` は区間ごとに、判定した範囲（`c0001.wireskein@A:B`）を付けてレポートします。信号線がどう動いたかは `wireskein states` が一覧にします（§3.3）。
 - **データ欠落:** `on_loss="stop"`（既定）では、データ欠落があると `wait` から例外が出て、ストリームはそこで終わります。取れた分は残り、テスト実行は失敗になります。
-- ストリームにはプローブからのプッシュが必要です。購読を受け付けない中継（OEP core §10.3）を通すとストリームを流せないので、代わりに条件ごとに 1 回だけの取り込み（§2.2）を行います。
+- ストリームにはプローブからのプッシュが必要です。購読を受け付けない中継（OEP core §10.3）を通すとストリームを流せないので、代わりに条件ごとに 1 回だけの取り込み（§2.3）を行います。
 
 ### 3.2 信号に合ったチェックの選び方
 

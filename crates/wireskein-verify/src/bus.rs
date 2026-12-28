@@ -381,7 +381,13 @@ fn check_uart(cap: &Cap, x: &J) -> Out {
         return if baud.is_none() {
             out(V::Unchecked, got, format!("measure only: {why}"))
         } else {
-            out(V::Ng, got, why)
+            // another baud's?
+            let real = uart_measure(ch, n, &length, None, idle, bits, &parity, stop).filter(|&u| {
+                let rx = uart_rx(ch, n, u, idle, bits, &parity, stop);
+                rx.frames.iter().any(|f| f.2 && f.3)
+            });
+            let at = real.map_or(String::new(), |u| format!("; at {:.0} baud there are", cap.rate / u));
+            out(V::Ng, got, format!("{why}{at}"))
         };
     }
     let frame_err = frames.iter().filter(|f| !f.2).count();

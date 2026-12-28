@@ -139,7 +139,7 @@ class Recorder:
         one later does not rename the earlier ones (docs/run-format.ja.md)."""
         self.heading(level, name, clock=clock, probe=probe)
         if expect is not None:
-            self._expect.setdefault(tuple(self._occ), {"checks": []})["checks"] += list(expect)
+            self._expect.setdefault(tuple(self._occ), {"checks": []})["checks"] += _checks(expect)
         try:
             yield self
         finally:
@@ -188,7 +188,7 @@ class Recorder:
     def expect(self, path: str, checks: list) -> None:
         """Expectations for a section by its path (docs/run-format.ja.md §2.1), e.g. one the probe's lines open."""
         self._open()
-        self._paths.setdefault(path, {"checks": []})["checks"] += list(checks)
+        self._paths.setdefault(path, {"checks": []})["checks"] += _checks(checks)
 
     # captures
     def armed(self) -> int:
@@ -363,6 +363,48 @@ def _probe_markers(path: Path, log: list[dict]) -> None:
 # this voltage (one value, or (low, high) for hysteresis). Without it, an
 # analog channel in a logic check is left unchecked.
 
+def _checks(expect) -> list:
+    """The checks given for a section: a list of them, or one alone."""
+    if isinstance(expect, dict):
+        return [expect]
+    out = list(expect)
+    for c in out:
+        if not isinstance(c, dict):
+            raise TypeError(f"expect: a list of checks, such as [uart(\"TX\", 115200)]; {c!r} is none")
+    return out
+
+
+def _hex(data, name: str = "data"):
+    """Bytes expected, as run.json has them (hex): given as bytes, or as hex already (spaces between bytes or not)."""
+    if data is None:
+        return None
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        return bytes(data).hex()
+    if not isinstance(data, str):
+        raise TypeError(f"{name}: bytes, or hex as text (\"48656c\"), not {data!r}")
+    try:
+        return bytes.fromhex(data).hex()
+    except ValueError:
+        raise ValueError(f"{name}: bytes, or hex as text (\"48656c\"), not {data!r}") from None
+
+
+def _hex_each(data, name: str = "data"):
+    """`_hex` of one, or of each of a list (a frame each)."""
+    return [_hex(x, name) for x in data] if isinstance(data, (list, tuple)) else _hex(data, name)
+
+
+def _01(value, what: str) -> int:
+    """A logic level."""
+    if value not in (0, 1):
+        raise ValueError(f"{what}: a level is 0 or 1, not {value!r}")
+    return int(value)
+
+
+def _share(duty: float | None) -> None:
+    if duty is not None and not 0 <= duty <= 1:
+        raise ValueError(f"duty: a share from 0 to 1 (0.5 for 50 %), not {duty!r}")
+
+
 def _t(x: dict, threshold) -> dict:
     if threshold is not None:
         x["threshold"] = list(threshold) if isinstance(threshold, (list, tuple)) else float(threshold)
@@ -379,6 +421,7 @@ def square(pin: str, freq_hz: float, duty: float | None = None, freq_rel: float 
     grid_abs_s: every rising edge within this of an ideal grid of period exactly 1 / freq_hz from the first rising
     edge (a wave and a capture on one clock source: errors do not add up; 1 / the capture's rate is one sample).
     Measured either way: grid_max_s, and grid_fit_max_s against the grid of the period that fits best (sources apart)."""
+    _share(duty)
     return _t({"kind": "square", "pin": pin, "freq_hz": freq_hz, "duty": duty, "freq_rel": freq_rel,
                "duty_abs": duty_abs, "jitter_max": jitter_max, "outliers_max": outliers_max, "grid_abs_s": grid_abs_s},
               threshold)
@@ -397,6 +440,7 @@ def becomes(pin: str, level: int | None = None, *, freq_hz: float | None = None,
     measured (change_s); within_s bounds it. The state before is read from the capture just before the segment."""
     if (level is None) == (freq_hz is None and period_s is None):
         raise ValueError("becomes: a level, or freq_hz / period_s")
+    _share(duty)
     return _t({"kind": "becomes", "pin": pin, "level": level, "freq_hz": freq_hz, "period_s": period_s, "duty": duty,
                "high_s": high_s, "freq_rel": freq_rel, "duty_abs": duty_abs, "high_abs_s": high_abs_s, "high_rel": high_rel,
                "irregular_max": irregular_max, "irregular_min": irregular_min, "min_periods": min_periods,
@@ -427,21 +471,41 @@ def trim(check: dict, head_s: float = 0.0, tail_s: float = 0.0, *, head_periods:
 
 def level(pin: str, value: int, threshold=None) -> dict:
     """The pin stays at value for the whole capture (duty 0 / 255, idle lines)."""
-    return _t({"kind": "level", "pin": pin, "value": int(value)}, threshold)
+    return _t({"kind": "level", "pin": pin, "value": _01(value, pin)}, threshold)
 
 
 def ends(levels: dict[str, int], threshold=None) -> dict:
     """Levels at the end of the capture (a bus released, a pin returned)."""
-    return _t({"kind": "ends", "levels": {k: int(v) for k, v in levels.items()}}, threshold)
+    return _t({"kind": "ends", "levels": {k: _01(v, k) for k, v in levels.items()}}, threshold)
 
 
 def starts(levels: dict[str, int], threshold=None) -> dict:
-    return _t({"kind": "starts", "levels": {k: int(v) for k, v in levels.items()}}, threshold)
+    return _t({"kind": "starts", "levels": {k: _01(v, k) for k, v in levels.items()}}, threshold)
 
 
 def only_moving(pins: list[str]) -> dict:
     """No captured pin other than these may change."""
-    return {"kind": "only_moving", "pins": list(pins)}
+    return {"kind": "only_moving", "pins": [pins] if isinstance(pins, str) else list(pins)}
+
+
+_TRANSACTION = ("addr", "rw", "bytes", "ack", "nack_at", "acks", "complete", "pending_bits", "start", "end")
+
+
+def _transactions(ts: list[dict] | None) -> list[dict] | None:
+    """I2C transactions as run.json has them; what could match nothing on a bus is refused."""
+    out = []
+    for t in ts or []:
+        wrong = [k for k in t if k not in _TRANSACTION]
+        if wrong:
+            raise ValueError(f"transactions: no key {', '.join(wrong)} (there are {', '.join(_TRANSACTION)})")
+        addr, rw = t.get("addr"), t.get("rw")
+        if addr is not None and not 0 <= addr <= 0x7F:
+            seven = f": with its read/write bit left out, 0x{addr >> 1:02x}" if 0x7F < addr <= 0xFF else ""
+            raise ValueError(f"transactions: addr is the 7-bit address, not 0x{addr:x}{seven}")
+        if rw not in (None, "read", "write"):
+            raise ValueError(f"transactions: rw is \"read\" or \"write\", not {rw!r}")
+        out.append({**t, "bytes": list(t["bytes"])} if isinstance(t.get("bytes"), (bytes, bytearray)) else t)
+    return out if ts is not None else None
 
 
 def i2c(scl: str, sda: str, transactions: list[dict] | None = None, freq_hz: float | None = None,
@@ -464,7 +528,7 @@ def i2c(scl: str, sda: str, transactions: list[dict] | None = None, freq_hz: flo
     Notices: SCL held low more than stretch_min times its usual low (scl_stretch: a target stretching the clock, or
     the controller pausing), a pulse on either line shorter than spike_max_s (bus_glitch: I2C inputs suppress
     spikes up to 50 ns) and such an edge (slow_edge); notices={"scl_stretch": "ng"} or a count limits them."""
-    return _t({"kind": "i2c", "scl": scl, "sda": sda, "transactions": transactions, "freq_hz": freq_hz, "freq_rel": freq_rel,
+    return _t({"kind": "i2c", "scl": scl, "sda": sda, "transactions": _transactions(transactions), "freq_hz": freq_hz, "freq_rel": freq_rel,
                "released": released, "notices": notices, "spike_max_s": spike_max_s, "stretch_min": stretch_min},
               threshold)
 
@@ -490,8 +554,9 @@ def spi(clk: str, mosi: str | None = None, miso: str | None = None, cs: str | No
     sample's length (sample_s). The bytes are read just before each sampling edge either way."""
     if edge_sample not in (None, "before"):
         raise ValueError(f"edge_sample: None or \"before\", not {edge_sample!r}")
-    return _t({"kind": "spi", "clk": clk, "mosi": mosi, "miso": miso, "cs": cs, "mode": mode, "mosi_bytes": mosi_bytes,
-               "miso_bytes": miso_bytes, "freq_hz": freq_hz, "freq_rel": freq_rel, "bit_order": bit_order,
+    return _t({"kind": "spi", "clk": clk, "mosi": mosi, "miso": miso, "cs": cs, "mode": mode,
+               "mosi_bytes": _hex(mosi_bytes, "mosi_bytes"),
+               "miso_bytes": _hex(miso_bytes, "miso_bytes"), "freq_hz": freq_hz, "freq_rel": freq_rel, "bit_order": bit_order,
                "cs_active": cs_active, "bits": bits, "notices": notices, "setup_min_s": setup_min_s,
                "hold_min_s": hold_min_s, **({"edge_sample": edge_sample} if edge_sample else {})}, threshold)
 
@@ -542,10 +607,15 @@ def i2c_timing(scl: str, sda: str, mode: str | None = "standard", limits: dict |
 
 
 def _sent(data: str | None, text: str | None) -> str | None:
-    """The bytes a UART is to send, in hex, given so or as the text they are."""
+    """The bytes a UART is to send, in hex: given as bytes, as hex, or as the text they are."""
     if data is not None and text is not None:
         raise ValueError("data (hex) or text, not both")
-    return data if text is None else text.encode().hex()
+    if text is not None:
+        return text.encode().hex()
+    try:
+        return _hex(data)
+    except ValueError as e:
+        raise ValueError(f"{e}; text goes in text={data!r}") from None
 
 
 def uart(pin: str, baud: float | None, data: str | None = None, baud_rel: float = 0.03, idle: int = 1, bits: int = 8,
@@ -553,7 +623,7 @@ def uart(pin: str, baud: float | None, data: str | None = None, baud_rel: float 
          text: str | None = None) -> dict:
     """The bit time measured from the edges must be within baud_rel (relative)
     of baud; pass the rate the transmitter should really produce (e.g. F_CPU /
-    BRR), not the nominal one. data: expected bytes as hex, or text: the same as text
+    BRR), not the nominal one. data: expected bytes (b"..." or as hex), or text: the same as text
     (UTF-8, with its line ends) (the characters after the first idle gap; a
     window opening or ending inside a character is not an error). parity: "none" / "even" / "odd"; stop: 1, 1.5 or 2. errors: the
     framing and parity errors expected, exactly, as {"framing": n, "parity": n}
@@ -588,7 +658,7 @@ def rgb_led(pin: str, data=None, t0h_min_s: float | None = 0.25e-6, t0h_max_s: f
     the last, at least reset_min_s. A low between frames long enough for reset_min_s but shorter than latch_safe_s
     is a notice (latch_short: later parts, WS2812B-V5 and the like, latch only after 280 us; None: not looked
     for); notices={"latch_short": "ng"} or a count limits them."""
-    return _t({"kind": "rgb_led", "pin": pin, "data": data, "t0h_min_s": t0h_min_s, "t0h_max_s": t0h_max_s,
+    return _t({"kind": "rgb_led", "pin": pin, "data": _hex_each(data), "t0h_min_s": t0h_min_s, "t0h_max_s": t0h_max_s,
                "t1h_min_s": t1h_min_s, "t1h_max_s": t1h_max_s, "period_min_s": period_min_s,
                "period_max_s": period_max_s, "reset_min_s": reset_min_s, "latch_safe_s": latch_safe_s,
                "notices": notices}, threshold)
@@ -598,7 +668,7 @@ def onewire(pin: str, data=None, presence: bool | None = True, speed: str = "sta
     """A 1-Wire line: data, the bytes after each reset as hex (one string per reset; read slots read as the bits
     they carried); presence: each reset answered by a presence pulse (False: none; None: not checked); every reset,
     presence, slot and low within the limits of speed ("standard" / "overdrive")."""
-    return _t({"kind": "onewire", "pin": pin, "data": data, "presence": presence, "speed": speed}, threshold)
+    return _t({"kind": "onewire", "pin": pin, "data": _hex_each(data), "presence": presence, "speed": speed}, threshold)
 
 
 def ir(pin: str, frames: list[dict] | None = None, carrier_hz: float | None = None, carrier_rel: float = 0.05,

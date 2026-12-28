@@ -571,6 +571,9 @@ def check_i2c(cap, x):
         if diff:
             ok = False
             why.append("transactions differ: " + diff)
+            if len(sda.edges) > len(scl.edges):             # on an I2C bus the clock moves the most
+                why.append(f"SDA's line changes more than SCL's ({len(sda.edges)} times, {len(scl.edges)}): the two "
+                           "may be exchanged")
         elif open_:
             # a clock lost in a wait: the controller and the target may have read the bytes after it apart, and the
             # lines do not tell which - neither a match nor a difference
@@ -1711,7 +1714,12 @@ def check_uart(cap, x):
         if rest != idle:
             return False, got, f"idle level {rest}, not {idle}"
         why = "no UART character (neither an idle gap of a whole character nor a run of valid characters)"
-        return (None, got, "measure only: " + why) if not x.get("baud") else (False, got, why)
+        if not x.get("baud"):
+            return None, got, "measure only: " + why
+        real = _uart_measure(ch, cap.n_samples, length, None, idle, bits, parity, stop)     # another baud's?
+        if real and any(f[2] and f[3] for f in _uart_rx(ch, cap.n_samples, real, idle, bits, parity, stop)["frames"]):
+            why += f"; at {cap.rate / real:.0f} baud there are"
+        return False, got, why
     frame_err = sum(not f[2] for f in frames)
     par_err = sum(f[2] and not f[3] for f in frames)
     # characters in error one after another are one disturbance (a receiver re-arming mid-stream errs on)
