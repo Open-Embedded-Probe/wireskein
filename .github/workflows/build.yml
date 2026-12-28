@@ -177,7 +177,7 @@ jobs:
         shell: bash
         run: cargo install --locked cargo-packager --version 0.11.8
 
-      # per target (packaging/package.py, docs/tutorial.md §3.1), each with its sha256:
+      # per target (packaging/package.py, docs/app.md §1), each with its sha256:
       #   the portable app, wireskein-VERSION-TARGET-portable (.zip on Windows, else .tar.gz): wireskein-gui,
       #   wireskein-rs and the wireskein-config folder that keeps its settings beside it;
       #   the installers, wireskein-VERSION-TARGET.deb and .AppImage (Linux), .dmg (macOS), .msi (Windows), each

@@ -32,7 +32,7 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-/// The waveform's place when nothing is open: the start screen (docs/tutorial.md §4.1, docs/design.md §6), which
+/// The waveform's place when nothing is open: the start screen (docs/app.md §3.1, docs/design.md §6), which
 /// is the capture's setup itself, in the order of the work and all in place (nothing drops over it): ① the device
 /// (a press chooses it; listed again every few seconds while it shows: one plugged in shows at once), ② the lines
 /// used, ③ the rate and the length, ④ the trigger, then the one "Capture". The steps after the device are quiet

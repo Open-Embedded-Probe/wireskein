@@ -503,14 +503,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "選択範囲にマーカーを置く",
     ),
     // measure
-    ("ui.pointer", "Under the pointer", "ポインタ位置"),
+    ("ui.pointer", "Under the pointer", "ポインター位置"),
     ("ui.line", "Line", "チャンネル"),
     ("ui.level", "Level", "レベル"),
     ("ui.cursors", "Cursors", "カーソル"),
     (
         "ui.cursor_hint",
         "Keys 1 and 2 put cursor A and B at the pointer; drag them on the ruler",
-        "1・2 キーでポインタ位置にカーソル A・B を置きます。目盛り上でドラッグして移動できます",
+        "1・2 キーでポインター位置にカーソル A・B を置きます。目盛り上でドラッグして移動できます",
     ),
     ("ui.clear", "Clear", "クリア"),
     ("ui.selection", "Selected range", "選択範囲"),
@@ -527,7 +527,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "ui.marker_hint",
         "M puts a marker at the pointer; drag one on the ruler; t=0 measures time from it",
-        "M キーでポインタ位置に置きます。目盛り上でドラッグして移動。t=0 でそこを時刻の基準にします",
+        "M キーでポインター位置に置きます。目盛り上でドラッグして移動。t=0 でそこを時刻の基準にします",
     ),
     ("ui.jump", "Go to it", "移動"),
     ("ui.remove", "Remove", "削除"),
@@ -733,7 +733,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "ui.callouts_hint",
         "Boxes of text over the waves with an arrow to a time on a line, or to a range of it (a band): Shift+M or the waveform's menu puts one at the pointer, on the line under it, or over the selection; drag the box to move it, its lower right corner to make it larger, the arrow's tip to point it elsewhere; double-click the box to change its text there; ↗ adds an arrow to each line picked (Ctrl+click on the names); kept with the markers",
-        "波形の上に置く、矢印でチャンネルの時刻（または範囲: 帯）を指すテキストボックスです。Shift+M か波形のメニューで、ポインタ位置（その下のチャンネル）または選択範囲に置きます。ボックスをドラッグで移動、右下の角をドラッグでサイズ変更、矢印の先をドラッグで指す位置を変更、ダブルクリックでその場で文字を編集できます。↗ で選択したチャンネル（名前を Ctrl+クリック）それぞれに矢印を追加します。マーカーと一緒に保存されます",
+        "波形の上に置く、矢印でチャンネルの時刻（または範囲: 帯）を指すテキストボックスです。Shift+M か波形のメニューで、ポインター位置（その下のチャンネル）または選択範囲に置きます。ボックスをドラッグで移動、右下の角をドラッグでサイズ変更、矢印の先をドラッグで指す位置を変更、ダブルクリックでその場で文字を編集できます。↗ で選択したチャンネル（名前を Ctrl+クリック）それぞれに矢印を追加します。マーカーと一緒に保存されます",
     ),
     (
         "ui.callout_arrows",

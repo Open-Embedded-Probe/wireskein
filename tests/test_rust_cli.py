@@ -1731,7 +1731,7 @@ def test_the_lines_on_stderr(env, tmp_path):
 
 
 def _preset(tmp_path, buses, name="demo") -> Path:
-    """A presets file as the app exports it (docs/tutorial.md §7): the demo's eight lines named, what to measure,
+    """A presets file as the app exports it (docs/app.md §3.3): the demo's eight lines named, what to measure,
     every pass condition."""
     names = ["UART", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "UART2"]
     settings = {"source": "demo:buses?lines=8", "rate_hz": 2_000_000, "length": {"Seconds": 0.02},
@@ -1759,7 +1759,7 @@ def _verdict_lines(out: str) -> list[str]:
 
 @engine
 def test_capture_with_a_preset(env, tmp_path):
-    """`capture --preset FILE` (docs/tutorial.md §7): the preset's form captured, what to measure and the pass
+    """`capture --preset FILE` (docs/app.md §3.3): the preset's form captured, what to measure and the pass
     conditions kept in the recording (view/hints.json, view/conditions.json) and judged, exit 1 when they fail;
     both command lines alike."""
     env.setenv(_engines.ENGINE_ENV, "rust")

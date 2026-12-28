@@ -1,4 +1,4 @@
-//! The start screen (docs/tutorial.md §4.1): what a frontend shows where the waveform goes while no recording is
+//! The start screen (docs/app.md §3.1): what a frontend shows where the waveform goes while no recording is
 //! open - "New capture" (`Command::NewCapture`, F5), "Open a file" (`app.open`, Ctrl+O), "Try the demo"
 //! (`CaptureCmd::Demo`) - and below them the devices connected (each with its channels and fastest rate where
 //! known: its listing's facts `channels` and `max_rate_hz`, or the device's caps when it was last opened, kept
@@ -160,7 +160,7 @@ pub fn start_view(s: &Session, recent: &[String]) -> StartView {
     }
 }
 
-/// The capture's settings in four steps (docs/tutorial.md §4.2) as one document a frontend draws (the web's
+/// The capture's settings in four steps (docs/app.md §3.2) as one document a frontend draws (the web's
 /// panel; the automation API): the devices, what to measure and the rate each bus wants (▲ where it is short),
 /// the form the device's caps give, the pass conditions, the first problem (Start stays off until it is put
 /// right), the capture running. Every change goes back as a `CaptureCmd`.

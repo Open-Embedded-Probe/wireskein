@@ -1,4 +1,4 @@
-//! One app per user and settings directory (docs/tutorial.md §3.1, §5): a second start hands its files to the app
+//! One app per user and settings directory (docs/app.md §1, §4): a second start hands its files to the app
 //! already open, which opens them in its tabs and comes to the front; the second start ends there. The OS's "open"
 //! of a file (macOS's open events, `macos`) comes into the same inbox.
 //!

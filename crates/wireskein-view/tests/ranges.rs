@@ -1,4 +1,4 @@
-//! Ranges and markers by what a user wants (docs/design.md §6.1, the tutorial's §6.5): each use, A to G, from its
+//! Ranges and markers by what a user wants (docs/design.md §6.1, docs/app.md §7): each use, A to G, from its
 //! start to its end as a list of commands, on a made-up recording taken "without a trigger": a second of two UART
 //! messages with a long quiet before and after. The original recording is never changed silently.
 

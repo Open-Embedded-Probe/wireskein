@@ -1160,7 +1160,7 @@ await section('2b', async () => {
   await page.close();
 });
 
-// 2c. the start screen with nothing open (docs/tutorial.md §4-§6): "Try the demo", the capture settings' four steps
+// 2c. the start screen with nothing open (docs/app.md §3-§5): "Try the demo", the capture settings' four steps
 // with the demo's four buses, the pass conditions ticked, captured (the demo made in the page), the summary judged
 await section('2c', async () => {
   const page = await open('?gpu=webgl2&lang=en', 'start', null, false);

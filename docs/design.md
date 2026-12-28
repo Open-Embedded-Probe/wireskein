@@ -138,7 +138,7 @@ For connecting a high-speed parallel-output ADC to the probe's digital inputs, *
 
 ## 6. The app's screen
 
-The desktop app and the web app are laid out the same. How to use them is in the [tutorial](tutorial.md); the reasons are here.
+The desktop app and the web app are laid out the same. How to use them is in [Using the app](app.md); the reasons are here.
 
 - **A ribbon above, the waveform in the middle, lists below; no panes at the sides.** Height is mostly to spare (all eight channels are seldom in use), and width is the waveform's span of time. A bar on the left with one side beside it, panes on both sides, a band wholly following what is chosen, everything put below, and tabs by the stages of the work were tried as mock-ups and left out (panes on both sides show the same thing twice; a band that follows the choice hides the capture settings and has no way in before the first capture; everything below shows less at once; stages make one go back and forth for work that crosses them).
 - **The ribbon's tabs are Capture, Analysis, Measure and View: each is named for what one wants to do.** A band reads left to right in the order of the work, in groups whose caption says what the group is for (Capture: device → lines used → rate and length → trigger → capture). What does not fit in the band (the grid of lines, every setting of the capture) opens downward from its group. In a window too narrow for a band, its groups fold to a button each, in the order of what is used least: every group has a number for how long it stays (the core's `ribbon::keep_of`), the lowest fold first and those of the same number from the right, so what a tab is for (Capture itself, the zoom, how the values read) stays to the end; a group that finds no room even folded goes into the band's "More ▾" (below). The band folds to its tabs' row. A tab pressed while it is folded unfolds it at that tab, and what is under it moves down: the band is never laid over the waveform (a band that goes away again at the next press elsewhere hid the waveform it was opened to work on). With the band open, the name of the tab shown pressed again folds it, and another tab is switched to; *Fold the band* at the row's end does the same as ever (the core's `ScreenCmd::Press`). The tabs' row is at the same place folded and open. "Capture" and the capture's summary are on the top line too, in reach with the band folded or on another tab.
@@ -188,7 +188,7 @@ The desktop app and the web app are laid out the same. How to use them is in the
 
 ### 6.1 Ranges and markers
 
-A long capture taken without a trigger and read afterwards has long quiet stretches before and after what matters. There is one way to tidy up for each thing a user wants, and none of them **changes the original recording silently**. The steps are in the [tutorial](tutorial.md) §6.5; what was decided and why is here.
+A long capture taken without a trigger and read afterwards has long quiet stretches before and after what matters. There is one way to tidy up for each thing a user wants, and none of them **changes the original recording silently**. The steps are in the [Using the app](app.md) §7; what was decided and why is here.
 
 | What is wanted | Start here | Where the result shows | The original recording |
 | --- | --- | --- | --- |

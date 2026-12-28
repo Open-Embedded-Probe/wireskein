@@ -1,4 +1,4 @@
-// The start screen and the capture's settings in full (docs/tutorial.md §4.1-4.2, the desktop app's capture.rs), drawn
+// The start screen and the capture's settings in full (docs/app.md §3.1-3.3, the desktop app's capture.rs), drawn
 // from the core's models (state.rs: `start` = start::start_view, `setup` = start::setup_view); every change goes back
 // as the core's command (`Capture: ...`). In the browser the devices are the OEP probes the user gives the page (WebUSB:
 // `AddProbe`, usb.ts) and the demo device (wireskein_capture::demo_now: its samples made at once): the same flow for

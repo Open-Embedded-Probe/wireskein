@@ -86,7 +86,7 @@ fn the_demo_s_four_buses_confirmed_nothing_lost_and_each_row_leads_to_its_bus() 
     assert!(seen.contains(&want("uart", &["D0"])), "{seen:?}");
     assert!(seen.contains(&want("uart", &["D7"])), "{seen:?}");
     assert_eq!(buses.len(), 4, "{seen:?}");
-    // all four confirmed (the tutorial, docs/tutorial.md §6.1): D7's answer (`ok 42\r\n` at 57600) is long and
+    // all four confirmed (the tutorial, docs/tutorial.md §2.2): D7's answer (`ok 42\r\n` at 57600) is long and
     // varied enough for the engine (its old `OK\r\n`, 4 characters a scene, was only likely)
     for b in buses {
         assert_eq!(b.verdict, "confirmed", "{b:?}");

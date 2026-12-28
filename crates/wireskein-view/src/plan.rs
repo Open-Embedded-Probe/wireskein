@@ -1,4 +1,4 @@
-//! What a capture is for, set before it (docs/tutorial.md §4.2, steps 2 to 4): the buses to measure, each a
+//! What a capture is for, set before it (docs/app.md §3.2, §3.3): the buses to measure, each a
 //! protocol, its speed when known and its lines on the device (the app gives it free channels and names them by
 //! their roles), the rate they need (10 / T: ten samples in the shortest time T a bus's reading needs, docs/
 //! capturing.md §2; at least 5 / T), and the pass conditions the result is judged by.

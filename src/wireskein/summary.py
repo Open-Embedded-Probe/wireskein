@@ -496,7 +496,7 @@ def _verdict_add(v: dict, ok: bool, check: str, reason: str) -> None:
 
 
 def add_conditions(s: dict, c: dict, expected: list) -> None:
-    """The pass conditions (docs/tutorial.md §4.2 step 4) judged into the summary's verdict, path "conditions"
+    """The pass conditions (docs/app.md §3.3) judged into the summary's verdict, path "conditions"
     (the view's add_conditions): all_found (each bus to measure found, confirmed or likely, on its lines: a check
     each; with none listed, a bus found at all), no_errors (no bus with an item that failed its checks), no_loss
     (the recording complete)."""

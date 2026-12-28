@@ -6,7 +6,8 @@ The repository's [README](../README.md) gives an overview of using WireSkein. Th
 
 | Document | Contents |
 | --- | --- |
-| [Your first logic analyzer](tutorial.md) | For a first logic analyzer: choosing a device (OEP probes, sigrok's, the demo), the rate and channels, wiring, capturing and reading the results in the desktop app |
+| [Your first logic analyzer](tutorial.md) | For a first logic analyzer: once around with the demo, then choosing a device, the rate and channels, wiring, capturing your own circuit, reading the results, and what to do when it does not read well |
+| [Using the app](app.md) | For looking things up: installing, what is on the screen, the capture's settings, the files that open, what the marks and frames on the waveform mean, saving, tidying a long recording |
 | [Capturing well](capturing.md) | When a bus does not read well: a rate too low for its clock or noise on the lines, telling which from what the analysis says, and what to do about each |
 | [Long captures](long-captures.md) | Captures of gigabytes: looking at one first (`survey`), keeping a stretch or some lines (`convert`), analysing it in pieces with bounded memory |
 | [Purpose and scope](concept.md) | The problems to solve, the properties that matter, what is out of scope |

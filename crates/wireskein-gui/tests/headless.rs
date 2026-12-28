@@ -418,7 +418,7 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
 #[test]
 fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages() {
     use wireskein_view::capture::CaptureCmd as K;
-    // the tutorial's §4 to §6: the start screen, "Try the demo", its settings drawn, captured, judged
+    // docs/app.md §3 to §5: the start screen, "Try the demo", its settings drawn, captured, judged
     for lang in [Lang::En, Lang::Ja] {
         let mut h = harness(App::headless(args()));
         h.state_mut().s.apply(Command::SetLang(lang)).unwrap();

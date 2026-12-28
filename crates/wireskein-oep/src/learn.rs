@@ -710,7 +710,7 @@ mod tests {
         assert_eq!(c.check_field(&r).unwrap_err().field, Field::Length);
     }
 
-    /// A stream's fastest by what the link carries, a line count at a time (docs/tutorial.md §1: 20 MS/s on 16 lines,
+    /// A stream's fastest by what the link carries, a line count at a time (docs/tutorial.md §3.1: 20 MS/s on 16 lines,
     /// 40 on 8, 160 on 2).
     #[test]
     fn a_probe_s_stream_goes_as_fast_as_its_link_carries_the_lines() {

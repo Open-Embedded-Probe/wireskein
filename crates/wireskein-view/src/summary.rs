@@ -997,7 +997,7 @@ fn found_as(b: &Bus, e: &Expected) -> bool {
         && e.lines.iter().all(|l| b.roles.values().any(|x| x == l))
 }
 
-/// The pass conditions (docs/tutorial.md §4.2 step 4; the recording's `view/conditions.json`) judged into `v`,
+/// The pass conditions (docs/app.md §3.3; the recording's `view/conditions.json`) judged into `v`,
 /// path "conditions", each check its key: `all_found` (each bus to measure found, confirmed or likely, on its
 /// lines: a check each; with none listed, a bus found at all), `no_errors` (no bus with an item that failed its
 /// checks), `no_loss` (the recording complete). `buses` None: not analysed yet (the conditions on the buses wait).

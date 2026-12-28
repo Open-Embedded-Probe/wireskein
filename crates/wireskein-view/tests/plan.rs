@@ -1,4 +1,4 @@
-//! The capture's settings in four steps and the start screen (docs/tutorial.md §4), driven by commands against the
+//! The capture's settings in four steps and the start screen (docs/app.md §3), driven by commands against the
 //! demo device (no hardware): "Try the demo" takes its channels by their own names with no bus given, and the analysis
 //! finds the four; given (optional), the buses set the rate they want (10 / T), name their lines when asked, the capture carries them into the recording as analysis hints and its pass conditions as
 //! `view/conditions.json`, which the summary's verdict judges; "Use for the next capture" brings a recording's

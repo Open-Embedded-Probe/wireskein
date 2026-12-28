@@ -1,4 +1,4 @@
-# The installers of the desktop app (docs/tutorial.md §3.1), made by cargo-packager (Apache-2.0 OR MIT) from the
+# The installers of the desktop app (docs/app.md §1), made by cargo-packager (Apache-2.0 OR MIT) from the
 # binaries built for a target: packaging/package.py adds the version, the target's binaries and output directories
 # and makes the paths here (from the repository's root) whole, then runs it for the formats asked:
 #   Linux: deb, appimage; macOS: dmg (its .app); Windows: wix (.msi).

@@ -1,4 +1,4 @@
-"""The desktop app as a release ships it (docs/tutorial.md §3.1), from the binaries already built for a target
+"""The desktop app as a release ships it (docs/app.md §1), from the binaries already built for a target
 (`cargo build --release -p wireskein-cli --bin wireskein-rs -p wireskein-gui --bin wireskein-gui --target T`):
 
 - the portable app: wireskein-VERSION-TARGET-portable.zip (Windows) or .tar.gz, with wireskein-gui, wireskein-rs and

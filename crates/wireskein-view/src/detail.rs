@@ -183,7 +183,7 @@ impl Session {
                 let n = d.n_own_lines();
                 out.rows.push(row(
                     t(if d.analog.is_empty() {
-                        "quick.channels"
+                        "side.channels"
                     } else {
                         "ui.lines"
                     }),

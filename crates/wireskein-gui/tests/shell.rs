@@ -381,8 +381,8 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
         .apply(Command::Capture(K::OpenDevice("demo:buses".into())))
         .unwrap();
     h.run_steps(3);
-    // the first eight taken; a channel turned off in the list under "Channels", which stays open
-    h.get_by_label("Channels 8/16").click();
+    // the first eight taken; a channel turned off in the list under "Lines used", which stays open
+    h.get_by_label("Lines used 8/16").click();
     h.run_steps(2);
     h.get_all_by_label("D7").last().unwrap().click();
     h.run_steps(2);
@@ -395,7 +395,7 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
     h.run_steps(2);
     // a way to take it chosen there is the side's: the fastest
     let label = h.state().s.quick()[2].value.clone();
-    h.get_by_label(&format!("How {label}")).click();
+    h.get_by_label(&format!("Rate and length {label}")).click();
     h.run_steps(2);
     // (pressed by its name: the start screen has the same row, maybe under the list)
     h.get_all_by_label_contains("fine · 40 MS/s")

@@ -144,7 +144,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "tip.marker.add",
         "Puts a marker at the pointer's time, to come back to",
-        "ポインタの時刻にマーカーを置きます。あとで戻れます",
+        "ポインターの時刻にマーカーを置きます。あとで戻れます",
     ),
     (
         "tip.marker.from_range",
@@ -159,17 +159,17 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "tip.callout.add",
         "Puts a box of text with an arrow at the pointer's time",
-        "ポインタの時刻に、矢印の付いたメモの箱を置きます",
+        "ポインターの時刻に、矢印の付いたメモの箱を置きます",
     ),
     (
         "tip.cursor.a",
         "Puts cursor A at the pointer's time: the time between A and B is measured",
-        "ポインタの時刻にカーソル A を置きます。A と B の間の時間が測れます",
+        "ポインターの時刻にカーソル A を置きます。A と B の間の時間が測れます",
     ),
     (
         "tip.cursor.b",
         "Puts cursor B at the pointer's time: the time between A and B is measured",
-        "ポインタの時刻にカーソル B を置きます。A と B の間の時間が測れます",
+        "ポインターの時刻にカーソル B を置きます。A と B の間の時間が測れます",
     ),
     (
         "tip.view.fit",

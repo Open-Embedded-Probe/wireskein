@@ -1546,7 +1546,7 @@ def _main() -> None:
     cp.add_argument("--preset", default=None, metavar="FILE",
                     help="capture as a preset of the app's presets file says (its device unless --source, its lines, "
                          "rate, length, mode and trigger; what to measure and the pass conditions kept in the "
-                         "recording and judged, exit 1 when they fail: docs/tutorial.md §7)")
+                         "recording and judged, exit 1 when they fail: docs/app.md §3.3)")
     cp.add_argument("--preset-name", default=None, metavar="NAME",
                     help="--preset: the preset of that name (needed when the file has more than one)")
     cp.add_argument("--note", default=None, help="a note stored with the capture")
