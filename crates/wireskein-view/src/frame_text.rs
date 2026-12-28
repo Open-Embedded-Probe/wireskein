@@ -431,6 +431,14 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             short = data.get(..2).map(String::from);
         }
         // a serial flash's selection, and each part of it where it lies (a plain SPI's transfer has neither)
+        "spi" if it.get("cmd").is_some() => {
+            p.push(word(it, "text")?.into());
+            short = if is(it, "answered", false) {
+                Some("no answer".into())
+            } else {
+                word(it, "cmd").map(String::from)
+            };
+        }
         "spi" if it.get("lines").is_some() => {
             p.push(word(it, "name")?.into());
             short = Some(word(it, "command").unwrap_or("...").to_uppercase());
@@ -703,6 +711,11 @@ mod tests {
             ),
             ("spi", json!({"kind": "address", "value": "123450"}), "0x123450"),
             ("spi", json!({"kind": "dummy", "clocks": 4}), "dummy 4"),
+            (
+                "spi",
+                json!({"cmd": "CMD17", "arg": 0, "r1": 0, "text": "CMD17 read block 0"}),
+                "CMD17 read block 0",
+            ),
             // (a display's: its commands told from what goes with them)
             (
                 "spi",

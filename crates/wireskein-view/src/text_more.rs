@@ -284,6 +284,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("layer.readings", "readings", "測定値"),
     ("layer.scans", "scans", "スキャン"),
     ("layer.resets", "resets", "リセット"),
+    ("layer.sd", "SD card", "SD カード"),
     ("layer.subframes", "subframes", "サブフレーム"),
     ("layer.exchanges", "questions and answers", "やり取り"),
     ("layer.pulses", "pulses", "パルス"),

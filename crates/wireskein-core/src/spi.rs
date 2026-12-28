@@ -25,6 +25,7 @@ pub const SAID_SCALE: f64 = 16.0; // the words that are no filling counted as 1 
 pub const FRAMED_PART: f64 = 0.2; // a line left out this surely of the bus: the select's framing counts no words
 pub const CS_FEWER: usize = 8; // a select changes this many times less than the clock at least
 pub const SELECT_USED: f64 = 0.5; // a select's windows holding the clock, this share for a whole score
+const WAKE_CLOCKS: usize = 74; // an SD card's before its first command
 pub const SINGLE_WINDOW: f64 = 0.5; // a select of a single window, standing alone, weighs this much
 /// A lone burst of the clock without a select (its framing the gap alone, one frame): Python's single_frame_penalty
 /// (0.5) times the chance one frame fits "8n" by itself (1 - 1/8, its count_frames) - read, weakly, not refused; a
@@ -1223,7 +1224,19 @@ fn read(
         counts.iter().zip(&cut).filter(|(_, c)| !**c).map(|(&k, _)| k).collect()
     };
     let whole = kept.iter().filter(|&&c| c.is_multiple_of(word)).count() as f64 / kept.len() as f64;
-    let covered = counts.iter().sum::<usize>() as f64 / (take.len() - single).max(1) as f64;
+    // (an SD card is woken with 74 clocks or more before it is selected for the first time, the data at rest, high:
+    // they are the bus's, though outside every window)
+    let woken = (cs.is_some().then(|| ww[0].0))
+        .map(|a| take.partition_point(|&x| x < a))
+        .filter(|&k| {
+            k >= WAKE_CLOCKS
+                && des.iter().zip(datas).all(|(e, d)| {
+                    level_at(e, d.initial, take[0]) == 1
+                        && e.partition_point(|&x| x <= take[0]) == e.partition_point(|&x| x <= take[k - 1])
+                })
+        })
+        .unwrap_or(0);
+    let covered = counts.iter().sum::<usize>() as f64 / (take.len() - single - woken).max(1) as f64;
     // the data's changes inside the windows, and at most one a clock period there (none asked of the pauses between the
     // bytes: a controller puts its line back to rest there, two changes, an ST7735 filled with one colour)
     let unit = *paced.unit[rise as usize]
@@ -1327,6 +1340,11 @@ fn read(
     // after the clock's span no longer than the span)
     let (framed, used, snug) = if cs.is_some() {
         let bs = paced.bursts.get_or_init(|| transfers_of(&ck.edges));
+        let first = if woken > 0 {
+            bs.partition_point(|x| x.1 < ww[0].0)
+        } else {
+            0
+        };
         let inside_w = bs
             .iter()
             .filter(|&&(a, b)| {
@@ -1367,7 +1385,7 @@ fn read(
             }
         }
         (
-            inside_w as f64 / bs.len().max(1) as f64,
+            inside_w as f64 / (bs.len() - first).max(1) as f64,
             held as f64 / w.len().max(1) as f64,
             // (or each the same time before its clock, a program's from its select to its transfer: kernels::steady)
             if started == 0 || crate::kernels::steady(&leads) {

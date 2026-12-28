@@ -173,7 +173,8 @@ fn sd_upper(c: &Claim, up: &mut Upper) {
         .and_then(|x| x.as_object())
         .map(|o| o.keys().filter(|k| *k != "s" && *k != "e").cloned().collect())
         .unwrap_or_default();
-    if pins.len() != 2 {
+    // (one data line: the card's never moves and is in no bus)
+    if pins.is_empty() || pins.len() > 2 {
         return;
     }
     let bytes = |x: &Value, p: &str| -> Vec<u8> {
@@ -185,7 +186,8 @@ fn sd_upper(c: &Claim, up: &mut Upper) {
     let (mut a, mut b): (Vec<crate::sdspi::Row>, Vec<crate::sdspi::Row>) = (vec![], vec![]);
     for x in tr {
         let (s0, e0) = (x["s"].as_i64().unwrap_or(0), x["e"].as_i64().unwrap_or(0));
-        let (p, q) = (bytes(x, &pins[0]), bytes(x, &pins[1]));
+        let p = bytes(x, &pins[0]);
+        let q = pins.get(1).map_or(vec![0xFF; p.len()], |l| bytes(x, l));
         let n = p.len().min(q.len());
         let span = (8 * n).saturating_sub(1).max(1) as f64;
         for k in 0..n {
@@ -196,6 +198,10 @@ fn sd_upper(c: &Claim, up: &mut Upper) {
     }
     if let Some((score, sd)) = crate::sdspi::sd_spi(&a, &b) {
         up.layers.insert("sd".into(), Value::Array(sd));
+        // (a part whose table these bytes happen to fit)
+        if let Some(Value::Array(d)) = up.layers.get_mut("devices") {
+            d.retain(|m| m["level"] == "identified");
+        }
         up.score = support(c.total, score, c.total);
     }
 }

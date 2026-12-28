@@ -401,6 +401,8 @@ pub fn status_of(it: &Value) -> Status {
         || falsy("parity_ok")
         || f("error").is_some_and(|e| !e.is_null())
         || level == Some("error")
+        // (an SD card answers whatever it is told; a PHY's or a target's address may be nobody's)
+        || (falsy("answered") && f("cmd").is_some())
     {
         return Status::Error;
     }
@@ -410,7 +412,7 @@ pub fn status_of(it: &Value) -> Status {
     if falsy("complete") || listed("restored") || listed("repaired") {
         return Status::Warn;
     }
-    if falsy("addr_ack") || falsy("ack") || falsy("acked") {
+    if falsy("addr_ack") || falsy("ack") || falsy("acked") || falsy("answered") {
         return Status::Note;
     }
     Status::Ok
@@ -1507,6 +1509,11 @@ mod tests {
         let odd = serde_json::json!({"s": 1000, "value": 72, "ok": true, "parity_ok": false});
         assert_eq!(item_text(&odd), ("'H'".into(), "H".into()));
         assert_eq!((status_of(&it), status_of(&odd)), (Status::Ok, Status::Error));
+        let (card, phy) = (
+            serde_json::json!({"cmd": "CMD0", "r1": null, "answered": false}),
+            serde_json::json!({"op": "R", "phy": 4, "answered": false}),
+        );
+        assert_eq!((status_of(&card), status_of(&phy)), (Status::Error, Status::Note));
         let it = serde_json::json!({"s": 1000, "value": 10, "ok": true});
         assert_eq!(item_text(&it), ("\\n".into(), "\\n".into()));
         let it = serde_json::json!({"s": 1000, "value": 27, "ok": true});

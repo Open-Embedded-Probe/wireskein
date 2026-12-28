@@ -2,7 +2,8 @@
 //! command is 6 bytes from the host (01 and the index, a 32-bit argument, CRC7 and the end bit), its R1 the first
 //! byte from the card with bit 7 clear within 8 bytes after it (NCR); R7 / R3 / R2 bytes follow; R1b then busy. After
 //! a read command the card's blocks (token 0xFE, data, CRC16), after a write the host's blocks each answered by a
-//! data response. The evidence: commands with their end bit answered by an R1, the lines idle (0xFF) around them.
+//! data response. The evidence: commands with their end bit answered by an R1, the lines idle (0xFF) around them; or
+//! CMD0 as it is always sent (48 bits), and never a word from the card.
 
 use serde_json::{Map, Value, json};
 
@@ -36,7 +37,8 @@ pub fn crc16(data: &[u8]) -> u16 {
 pub type Row = (i64, u8, u8);
 
 struct Cmd {
-    good: bool, // answered by an R1, its end bit set, the lines idle around it
+    good: bool,  // answered by an R1, its end bit set, the lines idle around it
+    whole: bool, // its CRC7 and its end bit as they should be
     crc: Option<bool>,
     row: Map<String, Value>,
 }
@@ -53,10 +55,108 @@ fn extra(cmd: u8, acmd: bool) -> usize {
     }
 }
 
+/// What a refused command's R1 says.
+const REFUSED: [(u8, &str); 5] = [
+    (0x04, "unknown command"),
+    (0x08, "wrong CRC"),
+    (0x10, "erase out of order"),
+    (0x20, "wrong address"),
+    (0x40, "wrong argument"),
+];
+
+/// A command and what came of it, in words (Python's `_upper.sd_said`): "CMD17 read block 0", "ACMD41 start: ready".
+fn said(cmd: u8, acmd: bool, arg: u32, r1: Option<u8>, resp: &[u8], blocks: Option<&[Value]>) -> String {
+    let what = match (acmd, cmd) {
+        (false, 0) => "reset".into(),
+        (false, 1) | (true, 41) => "start".into(),
+        (false, 6) => "switch function".into(),
+        (false, 8) => "check voltage".into(),
+        (false, 9) => "read CSD".into(),
+        (false, 10) => "read CID".into(),
+        (false, 12) => "stop".into(),
+        (_, 13) => "read status".into(),
+        (false, 16) => format!("set block length {arg}"),
+        (false, 17) => format!("read block {arg}"),
+        (false, 18) => format!("read blocks from {arg}"),
+        (false, 24) => format!("write block {arg}"),
+        (false, 25) => format!("write blocks from {arg}"),
+        (false, 32) => format!("erase from {arg}"),
+        (false, 33) => format!("erase to {arg}"),
+        (false, 38) => "erase".into(),
+        (false, 55) => "an ACMD follows".into(),
+        (false, 58) => "read OCR".into(),
+        (false, 59) => format!("CRC {}", if arg & 1 == 1 { "on" } else { "off" }),
+        (true, 22) => "count blocks written".into(),
+        (true, 23) => format!("erase {arg} blocks first"),
+        (true, 51) => "read SCR".into(),
+        _ => String::new(),
+    };
+    let mut out = format!("{}CMD{cmd} {what}", if acmd { "A" } else { "" });
+    out.truncate(out.trim_end().len());
+    let Some(r1) = r1 else { return out };
+    // (a byte with nothing in it comes before CMD12's answer)
+    let why: Vec<&str> = (REFUSED.iter().filter(|x| r1 & x.0 != 0 && cmd != 12))
+        .map(|x| x.1)
+        .collect();
+    if !why.is_empty() {
+        return format!("{out}: refused ({})", why.join(", "));
+    }
+    let more = match (acmd, cmd) {
+        (false, 0) if r1 == 1 => "idle".into(),
+        (false, 8) if resp.len() == 4 => {
+            let same = u32::from_be_bytes([resp[0], resp[1], resp[2], resp[3]]) & 0xFFF == arg & 0xFFF;
+            if same { "ok" } else { "not this voltage" }.into()
+        }
+        (false, 1) | (true, 41) => if r1 == 1 { "not ready yet" } else { "ready" }.into(),
+        (false, 58) if resp.len() == 4 => match resp[0] >> 6 {
+            0 | 1 => "still starting",
+            2 => "SDSC",
+            _ => "SDHC / SDXC",
+        }
+        .into(),
+        _ => blocks.map_or(String::new(), |b| of_blocks(cmd, acmd, b)),
+    };
+    if more.is_empty() { out } else { format!("{out}: {more}") }
+}
+
+/// What the blocks after a command say: a card's name and size, how many, what went wrong.
+fn of_blocks(cmd: u8, acmd: bool, blocks: &[Value]) -> String {
+    let (Some(first), n) = (blocks.first(), blocks.len()) else {
+        return "no data".into();
+    };
+    let answer = |b: &Value| b["data_response"].as_u64().map(|x| x & 0x1F);
+    if blocks.iter().any(|b| b["error_token"] == true) {
+        return "error".into();
+    } else if blocks.iter().any(|b| answer(b) == Some(0x0B)) {
+        return "refused (wrong CRC)".into();
+    } else if blocks.iter().any(|b| answer(b) == Some(0x0D)) {
+        return "write failed".into();
+    } else if blocks.iter().any(|b| b["crc_ok"] == false) {
+        return "CRC wrong".into();
+    }
+    let h = first["data"].as_str().unwrap_or("");
+    let d: Vec<u8> = (0..h.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok())
+        .collect();
+    match (acmd, cmd) {
+        (false, 9) if d.len() == 16 && d[0] >> 6 == 1 => {
+            let size = (u64::from(d[7] & 0x3F) << 16 | u64::from(d[8]) << 8 | u64::from(d[9])) + 1;
+            format!("{:.1} GB", (size * 524_288) as f64 / 1e9)
+        }
+        (false, 10) if d.len() == 16 && d[3..8].iter().all(|c| (0x20..0x7F).contains(c)) => {
+            String::from_utf8_lossy(&d[3..8]).trim_end().to_string()
+        }
+        (false, 18 | 25) => format!("{n} block{}", if n == 1 { "" } else { "s" }),
+        _ => String::new(),
+    }
+}
+
 fn commands(rows: &[Row]) -> Vec<Cmd> {
     let mo: Vec<u8> = rows.iter().map(|r| r.1).collect();
     let mi: Vec<u8> = rows.iter().map(|r| r.2).collect();
     let n = rows.len();
+    // a byte's last bit: seven eighths of a byte (the command's own first) after its first
+    let end = |i: usize, k: usize| rows[k - 1].0 + (rows[i + 1].0 - rows[i].0) * 7 / 8;
     let mut out = vec![];
     let mut blk: usize = 512;
     let mut acmd_next = false;
@@ -118,8 +218,16 @@ fn commands(rows: &[Row]) -> Vec<Cmd> {
         if k >= n || mi[k] & 0x80 != 0 {
             row.insert("r1".into(), Value::Null);
             row.insert("crc_ok".into(), json!(crc_ok));
+            row.insert("e".into(), json!(end(i, j)));
+            let mut text = said(cmd, acmd, arg, None, &[], None);
+            if n - j >= 8 {
+                row.insert("answered".into(), json!(false));
+                text += ": no answer";
+            }
+            row.insert("text".into(), json!(text));
             out.push(Cmd {
                 good: false,
+                whole: crc_ok && end_bit,
                 crc: ((cmd == 0 || cmd == 8) && !acmd).then_some(crc_ok),
                 row,
             });
@@ -131,8 +239,9 @@ fn commands(rows: &[Row]) -> Vec<Cmd> {
         row.insert("r1".into(), json!(r1));
         k += 1;
         let ex = extra(cmd, acmd);
+        let resp = &mi[k.min(n)..(k + ex).min(n)];
         if ex > 0 {
-            row.insert("resp".into(), json!(crate::pulse::hex(&mi[k.min(n)..(k + ex).min(n)])));
+            row.insert("resp".into(), json!(crate::pulse::hex(resp)));
             k += ex;
         }
         row.insert("ncr".into(), json!(ncr));
@@ -219,6 +328,9 @@ fn commands(rows: &[Row]) -> Vec<Cmd> {
                 blocks = Some(bs);
             }
         }
+        let text = said(cmd, acmd, arg, Some(r1), resp, blocks.as_deref());
+        row.insert("text".into(), json!(text));
+        row.insert("e".into(), json!(end(i, k.clamp(j, n))));
         if let Some(bs) = blocks {
             let shown: Vec<Value> = bs
                 .iter()
@@ -228,12 +340,26 @@ fn commands(rows: &[Row]) -> Vec<Cmd> {
         }
         out.push(Cmd {
             good: end_bit && idle_ok,
+            whole: crc_ok && end_bit,
             crc: ((cmd == 0 || cmd == 8) && !acmd).then_some(crc_ok),
             row,
         });
         i = k.max(j);
     }
     out
+}
+
+/// A card that never says a word (its line rests, high or low): the host's commands, CMD0 among them and each with its
+/// CRC7 right, and how sure they are.
+fn nobody(rows: &[Row]) -> Option<(f64, Vec<Cmd>)> {
+    let rest = rows.first()?.2;
+    if !matches!(rest, 0 | 0xFF) || rows.iter().any(|r| r.2 != rest) {
+        return None;
+    }
+    let alone: Vec<Row> = rows.iter().map(|r| (r.0, r.1, 0xFF)).collect();
+    let cmds = commands(&alone);
+    let begun = cmds.iter().any(|c| c.row["cmd"] == "CMD0" && c.row["arg"] == 0);
+    (begun && cmds.iter().all(|c| c.whole)).then(|| (1.0 - 0.5f64.powf(cmds.len() as f64 + 1.0), cmds))
 }
 
 /// SD in SPI mode on the bytes of two data lines, each tried as MOSI: (score, the `sd` layer), or None.
@@ -243,6 +369,11 @@ pub fn sd_spi(a: &[Row], b: &[Row]) -> Option<(f64, Vec<Value>)> {
         let cmds = commands(rows);
         let good: Vec<&Cmd> = cmds.iter().filter(|c| c.good).collect();
         if good.len() < 2 {
+            if let Some((score, cmds)) = nobody(rows)
+                && best.as_ref().is_none_or(|x| score > x.0)
+            {
+                best = Some((score, cmds.into_iter().map(|c| Value::Object(c.row)).collect()));
+            }
             continue;
         }
         let crc_all = good.iter().filter_map(|c| c.crc).all(|x| x);
@@ -285,5 +416,30 @@ mod tests {
         assert!(score > 0.7, "{score}");
         assert_eq!(sd[2]["cmd"], "ACMD41");
         assert_eq!(sd[0]["r1"], 1);
+        let said: Vec<&str> = sd.iter().map(|x| x["text"].as_str().unwrap()).collect();
+        let want = [
+            "CMD0 reset: idle",
+            "CMD55 an ACMD follows",
+            "ACMD41 start: ready",
+            "CMD16 set block length 512",
+        ];
+        assert_eq!(said, want);
+    }
+
+    #[test]
+    fn no_card() {
+        // (its line high, or low; one of the host's commands with a bit changed: no SD)
+        for rest in [0xFF, 0] {
+            let mut rows = vec![];
+            command(0, 0, 0xFF, &mut rows);
+            command(0, 0, 0xFF, &mut rows);
+            rows.iter_mut().for_each(|r| r.2 = rest);
+            let (score, sd) = sd_spi(&rows, &[]).unwrap();
+            assert_eq!(score, 0.875);
+            assert_eq!(sd[0]["text"], "CMD0 reset: no answer");
+            assert_eq!(sd[0]["answered"], false);
+            rows[3].1 = 4;
+            assert!(sd_spi(&rows, &[]).is_none());
+        }
     }
 }

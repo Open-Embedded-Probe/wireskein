@@ -229,6 +229,64 @@ SD_AREAD = {13: 64, 22: 4, 51: 8}
 SD_WRITE = {24: 0xFE, 25: 0xFC}
 
 
+SD_SAYS = {0: "reset", 1: "start", 6: "switch function", 8: "check voltage", 9: "read CSD", 10: "read CID", 12: "stop",
+           13: "read status", 16: "set block length {}", 17: "read block {}", 18: "read blocks from {}",
+           24: "write block {}", 25: "write blocks from {}", 32: "erase from {}", 33: "erase to {}", 38: "erase",
+           55: "an ACMD follows", 58: "read OCR"}
+SD_ASAYS = {13: "read status", 22: "count blocks written", 23: "erase {} blocks first", 41: "start", 51: "read SCR"}
+SD_REFUSED = {0x04: "unknown command", 0x08: "wrong CRC", 0x10: "erase out of order", 0x20: "wrong address",
+              0x40: "wrong argument"}
+
+
+def sd_said(c: dict) -> str:
+    """A command and what came of it, in words: "CMD17 read block 0", "ACMD41 start: ready"."""
+    cmd, acmd, arg, r1 = c["cmd"], c["acmd"], c["arg"], c.get("r1")
+    what = (SD_ASAYS if acmd else SD_SAYS).get(cmd, "").format(arg)
+    if cmd == 59 and not acmd:
+        what = "CRC on" if arg & 1 else "CRC off"
+    out = f"{'A' if acmd else ''}CMD{cmd} {what}".rstrip()
+    if r1 is None:
+        return out + (": no answer" if c.get("answered") is False else "")
+    # (a byte with nothing in it comes before CMD12's answer)
+    if why := [w for bit, w in SD_REFUSED.items() if r1 & bit and cmd != 12]:
+        return f"{out}: refused ({', '.join(why)})"
+    resp, more = bytes.fromhex(c.get("resp", "")), ""
+    if cmd == 0 and not acmd and r1 == 1:
+        more = "idle"
+    elif cmd == 8 and not acmd and len(resp) == 4:
+        more = "ok" if (int.from_bytes(resp, "big") ^ arg) & 0xFFF == 0 else "not this voltage"
+    elif cmd == (41 if acmd else 1):
+        more = "not ready yet" if r1 == 1 else "ready"
+    elif cmd == 58 and not acmd and len(resp) == 4:
+        more = ("still starting", "still starting", "SDSC", "SDHC / SDXC")[resp[0] >> 6]
+    elif "blocks" in c:
+        more = _sd_blocks(cmd, acmd, c["blocks"])
+    return f"{out}: {more}" if more else out
+
+
+def _sd_blocks(cmd: int, acmd: bool, blocks: list[dict]) -> str:
+    """What the blocks after a command say: a card's name and size, how many, what went wrong."""
+    if not blocks:
+        return "no data"
+    answers = {b["data_response"] & 0x1F for b in blocks if b.get("data_response") is not None}
+    if any(b.get("error_token") for b in blocks):
+        return "error"
+    if 0x0B in answers:
+        return "refused (wrong CRC)"
+    if 0x0D in answers:
+        return "write failed"
+    if any(b.get("crc_ok") is False for b in blocks):
+        return "CRC wrong"
+    d = bytes.fromhex(blocks[0].get("data", ""))
+    if cmd == 9 and not acmd and len(d) == 16 and d[0] >> 6 == 1:
+        return f"{((int.from_bytes(d[7:10], 'big') & 0x3FFFFF) + 1) * 524_288 / 1e9:.1f} GB"
+    if cmd == 10 and not acmd and len(d) == 16 and all(0x20 <= x < 0x7F for x in d[3:8]):
+        return d[3:8].decode().rstrip()
+    if cmd in (18, 25) and not acmd:
+        return f"{len(blocks)} block{'' if len(blocks) == 1 else 's'}"
+    return ""
+
+
 def sd_spi(rows: list[tuple[int, int, int, int]]) -> dict:
     """SD commands in SPI mode on (tick, mosi, miso, window) bytes: a command is 6 bytes from the host (01 and the
     index, a 32-bit argument, CRC7 and the end bit), its R1 the first byte from the card with bit 7 clear within 8
@@ -264,6 +322,10 @@ def sd_spi(rows: list[tuple[int, int, int, int]]) -> dict:
             b["cut"] = True
         return b, k + 3 + size
 
+    def end(i, k):
+        """A byte's last bit: seven eighths of a byte (the command's own first) after its first."""
+        return rows[k - 1][0] + (rows[i + 1][0] - rows[i][0]) * 7 // 8
+
     while i + 6 <= N:
         b0 = mo[i]
         if b0 & 0xC0 != 0x40:
@@ -279,6 +341,9 @@ def sd_spi(rows: list[tuple[int, int, int, int]]) -> dict:
             k += 1
         if k >= N or mi[k] & 0x80:
             c["r1"] = None
+            if N - j >= 8:
+                c["answered"] = False
+            c |= {"e": end(i, j), "text": sd_said(c)}
             out["commands"].append(c)
             i = j
             continue
@@ -346,6 +411,7 @@ def sd_spi(rows: list[tuple[int, int, int, int]]) -> dict:
                     c["blocks"].append(b)
                     if cmd == 24 or (b.get("data_response", 0x05) & 0x1F) != 0x05:
                         break
+        c |= {"e": end(i, min(max(k, j), N)), "text": sd_said(c)}
         out["commands"].append(c)
         i = max(k, j)
     return out

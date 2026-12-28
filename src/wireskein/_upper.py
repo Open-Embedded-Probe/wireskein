@@ -90,7 +90,11 @@ def read(r: dict, rate: float | None, hints: dict | None = None) -> Upper:
         sd = sd_spi(r)
         if sd is not None:
             score, cmds = sd
-            up.layers["sd"] = [{"s": c["t"], "cmd": ("ACMD" if c["acmd"] else "CMD") + str(c["cmd"]), "arg": c["arg"],
+            up.devices = [m for m in up.devices if m.level == "identified"]     # (else a table these bytes happen to fit)
+            if "devices" in up.layers:
+                up.layers["devices"] = [m for m in up.layers["devices"] if m["level"] == "identified"]
+            up.layers["sd"] = [{"s": c["t"], "e": c["e"], "text": c["text"],
+                                **({"answered": False} if c.get("answered") is False else {}), "cmd": ("ACMD" if c["acmd"] else "CMD") + str(c["cmd"]), "arg": c["arg"],
                                 "r1": c.get("r1"), **{k: c[k] for k in ("resp", "ncr", "crc_ok") if k in c},
                                 **({"blocks": [{"s": b["t"], "token": b["token"], "len": b.get("len"),
                                                 "crc_ok": b.get("crc_ok")} for b in c["blocks"]]} if "blocks" in c else {})}
@@ -201,13 +205,16 @@ def _devices(r: dict, up: Upper, hints) -> None:
 def sd_spi(r: dict):
     """SD commands in SPI mode on an SPI bus's transfers (periph.sd_spi), the data lines tried both ways round as MOSI
     and MISO: (score, commands) or None. The evidence is commands with their end bit answered by an R1 within NCR,
-    the lines idle (0xFF) around them as SD's are."""
+    the lines idle (0xFF) around them as SD's are; or CMD0 as it is always sent, every command's CRC7 right, and never
+    a word from the card (its line rests, or is in no bus)."""
     from ._engine import periph
     lay = r.get("layers") or {}
     bits, frames, tr = lay.get("bits"), lay.get("frames"), lay.get("transfers")
     lines = _spi_lines(r)
-    if bits is None or frames is None or tr is None or len(lines) != 2:
+    if bits is None or frames is None or tr is None or len(lines) not in (1, 2):
         return None
+    if len(lines) == 1:
+        lines[None] = [np.full(len(x), 0xFF) for x in next(iter(lines.values()))]
     t = np.asarray(bits["t"], np.int64)
     starts = np.searchsorted(t, [x["s"] for x in tr])           # each transfer's first bit
     best = None
@@ -219,6 +226,14 @@ def sd_spi(r: dict):
         cmds = periph.sd_spi(rows)["commands"]
         good = [c for c in cmds if c.get("r1") is not None and c["end_bit"] and c["idle_ok"]]
         if len(good) < 2:
+            rest = {x[2] for x in rows}
+            if mo_pin is None or rest not in ({0}, {0xFF}):
+                continue
+            cmds = periph.sd_spi([(t0, x, 0xFF, w) for t0, x, _, w in rows])["commands"]
+            if any(c["cmd"] == 0 and not c["acmd"] and c["arg"] == 0 for c in cmds) and all(
+                    c["crc_ok"] and c["end_bit"] for c in cmds) and (
+                    best is None or 1 - 0.5 ** (len(cmds) + 1) > best[0]):
+                best = (1 - 0.5 ** (len(cmds) + 1), cmds)
             continue
         crc = [c["crc_ok"] for c in good if c["cmd"] in (0, 8) and not c["acmd"]]
         score = len(good) / len(cmds) * (1 - 0.5 ** (len(good) / 2)) * (1.0 if all(crc) else 0.5)

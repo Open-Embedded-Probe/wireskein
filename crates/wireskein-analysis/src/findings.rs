@@ -170,6 +170,7 @@ impl Pieces {
             }
             "spi" => {
                 spi(b, &mut self.out);
+                nobody(b, "sd", self);
                 clocks(b, lines, n, &mut self.out);
             }
             "rgb_led" => {
@@ -1134,7 +1135,9 @@ fn nobody(b: &Bus, layer: &str, p: &mut Pieces) {
     let (Some(first), Some(last)) = (asked.first(), asked.last()) else {
         return;
     };
-    if asked.iter().any(|m| m["answered"] != false) {
+    // (an SD card's command that the recording ends right after may have been answered)
+    let cut = |m: &Value| m.get("r1").is_some_and(Value::is_null);
+    if asked.iter().any(|m| m["answered"] != false && !cut(m)) {
         p.answered.insert((b.i, ANYBODY));
         return;
     }

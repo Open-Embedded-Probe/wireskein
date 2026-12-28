@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from wireskein import verify
+from wireskein import decode, verify
 from wireskein._engine import gen, periph
 from wireskein.runlog import sd_spi
 
@@ -96,3 +96,40 @@ def test_a_bus_that_says_little_between_its_idle_bytes(rest, monkeypatch):
         (c,) = decode.export(decode.analyze(cap), cap)["claims"]
         assert c["protocol"] == "spi" and c["verdict"] in ("confirmed", "likely"), c
         assert set(c["roles"].values()) == {"SCK", "MOSI", "MISO", "CS"}
+
+
+def _read(steps, drop=()):
+    """The bus as the analysis reads it: its commands in words, and all of the claim."""
+    cap = _cap(steps)
+    cap.channels[:] = [c for c in cap.channels if c.name not in drop]
+    (c,) = decode.export(decode.analyze(cap), cap, mode="all", depth="device")["claims"]
+    return [x["text"] for x in c["layers"].get("sd", [])], c
+
+
+def _block(data):
+    return [(b"\xff" * 3, b"\xff\xff\xfe"), (b"\xff" * (len(data) + 2), data + periph.crc16(data).to_bytes(2, "big"))]
+
+
+def test_what_each_command_does_in_words():
+    csd = bytes.fromhex("400e00325b590000ee7f7f800a404000")                     # (a card of 32 GB)
+    cid = bytes.fromhex("0353445355333247801234567800e601")
+    more = [(_cmd(9, 0, 1), b""), (b"\xff" * 2, b"\xff\x00"), *_block(csd),
+            (_cmd(10, 0, 1), b""), (b"\xff" * 2, b"\xff\x00"), *_block(cid),
+            (_cmd(16, 512, 1), b""), (b"\xff" * 2, b"\xff\x04")]
+    said, c = _read(INIT + more)
+    assert said == ["CMD0 reset: idle", "CMD8 check voltage: ok", "CMD55 an ACMD follows", "ACMD41 start: ready",
+                    "CMD58 read OCR: SDHC / SDXC", "CMD17 read block 0", "CMD9 read CSD: 32.0 GB", "CMD10 read CID: SU32G",
+                    "CMD16 set block length 512: refused (unknown command)"]
+    sd = c["layers"]["sd"]
+    assert all(a["s"] < a["e"] < b["s"] for a, b in zip(sd, sd[1:]))
+
+
+@pytest.mark.parametrize("drop", [(), ("MISO",)])
+def test_a_card_that_never_answers(drop):
+    """CMD0 again and again, the card's line at rest or not recorded: an SD card's all the same, and no other part's
+    table (an MCP2515's `load to send`)."""
+    said, c = _read([(_cmd(0, 0), b""), (b"\xff" * 9, b"")] * 4, drop)
+    assert said == ["CMD0 reset: no answer"] * 4
+    assert not c["layers"].get("devices") and all(x["answered"] is False for x in c["layers"]["sd"])
+    # (a bit of it another: nobody's)
+    assert not _read([(_cmd(0, 4, 0x95), b""), (b"\xff" * 9, b"")] * 4, drop)[0]
