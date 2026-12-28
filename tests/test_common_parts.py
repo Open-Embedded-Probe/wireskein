@@ -24,10 +24,10 @@ def words(*vals):
     return out
 
 
-def found(txs, every=False):
+def found(txs, every=False, wait=0.0):
     scl, sda, t = gen.Wave(1), gen.Wave(1), 0.1e-3
     for x in txs:
-        t = gen.i2c(scl, sda, t, [x], 400e3)
+        t = gen.i2c(scl, sda, t, [x], 400e3) + wait
     cap = gen.quantize({"SCL": scl, "SDA": sda}, 8e6, t + 0.1e-3, np.random.default_rng(2))
     claims = decode.export(decode.analyze(cap), cap, "all")["claims"]
     rust_upper.same(cap, claims)
@@ -529,3 +529,14 @@ def test_what_a_monitor_says():
     (d,) = found([W(0x50, 0), R(0x50, *MONITOR)])
     assert (d["device"], d["level"]) == ("EDID", "identified")
     assert d["messages"][0]["text"] == "read at 0x00: monitor DELL U2415 (DEL), 1920 x 1080"
+
+
+def test_two_sensors_of_one_address():
+    """Two SHT40 answer at once: a bit is low where either has it low, so no checksum holds. The part is named still,
+    where it is given its time to measure; a register read at once is no measurement."""
+    one, other = words(0x6123, 0x6D4A), words(0x6A80, 0x5C28)
+    both = bytes(a & b for a, b in zip(one, other))
+    (d,) = found([W(0x44, 0xFD), R(0x44, *both)] * 2, wait=8e-3)
+    assert (d["device"], d["level"], d["evidence"]["crc_failed"]) == ("SHT4x", "consistent", 4)
+    assert d["messages"][1]["text"] == "measure, high precision: 60 00 40 4c 08 60, wrong CRC"
+    assert found([W(0x44, 0xFD), R(0x44, *both)] * 2) == []

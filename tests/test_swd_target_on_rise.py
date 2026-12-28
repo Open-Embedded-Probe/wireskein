@@ -92,3 +92,10 @@ def test_the_host_changes_at_the_fall_and_the_target_at_the_rise(clock):
 def test_a_connection_of_one_packet(clock):
     bits, targets, want = connection(1, np.random.default_rng(8))
     assert packets(lines(bits, targets, CLOCKS[clock])) == ("swd", "confirmed", want)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_the_same_connection_again(clock):
+    """A debugger that connects again and again, one packet each time."""
+    bits, targets, want = (x * 3 for x in connection(1, np.random.default_rng(8)))
+    assert packets(lines(bits, targets, CLOCKS[clock])) == ("swd", "confirmed", want)

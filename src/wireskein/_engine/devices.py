@@ -214,6 +214,9 @@ def _span(t: dict) -> dict:
     return {"s": t.get("start", t.get("s")), "e": t.get("end", t.get("e"))}
 
 
+WAITED = 4   # so many times as long as the command took, at least, a part of one-byte commands is waited for
+
+
 def _i2c_command_table(pack, txs) -> Match | None:
     d = pack["device"]
     cb = int(d.get("command_bytes", 2))
@@ -223,11 +226,15 @@ def _i2c_command_table(pack, txs) -> Match | None:
     known = unknown = passed = failed = again = 0
     msgs = []
     pending = None
+    # (whether each answer is as long as this part's, and a command of one byte is given time to be done, as no register
+    # read is: then a part whose checks all fail is this one still)
+    its_own, told = True, (0, 0)
     for t in txs:
         if t["addr"] not in d["addresses"]:
             continue
-        b = bytes(t["bytes"])
+        b, sp = bytes(t["bytes"]), _span(t)
         if t["rw"] == "write" and len(b) >= cb:
+            told = sp["s"], sp["e"]
             code = int.from_bytes(b[:cb], "big")
             cmd = table.get(code) or next((c for c in masked if code & int(c["mask"]) == int(c["code"])), None)
             # (where words go with a check, a command's own do too: other bytes after it are another chip's)
@@ -244,6 +251,8 @@ def _i2c_command_table(pack, txs) -> Match | None:
             pending = cmd if cmd.get("response") else None
         elif t["rw"] == "read" and b and pending is not None:
             crc_ok = None
+            waited = cb > 1 or sp["s"] - told[1] >= WAITED * (told[1] - told[0])
+            its_own &= waited and len(b) == int(pending["response"])
             # (one may stop before the end: what came is checked and read)
             whole = len(b) // (int(crc["word"]) + 1) if crc and len(b) <= int(pending["response"]) else 0
             if whole:
@@ -265,9 +274,9 @@ def _i2c_command_table(pack, txs) -> Match | None:
     ev = {"known_commands": known, "unknown_commands": unknown, "crc_passed": passed, "crc_failed": failed}
     if passed >= 2 and failed == 0:
         level = "identified"
-    # (answers whose checks fail, every one: another chip's, its command the same)
+    # (answers whose checks fail, every one: another chip's, its command the same - or two of this one at once)
     elif not passed and failed >= 3:
-        level = "address_only"
+        level = "consistent" if its_own and not unknown else "address_only"
     elif (known + again >= 3 or passed and not failed) and known / (known + unknown) >= 0.8:
         level = "consistent"
     else:

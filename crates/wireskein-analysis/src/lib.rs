@@ -769,8 +769,10 @@ pub fn upper_checks(lay: &Map<String, Value>) -> (u64, u64) {
             continue;
         }
         let n = |k: &str| m["evidence"].get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-        checked += n("known_commands") + n("unknown_commands") + n("crc_passed") + n("crc_failed");
-        broken += n("unknown_commands") + n("crc_failed");
+        // (none that holds: what the part says is wrong, not how the bus was read)
+        let failed = if n("crc_passed") > 0 { n("crc_failed") } else { 0 };
+        checked += n("known_commands") + n("unknown_commands") + n("crc_passed") + failed;
+        broken += n("unknown_commands") + failed;
     }
     (checked, broken)
 }

@@ -135,10 +135,12 @@ pub(crate) struct Pieces {
     answered: BTreeSet<(usize, i64)>,
     /// where a supply falls: on no claim
     dips: Vec<crate::volts::Dip>,
+    /// (claim, address) of the I2C parts one of whose answers at least had its check right
+    right: BTreeSet<(usize, i64)>,
 }
 
 /// The kinds told once for the whole recording.
-const OF_ALL: [&str; 7] = [
+const OF_ALL: [&str; 8] = [
     "speed_off",
     "inverted",
     "uneven_bits",
@@ -146,6 +148,7 @@ const OF_ALL: [&str; 7] = [
     "nobody_answers",
     "names_crossed",
     "ten_bit_address",
+    "never_right",
 ];
 
 /// Somebody on the bus, whatever the address.
@@ -158,6 +161,7 @@ impl Pieces {
             "i2c" => {
                 i2c(b, lines, n, self);
                 ten_bits(b, &mut self.out);
+                self.checked(b);
                 setup(b, lines, rate, &mut self.out);
             }
             "uart" => {
@@ -206,6 +210,7 @@ impl Pieces {
     /// A piece's, read from tick `at` of the part on: those that start in its own ticks `own`, in the part's.
     pub fn take(&mut self, piece: Pieces, at: i64, own: (i64, i64)) {
         self.answered.extend(piece.answered);
+        self.right.extend(piece.right);
         let mut held: BTreeMap<(&str, usize), usize> = BTreeMap::new();
         for f in &self.out {
             *held.entry((f.kind, f.claim)).or_default() += 1;
@@ -224,6 +229,39 @@ impl Pieces {
             if own.0 <= f.s && f.s < own.1 && (*k < MOST || f.kind == "no_answer") {
                 *k += 1;
                 self.out.push(f);
+            }
+        }
+    }
+
+    /// The checks of what an I2C bus's known parts answer: one that does not hold (`bad_checksum`), or none that does
+    /// (`never_right`: two parts of one address answer at once, say).
+    fn checked(&mut self, b: &Bus) {
+        const NEVER: usize = 2;
+        for d in items(b.lay, "devices") {
+            let of = |ok: bool| {
+                (d["messages"].as_array().into_iter().flatten())
+                    .filter(move |m| m["crc_ok"] == json!(ok))
+                    .collect::<Vec<_>>()
+            };
+            let (wrong, addr) = (of(false), tick(&d["evidence"], "address"));
+            let any = !of(true).is_empty();
+            if any {
+                self.right.insert((b.i, addr));
+            }
+            let never = !any && wrong.len() >= NEVER;
+            for m in wrong.iter().take(if never { 1 } else { wrong.len() }) {
+                self.out.push(Found {
+                    kind: if never { "never_right" } else { "bad_checksum" },
+                    level: ERROR,
+                    claim: b.i,
+                    lines: b.roles.values().cloned().collect(),
+                    s: tick(m, "s"),
+                    e: tick(m, "e"),
+                    more: match never {
+                        true => json!({"device": d["device"], "addr": addr, "answers": wrong.len()}),
+                        false => json!({"device": d["device"], "addr": addr}),
+                    },
+                });
             }
         }
     }
@@ -271,6 +309,7 @@ impl Pieces {
             match f.kind {
                 "no_answer" => naks.entry(f.claim).or_default().push(f),
                 "nobody_answers" if self.answered.contains(&(f.claim, ANYBODY)) => {}
+                "never_right" if self.right.contains(&(f.claim, tick(&f.more, "addr"))) => {}
                 _ => self.out.push(f),
             }
         }
@@ -1426,7 +1465,7 @@ fn leds(buses: &[Bus], rate: f64, out: &mut Vec<Found>) {
 }
 
 /// What analyze finds worth a look (docs/analysis-format.md §4.2), in words (Python's `summary.FOUND`).
-pub const NAMES: [(&str, &str); 49] = [
+pub const NAMES: [(&str, &str); 50] = [
     ("clock_stretch", "clock stretch"),
     ("no_answer", "no answer"),
     ("address_busy", "no answer this time"),
@@ -1453,6 +1492,7 @@ pub const NAMES: [(&str, &str); 49] = [
     ("lin_no_answer", "LIN header not answered"),
     ("nobody_answers", "nobody ever answers"),
     ("bad_checksum", "checksum wrong"),
+    ("never_right", "every checksum wrong: two parts of one address?"),
     ("names_crossed", "lines read in other roles than their names say"),
     ("ten_bit_address", "perhaps an address of ten bits"),
     ("no_device", "no device answers the reset"),

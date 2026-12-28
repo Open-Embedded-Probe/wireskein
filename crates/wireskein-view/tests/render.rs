@@ -137,6 +137,41 @@ fn a_view_read_exactly_close_and_by_columns_far() {
 }
 
 #[test]
+fn a_crowd_of_changes_is_one_block_whichever_way_it_is_read() {
+    // a clock that changes every 10 ticks for 3000, at 14 ticks a pixel: a pixel of one change, one of two, ...
+    let src = VecEdges::new(0, 100_000, (100..400).map(|k| k * 10).collect());
+    let lod = build_lod(&src, shift_for(100_000, src.approx_edges(), 32));
+    let vp = Viewport::new(0.0, 14.0, 400.0);
+    let (mut lv, mut segs) = (LineView::default(), vec![]);
+    for (cap, exact) in [(400, true), (0, false)] {
+        read_view(&src, &lod, &vp, cap, &mut lv);
+        assert_eq!(lv.exact, exact);
+        digital_segs(&lv, &vp, &mut segs);
+        assert!(!segs.iter().any(|s| matches!(s, Seg::Edge { .. })), "{segs:?}");
+        let busy: Vec<(f32, f32)> = (segs.iter())
+            .filter_map(|s| match s {
+                Seg::Busy { x0, x1, density } => {
+                    assert_eq!(*density, 0.0);
+                    Some((*x0, *x1))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(x0, x1)] = busy[..] else { panic!("{busy:?}") };
+        assert!((x0 - 71.4).abs() < 1.0 && (x1 - 285.0).abs() < 1.1, "{x0} {x1}");
+        // three hundred changes: low before them and after
+        let ends = [&segs[0], segs.last().unwrap()].map(|s| matches!(s, Seg::Run { high: false, .. }));
+        assert_eq!(ends, [true, true]);
+    }
+    // a few of them apart: each a line of its own
+    let src = VecEdges::new(0, 100_000, vec![1000, 1010, 1020, 1100, 1200, 1300]);
+    let lod = build_lod(&src, shift_for(100_000, src.approx_edges(), 32));
+    read_view(&src, &lod, &vp, 400, &mut lv);
+    digital_segs(&lv, &vp, &mut segs);
+    assert_eq!(segs.iter().filter(|s| matches!(s, Seg::Edge { .. })).count(), 6);
+}
+
+#[test]
 fn tiles_cover_a_view_and_place_back_onto_it() {
     let vp = Viewport::new(12_345.0, 3.0, 1000.0);
     let ks = tiles_for(&vp, 1 << 30);

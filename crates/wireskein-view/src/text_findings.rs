@@ -184,6 +184,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "10 ビットのアドレス {addr} かもしれない（設定の「アドレスのビット数」で変更）",
     ),
     ("finding.bad_checksum", "Checksum wrong", "チェックサムが合わない"),
+    (
+        "finding.never_right",
+        "Every checksum wrong: two parts at one address?",
+        "どのチェックサムも合わない: 同じアドレスの部品が 2 つ？",
+    ),
     ("finding.no_device", "No device answers the reset", "リセットに応答なし"),
     (
         "finding.power_on_value",

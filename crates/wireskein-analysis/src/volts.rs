@@ -114,7 +114,7 @@ pub struct Facts {
     pub high: f64,
     /// some of its lows, and of its highs, at a level of their own on the way to the other (another output against them)
     pub apart: [Option<Apart>; 2],
-    /// where its longest whole run low and high is, in ticks
+    /// where its longest whole run at that low and at that high is, in ticks
     pub low_at: (i64, i64),
     pub high_at: (i64, i64),
     /// its rises, from 30 to 70 % of the way between the levels (None: too few samples in one to tell)
@@ -242,11 +242,30 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
     if swing <= 0.0 {
         return None;
     }
+    // (lows at two levels: the lower one is what a low is, however long the others are; of highs the higher one)
+    let further = |l: usize, usual: f64| {
+        let off = |v: f64| if l == 0 { usual - v } else { v - usual };
+        let rests = flat[l].iter().filter(|f| f.1 <= LEVEL * swing);
+        let mut there: Vec<f64> = rests.map(|f| f.0).filter(|&v| off(v) >= APART * swing).collect();
+        if there.len() < APARTS { None } else { median(&mut there) }
+    };
+    let (low, high) = (further(0, low).unwrap_or(low), further(1, high).unwrap_or(high));
+    let swing = high - low;
 
     let bounds = |k: usize| {
         let tick = |i: usize| (x.t0 + i as f64 * x.per).round() as i64;
         let from = if k == 0 { tick(0) } else { edges[k - 1] };
         (from, edges.get(k).copied().unwrap_or_else(|| tick(x.n)))
+    };
+    // (its longest run at that level)
+    let at_level = |l: usize| {
+        let near = |v: f64| (v - [low, high][l]).abs() <= APART / 2.0 * swing;
+        flat[l]
+            .iter()
+            .filter(|f| near(f.0) && f.2 > 0 && f.2 < edges.len())
+            .map(|f| bounds(f.2))
+            .max_by_key(|at| (at.1 - at.0, -at.0))
+            .unwrap_or(longest[l])
     };
     let apart = [0, 1].map(|l: usize| {
         let off = |v: f64| if l == 0 { v - low } else { high - v };
@@ -353,8 +372,8 @@ pub fn facts(x: &Samples, initial: u8, edges: &[i64]) -> Option<Facts> {
         low,
         high,
         apart,
-        low_at: longest[0],
-        high_at: longest[1],
+        low_at: at_level(0),
+        high_at: at_level(1),
         rise,
         ringing,
     })
@@ -501,6 +520,35 @@ mod tests {
         assert_eq!((f.low, high), (0.0, None));
         let low = low.unwrap();
         assert_eq!((low.volts, low.runs, low.at), (1.27, 4, (7000, 14_000)));
+        // the same where it is low there for most of the time, and one of the good lows is the longest
+        let (mut v, mut edges) = (vec![], vec![]);
+        for (low, n) in [
+            (1.27, 200),
+            (1.27, 200),
+            (1.27, 200),
+            (1.27, 200),
+            (0.0, 100),
+            (0.0, 300),
+            (0.0, 100),
+        ] {
+            v.extend([3.3; 100]);
+            edges.push(v.len() as i64);
+            v.extend(vec![low; n]);
+            edges.push(v.len() as i64);
+        }
+        v.extend([3.3; 100]);
+        let x = Samples {
+            n: v.len(),
+            at: &|i| v[i],
+            t0: 0.0,
+            per: 1.0,
+        };
+        let f = facts(&x, 1, &edges).unwrap();
+        assert_eq!((f.low, f.low_at), (0.0, (1500, 1800)));
+        assert_eq!(
+            f.apart[0].as_ref().map(|a| (a.volts, a.runs, a.at)),
+            Some((1.27, 4, (100, 1200)))
+        );
     }
 
     #[test]

@@ -45,8 +45,10 @@ def tries(bits, t) -> tuple[list[dict], int]:
     return out, switches
 
 
-def met(bits, t) -> dict | None:
-    """The read of DPIDR a target answered behind a line reset, as a packet: of a connection so short that it is one."""
+def met(bits, t) -> list[dict]:
+    """The reads of DPIDR a target answered behind a line reset, as packets: of connections so short that each is one,
+    the same target's (one value; else none)."""
+    out = []
     b = np.asarray(bits, np.uint8)
     head = "".join(map(str, DPIDR))
     text = "".join(map(str, b.tolist()))
@@ -58,20 +60,20 @@ def met(bits, t) -> dict | None:
         if q >= 0 and text.startswith(head, q) and text[q + 9:q + 12] == "100" and len(data) == 33 \
                 and data.count("1") % 2 == 0:
             end = min(q + MET_BITS, len(b)) - 1
-            return {"apndp": "DP", "rnw": "R", "a": 0, "ack": "OK", "data": int(data[31::-1], 2), "ok": True,
-                    "start": int(t[q]), "end": int(t[end])}
+            out.append({"apndp": "DP", "rnw": "R", "a": 0, "ack": "OK", "data": int(data[31::-1], 2), "ok": True,
+                        "start": int(t[q]), "end": int(t[end])})
+            z = q + 45
         p = text.find("1" * RESET_ONES, z) if z >= 0 else -1
-    return None
+    return out if len({x["data"] for x in out}) == 1 else []
 
 
-def alone(n: int, switches: int, active: int, answered: int | None = None) -> float:
-    """The score of tries no target answers, with no packet answered beside them (or that of DPIDR alone, `answered`
-    its value)."""
-    # (that read alone, no switch before it: only where it is all there is, its value a DPIDR's, whose bit 0 is 1)
-    if answered is not None and not n and not switches:
-        whole = MET_BITS >= MET_ALL * active and answered & 1
+def alone(n: int, switches: int, active: int, reads: list[dict] = ()) -> float:
+    """The score of tries no target answers, with no packet answered beside them (or those of DPIDR alone, `reads`)."""
+    # (one read alone, no switch before it: only where it is all there is, its value a DPIDR's, whose bit 0 is 1)
+    answered = len(reads)
+    if answered == 1 and not n and not switches:
+        whole = MET_BITS >= MET_ALL * active and reads[0]["data"] & 1
         return MET_ONCE * (1 - 0.5 ** (MET_BITS / EVIDENCE_BITS)) if whole else 0.0
-    answered = answered is not None
     if n + switches + answered < 2 or n + answered < 1:
         return 0.0
     bits = TRY_BITS * n + SWITCH_BITS * switches + MET_BITS * answered

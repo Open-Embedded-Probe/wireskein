@@ -17,6 +17,11 @@ pub enum Seg {
     Unknown { x0: f32, x1: f32 },
 }
 
+/// So many changes, none this many pixels or more from the last, are a busy block: lines so close are no lines to see,
+/// and drawn one by one they are darker than more of them in a pixel.
+const CROWD: usize = 4;
+const CLOSE: f32 = 2.0;
+
 /// The density shade of `count` changes in a pixel: 2 → 0, 2^16 or more → 1, a step for every factor of 4.
 pub fn density(count: u32) -> f32 {
     if count < 2 {
@@ -37,8 +42,34 @@ pub fn digital_segs(lv: &LineView, vp: &Viewport, out: &mut Vec<Seg>) {
     if lv.exact {
         let mut lvl = lv.start_level;
         let mut x = xa;
-        for &e in &lv.edges {
-            let xe = vp.x_of(e as f64);
+        let at = |i: usize| vp.x_of(lv.edges[i] as f64);
+        let mut i = 0;
+        while i < lv.edges.len() {
+            let xe = at(i);
+            // (as the columns have it)
+            let mut last = i;
+            while last + 1 < lv.edges.len() && at(last + 1) - at(last) < CLOSE {
+                last += 1;
+            }
+            let n = last - i + 1;
+            if n >= CROWD {
+                let end = at(last).max(xe + 1.0);
+                out.push(Seg::Run {
+                    x0: x,
+                    x1: xe,
+                    high: lvl == 1,
+                });
+                out.push(Seg::Busy {
+                    x0: xe,
+                    x1: end,
+                    density: density((n as f32 / (end - xe)).round() as u32),
+                });
+                lvl ^= (n % 2) as u8;
+                x = end;
+                i = last + 1;
+                continue;
+            }
+            i += 1;
             out.push(Seg::Run {
                 x0: x,
                 x1: xe,
@@ -69,6 +100,21 @@ pub fn digital_segs(lv: &LineView, vp: &Viewport, out: &mut Vec<Seg>) {
             out.push(Seg::Busy { x0, x1: x, density: d });
         }
     };
+    // (pixels of a change, one after another or with one of none between: as busy as their neighbours)
+    let changes = |i: usize| lv.cols.get(i).is_some_and(|c| c.known && c.count > 0);
+    let mut crowded: Vec<bool> = (0..lv.cols.len())
+        .map(|i| changes(i) || lv.cols[i].known && i > 0 && changes(i - 1) && changes(i + 1))
+        .collect();
+    let mut i = 0;
+    while i < crowded.len() {
+        let end = (i..crowded.len())
+            .find(|&k| crowded[k] != crowded[i])
+            .unwrap_or(crowded.len());
+        if crowded[i] && lv.cols[i..end].iter().map(|c| c.count as usize).sum::<usize>() < CROWD {
+            crowded[i..end].fill(false);
+        }
+        i = end;
+    }
     for (i, c) in lv.cols.iter().enumerate() {
         let x = i as f32;
         if !c.known {
@@ -83,7 +129,7 @@ pub fn digital_segs(lv: &LineView, vp: &Viewport, out: &mut Vec<Seg>) {
             out.push(Seg::Unknown { x0, x1: x });
         }
         match c.count {
-            0 => {
+            0 if !crowded[i] => {
                 flush_busy(&mut busy, x, out);
                 let h = c.start == 1;
                 match run {
@@ -94,7 +140,7 @@ pub fn digital_segs(lv: &LineView, vp: &Viewport, out: &mut Vec<Seg>) {
                     }
                 }
             }
-            1 => {
+            1 if !crowded[i] => {
                 flush_busy(&mut busy, x, out);
                 flush_run(&mut run, x + 0.5, out);
                 out.push(Seg::Edge { x: x + 0.5 });

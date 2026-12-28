@@ -278,6 +278,7 @@ def checks(layers: dict) -> tuple[int, int]:
         ev = m.get("evidence") or {}
         known, unknown = int(ev.get("known_commands") or 0), int(ev.get("unknown_commands") or 0)
         passed, failed = int(ev.get("crc_passed") or 0), int(ev.get("crc_failed") or 0)
+        failed = failed if passed else 0      # (none that holds: what the part says is wrong, not how the bus was read)
         checked += known + unknown + passed + failed
         broken += unknown + failed
     return checked, broken

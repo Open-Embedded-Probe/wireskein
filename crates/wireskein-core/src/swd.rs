@@ -167,13 +167,25 @@ fn before(dio: &Channel, rises: &[i64]) -> Vec<u8> {
         .collect()
 }
 
-/// A debugger's connection a target answered, so short that it is one packet: the only packet a read of DPIDR behind a
-/// line reset.
+/// A debugger's connections a target answered, so short that each is one packet: every packet a read of DPIDR behind a
+/// line reset, the same target's.
 fn met(bits: &[u8], t: &[i64], packets: &[Value]) -> bool {
-    let [p] = packets else { return false };
-    let i = t.partition_point(|&x| x < p["s"].as_i64().unwrap_or(0));
-    let ones = bits[..i].iter().rev().skip_while(|&&b| b == 0).take_while(|&&b| b == 1);
-    bits[i..].starts_with(&DPIDR) && p["ack"] == "OK" && ones.count() >= RESET_ONES
+    let one = |p: &Value| {
+        let i = t.partition_point(|&x| x < p["s"].as_i64().unwrap_or(0));
+        let ones = bits[..i].iter().rev().skip_while(|&&b| b == 0).take_while(|&&b| b == 1);
+        bits[i..].starts_with(&DPIDR) && p["ack"] == "OK" && ones.take(RESET_ONES).count() == RESET_ONES
+    };
+    !packets.is_empty() && packets.iter().all(|p| p["data"] == packets[0]["data"] && one(p))
+}
+
+/// The tries nobody answered, and the connections a target did, in time order.
+fn connections(nobody: Vec<Value>, answered: Vec<Value>, met: bool) -> Vec<Value> {
+    let mut found = nobody;
+    if met {
+        found.extend(answered);
+        found.sort_by_key(|p| p["s"].as_i64().unwrap_or(0));
+    }
+    found
 }
 
 /// One reading of the two lines: SWCLK as it is (`as_is`: a clock with runs of a sample of its own) or with its short
@@ -247,14 +259,16 @@ fn read(view: &View, clk: &Channel, dio: &Channel, as_is: bool, early: bool) -> 
     let met = met(&sampled, &rises, &all);
     let known = TRY_BITS * nobody.len() + SWITCH.len() * switches + if met { covered } else { 0 };
     // (that read alone, no switch before it: only where it is all there is, its value a DPIDR's, whose bit 0 is 1)
+    let answered = if met { all.len() } else { 0 };
     let once = met
+        && all.len() == 1
         && nobody.is_empty()
         && switches == 0
         && known as f64 >= MET_ALL * busy as f64
         && all[0]["data"].as_u64().is_some_and(|d| d & 1 == 1);
     let alone = if once {
         MET_ONCE * (1.0 - 0.5f64.powf(known as f64 / EVIDENCE_BITS))
-    } else if (nobody.is_empty() && !met) || nobody.len() + switches + (met as usize) < 2 {
+    } else if (nobody.is_empty() && !met) || nobody.len() + switches + answered < 2 {
         0.0
     } else {
         (1.0 - 0.5f64.powf(known as f64 / EVIDENCE_BITS)) * (known as f64 / busy.max(1) as f64).min(1.0)
@@ -270,12 +284,7 @@ fn read(view: &View, clk: &Channel, dio: &Channel, as_is: bool, early: bool) -> 
             return None;
         }
         only_tries(&mut evidence);
-        let mut found = nobody;
-        if met {
-            found.extend(all);
-            found.sort_by_key(|p| p["s"].as_i64().unwrap_or(0));
-        }
-        return Some(done(alone, params, evidence, found));
+        return Some(done(alone, params, evidence, connections(nobody, all, met)));
     }
     // a periodic line read as packets repeats one packet; real traffic varies (Python's declarative `degenerate` term:
     // the share of the commonest packet, every field of it - request, ACK, data and the bits between - down to 0.05 as
@@ -316,7 +325,7 @@ fn read(view: &View, clk: &Channel, dio: &Channel, as_is: bool, early: bool) -> 
     if alone > score {
         // (a few packets read by chance in the switches and the tries)
         only_tries(&mut evidence);
-        return Some(done(alone, params, evidence, nobody));
+        return Some(done(alone, params, evidence, connections(nobody, all, met)));
     }
     evidence.insert("packets".into(), json!(all.len()));
     evidence.insert("clocks".into(), json!(clocked));
@@ -411,7 +420,7 @@ mod tests {
     fn a_counter_is_no_bus() {
         // the demo device's demo:counter: line k changes every 2^k samples (rust plan notes §79: D1 and D3 read as
         // SWD, one DP write of FAULT again and again, confirmed; D3..D11 as I2S, SD the bit clock / 2)
-        let n = 200_000i64;
+        let n = 1i64 << 14;
         let edges: Vec<Vec<i64>> = (0..12).map(|k| (1i64 << k..n).step_by(1 << k).collect()).collect();
         for lines in [
             &[0usize, 1, 2, 3, 4, 5, 6, 7][..],

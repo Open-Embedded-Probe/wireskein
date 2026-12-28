@@ -833,6 +833,9 @@ pub(crate) fn spaced(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
 }
 
+/// So many times as long as the command took, at least, a part of one-byte commands is waited for.
+const WAITED: i64 = 4;
+
 fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let d = device(p);
     let cb = get_i(d, "command_bytes", 2) as usize;
@@ -847,9 +850,14 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let (mut known, mut unknown, mut passed, mut failed, mut again) = (0, 0, 0, 0, 0);
     let mut msgs = vec![];
     let mut pending: Option<&toml::Table> = None;
+    // (whether each answer is as long as this part's, and a command of one byte is given time to be done, as no
+    // register read is: then a part whose checks all fail is this one still)
+    let tick = |v: &Value| v.as_i64().unwrap_or(0);
+    let (mut its_own, mut told) = (true, (0, 0));
     for t in txs.iter().filter(|t| t.addr == addr) {
         let b = &t.bytes;
         if t.read == Some(false) && b.len() >= cb {
+            told = (tick(&t.s), tick(&t.e));
             let code = be(&b[..cb]);
             // (where words go with a check, a command's own do too: other bytes after it are another chip's)
             let args = b.len() - cb;
@@ -880,6 +888,7 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
             && let Some(c) = pending
         {
             let want = get_i(c, "response", 0) as usize;
+            its_own &= b.len() == want && (cb > 1 || tick(&t.s) - told.1 >= WAITED * (told.1 - told.0));
             let mut crc_ok = Value::Null;
             // (one may stop before the end: what came is checked and read)
             let mut checked = false;
@@ -923,8 +932,12 @@ fn i2c_command_table(p: &toml::Table, addr: i64, txs: &[Tx]) -> Option<Match> {
     let level = if passed >= 2 && failed == 0 {
         "identified"
     } else if passed == 0 && failed >= 3 {
-        // (answers whose checks fail, every one: another chip's, its command the same)
-        "address_only"
+        // (answers whose checks fail, every one: another chip's, its command the same - or two of this one at once)
+        if its_own && unknown == 0 {
+            "consistent"
+        } else {
+            "address_only"
+        }
     } else if (known + again >= 3 || passed > 0 && failed == 0) && known as f64 / (known + unknown) as f64 >= 0.8 {
         "consistent"
     } else {

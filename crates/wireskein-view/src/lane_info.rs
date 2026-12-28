@@ -172,6 +172,17 @@ pub fn roles_text(c: &Claim, layout: &crate::layout::Layout) -> String {
         .join(", ")
 }
 
+/// The select of an SPI target whose bus has others, each with its own: their rows are told apart by it.
+fn select_of<'a>(c: &'a Claim, all: &[Claim]) -> Option<&'a str> {
+    fn of<'c>(c: &'c Claim, r: &str) -> Option<&'c str> {
+        c.roles.iter().find(|x| x.0 == r).map(|x| x.1.as_str())
+    }
+    let (clk, cs) = (of(c, "clk")?, of(c, "cs")?);
+    let beside =
+        |o: &Claim| o.protocol == c.protocol && of(o, "clk") == Some(clk) && of(o, "cs").is_some_and(|x| x != cs);
+    all.iter().any(beside).then_some(cs)
+}
+
 /// The annotation lanes' labels in `lang` (`ann_label`; the reference's own from its analysis: `ref_analysis`), a bus's
 /// first with the speed its ends are set to (`set_speed`; `hz`: the recording's tick rate and the reference's).
 pub fn label_lanes(
@@ -217,6 +228,10 @@ pub fn label_lanes(
             && let Some(own) = l.label.strip_suffix(pin).filter(|x| x.ends_with(' '))
         {
             l.label = format!("{own}{}", layout.shown_name(pin));
+        }
+        // ("SPI MOSI · CS_SD", the other target's beside it "SPI MOSI · CS_BME")
+        if let Some(cs) = an.and_then(|a| select_of(c, &a.claims)) {
+            l.tag = format!("· {}", layout.shown_name(cs));
         }
         // ("UART 108300", "CAN 500k"; "CAN frames · 500k" with another row of it below)
         if let Some(mut s) = set_speed(c, hz).filter(|_| l.head) {
@@ -972,6 +987,25 @@ mod tests {
         assert_eq!(tag(&two, "D3"), "(SPI CLK +1)");
         assert_eq!(protocol_name("onewire"), "1-Wire");
         assert_eq!(protocol_name("usb_pd"), "USB PD");
+    }
+
+    #[test]
+    fn targets_of_one_spi_bus_are_told_apart_by_their_selects() {
+        let spi = |clk: &str, cs: Option<&str>| {
+            let mut roles = serde_json::json!({"clk": clk, "mosi": "MOSI"});
+            if let Some(cs) = cs {
+                roles["cs"] = cs.into();
+            }
+            serde_json::json!({"protocol": "spi", "verdict": "confirmed", "score": 1.0, "roles": roles, "layers": {}})
+        };
+        let doc = serde_json::json!({"parts": [{"part": 0, "claims": [
+            spi("CLK", Some("CS_SD")), spi("CLK", Some("CS_BME")), spi("SCK2", Some("CS2")), spi("SCK3", None)]}]});
+        let lines = ["CLK", "MOSI", "CS_SD", "CS_BME", "SCK2", "CS2", "SCK3"].map(String::from);
+        let all = crate::analysis::from_document(&doc, 0, &lines).claims;
+        assert_eq!(
+            all.iter().map(|c| select_of(c, &all)).collect::<Vec<_>>(),
+            [Some("CS_SD"), Some("CS_BME"), None, None]
+        );
     }
 
     #[test]

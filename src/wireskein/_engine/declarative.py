@@ -1494,12 +1494,14 @@ class DeclarativePlugin:
         """A debugger's tries to connect that no target answers (swd_connect): among the packets of those it does, or,
         with none, SWD by themselves."""
         got, switches = swd_connect.tries(sb.bits[0], sb.t)
-        met = None if nodes else swd_connect.met(sb.bits[0], sb.t)
+        met = swd_connect.met(sb.bits[0], sb.t)
+        if any(x["start"] not in {m["start"] for m in met} for n in nodes for x in n.output.items):
+            met = []                                                    # (more than connections)
         if not got and not met:
             return nodes
         # (how SWDIO keeps to the clock is not asked: a line that rests for most of it has few changes to tell it by)
         score = swd_connect.alone(len(got), switches, _active_bits_in(sb.bits[0], bounds, 8),
-                                  met["data"] if met else None)
+                                  met)
         # (a few packets may be read by chance in the switches and the tries)
         if nodes and max(n.total for n in nodes) >= score:
             for n in nodes:
@@ -1511,7 +1513,7 @@ class DeclarativePlugin:
             return []
         m = {"tries": len(got), "switches": switches}
         if met:
-            got = sorted([*got, met], key=lambda r: r["start"])
+            got = sorted([*got, *met], key=lambda r: r["start"])
         return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext},
                      {"swclk": sb.clock, "swdio": sb.data[0]}, Stream("swd.packets", got), m, layer_score=score,
                      total=score)]

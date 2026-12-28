@@ -77,6 +77,16 @@ impl Bus {
         bytes.iter().for_each(|b| self.byte(*b, 0));
         self.stop();
     }
+    /// A read of `bytes` from `addr`, `wait` ticks after what was before.
+    fn read(&mut self, addr: u8, bytes: &[u8], wait: i64) {
+        self.t += wait;
+        self.start();
+        self.byte(addr << 1 | 1, 0);
+        for (k, b) in bytes.iter().enumerate() {
+            self.byte(*b, u8::from(k + 1 == bytes.len()));
+        }
+        self.stop();
+    }
     /// An address nobody answers.
     fn nobody(&mut self, addr: u8) {
         self.start();
@@ -840,4 +850,35 @@ fn a_bus_with_nobody_on_it() {
     assert_eq!(kinds(&read(true)), Vec::<&str>::new());
     let f = read(false);
     assert_eq!(kinds(&f), ["nobody_answers"], "{f:?}");
+}
+
+#[test]
+fn two_sensors_of_one_address_answer_at_once() {
+    // two SHT40 at 0x44: a bit is low where either has it low, and no checksum holds
+    let one: [[u8; 6]; 2] = [
+        [0x61, 0x23, 0xF5, 0x6D, 0x4A, 0x72],
+        [0x61, 0x2B, 0x4C, 0x6D, 0x31, 0x60],
+    ];
+    let both: [[u8; 6]; 2] = [
+        [0x60, 0x00, 0x40, 0x4C, 0x08, 0x60],
+        [0x60, 0x08, 0x0C, 0x4C, 0x00, 0x40],
+    ];
+    let said = |answers: &[[u8; 6]]| {
+        let mut b = Bus::new();
+        for a in answers {
+            b.write(0x44, &[0xFD], 0);
+            b.read(0x44, a, 80_000);
+        }
+        found(vec![line("SCL", 1, b.scl), line("SDA", 1, b.sda)], b.t)
+    };
+    assert_eq!(said(&one), Vec::<Value>::new());
+    let f = said(&both);
+    assert_eq!(kinds(&f), ["never_right"], "{f:?}");
+    assert_eq!(
+        (&f[0]["device"], &f[0]["addr"], &f[0]["answers"]),
+        (&json!("SHT4x"), &json!(0x44), &json!(2))
+    );
+    // (one that holds: the other was disturbed on its way)
+    let f = said(&[one[0], both[0], one[1]]);
+    assert_eq!(kinds(&f), ["bad_checksum"], "{f:?}");
 }
