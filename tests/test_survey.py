@@ -5,7 +5,7 @@ import numpy as np
 
 from wireskein import split
 from wireskein._engine.model import Capture, Channel
-from wireskein.survey import survey
+from wireskein.survey import survey, text
 
 
 def cap():
@@ -28,6 +28,18 @@ def test_lines_overview():
     assert ln["B"]["longest_still"][0]["seconds"] > 0.09                         # between bursts
     assert ln["F"]["short_share"] > 0.4 and "F" in doc["trembling"]
     assert ln["B"]["intervals"] == {"8-15": 190, "65536-131071": 9}
+
+
+def test_the_stretches_before_the_first_change_and_after_the_last_are_still():
+    clk = np.arange(1000, 2000, 5, dtype=np.int64)                          # a clock over a tenth of the recording
+    doc = survey(split.CaptureSource(Capture(1e6, 10_000, [Channel("CLK", 0, clk), Channel("Z", 1, clk[:0])])), top=2)
+    c, z = doc["lines"]
+    assert "free_running" not in c
+    assert [(x["s"], x["e"]) for x in c["longest_still"]] == [(1995, 10_000), (0, 1000)]
+    assert [(x["s"], x["e"]) for x in z["longest_still"]] == [(0, 10_000)] and z["edges"] == 0
+    assert doc["all_still"] == c["longest_still"]
+    said = "\n".join(text({**doc, "capture": {"file": "x"}}))
+    assert "longest still 8.005 ms" in said and "no line moves for 8.005 ms at the longest (from 1.995 ms)" in said
 
 
 def test_the_same_whatever_the_blocks():

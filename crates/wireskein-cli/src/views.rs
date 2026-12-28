@@ -16,6 +16,11 @@ fn pct(x: f64, prec: usize) -> String {
     format!("{:.*}%", prec, x * 100.0)
 }
 
+/// Seconds as text, short: "2.5 ms", "52 us" (Python's `summary._secs`).
+fn secs(s: f64) -> String {
+    wireskein_view::summary::fmt_secs(s).replace('µ', "u")
+}
+
 /// The overview as lines to read (Python's `survey.text`).
 fn survey_text(doc: &J) -> Vec<String> {
     let rate = doc.get("rate_hz").f().unwrap_or(f64::NAN);
@@ -48,9 +53,12 @@ fn survey_text(doc: &J) -> Vec<String> {
         );
         let fr = ln.get("free_running");
         if fr.truthy() {
-            s += &format!(", free-running {} Hz", g(fr.get("freq_hz").f().unwrap_or(f64::NAN), 6));
+            s += &format!(
+                ", never stops: {}",
+                wireskein_analysis::other_lines::hz(fr.get("freq_hz").f().unwrap_or(f64::NAN))
+            );
             if fr.has("duty") {
-                s += &format!(" duty {:.3}", fr.get("duty").f().unwrap_or(f64::NAN));
+                s += &format!(", high {}", pct(fr.get("duty").f().unwrap_or(f64::NAN), 0));
             }
         }
         let short = ln.get("short_share").f().unwrap_or(0.0);
@@ -60,8 +68,8 @@ fn survey_text(doc: &J) -> Vec<String> {
         let still = ln.get("longest_still");
         if still.truthy() {
             s += &format!(
-                ", longest still {} s",
-                g(still.list()[0].get("seconds").f().unwrap_or(f64::NAN), 6)
+                ", longest still {}",
+                secs(still.list()[0].get("seconds").f().unwrap_or(f64::NAN))
             );
         }
         out.push(s);
@@ -90,9 +98,9 @@ fn survey_text(doc: &J) -> Vec<String> {
     if all.truthy() {
         let st = &all.list()[0];
         out.push(format!(
-            "  every line still at most {} s (from tick {})",
-            g(st.get("seconds").f().unwrap_or(f64::NAN), 6),
-            py_str(st.get("s"))
+            "  no line moves for {} at the longest (from {})",
+            secs(st.get("seconds").f().unwrap_or(f64::NAN)),
+            secs(st.get("s").f().unwrap_or(f64::NAN) / rate)
         ));
     }
     if doc.has("pieces") {

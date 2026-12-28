@@ -1,6 +1,6 @@
 //! An overview of a capture read once a block at a time (Python's `wireskein.survey`, wireskein-survey/1): per line
 //! its changes, their count over the time in bins (activity), the intervals between them and the lengths of its highs
-//! and lows in bins of powers of two, its longest stills, the share of its intervals of a tick or two, and for a line
+//! and lows in bins of powers of two, its longest stills (before its first change and after its last too), the share of its intervals of a tick or two, and for a line
 //! that never stops its period and duty; over all the lines the longest stretches where none moves; with a plan, the
 //! pieces a long capture would be cut into (a second read).
 
@@ -92,7 +92,7 @@ struct LineSurvey {
     hsample: Vec<i64>,
     short: i64,
     top: Top,
-    max_ivl: i64,
+    max_still: i64,
 }
 
 impl LineSurvey {
@@ -110,7 +110,7 @@ impl LineSurvey {
             hsample: vec![],
             short: 0,
             top: Top::new(top),
-            max_ivl: 0,
+            max_still: 0,
         }
     }
 
@@ -127,6 +127,9 @@ impl LineSurvey {
         // (j & 1))
         let mut j = if self.last.is_some() { self.count } else { 1 };
         let mut prev = self.last;
+        if prev.is_none() {
+            self.still(0, e[0]);
+        }
         for &x in e {
             if let Some(p) = prev {
                 let d = x - p;
@@ -142,7 +145,7 @@ impl LineSurvey {
                     self.short += 1;
                 }
                 self.top.add(d, p);
-                self.max_ivl = self.max_ivl.max(d);
+                self.max_still = self.max_still.max(d);
                 if self.sample.len() < SAMPLE {
                     self.sample.push(d);
                     if high {
@@ -157,7 +160,16 @@ impl LineSurvey {
         self.last = prev;
     }
 
-    fn doc(&mut self, rate: f64) -> J {
+    /// A stretch at the recording's start or end, before the first change or after the last.
+    fn still(&mut self, a: i64, b: i64) {
+        if b > a {
+            self.top.add(b - a, a);
+            self.max_still = self.max_still.max(b - a);
+        }
+    }
+
+    fn doc(&mut self, rate: f64, n: i64) -> J {
+        self.still(self.last.unwrap_or(0), n);
         let mut out = jd! {"name" => self.name.as_str(), "initial" => self.initial as i64, "edges" => self.count,
         "activity" => J::List(self.activity.iter().map(|&x| J::Int(x)).collect()), "intervals" => hist(&self.ivl),
         "high" => hist(&self.high), "low" => hist(&self.low), "longest_still" => self.top.doc(rate)};
@@ -167,7 +179,7 @@ impl LineSurvey {
             let mut s: Vec<f64> = self.sample.iter().map(|&x| x as f64).collect();
             let usual = crate::states::median(&mut s);
             out.set("usual_interval_s", usual / rate);
-            if self.max_ivl as f64 <= 4.0 * usual {
+            if self.max_still as f64 <= 4.0 * usual {
                 // never stops: a free-running line
                 let period = if self.sample.len() > 1 {
                     let mut p: Vec<f64> = self.sample.windows(2).map(|w| w[0] as f64 + w[1] as f64).collect();
@@ -229,15 +241,20 @@ pub fn survey(
         }
         all.sort_unstable();
         for &x in &all {
-            if let Some(p) = last_any {
+            let p = last_any.unwrap_or(0);
+            if last_any.is_some() || x > 0 {
                 still.add(x - p, p);
             }
             last_any = Some(x);
         }
     }
+    let end = last_any.unwrap_or(0);
+    if n > end {
+        still.add(n - end, end);
+    }
     let mut out = jd! {"format" => FORMAT, "ticks" => n, "rate_hz" => rate, "bins" => bins,
     "bin_seconds" => if n != 0 { J::Float(n as f64 / bins as f64 / rate) } else { J::Int(0) },
-    "lines" => J::List(lines.iter_mut().map(|l| l.doc(rate)).collect()), "all_still" => still.doc(rate)};
+    "lines" => J::List(lines.iter_mut().map(|l| l.doc(rate, n)).collect()), "all_still" => still.doc(rate)};
     let trembling: Vec<(String, J)> = out
         .get("lines")
         .list()
@@ -508,9 +525,22 @@ mod tests {
         let q = &d.get("lines").list()[1];
         assert_eq!(
             q.get("longest_still").dumps(),
-            r#"[{"s":500,"e":1500,"seconds":0.001}]"#
+            concat!(
+                r#"[{"s":500,"e":1500,"seconds":0.001},{"s":0,"e":500,"seconds":0.0005},"#,
+                r#"{"s":1500,"e":2000,"seconds":0.0005}]"#
+            )
         );
         assert!(q.get("free_running").is_null());
         assert_eq!(d.get("all_still").list().len(), 3);
+        // the clock over the first tenth of a longer recording: it stops
+        let mut src = wireskein_io::stream::MemSource::new(&lines[..1], 20_000);
+        let d = survey(&mut src, 1e6, 10, 1, None).unwrap();
+        let clk = &d.get("lines").list()[0];
+        assert!(clk.get("free_running").is_null());
+        assert_eq!(
+            clk.get("longest_still").dumps(),
+            r#"[{"s":1990,"e":20000,"seconds":0.01801}]"#
+        );
+        assert_eq!(d.get("all_still").dumps(), clk.get("longest_still").dumps());
     }
 }

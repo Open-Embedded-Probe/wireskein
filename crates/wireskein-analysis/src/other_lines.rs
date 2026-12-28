@@ -960,7 +960,7 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
 }
 
 /// A frequency to four digits: "1 MHz", "32.77 kHz".
-fn hz(f: f64) -> String {
+pub fn hz(f: f64) -> String {
     let (v, u) = match f {
         f if f >= 1e6 => (f / 1e6, "MHz"),
         f if f >= 1e3 => (f / 1e3, "kHz"),

@@ -8,6 +8,9 @@
 use wireskein_io::j::J;
 use wireskein_io::jd;
 
+/// Changes in all (a select, a reset) up to which each stretch between them is told as a level.
+const FEW: usize = 6;
+
 /// The options (Python's defaults: tol 0.02, min_periods 3, max_odd 3).
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
@@ -179,7 +182,7 @@ fn stretches(edges: &[i64], initial: u8, n: i64, rate: f64, step: i64, o: &Optio
     let mut out: Vec<S> = vec![];
 
     // ticks [t0, t1) outside the waves: quiet longer than the waves' periods (with no wave, than 10 times the
-    // edges' spacing here) is a level; a shorter high is a pulse, odd unless it is the wave before it ending whole
+    // edges' spacing here; on a line of FEW changes in all, any) is a level; a shorter high is a pulse, odd unless it is the wave before it ending whole
     let between = |out: &mut Vec<S>, t0: i64, t1: i64, before: Option<usize>, t1_is_rise: bool| {
         let a0 = edges.partition_point(|&x| x < t0);
         let b0 = edges.partition_point(|&x| x < t1);
@@ -190,7 +193,7 @@ fn stretches(edges: &[i64], initial: u8, n: i64, rate: f64, step: i64, o: &Optio
         marks.push(t1);
         let floor: f64 = match near {
             Some(m) => m as f64,
-            None if marks.len() - 1 > 2 => {
+            None if edges.len() > FEW => {
                 let mut g: Vec<f64> = marks.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
                 10.0 * median(&mut g)
             }
@@ -333,6 +336,11 @@ mod tests {
         // as Python's states.of_line gives it
         let want = r#"[{"t0":0,"t1":1000,"level":0},{"t0":1000,"t1":1195,"period_s":1e-05,"high_s":5e-06,"freq_hz":100000.0,"duty":0.5,"periods":19},{"t0":1195,"t1":5000,"level":0},{"odd":5000,"high_s":3e-06,"period_s":null,"end":5003},{"t0":5003,"t1":9000,"level":0},{"odd":9000,"high_s":1e-06,"period_s":null,"end":9001},{"t0":9001,"t1":20000,"level":0}]"#;
         assert_eq!(of_line(&e, 0, 20000, 1e6, 1, &Options::default()).dumps(), want);
+        // a select: low once
+        assert_eq!(
+            of_line(&[3000, 3660], 1, 5000, 1e6, 1, &Options::default()).dumps(),
+            r#"[{"t0":0,"t1":3000,"level":1},{"t0":3000,"t1":3660,"level":0},{"t0":3660,"t1":5000,"level":1}]"#
+        );
         // a line that never moves
         assert_eq!(
             of_line(&[], 1, 50, 1e6, 1, &Options::default()).dumps(),

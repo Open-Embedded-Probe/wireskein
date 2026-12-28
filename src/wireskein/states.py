@@ -10,7 +10,8 @@ without the samples.
 Each stretch: t0 / t1 (ticks of the part), and either {"level": v} or {"period_s", "high_s", "freq_hz", "duty",
 "periods"}; between stretches, "odd" pulses (rise tick, high_s, period_s). A wave is a run of at least min_periods
 whole periods alike within tol (relative to the period, or 2 samples); a level is a stretch with no edge longer than
-the period of the waves beside it (or than the whole part, for a line that never moves). An analog channel of a
+the period of the waves beside it (or than the whole part, for a line that never moves), and any stretch of a line
+with no wave that changes six times at most. An analog channel of a
 recording that is a digital signal is a line too, read as logic at a threshold found from its samples
 (`thresholds_found` in the part) or at the volts given (--threshold NAME=V).
 """
@@ -20,6 +21,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+
+
+FEW = 6              # changes in all (a select, a reset): each stretch between them is told as a level
 
 
 def pulse_rows(edges: np.ndarray, initial: int) -> np.ndarray:
@@ -64,11 +68,12 @@ def of_line(edges: np.ndarray, initial: int, n: int, rate: float, step: int = 1,
 
     def between(t0: int, t1: int, before: dict | None, t1_is_rise: bool = True) -> None:
         """Ticks [t0, t1) outside the waves: quiet longer than the waves' periods (with no wave, than 10 times the
-        edges' spacing here) is a level; a shorter high is a pulse, odd unless it is the wave before it ending whole."""
+        edges' spacing here; on a line of FEW changes in all, any) is a level; a shorter high is a pulse, odd unless
+        it is the wave before it ending whole."""
         e = edges[(edges >= t0) & (edges < t1)]
         marks = np.concatenate(([t0], e, [t1])).astype(np.int64)
         gaps = np.diff(marks)
-        floor = max(near) if near else (10 * float(np.median(gaps)) if len(gaps) > 2 else 0)
+        floor = max(near) if near else (10 * float(np.median(gaps)) if len(edges) > FEW else 0)
         lv0 = int(initial ^ (np.searchsorted(edges, t0, side="left") & 1))     # the level just before t0's edge
         for i in range(len(marks) - 1):
             a, b = int(marks[i]), int(marks[i + 1])

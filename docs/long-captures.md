@@ -34,10 +34,10 @@ loaded first). Per line:
 | `edges` | Its changes |
 | `activity` | Its changes in each of `bins` (default 1000) equal stretches of the time |
 | `intervals`, `high`, `low` | The intervals between its changes, and the lengths of its highs and lows, in bins of powers of two (ticks) |
-| `longest_still` | Its `top` (default 10) longest stills: `s`, `e`, `seconds` |
+| `longest_still` | Its `top` (default 10) longest stills, before its first change and after its last too: `s`, `e`, `seconds` |
 | `short_share` | The share of its intervals of one or two ticks: high on a floating input trembling, or a line ringing at edges |
 | `usual_interval_s` | The median of its intervals |
-| `free_running` | For a line that never stops (its longest interval within four times its usual one): `period_s`, `freq_hz`, `duty` |
+| `free_running` | For a line that never stops (its longest still within four times its usual interval): `period_s`, `freq_hz`, `duty` |
 
 Over all the lines, `all_still`: the longest stretches where none of them moves. `trembling`: the lines whose
 `short_share` is over 0.3. With `--plan`, `pieces`: the pieces §3 would cut it into.

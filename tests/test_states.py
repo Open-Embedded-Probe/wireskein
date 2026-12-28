@@ -45,6 +45,13 @@ def test_a_line_that_never_moves():
     assert states.of_line(np.zeros(0, np.int64), 1, 100, 1e6) == [{"t0": 0, "t1": 100, "level": 1}]
 
 
+def test_a_line_of_a_few_changes_is_told_level_by_level():
+    """A select: low once, for less than it is high before and after."""
+    xs = states.of_line(np.array([3000, 3660]), 1, 5000, 1e6)
+    assert xs == [{"t0": 0, "t1": 3000, "level": 1}, {"t0": 3000, "t1": 3660, "level": 0},
+                  {"t0": 3660, "t1": 5000, "level": 1}]
+
+
 def test_a_burst_without_a_wave_is_activity():
     lv = np.zeros(10_000, np.uint8)
     for a, w in ((1000, 30), (1100, 70), (1300, 20), (1350, 90), (1500, 10), (1600, 40)):

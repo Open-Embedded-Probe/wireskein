@@ -26,10 +26,10 @@ wireskein survey long.sr --json --plan         # 文書（wireskein-survey/1）�
 | `edges` | エッジ数 |
 | `activity` | 時間を `bins`（既定は 1000）等分した各範囲のエッジ数 |
 | `intervals`、`high`、`low` | エッジの間隔、High と Low の長さの分布（tick 単位、2 のべき乗のビン） |
-| `longest_still` | 変化が止まっている長い期間の上位 `top` 件（既定は 10）: `s`、`e`、`seconds` |
+| `longest_still` | 変化が止まっている長い期間の上位 `top` 件（既定は 10。最初のエッジより前と、最後のエッジより後も含む）: `s`、`e`、`seconds` |
 | `short_share` | 間隔が 1〜2 tick のものの割合。フローティング入力のばたつきや、エッジでリンギングするチャンネルで高くなる |
 | `usual_interval_s` | 間隔の中央値 |
-| `free_running` | 止まることのないチャンネル（最長の間隔が通常の間隔の 4 倍以内）について: `period_s`、`freq_hz`、`duty` |
+| `free_running` | 止まることのないチャンネル（いちばん長く止まっている期間が、通常の間隔の 4 倍以内）について: `period_s`、`freq_hz`、`duty` |
 
 全チャンネルを通しての値として、`all_still` はどのチャンネルも変化しない最長の期間、`trembling` は `short_share` が 0.3 を超えるチャンネルです。`--plan` を指定すると、§3 で分割したときのチャンクを `pieces` に出します。
 

@@ -549,6 +549,12 @@ def _hz(f: float) -> str:
     return f"{v:.4g} {u}"
 
 
+def _secs(s: float) -> str:
+    """Seconds as text, short: "1.5 s", "2.5 ms", "52 us" (the view's fmt_secs, in ASCII)."""
+    v, u = next(((s * f, u) for f, u in ((1, "s"), (1e3, "ms"), (1e6, "us")) if abs(s) * f >= 1), (s * 1e9, "ns"))
+    return f"{_trim(v, 3)} {u}" if s else "0 s"
+
+
 def _characters(u: dict) -> str:
     """The characters of a line's `as_uart`: 'H' 'i', 'A' x5 (one again and again), 0x0a."""
     b = bytes.fromhex(u["hex"])

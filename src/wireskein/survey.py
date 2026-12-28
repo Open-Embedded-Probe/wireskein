@@ -4,9 +4,10 @@ deciding what to analyse and how (wireskein-survey/1).
     wireskein survey CAPTURE [--pins A,B] [--bins 1000] [--top 10] [--plan] [--split KEY=VALUE,...]
 
 Per line: its changes; their count over the time in `bins` bins (activity); the intervals between its changes and
-the lengths of its highs and lows in bins of powers of two; its longest stills (where, how long); the share of its
+the lengths of its highs and lows in bins of powers of two; its longest stills (where, how long: before its first
+change and after its last too); the share of its
 intervals of a tick or two (a floating input trembling, a reflection ringing); and, for a line that never stops
-(its longest interval within four times its usual one), its period and duty. Over all the lines: the longest
+(its longest still within four times its usual interval), its period and duty. Over all the lines: the longest
 stretches where none of them moves. An analog channel that is a digital signal is a line too (read as logic at a
 threshold found from its samples); every analog channel is listed with the range its samples have. With --plan, the pieces a long capture would be cut into (wireskein.split).
 Python: survey_file(path, ...), or survey(source, ...) on a wireskein.split source.
@@ -63,7 +64,7 @@ class _Line:
         self.low = np.zeros(64, np.int64)
         self.sample, self.hsample, self.short = [], [], 0
         self.top = _Top(top)
-        self.max_ivl = 0
+        self.max_still = 0
 
     def add(self, e: np.ndarray, n: int, bins: int) -> None:
         if not len(e):
@@ -72,6 +73,8 @@ class _Line:
         prev = np.concatenate(([self.last], e[:-1])) if self.last is not None else e[:-1]
         cur = e if self.last is not None else e[1:]
         d = cur - prev
+        if self.last is None:
+            self._still(0, int(e[0]))
         if len(d):
             self.ivl += np.bincount(_bin(d), minlength=64)
             # the level of each run: the level before the change that ends it (change j of the line, from 0:
@@ -82,7 +85,7 @@ class _Line:
             self.low += np.bincount(_bin(d[~lv]), minlength=64)
             self.short += int(np.sum(d <= 2))
             self.top.add(d, prev)
-            self.max_ivl = max(self.max_ivl, int(d.max()))
+            self.max_still = max(self.max_still, int(d.max()))
             if len(self.sample) < SAMPLE:
                 take = SAMPLE - len(self.sample)
                 self.sample.extend(d[:take].tolist())
@@ -90,7 +93,14 @@ class _Line:
         self.count += len(e)
         self.last = int(e[-1])
 
+    def _still(self, a: int, b: int) -> None:
+        """A stretch at the recording's start or end, before the first change or after the last."""
+        if b > a:
+            self.top.add(np.array([b - a]), np.array([a]))
+            self.max_still = max(self.max_still, b - a)
+
     def doc(self, rate: float, n: int) -> dict:
+        self._still(self.last or 0, n)
         out = {"name": self.name, "initial": self.initial, "edges": self.count,
                "activity": self.activity.tolist(), "intervals": _hist(self.ivl), "high": _hist(self.high),
                "low": _hist(self.low), "longest_still": self.top.doc(rate)}
@@ -99,7 +109,7 @@ class _Line:
             out["short_share"] = round(self.short / k, 4)
             usual = float(np.median(self.sample))
             out["usual_interval_s"] = usual / rate
-            if self.max_ivl <= 4 * usual:             # never stops: a free-running line
+            if self.max_still <= 4 * usual:           # never stops: a free-running line
                 d = np.asarray(self.sample, np.float64)
                 period = float(np.median(d[:-1] + d[1:])) if len(d) > 1 else 2 * usual
                 hi = float(np.median(self.hsample)) if self.hsample else None
@@ -119,10 +129,12 @@ def survey(source, bins: int = 1000, top: int = 10, plan=None) -> dict:
             lines[k].add(np.asarray(e, np.int64), source.n, bins)
         allc = np.sort(np.concatenate([np.asarray(e, np.int64) for e in got.values()] or [np.zeros(0, np.int64)]))
         if len(allc):
-            prev = np.concatenate(([last_any], allc[:-1])) if last_any is not None else allc[:-1]
-            cur = allc if last_any is not None else allc[1:]
-            still.add(cur - prev, prev)
+            prev = np.concatenate(([last_any or 0], allc[:-1]))
+            first = 1 if last_any is None and not allc[0] else 0            # (a change at the very start)
+            still.add((allc - prev)[first:], prev[first:])
             last_any = int(allc[-1])
+    if source.n > (last_any or 0):
+        still.add(np.array([source.n - (last_any or 0)]), np.array([last_any or 0]))
     out = {"format": FORMAT, "ticks": source.n, "rate_hz": source.rate, "bins": bins,
            "bin_seconds": source.n / bins / source.rate if source.n else 0,
            "lines": [lines[k].doc(source.rate, source.n) for k in source.names],
@@ -208,7 +220,7 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
 
 def text(doc: dict) -> list[str]:
     """The overview as lines to read."""
-    from .summary import fmt_rate
+    from .summary import _hz, _secs, fmt_rate
     rate = doc["rate_hz"]
     part = f" part {doc['capture']['part']}" if doc["capture"].get("part") is not None else ""
     out = [f"{doc['capture']['file']}{part}: {doc['ticks']} ticks at {fmt_rate(rate)} ({doc['ticks'] / rate:.6g} s)"]
@@ -218,11 +230,11 @@ def text(doc: dict) -> list[str]:
         s = f"  {ln['name']:<12} {ln['edges']:>12} changes, active in {busy:6.1%} of the time"
         if ln.get("free_running"):
             fr = ln["free_running"]
-            s += f", free-running {fr['freq_hz']:.6g} Hz" + (f" duty {fr['duty']:.3f}" if "duty" in fr else "")
+            s += f", never stops: {_hz(fr['freq_hz'])}" + (f", high {fr['duty']:.0%}" if "duty" in fr else "")
         if ln.get("short_share", 0) > 0.3:
             s += f", trembling ({ln['short_share']:.0%} of intervals 1-2 ticks)"
         if ln["longest_still"]:
-            s += f", longest still {ln['longest_still'][0]['seconds']:.6g} s"
+            s += f", longest still {_secs(ln['longest_still'][0]['seconds'])}"
         out.append(s)
     for a in doc.get("analog", []):
         s = f"  {a['name']:<12} "
@@ -232,7 +244,7 @@ def text(doc: dict) -> list[str]:
         out.append(s)
     if doc["all_still"]:
         st = doc["all_still"][0]
-        out.append(f"  every line still at most {st['seconds']:.6g} s (from tick {st['s']})")
+        out.append(f"  no line moves for {_secs(st['seconds'])} at the longest (from {_secs(st['s'] / rate)})")
     if "pieces" in doc:
         from collections import Counter
         c = Counter(p["cut"] for p in doc["pieces"])

@@ -451,7 +451,7 @@ class _Handler(BaseHTTPRequestHandler):
         if p.is_dir():
             p = p / "index.html"
         if not p.is_file():
-            raise FileNotFoundError(path)
+            raise FileNotFoundError(f"{path}: no such file")
         ctype = TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         self._send_file(p, ctype)
 
@@ -571,7 +571,7 @@ class _Handler(BaseHTTPRequestHandler):
 def main(path: Path, port: int = 0, open_browser: bool = True) -> None:
     path = path.resolve()
     if not path.exists():
-        raise FileNotFoundError(path)
+        raise FileNotFoundError(f"{path}: no such file")
     web = web_dir()
     root = path if path.is_dir() else path.parent
     gui = Gui(root, port=port, web=web)
