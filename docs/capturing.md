@@ -6,6 +6,30 @@ What WireSkein reads is only as good as the capture. When a bus does not read we
 of two: the sample rate is too low for the clock (§2), or the lines carry noise (§3). They call for different
 remedies, and the analysis tells which one it is.
 
+## In short
+
+1. **Join the grounds**: the probe's GND to the circuit's, near the signals.
+2. **Take the rate from the table**: ten times the clock's frequency at least and twenty to be sure; for a UART, five
+   times the baud and ten.
+
+   | Signal | At least | To be sure |
+   | --- | --- | --- |
+   | UART 9600 | 50 kS/s | 100 kS/s |
+   | UART 115200 | 600 kS/s | 1.2 MS/s |
+   | UART 1 Mbaud | 5 MS/s | 10 MS/s |
+   | I2C 100 kHz | 1 MS/s | 2 MS/s |
+   | I2C 400 kHz | 5 MS/s | 10 MS/s |
+   | SPI 1 MHz | 10 MS/s | 20 MS/s |
+   | SPI 10 MHz | 100 MS/s | 200 MS/s |
+   | SWD 4 MHz | 40 MS/s | 80 MS/s |
+   | WS2812B | 20 MS/s | 40 MS/s |
+3. **Name the lines** by what they are (`--channels TX=D0,RX=D1`): every result uses the names.
+4. **Begin before the traffic does**: the idle line before it tells a bus's start for certain.
+5. **Capture, then see what the analysis says of the capture**: `speed:` means a rate too low, `noise:` the wiring.
+
+The table takes a clock high for half of its period; one whose high is much shorter than its low wants more (§2). The
+rest of this page says where the numbers come from and what to do when a bus still does not read.
+
 ## 1. The flow
 
 1. **Capture, then decode or analyze.** After each bus, `decode` and `analyze` print how it read, on stderr:

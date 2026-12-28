@@ -187,7 +187,7 @@ A line that carries no bus (an enable, an interrupt, a PWM): `states FILE --pin 
 ### 3.3 From the capture
 
 1. The device: `wireskein capture --list` lists those the drivers see (`SOURCE<TAB>LABEL`). Without hardware, `demo:buses`.
-2. The rate: at least 5 samples in the shortest high or low of the fastest clock, 10 a period to be sure ([capturing](capturing.md) §2). Name the channels (`--channels NAME=ID,...`): the names are what every later answer uses.
+2. The rate: at least 5 samples in the shortest high or low of the fastest clock (10 a period), 10 to be sure (a table by bus: [capturing](capturing.md); the reasons, its §2). Name the channels (`--channels NAME=ID,...`): the names are what every later answer uses.
 3. `wireskein capture ... -o FILE`. Exit 1 with `INCOMPLETE` on stderr: data was lost; the file keeps what was taken but the capture failed (§4.3). Say so; do not analyse it as if it were whole. Exit 0: its summary lines are on stdout.
 4. Then §3.1 on the file. A `quality.undersampled` there: capture again at `least_rate_hz` at least, up to the device's limit.
 
