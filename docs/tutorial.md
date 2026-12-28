@@ -56,6 +56,8 @@ Aim for **10 samples in the shortest time you look at (T)**, 5 at least (more in
 | SPI 1 MHz | 0.5 µs | 10 MS/s | 20 MS/s |
 | SPI 10 MHz | 50 ns | 100 MS/s | 200 MS/s |
 
+You will often read "5 to 10 times the clock" instead. The table asks for 10 to 20 times, twice as much. 5 to 10 times is enough **to read what is sent**, as long as the clock is clean: with a high and a low of equal length, each gets at least 2 samples. The table also covers clocks with one side shorter (the high of I2C, or the SPI of a microcontroller that pauses), and leaves enough to measure the clock's width and the margin between a data change and the clock edge. If your device cannot reach the table's rate, 5 to 10 times is still worth a try.
+
 There is no need to work it out: the app begins at a rate with room to spare on your device, and with the buses given it sets the rate by this rule (§4.3). A capture taken short of the rate is read as far as it goes, and the results say it fell short and what rate to use (§6.1). It does not misread in silence.
 
 ## 3. Getting ready
