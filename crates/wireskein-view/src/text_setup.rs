@@ -36,7 +36,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "dev.demo_counter",
         "the demo device (a counter, no hardware)",
-        "デモデバイス（カウンタ、実機なし）",
+        "デモデバイス（カウンター、実機なし）",
     ),
     (
         "dev.demo_analog",

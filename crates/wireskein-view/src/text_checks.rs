@@ -111,7 +111,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
          where the lines' levels above hold (not their edges, a width or a bus). Level empty: the middle of the line \
          in the range; hysteresis empty: a tenth of its swing; holdoff: a crossing within it after the last one is \
          not one",
-        "トリガと同じように、チャンネルがレベルを横切る箇所を探します（デバイスがそのトリガに対応していなくても使えます）。横切る箇所のうち、上で指定したチャンネルのレベルが合うものが一致になります（エッジ・幅・バスの条件とは組み合わせません）。レベルが空欄なら範囲内の中央値、ヒステリシスが空欄なら振幅の 1/10。ホールドオフの間に起きた次の横切りは数えません",
+        "トリガーと同じように、チャンネルがレベルを横切る箇所を探します（デバイスがそのトリガーに対応していなくても使えます）。横切る箇所のうち、上で指定したチャンネルのレベルが合うものが一致になります（エッジ・幅・バスの条件とは組み合わせません）。レベルが空欄なら範囲内の中央値、ヒステリシスが空欄なら振幅の 1/10。ホールドオフの間に起きた次の横切りは数えません",
     ),
     ("pattern.mark", "Markers at the hits", "一致箇所にマーカー"),
     ("pattern.mark_name", "T", "T"),

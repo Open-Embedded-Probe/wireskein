@@ -993,7 +993,7 @@ fn the_devices_names_in_the_session_s_language() {
     assert_eq!(
         ja,
         [
-            "デモデバイス（カウンタ、実機なし）",
+            "デモデバイス（カウンター、実機なし）",
             "デモデバイス（UART・I2C・SPI、実機なし）",
             "デモデバイス（電圧: UART・I2C・正弦波、実機なし）"
         ]

@@ -10,7 +10,7 @@ pytest のテストです。`uv run pytest` で実行します。
 | `test_oep_virtual_bench.py` | OEP のソースを、oep-client-python の仮想ベンチ（`virtual_bench_serve`、TCP）に実際のリンクでつないで試します。oep-client-python がなければスキップします |
 | `test_real.py` と `data/real/` | かつてチェックの不具合を明らかにした実機の取り込みデータ（gzip したサンプルか JSON と、期待値を書いた `manifest.json`）。直した不具合が再発しないことを確かめます |
 | `test_p4x_i1.py` と `data/p4x-i1/` | ESP32-P4 のプローブで取った VCD の取り込みデータでの、信号線と周辺機能のチェック。それぞれ、取ったときの設定を同じ名前の JSON に持ちます |
-| `test_uart_receiver.py` と `data/uart_truth/` | 受信器と同じように読む uart のチェック: テストの中で作った信号線でのグリッチ、ブレーク、連続するエラー。さらに、OEP のプローブの ESP-IDF の UART ドライバがフレーミングエラーやパリティエラー、最大 3 % ずれたボーレートで送ったものと、送った内容（`<名前>.truth.json`） |
+| `test_uart_receiver.py` と `data/uart_truth/` | 受信器と同じように読む uart のチェック: テストの中で作った信号線でのグリッチ、ブレーク、連続するエラー。さらに、OEP のプローブの ESP-IDF の UART ドライバーがフレーミングエラーやパリティエラー、最大 3 % ずれたボーレートで送ったものと、送った内容（`<名前>.truth.json`） |
 | `test_examples.py` と `data/examples/` | analyze の例（analysis-format §4）: 取り込みデータと、そこに含まれるバス（`<名前>.truth.json`） |
 | `test_bench_oep.py` | 実機の OEP のプローブでの取り込み。`WIRESKEIN_BENCH_OEP=oep://<unit_id>` が設定されていなければスキップします |
 | `test_rvswd_long.py` と `data/rvswd_long_truth/` | WCH-LinkE の取り込みデータの RVSWD と SWIO。ch32rv の出力を正解にします。わざと残した悪い取り込みデータもあります（クロックに対してサンプリングレートが低い、ノイズが多い: データの [README](data/rvswd_long_truth/README.md)） |
@@ -29,4 +29,4 @@ worktree は自分の `.venv` と `target/` を持ちます。両方をそこで
 3. `cargo build -p wireskein-cli` を実行します（release ビルドがあるなら `--release` でもビルドし直します: 古いものが先に使われるため）。
 4. `uv run --no-sync pytest -m 'not slow' -rs` を実行し、CI の Python 3.13 のジョブと同じく `WIRESKEIN_RUST=none uv run --no-sync pytest -m 'not slow' -rs`（Python の部分だけ）も実行します。
 
-`-rs` は、各テストをスキップした理由を一覧にします。上の 2 つの理由がその中になければ大丈夫です。2026-12-10 には、どちらの実行も passed 1622・skipped 23・deselected 18 でした。この 23 は、ベンチのプローブ（`WIRESKEIN_BENCH_OEP`）、EmbedBenchDeviceData のクローン（`WIRESKEIN_DEVICEDATA`）、wireskein-captures のモニタ（`WIRESKEIN_LINKE_MONITOR`）のいずれかが必要なものか、意図してスキップしているもの（Python のエンジンでの読み取り、all モードでの RVSWD / SWIO のレイヤー、バスのない正解）です。
+`-rs` は、各テストをスキップした理由を一覧にします。上の 2 つの理由がその中になければ大丈夫です。2026-12-10 には、どちらの実行も passed 1622・skipped 23・deselected 18 でした。この 23 は、ベンチのプローブ（`WIRESKEIN_BENCH_OEP`）、EmbedBenchDeviceData のクローン（`WIRESKEIN_DEVICEDATA`）、wireskein-captures のモニター（`WIRESKEIN_LINKE_MONITOR`）のいずれかが必要なものか、意図してスキップしているもの（Python のエンジンでの読み取り、all モードでの RVSWD / SWIO のレイヤー、バスのない正解）です。

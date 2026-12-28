@@ -228,7 +228,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("quick.channels", "Channels", "チャンネル"),
     ("quick.rate", "Rate", "レート"),
     ("quick.how", "How", "取り込み方"),
-    ("quick.trigger", "Trigger", "トリガ"),
+    ("quick.trigger", "Trigger", "トリガー"),
     ("quick.choose", "choose", "選ぶ"),
     ("start.in_use", "in use", "使用中"),
     ("start.not_open", "not open", "未接続"),
@@ -238,7 +238,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "quick.no_trigger",
         "This device has no trigger here",
-        "このデバイスと取り方ではトリガを使えません",
+        "このデバイスと取り方ではトリガーを使えません",
     ),
     ("quick.more", "All settings…", "詳しい設定…"),
     ("quick.capture", "Capture", "取り込む"),
@@ -292,12 +292,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "rate.memory",
         "half of the most, {max}: the faster, the shorter its memory lasts",
-        "最大 {max} の半分（速いほど、内蔵メモリに入る時間が短くなるため）",
+        "最大 {max} の半分（速いほど、内蔵メモリーに入る時間が短くなるため）",
     ),
     (
         "rate.holds",
         "the fastest at which its memory holds {len}",
-        "内蔵メモリに {len} が入る最大のレート",
+        "内蔵メモリーに {len} が入る最大のレート",
     ),
     (
         "rate.lost",
@@ -312,14 +312,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "rate.larger",
         "slower than it could be: at this rate the device has a much larger memory",
-        "このレートなら、大きい方の内蔵メモリに長く取れます",
+        "このレートなら、大きい方の内蔵メモリーに長く取れます",
     ),
     ("how.auto", "automatic", "自動"),
     ("how.fine", "fine", "細かく見る"),
     ("how.long", "longer", "長く取る"),
     ("how.hand", "by hand", "手で決める"),
     ("how.hand_more", "Set by hand…", "手で決める…"),
-    ("how.full", "{len} (memory full)", "{len}（メモリいっぱい）"),
+    ("how.full", "{len} (memory full)", "{len}（メモリーいっぱい）"),
     ("how.most", "{len} (at most)", "{len}（上限）"),
     (
         "how.auto_tip",
@@ -360,7 +360,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "cap.ended_memory",
         "Ended by itself before the memory ran out (half of what was free). What was taken is kept.",
-        "メモリが足りなくなる前に（空きの半分を使ったところで）止めました。取った分は残っています。",
+        "メモリーが足りなくなる前に（空きの半分を使ったところで）止めました。取った分は残っています。",
     ),
     (
         "cap.ended_link",
@@ -529,7 +529,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "settings.dev_on_tip",
         "Frames a second, drawing times and memory in the status line",
-        "状態バーに fps、描画時間、メモリを出します",
+        "状態バーに fps、描画時間、メモリーを出します",
     ),
     ("settings.synth", "Made-up recordings", "合成データ"),
     (

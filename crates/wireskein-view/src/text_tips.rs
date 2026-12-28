@@ -48,7 +48,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "rb.device_first",
         "Not connected: choose one, then its lines, rate and trigger",
-        "未接続。選ぶと、線・レート・トリガを決められます",
+        "未接続。選ぶと、線・レート・トリガーを決められます",
     ),
     (
         "rb.more_tip",
@@ -260,7 +260,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "tip.panel.capture",
         "Opens every setting of the capture: each line's name, hints of buses, pass conditions, rate and length by hand, software trigger, threshold, where to save, presets",
-        "取り込みの設定を全部開きます: 線ごとの名前、バスの手がかり、合否の条件、手で決めるレートと長さ、ソフトウェアトリガ、しきい値、保存先、プリセット",
+        "取り込みの設定を全部開きます: 線ごとの名前、バスの手がかり、合否の条件、手で決めるレートと長さ、ソフトウェアトリガー、しきい値、保存先、プリセット",
     ),
     (
         "tip.panel.auto",
@@ -473,7 +473,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "bottom.tip.channels",
         "A table of every channel's settings: name, colour, role, trigger. Several rows are changed at once here",
-        "全チャンネルの設定の表です: 名前、色、役割、トリガ。複数の行をまとめて変えられます",
+        "全チャンネルの設定の表です: 名前、色、役割、トリガー。複数の行をまとめて変えられます",
     ),
     (
         "bottom.tip.buses",

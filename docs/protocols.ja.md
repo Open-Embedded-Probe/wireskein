@@ -67,7 +67,7 @@ text = "#{seq} cmd {cmd:#x}"                              # 省略可: ビュー
 
 ストリーム（UART のバイト列、SPI の転送、I2C のトランザクション）では、すべてのバイト位置でフレームを試します。フィールドの `equals`、`min`、`max` が成り立たないか、フレームが末尾を越える場合は、そこにフレームはないとして次のバイトを試します。チェックに失敗したフレームはチェックの失敗として数え、次のバイトから探索を続けます（再同期）。CAN・LIN・DMX512 のフレームでは、表はフレームのデータ全体を読みます。データはちょうど表の 1 フレームでなければなりません。
 
-### 2.2 カウンタ
+### 2.2 カウンター
 
 ```toml
 sequence = { field = "seq", per = "@id", modulo = 256, note = " (seq skipped)" }
@@ -100,13 +100,13 @@ answered = "{command} -> {status}{values}"    # 応答があったコマンド�
 
 ## 4. 例と、テストでのチェック
 
-`examples/` は 3 つの表を持つ定義ディレクトリで、それぞれに、OEP のプローブが ESP-IDF のドライバで送信した取り込みデータが付いています（正解は送信した内容で `*.truth.json` にあり、テスト対象のデバイスの出力ではありません）。
+`examples/` は 3 つの表を持つ定義ディレクトリで、それぞれに、OEP のプローブが ESP-IDF のドライバーで送信した取り込みデータが付いています（正解は送信した内容で `*.truth.json` にあり、テスト対象のデバイスの出力ではありません）。
 
 | 表 | 形式 | 取り込みデータ |
 | --- | --- | --- |
 | `demo_link.toml` | UART と SPI 上の `0xA5 \| len \| seq \| cmd \| payload[len] \| crc8`。応答は `cmd` の bit 7 を立てる | `demo_link_p4.wireskein`（UART 115200 8N1） |
 | `demo_cmd.toml` | `#<seq> <VERB>[ <arg>...]` に `#<seq> OK[ <value>...]` か `#<seq> ERR <code>` で応答し、`!<EVENT>` は問い合わせなしで通知 | `demo_cmd_p4.wireskein`（2 本の UART） |
-| `demo_telemetry.toml` | CAN と LIN のフレームに入った `seq \| reading... \| check`。check は `(識別子 + それより前のバイト) & 0xFF` と `0x5A` の xor、識別子ごとのカウンタ | `demo_telemetry_p4_can.wireskein`、`_lin.wireskein` |
+| `demo_telemetry.toml` | CAN と LIN のフレームに入った `seq \| reading... \| check`。check は `(識別子 + それより前のバイト) & 0xFF` と `0x5A` の xor、識別子ごとのカウンター | `demo_telemetry_p4_can.wireskein`、`_lin.wireskein` |
 
 ```
 $ wireskein --definitions examples analyze examples/protocols/demo_link_p4.wireskein

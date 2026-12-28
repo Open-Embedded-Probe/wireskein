@@ -34,7 +34,7 @@ PWM duty=64
 
 ## 2. マーカーではない行はイベント
 
-マーカーの構文に合わない行（コマンド、応答、パラメータ）は、タイムスタンプ付きのイベントとして区間の中に残します。これにより、区間ごとに「どのコマンドがどこで送られたか」が分かります。イベントは主に GUI 向けで、CLI の出力には既定では含めません（`wireskein analyze --events`、`wireskein segments --events`、`wireskein verify --json ... --log`）。
+マーカーの構文に合わない行（コマンド、応答、パラメーター）は、タイムスタンプ付きのイベントとして区間の中に残します。これにより、区間ごとに「どのコマンドがどこで送られたか」が分かります。イベントは主に GUI 向けで、CLI の出力には既定では含めません（`wireskein analyze --events`、`wireskein segments --events`、`wireskein verify --json ... --log`）。
 
 ## 3. マーカーを置く場所
 

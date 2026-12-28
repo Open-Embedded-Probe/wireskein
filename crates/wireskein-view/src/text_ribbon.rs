@@ -28,7 +28,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "rb.lines_hint",
         "A line's name, colour and trigger: press its name at the left of the waveform, or the channels' table below",
-        "線ごとの名前・色・トリガは、波形の左の名前を押すか、下の「チャンネルの設定」で決めます",
+        "線ごとの名前・色・トリガーは、波形の左の名前を押すか、下の「チャンネルの設定」で決めます",
     ),
     ("rb.buses_given", "Buses given", "バスの指定"),
     ("rb.conditions", "Pass conditions", "合否"),
@@ -115,7 +115,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Capture (from the next one)",
         "取り込み（次の取り込みから）",
     ),
-    ("rb.filter", "Display filter", "表示のフィルタ"),
+    ("rb.filter", "Display filter", "表示のフィルター"),
     ("rb.hide_short", "Hide short pulses", "短いパルスを隠す"),
     ("rb.shorter", "and shorter", "より短い"),
     ("rb.analog", "Analog", "アナログ"),
@@ -161,11 +161,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "start.trigger_tip",
         "Each line taken, with the conditions the device can wait for: ↑ rising edge, ↓ falling edge, H high, L low. The device has one trigger: on another line it leaves the one before. Pressed again: off",
-        "取り込む線ごとに、デバイスが待てる条件を選びます: ↑ 立ち上がり、↓ 立ち下がり、H High の間、L Low の間。デバイスのトリガは 1 つで、別の線に付けると前の線から外れます。もう一度押すと外れます",
+        "取り込む線ごとに、デバイスが待てる条件を選びます: ↑ 立ち上がり、↓ 立ち下がり、H High の間、L Low の間。デバイスのトリガーは 1 つで、別の線に付けると前の線から外れます。もう一度押すと外れます",
     ),
     ("start.other", "Or", "または"),
     // the trigger's mark
-    ("trig.none", "No trigger on this line", "この線にトリガなし"),
+    ("trig.none", "No trigger on this line", "この線にトリガーなし"),
     ("trig.rise", "Rising edge", "立ち上がり"),
     ("trig.fall", "Falling edge", "立ち下がり"),
     ("trig.high", "High level", "High の間"),
@@ -174,18 +174,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "trig.not_here",
         "This device has no trigger of that kind as it is set",
-        "このデバイスの今の設定では、その種類のトリガは使えません",
+        "このデバイスの今の設定では、その種類のトリガーは使えません",
     ),
-    ("trig.mark", "Trigger of {line}: {mark}", "{line} のトリガ: {mark}"),
+    ("trig.mark", "Trigger of {line}: {mark}", "{line} のトリガー: {mark}"),
     (
         "trig.no_device",
         "The trigger is set once a device with one is open",
-        "トリガのあるデバイスを開くと決められます",
+        "トリガーのあるデバイスを開くと決められます",
     ),
     // the line of results
     ("rl.add_bus", "Add a bus", "バスを足す"),
     ("rl.channels", "{n} channels", "{n} チャンネル"),
-    ("rl.waiting", "Waiting for the trigger", "トリガ待ち"),
+    ("rl.waiting", "Waiting for the trigger", "トリガー待ち"),
     (
         "wave.note_capturing",
         "Capturing from {device}… The waveform appears here as soon as samples arrive.",
@@ -194,13 +194,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "wave.note_waiting",
         "Waiting for the trigger on {device}… The waveform appears here once it comes.",
-        "{device} でトリガを待っています… トリガが来ると、ここに波形が出ます。",
+        "{device} でトリガーを待っています… トリガーが来ると、ここに波形が出ます。",
     ),
     ("rl.taken", "taken", "受けた量"),
     ("rl.backlog", "backlog", "遅れ"),
     ("rl.lost", "{n} lost", "欠落 {n}"),
     ("rl.more_problems", "{n} more", "ほか {n} 件"),
-    ("rl.trigger_now", "Trigger now", "今すぐトリガ"),
+    ("rl.trigger_now", "Trigger now", "今すぐトリガー"),
     // a lane's label
     ("ll.too_slow", "rate too low?", "レート不足？"),
     ("ll.noisy", "noise", "ノイズ"),
@@ -259,7 +259,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "ct.before",
         "{n} lines taken: names and the trigger can be set before capturing",
-        "{n} 本・取り込む前に名前とトリガを決められます",
+        "{n} 本・取り込む前に名前とトリガーを決められます",
     ),
     (
         "ct.no_device",

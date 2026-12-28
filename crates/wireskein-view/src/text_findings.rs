@@ -163,7 +163,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("modbus.error.3", "it takes no such value", "その値は受け付けない"),
     ("modbus.error.4", "it failed at it", "機器で異常"),
     ("modbus.error.6", "it is busy", "ほかの処理中"),
-    ("modbus.error.8", "its memory has an error", "メモリのパリティエラー"),
+    ("modbus.error.8", "its memory has an error", "メモリーのパリティエラー"),
     (
         "modbus.error.10",
         "the gateway has no way there",

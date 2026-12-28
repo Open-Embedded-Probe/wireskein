@@ -2,11 +2,11 @@
 Type=Application
 Name={{name}}
 GenericName=Logic analyzer
-GenericName[ja]=ロジックアナライザ
+GenericName[ja]=ロジックアナライザー
 {{#if comment}}
 Comment={{comment}}
 {{/if}}
-Comment[ja]=ロジックアナライザの記録を取り込み、読み、確かめる
+Comment[ja]=ロジックアナライザーの記録を取り込み、読み、確かめる
 Exec={{exec}} %F
 Icon={{icon}}
 Terminal=false

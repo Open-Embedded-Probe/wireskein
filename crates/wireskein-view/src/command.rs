@@ -1089,7 +1089,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c(
         "capture.force",
         "Trigger now (capture without waiting)",
-        "強制トリガ（待たずに取り込む）",
+        "強制トリガー（待たずに取り込む）",
         None,
     ),
     c(
@@ -1447,7 +1447,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c(
         "time.trigger",
         "Time from the trigger",
-        "時刻の基準: トリガ",
+        "時刻の基準: トリガー",
         Some("Ctrl+J"),
     ),
     c(

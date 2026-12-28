@@ -245,7 +245,7 @@ fn a_memory_s_length_follows_its_rate() {
     );
     assert_eq!(
         s.capture.how_text(Lang::Ja),
-        "自動 · 100 MS/s · 640 µs（メモリいっぱい）"
+        "自動 · 100 MS/s · 640 µs（メモリーいっぱい）"
     );
     // by hand: a repeat's parts share it; a length asked goes slower to be held
     cap(&mut s, K::SetMode(CaptureMode::Repeat));

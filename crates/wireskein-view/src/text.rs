@@ -206,7 +206,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("panel.capture", "Capture", "取り込み"),
     // list columns
     ("col.index", "#", "#"),
-    ("field.a", "Register (A[3:2])", "レジスタ（A[3:2]）"),
+    ("field.a", "Register (A[3:2])", "レジスター（A[3:2]）"),
     ("field.rnw", "R/W", "R/W"),
     ("field.apndp", "AP/DP", "AP/DP"),
     ("field.ack", "ACK", "ACK"),
@@ -241,7 +241,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("doc.gap", "Gap", "ギャップ"),
     ("doc.loss", "Loss", "データ欠落"),
     ("doc.segments", "Separate captures", "別々の取り込み"),
-    ("doc.trigger", "Trigger", "トリガ"),
+    ("doc.trigger", "Trigger", "トリガー"),
     // jobs
     ("job.summary", "Summaries", "要約"),
     ("job.analysis", "Analysis", "解析"),
@@ -380,7 +380,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "msg.glitch_width",
         "Not a width for the glitch filter",
-        "グリッチフィルタの幅として正しくありません",
+        "グリッチフィルターの幅として正しくありません",
     ),
     (
         "msg.analog_range",
@@ -430,7 +430,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "The path of the recording to compare",
         "比較対象の記録のパス",
     ),
-    ("tb.trigger", "From the trigger", "トリガから"),
+    ("tb.trigger", "From the trigger", "トリガーから"),
     ("tb.marker", "From a marker", "マーカーから"),
     ("tb.clock", "Probe clock", "プローブ時刻"),
     ("tb.wall", "Wall clock (UTC)", "実時刻（UTC）"),
@@ -572,7 +572,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Words all to match: addr=0x50, addr>0x40, nack, error / エラー, 疑わしい, write / 書き込み, read / 読み出し, or text in an item. Enter searches",
         "すべての語に一致する項目を探します: addr=0x50、addr>0x40、nack、error / エラー、要確認、write / 書き込み、read / 読み出し、または項目内の文字列。Enter で検索",
     ),
-    ("ui.filter", "Filter", "フィルタ"),
+    ("ui.filter", "Filter", "フィルター"),
     ("ui.columns", "Columns shown", "表示する列"),
     ("list.radix", "Values in", "値の表し方"),
     (
@@ -882,12 +882,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "cap.sigrok_help",
         "A device found by one of them is listed above as sigrok:DRIVER?cli=NAME. The command lines and Python see \
          these too.",
-        "これらで見つかったデバイスは、上の一覧に sigrok:ドライバ?cli=名前 として表示されます。コマンドラインと Python からも同じものが使われます。",
+        "これらで見つかったデバイスは、上の一覧に sigrok:ドライバー?cli=名前 として表示されます。コマンドラインと Python からも同じものが使われます。",
     ),
     (
         "cap.sigrok_auto",
         "the first with its driver",
-        "そのドライバを持つ最初のもの",
+        "そのドライバーを持つ最初のもの",
     ),
     ("cap.opening", "Opening the device…", "デバイスを開いています…"),
     ("cap.facts", "The device", "デバイス情報"),
@@ -906,7 +906,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.length", "Length", "取り込み長"),
     ("cap.samples", "samples", "サンプル"),
     ("cap.seconds", "seconds", "秒"),
-    ("cap.max_samples", "the memory keeps at most", "メモリの上限"),
+    ("cap.max_samples", "the memory keeps at most", "メモリーの上限"),
     ("cap.mode", "Mode", "モード"),
     ("cap.mode_oneshot", "One-shot", "ワンショット"),
     ("cap.mode_repeat", "Repeat (segments)", "繰り返し（セグメント）"),
@@ -919,9 +919,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "停止するまでストリーミングし、届いた分から表示します。保持するのは最新のこの長さ分だけです",
     ),
     ("cap.segments", "Segments", "セグメント数"),
-    ("cap.trigger", "Trigger", "トリガ"),
+    ("cap.trigger", "Trigger", "トリガー"),
     ("cap.trigger_none", "none (at once)", "なし（すぐに開始）"),
-    ("cap.pretrigger", "Before the trigger", "プリトリガ"),
+    ("cap.pretrigger", "Before the trigger", "プリトリガー"),
     ("cap.threshold", "Threshold", "しきい値"),
     ("cap.threshold_device", "the device's own", "デバイスの既定値"),
     ("cap.reductions", "Reduced lines", "間引くチャンネル"),
@@ -937,15 +937,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "cap.save_hint",
         "empty: kept in memory until saved",
-        "空欄なら保存するまでメモリに保持します",
+        "空欄なら保存するまでメモリーに保持します",
     ),
     ("cap.start", "Start", "開始"),
     ("cap.stop", "Stop", "停止"),
-    ("cap.force", "Trigger now", "強制トリガ"),
+    ("cap.force", "Trigger now", "強制トリガー"),
     (
         "cap.no_force",
         "No capture waiting for a trigger it can be given now (a software trigger, or a device that can)",
-        "今すぐトリガをかけられる取り込みがありません（ソフトウェアトリガ、または強制トリガに対応したデバイスでトリガ待ちのもの）",
+        "今すぐトリガーをかけられる取り込みがありません（ソフトウェアトリガー、または強制トリガーに対応したデバイスでトリガー待ちのもの）",
     ),
     (
         "cap.repeat",
@@ -970,7 +970,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "データが欠落しました。この取り込みは失敗です（取り込めた分は保持しています）",
     ),
     ("cap.saved_to", "Written to", "保存先"),
-    ("cap.in_memory", "In memory (not saved yet)", "メモリ上（未保存）"),
+    ("cap.in_memory", "In memory (not saved yet)", "メモリー上（未保存）"),
     ("cap.save_as", "Save as…", "名前を付けて保存…"),
     ("cap.presets", "Presets", "プリセット"),
     ("cap.preset_save", "Keep the form as", "現在の設定を保存:"),
@@ -1017,7 +1017,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "cap.trigger_volts",
         "A trigger on an analog line needs its volts",
-        "アナログチャンネルのトリガには電圧の指定が必要です",
+        "アナログチャンネルのトリガーには電圧の指定が必要です",
     ),
     ("cap.analog", "Analog lines", "アナログチャンネル"),
     ("cap.volts", "at", "電圧"),
@@ -1026,8 +1026,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // the request's own settings a device may declare (`Caps::options`): their names in both languages; a device's
     // own settings keep the label it gives
     ("opt.arm_now", "Arm at once", "すぐにアーム"),
-    ("opt.timeout_s", "Trigger timeout", "トリガのタイムアウト"),
-    ("opt.glitch_filter_ns", "Glitch filter", "グリッチフィルタ"),
+    ("opt.timeout_s", "Trigger timeout", "トリガーのタイムアウト"),
+    ("opt.glitch_filter_ns", "Glitch filter", "グリッチフィルター"),
     ("opt.input_hysteresis", "Input hysteresis", "入力ヒステリシス"),
     ("opt.fast", "UART link speeds", "UART リンクの速度"),
     ("opt.analog_rate_hz", "Analog rate", "アナログのサンプリングレート"),
@@ -1037,12 +1037,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "cap.trigger_off",
         "The trigger's line is not taken",
-        "トリガのチャンネルが取り込み対象になっていません",
+        "トリガーのチャンネルが取り込み対象になっていません",
     ),
     (
         "cap.pretrigger_alone",
         "Samples before the trigger need a trigger",
-        "プリトリガを使うにはトリガの設定が必要です",
+        "プリトリガーを使うにはトリガーの設定が必要です",
     ),
     (
         "cap.reduction_off",
@@ -1098,7 +1098,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "unsaved.capture",
         "This capture is held in memory only: it was never written to a file.",
-        "この取り込みはメモリ上にしかなく、まだファイルに保存されていません。",
+        "この取り込みはメモリー上にしかなく、まだファイルに保存されていません。",
     ),
     (
         "unsaved.markers",
@@ -1183,7 +1183,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "web.core_stopped",
         "This tab has stopped (out of memory, or a fault in the app): close it, or load the page again. Captures not \
          saved in it are lost",
-        "このタブは止まりました（メモリ不足、またはアプリの不具合）。タブを閉じるか、ページを読み込み直してください。このタブの保存していない取り込みは失われます",
+        "このタブは止まりました（メモリー不足、またはアプリの不具合）。タブを閉じるか、ページを読み込み直してください。このタブの保存していない取り込みは失われます",
     ),
     (
         "web.save_failed",

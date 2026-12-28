@@ -148,9 +148,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "persist.none",
         "An analog line crossing the trigger's level twice in the range is needed",
-        "範囲内でトリガレベルを 2 回以上横切るアナログチャンネルが必要です",
+        "範囲内でトリガーレベルを 2 回以上横切るアナログチャンネルが必要です",
     ),
-    ("persist.slope", "Trigger", "トリガ"),
+    ("persist.slope", "Trigger", "トリガー"),
     ("persist.rising", "Rising", "立ち上がり"),
     ("persist.falling", "Falling", "立ち下がり"),
     ("persist.level", "Level", "レベル"),
@@ -294,7 +294,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "persist.hint",
         "An analog line's periods over each other, each crossing of the trigger's level (rising or falling; the middle of its least and most when none is typed) at the middle; brighter where it goes more often (a rare glitch faint)",
-        "アナログチャンネルの周期を重ねて表示します。トリガレベル（立ち上がりまたは立ち下がり。未入力なら最小値と最大値の中間）を横切る点をそれぞれ中央に揃えます。頻繁に通る所ほど明るく、まれなグリッチは薄く表示されます",
+        "アナログチャンネルの周期を重ねて表示します。トリガーレベル（立ち上がりまたは立ち下がり。未入力なら最小値と最大値の中間）を横切る点をそれぞれ中央に揃えます。頻繁に通る所ほど明るく、まれなグリッチは薄く表示されます",
     ),
     // every period
     ("periods.line", "Line", "チャンネル"),

@@ -17,7 +17,7 @@ GUI は入口です。取り込みデータに何が入っているかを見せ�
 | 何か | Python パッケージのコマンド（`pip install wireskein`。`python -m wireskein` でも可） | Rust だけで書いた 1 つの実行ファイル。Python は不要（GitHub の各リリースにプラットフォームごとのアーカイブ `wireskein-rs-VERSION-TARGET.tar.gz`、Windows は `.zip`。`wireskein-gui` も同梱） |
 | エンジン | wheel に組み込んだ同じ Rust コア（`WIRESKEIN_ENGINE=python` で Python 版） | Rust コア |
 | 出力 | 両方にあるサブコマンドでは、標準出力・標準エラー出力・終了コードが同じです（tests/test_rust_cli.py で比べています） | |
-| こちらだけ | `gui`（ブラウザで開く Web アプリ）、`mcp`（MCP サーバ、§10）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
+| こちらだけ | `gui`（ブラウザで開く Web アプリ）、`mcp`（MCP サーバー、§10）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
 
 動かす場所で選びます。
 
@@ -62,7 +62,7 @@ capture ──> FILE.wireskein ──> analyze / decode ──> wireskein-analys
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 | `demo:analog` | デモデバイスの電圧（実機なし） | `A0` … `A3`（`--analog` で指定） |
 
-`capture --list` は、いまドライバから見えるものを 1 行に 1 つ `SOURCE<TAB>LABEL` で出すので、スクリプトからプローブを選べます。
+`capture --list` は、いまドライバーから見えるものを 1 行に 1 つ `SOURCE<TAB>LABEL` で出すので、スクリプトからプローブを選べます。
 
 ```sh
 $ wireskein-rs capture --list --source demo
@@ -89,14 +89,14 @@ link: opened in 0.00 s, read 100.0 KB in 0.10 s (961.5 KB/s)
 | オプション | 働き |
 | --- | --- |
 | `--rate`、`--samples` | 1 秒あたりのサンプル数と、取るサンプル数（`1M`、`100k`）。バスに対してレートが足りないときは、解析がそう伝え、取り込むべきレートを示します（§5.2） |
-| `--trigger NAME:rise\|fall\|both\|high\|low`、`--pretrigger N` | デバイス自身のトリガと、その前に残すサンプル数 |
-| `--mode oneshot\|stream\|repeat`、`--duration T`、`--segments K` | デバイスのメモリに 1 回取る、`--duration` の間取りながら送る、`K` 回取る |
-| `--soft-trigger SPEC --post N\|T` | ストリーミングをホストで判定するトリガ。パターン、幅、段階、UART のバイト、I2C のアドレス、SPI のワード（[上手に取り込むには](capturing.ja.md) §5） |
+| `--trigger NAME:rise\|fall\|both\|high\|low`、`--pretrigger N` | デバイス自身のトリガーと、その前に残すサンプル数 |
+| `--mode oneshot\|stream\|repeat`、`--duration T`、`--segments K` | デバイスのメモリーに 1 回取る、`--duration` の間取りながら送る、`K` 回取る |
+| `--soft-trigger SPEC --post N\|T` | ストリーミングをホストで判定するトリガー。パターン、幅、段階、UART のバイト、I2C のアドレス、SPI のワード（[上手に取り込むには](capturing.ja.md) §5） |
 | `--on-loss stop\|continue` | ストリーミングを最初の欠落で止める（既定）か、最後まで続けるか。どちらでも取り込みは失敗です |
 | `--keep all\|losses` | ストリーミングのサンプルを残す（既定）か、届いた量と欠落の集計だけを JSON で残すか（§3.3） |
 | `--note TEXT` | ファイルに残すメモ（どのビルドか、どの基板か） |
 
-デコードした値でトリガを掛けると、必要な時間窓だけを残せます。時間窓はそれぞれ記録の区画になります。
+デコードした値でトリガーを掛けると、必要な時間窓だけを残せます。時間窓はそれぞれ記録の区画になります。
 
 ```sh
 wireskein capture --source 'demo:buses?lines=8' \
@@ -142,7 +142,7 @@ jq -c '.lost[] | {at_tick, ticks, reason}' check.json
 
 ### 3.4 長時間の取り込み
 
-数分のストリーミングは数ギガバイトになります。WireSkein はブロック単位で読み、使うメモリには上限があります（[長時間の取り込み](long-captures.ja.md)）。
+数分のストリーミングは数ギガバイトになります。WireSkein はブロック単位で読み、使うメモリーには上限があります（[長時間の取り込み](long-captures.ja.md)）。
 
 ```sh
 wireskein survey long.wireskein                       # 全体で各チャンネルがどう動くかを 1 回の読み込みで
@@ -340,7 +340,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
 ```
 
-チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。取り込みデータはファイル名の区間（`boot`）1 つとして扱います。区画が複数ある取り込みデータ（ソフトウェアトリガの時間窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
+チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。取り込みデータはファイル名の区間（`boot`）1 つとして扱います。区画が複数ある取り込みデータ（ソフトウェアトリガーの時間窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
 
 ステップのチェックは Python で書いて、一度 JSON に出すと楽です。
 
@@ -444,7 +444,7 @@ doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins":
 ```python
 from wireskein.runlog import uart
 
-def test_boot_banner(dut, ws_run, probe):          # probe: アナライザを動かす自分のフィクスチャ
+def test_boot_banner(dut, ws_run, probe):          # probe: アナライザーを動かす自分のフィクスチャ
     with ws_run.section(1, "boot", expect=[uart("TX", 115200, data="48656c6c6f2c2077697265736b65696e210d0a")]):
         dut.write("RESET")
         t = ws_run.armed()
@@ -577,7 +577,7 @@ exit ${status:-0}
 AI エージェントは、人がコマンドラインでするのと同じように流れを回します。`analyze`、`decode`、`verify` を動かし、JSON を読み、次の手を決めます。渡すものは次のとおりです。
 
 - **コマンドと文書。** `analyze --select` / `--window` / `--segment` / `--depth` で、問いに必要な分だけを渡せます。レポートには測定値と理由が入っています。チャンネル名と、どの取り込みデータにどのスペックやチェックが対応するかを伝えてください。
-- **MCP サーバ。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える、ファイルを読むツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と取り込むツール（`list_devices`、`capture`）、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
+- **MCP サーバー。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える、ファイルを読むツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と取り込むツール（`list_devices`、`capture`）、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
 
   ```sh
   claude mcp add wireskein -- wireskein mcp
@@ -592,7 +592,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
   `wireskein` が仮想環境にあるときは、`command` にフルパスを書きます。
 - **デスクトップアプリを横から一緒に見る。** `wireskein-gui --listen`（または「設定」→「連携」）で、アプリのローカル API を 127.0.0.1 で提供します。トークンは本人しか読めないファイルに書かれます（[コマンドラインと Python API](interface.ja.md) §7.1）。エージェントは、あなたが見ているタブ、その主張（検出したバス）や測定値を読み、見つけた所にマーカーを付け、スクリーンショットを撮れます。Python の `wireskein.gui_remote` も同じ API を使います。
 
-取り込みはハードウェアを動かすので、自分のスクリプトに残してください。サーバのファイル向けのツールは取り込みをしません（デスクトップアプリ経由なら、アプリでするのと同じように `gui_command` でアプリの `capture.start` を実行できます）。エージェントが文書を無駄なく読む方法（どの層、どの時間窓を取り、どう掘り下げるか）は [AI エージェント向けのガイド](ai-guide.ja.md) にあります。
+取り込みはハードウェアを動かすので、自分のスクリプトに残してください。サーバーのファイル向けのツールは取り込みをしません（デスクトップアプリ経由なら、アプリでするのと同じように `gui_command` でアプリの `capture.start` を実行できます）。エージェントが文書を無駄なく読む方法（どの層、どの時間窓を取り、どう掘り下げるか）は [AI エージェント向けのガイド](ai-guide.ja.md) にあります。
 
 ## 11. GUI を開く場面
 
@@ -600,7 +600,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 
 - **初めての信号。** どのチャンネルが動いているか、どのくらいの速さか、解析がそれを何と見たか。クリックでヒントを与える（「これではない」「これは 1 つのバス」）。
 - **NG の調査。** テスト実行を開き（`wireskein gui RUN_DIR`）、NG へ移り、チェックが測ったエッジを見て、よい取り込みデータを隣に開いて比べる。
-- **設定作り。** 測定項目とリミット、「ここで書く」でのプロトコル表・デバイス定義の作成と試し、ストリーミングでのトリガの試し。
+- **設定作り。** 測定項目とリミット、「ここで書く」でのプロトコル表・デバイス定義の作成と試し、ストリーミングでのトリガーの試し。
 
 設定が固まったらファイルに移し、テスト実行に GUI は要りません。
 
@@ -613,7 +613,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 | 取り込みパネルでの取り込みの設定 | パネルからエクスポートしたプリセットのファイルで `capture --preset FILE [--preset-name NAME]`（`--source` がなければプリセットのデバイス。測るものと合否の条件も記録に入って合否を判定し、外れると終了コード 1）、または同じオプションで `capture` |
 | プロトコル表、デバイス定義、マーカー書式（「ここで書く」） | 「ディレクトリに保存…」のあと `wireskein --definitions DIR analyze ...`（[独自の解析を追加する](extending.ja.md) §2） |
 | 「解析結果をエクスポート（JSON）」 | `analyze FILE --mode all --out analysis.json`。同じ文書です（アプリが読むとおりのすべての層） |
-| ストリーミングのソフトウェアトリガ | `capture --soft-trigger SPEC`（§3.2） |
+| ストリーミングのソフトウェアトリガー | `capture --soft-trigger SPEC`（§3.2） |
 
 ## 12. さらに読むもの
 
@@ -626,4 +626,4 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 | 十分な速さできれいに取り込む | [上手に取り込むには](capturing.ja.md) |
 | ギガバイト級の取り込みデータ | [長時間の取り込み](long-captures.ja.md) |
 | 独自のプロトコル、デバイス定義、マーカー書式 | [独自の解析を追加する](extending.ja.md) |
-| デバイスとドライバ | [取り込みデバイスの追加](devices.ja.md) |
+| デバイスとドライバー | [取り込みデバイスの追加](devices.ja.md) |
