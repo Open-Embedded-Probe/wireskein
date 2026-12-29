@@ -26,12 +26,12 @@ pub fn image(args: &[String]) -> ExitCode {
         return usage_error("image", "the following arguments are required: -o/--output");
     };
     if let Some(why) = crate::no_place(out) {
-        return usage_error("image", &format!("argument -o/--output: {why}"));
+        return usage_error("image", &format!("argument -o/--output/--out: {why}"));
     }
     if let Some(kind) = other_picture(out) {
         return usage_error(
             "image",
-            &format!("argument -o/--output: {out}: the picture is an SVG, not a {kind}"),
+            &format!("argument -o/--output/--out: {out}: the picture is an SVG, not a {kind}"),
         );
     }
     let part = match a.get("--part").map(|v| v.parse::<usize>()) {

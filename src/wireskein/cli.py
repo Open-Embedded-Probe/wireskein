@@ -99,11 +99,29 @@ def _said(e: BaseException) -> str:
     return str(e)
 
 
-def _no_place(path) -> str | None:
-    """Why no file can be written there, told before the work and not after it; None: one can."""
+def _no_place(path, stdout: bool = True) -> str | None:
+    """Why no file can be written there, told before the work and not after it; None: one can (`stdout`: `-` is it)."""
+    if str(path) == "-" and not stdout:
+        return "-: a recording is written to a file, not to stdout"
     folder = Path(path).parent
     return (None if str(path) == "-" else f"{path}: there is no folder {folder}" if not folder.is_dir()
             else f"{path}: a directory, not a file" if Path(path).is_dir() else None)
+
+
+WRITTEN = ("out", "output", "items", "junit", "json")      # the arguments that name a file to write
+
+
+def _over_input(args) -> str | None:
+    """Why this is not run: it would write over a file it reads (`analyze a.wireskein --out a.wireskein`)."""
+    def files(names) -> list[Path]:
+        given = [getattr(args, k) for k in names]
+        of = [v for x in given for v in (x if isinstance(x, list) else [x])]
+        return [Path(v) for v in of if isinstance(v, (str, Path)) and len(str(v)) < 1000 and Path(v).is_file()]
+    read = files(k for k in vars(args) if k not in WRITTEN)
+    for to in files(k for k in WRITTEN if hasattr(args, k)):
+        if any(to.samefile(r) for r in read):
+            return f"{to}: the file it reads is not written over; name another"
+    return None
 
 
 def _bins(text: str) -> int:
@@ -165,7 +183,7 @@ def image_cmd(args) -> None:
     wireskein._core.picture_file)."""
     kind = Path(args.out).suffix[1:].upper()
     if kind in ("PNG", "JPG", "JPEG", "GIF", "PDF", "WEBP", "BMP"):
-        args.parser.error(f"argument -o/--output: {args.out}: the picture is an SVG, not a {kind}")
+        args.parser.error(f"argument -o/--output/--out: {args.out}: the picture is an SVG, not a {kind}")
     from . import _rust
     lines = [x.strip() for x in (args.lines or "").split(",") if x.strip()]
     try:
@@ -983,7 +1001,7 @@ def capture_cmd(args) -> None:
         raise SystemExit(_usage_error("capture", "the following arguments are required: "
                                       + ", ".join(n for n, v in (("--source", args.source), ("-o/--output", args.output))
                                                   if not v)))
-    if why := _no_place(args.output):       # told before the probe is opened, not after the capture
+    if why := _no_place(args.output, stdout=False):       # told before the probe is opened, not after the capture
         raise ValueError(why)
     kind, sep, _ = args.source.partition(":")
     if not sep:
@@ -1298,7 +1316,7 @@ def convert(args) -> None:
     from .summary import fmt_rate
     inputs = getattr(args, "inputs", None) or [args.input]
     args.input, said = inputs[0], ", ".join(map(str, inputs))
-    if why := _no_place(args.output):
+    if why := _no_place(args.output, stdout=False):
         raise ValueError(why)
     part = getattr(args, "part", None)
     every = getattr(args, "every", None)
@@ -1575,7 +1593,7 @@ def _parser():
                    help="how far up the interpretation goes in final mode")
     a.add_argument("--devices", nargs="*", default=None, metavar="PATTERN",
                    help='device packs to use, paths under decl/devices: "i2c/**" "i2c/sensirion/*" "!spi/**"')
-    a.add_argument("--out", type=_out, default=None, help=OUT_HELP)
+    a.add_argument("--out", "-o", "--output", type=_out, default=None, help=OUT_HELP)
     a.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                    help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")
@@ -1601,7 +1619,7 @@ def _parser():
     dc.add_argument("capture", type=Path)
     dc.add_argument("--spec", required=True, metavar="JSON",
                     help='{"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]}; @FILE or a file path')
-    dc.add_argument("--out", type=_out, default=None, help=OUT_HELP)
+    dc.add_argument("--out", "-o", "--output", type=_out, default=None, help=OUT_HELP)
     dc.add_argument("--split", default=None, help=SPLIT_HELP)
     dc.add_argument("--items", type=_out, default=None,
                     help="write the decoded items to this file as they are read (one JSON object a line: bus, layer, "
@@ -1620,7 +1638,7 @@ def _parser():
                     help='marker source: {"pin": "D6", "dialect": "heading"} (default: found automatically)')
     sg.add_argument("--results", action="store_true", help="include the decoded items of each segment")
     sg.add_argument("--events", action="store_true", help="include text lines (commands, responses, child markers) as events")
-    sg.add_argument("--out", type=_out, default=None, help=OUT_HELP)
+    sg.add_argument("--out", "-o", "--output", type=_out, default=None, help=OUT_HELP)
     vf = sub.add_parser("verify", help="check a recorded test run, or one capture (--checks), against what should be there: OK / NG")
     vf.add_argument("run", type=Path, help="run directory with run.json, or a capture file with --checks")
     vf.add_argument("--checks", default=None, metavar="JSON|FILE",
@@ -1648,7 +1666,7 @@ def _parser():
     sv.add_argument("--plan", action="store_true", help="also the pieces a long capture is cut into")
     sv.add_argument("--split", default=None, help="with --plan: " + SPLIT_HELP)
     sv.add_argument("--json", action="store_true", help="the document (default: lines to read)")
-    sv.add_argument("--out", type=_out, default=None, help="write the document here")
+    sv.add_argument("--out", "-o", "--output", type=_out, default=None, help="write the document here")
     cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr / .vcd / .csv, else WireSkein)")
     cv.add_argument("inputs", type=Path, nargs="+", metavar="input",
                     help="a recording; or CSVs saved at one time, a file a channel (an oscilloscope's), made one")
@@ -1725,7 +1743,7 @@ def _parser():
     cp.add_argument("--note", default=None, help="a note stored with the capture")
     cp.add_argument("--threshold", type=_volts, default=None, metavar="VOLTS",
                     help="the logic threshold, for a device that sets one (the Rust drivers; e.g. 1.4 or 1.4V)")
-    cp.add_argument("-o", "--output", type=Path, default=None, help="OUT.wireskein (or OUT.sr)")
+    cp.add_argument("-o", "--output", "--out", type=Path, default=None, help="OUT.wireskein (or OUT.sr)")
     gp = sub.add_parser("gui", help="show recordings in the web app, in the browser (a local server, 127.0.0.1 only)")
     gp.add_argument("path", type=Path, nargs="?", default=Path("."), help="a recording (.wireskein, .sr, .vcd), a run's directory (its first capture) or a directory to list (default: .)")
     gp.add_argument("--port", type=int, default=0, help="default: any free port")
@@ -1771,12 +1789,12 @@ def _parser():
                          "recording's view/measures.json (as unzip -p FILE view/measures.json gives it)")
     ms.add_argument("--save", action="store_true", help="write the --setup into the recording (view/measures.json)")
     ms.set_defaults(parser=ms)
-    ms.add_argument("--out", type=_out, default=None, help="write it to this file")
+    ms.add_argument("--out", "-o", "--output", type=_out, default=None, help="write it to this file")
     im = sub.add_parser("image", help="a recording's waveform alone as a picture (SVG): the ruler, the lanes, the "
                                       "buses read; in color on white or black, or black and greys for print")
     im.set_defaults(parser=im)
     im.add_argument("file", type=Path)
-    im.add_argument("-o", "--output", dest="out", type=_out, required=True, metavar="OUT.svg", help="- for stdout")
+    im.add_argument("-o", "--output", "--out", dest="out", type=_out, required=True, metavar="OUT.svg", help="- for stdout")
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
     im.add_argument("--to", dest="end", default=None, metavar="T", help="to this time (default: the end)")
@@ -1857,6 +1875,8 @@ def _main() -> None:
             sys.exit(f"wireskein: {e}")
     if (w := getattr(args, "window", None)) and w[1] <= w[0]:
         sub.choices[args.cmd].error(f"argument --window: its end is not after its start: {w[0]:g} {w[1]:g}")
+    if why := _over_input(args):
+        sub.choices[args.cmd].error(why)
     if args.cmd in ("analyze", "decode", "segments", "survey", "measure") and str(args.out) == "-":
         args.out = None                                 # stdout, where the document goes without it
         if args.cmd == "survey":                        # (its lines to read do)

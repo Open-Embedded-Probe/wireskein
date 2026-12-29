@@ -42,7 +42,8 @@ options:
   --devices [PATTERN ...]
                           device packs to use, paths under decl/devices: "i2c/**" "i2c/sensirion/*"
                           "!spi/**"
-  --out OUT               write the document to this file, not to stdout
+  --out, -o, --output OUT
+                          write the document to this file, not to stdout
   --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
                           read this analog channel as logic at V (repeatable; those that are digital
                           signals are read at a threshold found from their samples unless off)
@@ -77,7 +78,8 @@ decode the buses you name, on the lines you name, as JSON (wireskein-analysis/1)
 options:
   --spec JSON             {"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]};
                           @FILE or a file path
-  --out OUT               write the document to this file, not to stdout
+  --out, -o, --output OUT
+                          write the document to this file, not to stdout
   --split SPLIT           a capture of more changes than max_edges is read in pieces cut where the
                           lines are quiet: "off" (read whole), or KEY=VALUE,... of max_edges,
                           search_from, gap_min, similar, min_edges, overlap_edges, noise_max,
@@ -108,7 +110,8 @@ options:
                           automatically)
   --results               include the decoded items of each segment
   --events                include text lines (commands, responses, child markers) as events
-  --out OUT               write the document to this file, not to stdout
+  --out, -o, --output OUT
+                          write the document to this file, not to stdout
 
 %% verify
 usage: {PROG} verify RUN [options]
@@ -151,7 +154,8 @@ options:
                           noise_max, noise_share, watch=A;B, ignore=A;B, cuts=T1;T2
                           (wireskein.split)
   --json                  the document (default: lines to read)
-  --out OUT               write the document here
+  --out, -o, --output OUT
+                          write the document here
 
 %% convert
 usage: {PROG} convert input [input ...] OUTPUT [options]
@@ -244,7 +248,8 @@ options:
   --note NOTE             a note stored with the capture
   --threshold VOLTS       the logic threshold, for a device that sets one (the Rust drivers; e.g.
                           1.4 or 1.4V)
-  -o, --output OUTPUT     OUT.wireskein (or OUT.sr)
+  -o, --output, --out OUTPUT
+                          OUT.wireskein (or OUT.sr)
 
 %% states
 usage: {PROG} states FILE [options]
@@ -294,16 +299,18 @@ options:
                           place of the recording's view/measures.json (as unzip -p FILE
                           view/measures.json gives it)
   --save                  write the --setup into the recording (view/measures.json)
-  --out OUT               write it to this file
+  --out, -o, --output OUT
+                          write it to this file
 
 %% image
-usage: {PROG} image FILE -o, --output OUT.svg [options]
+usage: {PROG} image FILE -o OUT.svg [options]
 
 a recording's waveform alone as a picture (SVG): the ruler, the lanes, the buses read; in color on
 white or black, or black and greys for print
 
 options:
-  -o, --output OUT.svg    - for stdout
+  -o, --output, --out OUT.svg
+                          - for stdout
   --part PART             the part (from 0)
   --from T                from this time (1.5ms; default: the start)
   --to T                  to this time (default: the end)

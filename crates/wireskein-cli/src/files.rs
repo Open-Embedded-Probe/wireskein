@@ -423,7 +423,10 @@ pub fn convert(args: &[String]) -> ExitCode {
     let Some((output, inputs)) = a.pos.split_last().filter(|(_, i)| !i.is_empty()) else {
         return usage_error("convert", "give IN and OUT");
     };
-    if let Some(why) = crate::no_place(output) {
+    if let Some(why) = crate::over_input(output, &inputs.iter().collect::<Vec<_>>()) {
+        return usage_error("convert", &why);
+    }
+    if let Some(why) = crate::no_place_for_recording(output) {
         return fail("convert", &why);
     }
     let inputs: Vec<&Path> = inputs.iter().map(Path::new).collect();

@@ -206,6 +206,14 @@ def _abs(p: str | None) -> str | None:
     return None if p is None else os.path.abspath(os.path.expanduser(p))
 
 
+def _to(p: str) -> str:
+    """Where an answer is saved: not over a recording, which would be lost."""
+    from . import _fileformat
+    if (at := Path(_abs(p))).is_file() and _fileformat.sniff(at) not in (None, "csv"):
+        raise ToolError(f"{at} is a recording: it is not written over, name another file")
+    return str(at)
+
+
 def _truncate(text: str, max_chars: int) -> tuple[str, bool]:
     if max_chars and len(text) > max_chars:
         return text[:max_chars], True
@@ -565,7 +573,7 @@ class Server:
         if wait:
             body["timeout"] = timeout
         if save_to:
-            body["save_to"] = _abs(save_to)
+            body["save_to"] = _to(save_to)
         return self.req("POST", "/api/command", {"tab": tab}, body, timeout=timeout + 10 if wait else None)
 
     # ---- the tools
@@ -668,6 +676,7 @@ class Server:
         return r
 
     def t_screenshot(self, a: dict) -> Any:
+        to = _to(a["save_to"]) if a.get("save_to") else None
         q = {"view": a.get("view"), "t0": a.get("t0"), "t1": a.get("t1"), "from": a.get("from"),
              "to": a.get("to"), "width": a.get("width"), "height": a.get("height"), "scale": a.get("scale"),
              "tab": a.get("tab"), "panel": a.get("panel")}
@@ -684,9 +693,9 @@ class Server:
         w = int.from_bytes(raw[16:20], "big") if len(raw) > 24 else None
         h = int.from_bytes(raw[20:24], "big") if len(raw) > 24 else None
         meta: dict = {"width": w, "height": h, "bytes": len(raw)}
-        if a.get("save_to"):
-            Path(_abs(a["save_to"])).write_bytes(raw)
-            meta["saved"] = _abs(a["save_to"])
+        if to:
+            Path(to).write_bytes(raw)
+            meta["saved"] = to
         return Image(raw, meta)
 
     def t_wait_event(self, a: dict) -> Any:
@@ -815,9 +824,10 @@ class Server:
         return doc, p.stdout, [ln for ln in p.stderr.splitlines() if ln.strip()]
 
     def _run_cli(self, args: list, a: dict) -> Any:
+        to = _to(a["out"]) if a.get("out") else None
         doc, stdout, notes = self._cli_json(args, float(a.get("timeout", 600)))
-        if a.get("out"):
-            Path(_abs(a["out"])).write_text(stdout, encoding="utf-8")
+        if to:
+            Path(to).write_text(stdout, encoding="utf-8")
         if a.get("detail") == "full":
             text, cut = _truncate(stdout, int(a.get("max_chars", MAX_CHARS)))
             if not cut:

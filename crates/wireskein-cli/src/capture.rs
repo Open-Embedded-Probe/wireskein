@@ -212,7 +212,7 @@ pub fn capture(args: &[String]) -> ExitCode {
         return usage_error("capture", "the following arguments are required: -o/--output");
     };
     // told before the probe is opened, not after the capture
-    if let Some(why) = crate::no_place(output) {
+    if let Some(why) = crate::no_place_for_recording(output) {
         return fail(&why);
     }
     for (opt, choices) in [

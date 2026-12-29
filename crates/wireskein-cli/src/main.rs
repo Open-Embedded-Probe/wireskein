@@ -223,6 +223,9 @@ pub struct Takes {
     pub lists: &'static [(&'static str, Option<usize>)],
 }
 
+/// The option of the file to write: the same whichever name it is given by.
+const OUT: [&str; 3] = ["-o", "--output", "--out"];
+
 impl Args {
     /// The last value given for an option.
     pub fn get(&self, k: &str) -> Option<&str> {
@@ -259,10 +262,16 @@ impl Args {
                 print_usage();
                 std::process::exit(0);
             }
-            let (name, inline) = match a.split_once('=') {
+            let (mut name, inline) = match a.split_once('=') {
                 Some((n, v)) if n.starts_with("--") => (n.to_string(), Some(v.to_string())),
                 _ => (a.clone(), None),
             };
+            // (the file to write is one option by three names, in every command)
+            if OUT.contains(&name.as_str())
+                && let Some(own) = takes.values.iter().find(|v| OUT.contains(v))
+            {
+                name = own.to_string();
+            }
             if takes.flags.contains(&name.as_str()) {
                 if let Some(v) = inline {
                     return Err(format!("argument {name}: ignored explicit argument {v:?}"));
@@ -273,7 +282,12 @@ impl Args {
                     Some(v) => v,
                     None => {
                         let Some(v) = args.get(i).filter(|v| !is_opt(v)) else {
-                            return Err(format!("argument {name}: expected one argument"));
+                            let said = match name.as_str() {
+                                "--out" => "--out/-o/--output",
+                                "-o" => "-o/--output/--out",
+                                _ => &name,
+                            };
+                            return Err(format!("argument {said}: expected one argument"));
                         };
                         i += 1;
                         v.clone()
@@ -283,7 +297,8 @@ impl Args {
                 if ["--out", "--items", "--junit", "--json"].contains(&name.as_str())
                     && let Some(why) = no_place(&v)
                 {
-                    return Err(format!("argument {name}: {why}"));
+                    let said = if name == "--out" { "--out/-o/--output" } else { &name };
+                    return Err(format!("argument {said}: {why}"));
                 }
                 out.vals.push((name, v));
             } else if let Some((_, n)) = takes.lists.iter().find(|(k, _)| *k == name) {
@@ -313,8 +328,23 @@ impl Args {
                 ));
             }
         }
+        let written = |k: &str| OUT.contains(&k) || ["--items", "--junit", "--json"].contains(&k);
+        let read = out.vals.iter().filter(|(k, _)| !written(k)).map(|(_, v)| v);
+        let read: Vec<&String> = out.pos.iter().chain(read).collect();
+        let over = out.vals.iter().filter(|(k, _)| written(k));
+        if let Some(why) = over.into_iter().find_map(|(_, to)| over_input(to, &read)) {
+            return Err(why);
+        }
         Ok(out)
     }
+}
+
+/// Why this is not run: it would write over a file it reads (Python's `cli._over_input`).
+pub fn over_input(to: &str, read: &[&String]) -> Option<String> {
+    let real = |p: &str| std::fs::canonicalize(p).ok().filter(|p| p.is_file());
+    let at = real(to)?;
+    let same = read.iter().any(|r| real(r).is_some_and(|r| r == at));
+    same.then(|| format!("{to}: the file it reads is not written over; name another"))
 }
 
 /// A subcommand's -h / --help: what it takes, on stdout (exit 0, as argparse's).
@@ -347,6 +377,14 @@ pub fn no_place(path: &str) -> Option<String> {
         _ if !folder.is_dir() => Some(format!("{path}: there is no folder {}", folder.display())),
         _ if p.is_dir() => Some(format!("{path}: a directory, not a file")),
         _ => None,
+    }
+}
+
+/// `no_place` of a recording, which stdout is no place for.
+pub fn no_place_for_recording(path: &str) -> Option<String> {
+    match path {
+        "-" => Some("-: a recording is written to a file, not to stdout".into()),
+        _ => no_place(path),
     }
 }
 

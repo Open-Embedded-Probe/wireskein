@@ -88,6 +88,37 @@ def test_out_dash_is_stdout(cli, tmp_path):
 
 
 @pytest.mark.parametrize("cli", CLIS)
+def test_the_file_to_write_is_one_option_by_three_names(cli, tmp_path):
+    f = tmp_path / "a.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "20k", "--out", f)[0] == 0 and f.exists()
+    for k, name in enumerate(("-o", "--out", "--output")):
+        for cmd, end in (("analyze", "json"), ("survey", "json"), ("image", "svg")):
+            to = tmp_path / f"{cmd}{k}.{end}"
+            code, _, err = run(cli, cmd, f, name, to)
+            assert code == 0 and to.stat().st_size, (cmd, name, err)
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_the_file_read_is_not_written_over(cli, tmp_path):
+    f = tmp_path / "a.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "2k", "-o", f)[0] == 0
+    held = f.read_bytes()
+    for args in (("analyze", f, "-o", f), ("analyze", f, "--items", f), ("image", f, "-o", f), ("convert", f, f),
+                 ("survey", f, "--out", tmp_path / "." / "a.wireskein")):
+        code, out, err = run(cli, *args)
+        assert code == 2 and out == "" and "not written over" in err and f.read_bytes() == held, (args, err)
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_a_recording_goes_to_a_file_not_to_stdout(cli, tmp_path):
+    f = tmp_path / "a.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "2k", "-o", f)[0] == 0
+    for args in (("capture", "--source", "demo:buses", "--samples", "2k", "-o", "-"), ("convert", f, "-")):
+        code, out, err = run(cli, *args)
+        assert code == 1 and out == "" and "not to stdout" in err and not Path("-").exists(), (args, err)
+
+
+@pytest.mark.parametrize("cli", CLIS)
 def test_capture_list_and_threshold(cli, tmp_path):
     code, out, _ = run(cli, "capture", "--list", "--source", "demo")
     assert code == 0 and out.splitlines() == ["demo:counter\tthe demo device (a counter, no hardware)",

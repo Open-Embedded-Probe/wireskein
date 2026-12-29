@@ -724,3 +724,20 @@ def test_gui_summary_asks_the_app(mcp):
     r = mcp.call("gui_summary", tab=0)
     assert r["isError"] and "not found" in r["content"][0]["text"]       # (the stand-in has none: it is asked)
     assert _App.seen[-1][1] == "/api/summary" and _App.seen[-1][2] == {"tab": "0"}
+
+
+def test_an_answer_is_not_saved_over_a_recording(tmp_path):
+    f = tmp_path / "a.wireskein"
+    m = Mcp()
+    try:
+        r = m.call("capture", source="demo", path=str(f), samples=2000)
+        assert not r.get("isError"), r
+        held = f.read_bytes()
+        r = m.call("analyze_file", path=str(f), out=str(f))
+        assert r["isError"] and "not written over" in r["content"][0]["text"] and f.read_bytes() == held
+        out = tmp_path / "a.json"
+        for _ in range(2):                       # (an answer saved before is)
+            assert not m.call("analyze_file", path=str(f), out=str(out)).get("isError")
+        assert json.loads(out.read_text())["wireskein"]
+    finally:
+        m.close()

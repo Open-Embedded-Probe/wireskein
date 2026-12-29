@@ -19,7 +19,7 @@ The two are compared side by side in tests/test_rust_cli.py: the same stdout, st
 
 ## 2. Subcommands
 
-A file named without a subcommand (`wireskein capture.sr`) is `summary` of it. Neither: what to start with is said on stderr, exit 2.
+A file named without a subcommand (`wireskein capture.sr`) is `summary` of it. Neither: what to start with is said on stderr, exit 2. The file a command writes is `-o`, `--out` or `--output`, whichever is typed (the table gives one of them); `-` is stdout, except for a recording (`capture`, `convert`).
 
 | Subcommand | What it does | Options | Status |
 | --- | --- | --- | --- |

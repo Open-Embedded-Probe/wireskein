@@ -50,7 +50,7 @@ def text() -> str:
         acts = [a for a in p._actions if a.help != argparse.SUPPRESS and not isinstance(a, argparse._HelpAction)]
         files, options = [a for a in acts if not a.option_strings], [a for a in acts if a.option_strings]
         usage = " ".join(["{PROG}", c, *(_names(a) for a in files),
-                          *(_names(a) for a in options if a.required), "[options]"])
+                          *(f"{a.option_strings[0]} {_names(a).split()[-1]}" for a in options if a.required), "[options]"])
         out += [f"%% {c}", f"usage: {usage}", "", *textwrap.wrap(whats[c], WIDTH, break_on_hyphens=False), ""]
         if any(a.help for a in files):
             out += [*(_row(_names(a), _what(p, a)) for a in files), ""]
