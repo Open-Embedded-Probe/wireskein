@@ -871,7 +871,7 @@ class Server:
         args = ["summary", _abs(a["path"]), "--json"]
         if a.get("allow_unchecked"):
             args.append("--allow-unchecked")
-        doc, _, notes = self._cli_json(args + self._narrow({k: a.get(k) for k in ("hints", "part", "window", "threshold")}),
+        doc, _, notes = self._cli_json(args + self._narrow({k: a.get(k) for k in ("hints", "part", "window", "pins", "threshold")}),
                                        float(a.get("timeout", 600)))
         notes = [n for n in notes if not n.startswith(("INCOMPLETE", "  after part", "  ..."))]
         return {**doc, **({"notes": notes} if notes else {})}
@@ -957,7 +957,7 @@ class Server:
         w = None
         if lo is not None or hi is not None:
             w = [parse_seconds(lo) if lo is not None else 0.0, parse_seconds(hi) if hi is not None else 1e9]
-        args += self._narrow({"hints": a.get("hints"), "part": a.get("part"), "window": w})
+        args += self._narrow({**{k: a.get(k) for k in ("hints", "part", "pins", "threshold")}, "window": w})
         doc, _, _ = self._cli_json(args, float(a.get("timeout", 600)))
         parts = doc.get("parts") or []
         want = a.get("part")
@@ -1505,6 +1505,7 @@ TOOLS: dict[str, dict] = {
               "part": {"type": "integer", "minimum": 0},
               "window": WINDOW,
               "hints": {"description": "As analyze_file's, or \"saved\" (the hints the recording keeps)."},
+              "pins": {"type": "array", "items": {"type": "string"}, "description": "These channels alone."},
               "threshold": {"type": "object", "description": "As analyze_file's."},
               "allow_unchecked": {"type": "boolean", "default": False},
               "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
@@ -1534,13 +1535,15 @@ TOOLS: dict[str, dict] = {
         "The items of a claim's layer (claim: summarize_file's bus index; layer: its name, transactions, lines, "
         "frames, bits, ...; by default the one the summary's items counts) in a range (from / to: times from the "
         "part's start), a page at a time (first, count: 50 by default); fields keeps those keys of each item. "
-        "Answers {total, first, items}. hints as given to summarize_file, so the claims are the same.",
+        "Answers {total, first, items}. hints, pins and threshold as given to summarize_file, so the claims are the same.",
         _obj({"path": {"type": "string"}, "claim": {"type": "integer", "minimum": 0, "default": 0},
               "layer": {"type": "string"}, "from": TIME, "to": TIME, "part": {"type": "integer", "minimum": 0},
               "first": {"type": "integer", "minimum": 0, "default": 0},
               "count": {"type": "integer", "minimum": 1, "default": 50},
               "fields": {"type": "array", "items": {"type": "string"}},
               "hints": {"description": "As summarize_file's."},
+              "pins": {"type": "array", "items": {"type": "string"}, "description": "As summarize_file's."},
+              "threshold": {"type": "object", "description": "As analyze_file's."},
               "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
         Server.t_read_items, RO),
     "survey_file": _tool(

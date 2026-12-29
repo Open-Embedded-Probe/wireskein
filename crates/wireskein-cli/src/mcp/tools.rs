@@ -795,7 +795,7 @@ fn summarize_file(a: &J) -> Result<J, String> {
     if a.get("allow_unchecked").truthy() {
         args.push("--allow-unchecked".into());
     }
-    args.extend(narrow(a, &["hints", "part", "window", "threshold"])?);
+    args.extend(narrow(a, &["hints", "part", "window", "pins", "threshold"])?);
     let (doc, _, mut notes) = run_json(&args, a.f_or("timeout", 600.0))?;
     notes.retain(|n| {
         let n = n.s().unwrap_or("");
@@ -844,7 +844,7 @@ fn read_items(a: &J) -> Result<J, String> {
     let named = a.get("layer").s();
     let mode = if named.is_none() { "final" } else { "all" };
     let mut args = args_of(["analyze", &path_of(a), "--mode", mode]);
-    args.extend(narrow(a, &["hints", "part"])?);
+    args.extend(narrow(a, &["hints", "part", "pins", "threshold"])?);
     let (lo, hi) = (a.get("from"), a.get("to"));
     if !lo.is_null() || !hi.is_null() {
         let lo = if lo.is_null() { 0.0 } else { seconds(lo)? };

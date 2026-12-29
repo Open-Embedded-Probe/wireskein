@@ -96,13 +96,15 @@ pub fn say_incomplete(path: &Path, doc: Option<&J>) -> bool {
 
 /// A recording analysed (final mode: part `part`, or the first) and summarised, with the hints `hint` (as --hint
 /// takes them, `saved` too); judged by the pass conditions it keeps (`view/conditions.json`, wireskein-format
-/// §5.12: the capture's form asked them), the buses to measure being those its saved hints name.
+/// §5.12: the capture's form asked them), the buses to measure being those its saved hints name. pins: those channels
+/// alone.
 pub fn of_file(
     path: &Path,
     part: Option<usize>,
     hint: Option<&str>,
     window: Option<(f64, f64)>,
     cuts: &wireskein_analysis::analog::Cuts,
+    pins: Option<&[String]>,
 ) -> Result<Summary, String> {
     let target = path.display().to_string();
     let rec = rec_of(path)?;
@@ -115,6 +117,7 @@ pub fn of_file(
     let asked = wireskein_analysis::Asked {
         depth: Some("protocol"),
         thresholds: cuts,
+        pins,
         ..Default::default()
     };
     // (a recording of one part read as analyze reads it, in pieces when long; of several, the part asked or the
@@ -137,13 +140,15 @@ pub fn of_file(
         .file_name()
         .map(|f| f.to_string_lossy().to_string())
         .unwrap_or_else(|| target.clone());
+    let mut channels = rec.channels.get(k).cloned().unwrap_or_default();
+    channels.retain(|c| pins.is_none_or(|p| p.contains(c)));
     let r = recording(
         &file,
         rec.tick_hz,
         rec.ticks.get(k).copied().unwrap_or(0),
         n,
         k,
-        rec.channels.get(k).cloned().unwrap_or_default(),
+        channels,
         &rec.lost,
     );
     let complete = r.complete;
@@ -168,7 +173,7 @@ pub fn of_file(
 /// one that cannot be read is said and the others go on.
 pub fn summary(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--part", "--hint", "--threshold"],
+        values: &["--part", "--hint", "--threshold", "--pins"],
         flags: &["--json", "--allow-unchecked"],
         lists: &[("--window", Some(2))],
     };
@@ -229,7 +234,14 @@ fn one(
         let v: Value = serde_json::from_str(&rep.dumps()).unwrap_or(Value::Null);
         Summary::of_report(&v)
     } else {
-        of_file(path, part, a.get("--hint"), window, ths)?
+        of_file(
+            path,
+            part,
+            a.get("--hint"),
+            window,
+            ths,
+            crate::names(a.get("--pins")).as_deref(),
+        )?
     };
     if !s.recording.as_ref().is_none_or(|r| r.complete) {
         say_incomplete(path, None);

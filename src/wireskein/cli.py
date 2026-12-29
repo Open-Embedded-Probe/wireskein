@@ -1282,10 +1282,11 @@ def hint_or_saved(text: str | None, path) -> dict | None:
     return h
 
 
-def _summary_of_file(target: Path, part: int | None, hint: str | None, window, thresholds: dict | None = None) -> dict:
+def _summary_of_file(target: Path, part: int | None, hint: str | None, window, thresholds: dict | None = None,
+                     pins: list[str] | None = None) -> dict:
     """A recording analysed (final mode: part `part`, or the first) and summarised, with the hints `hint` (as --hint
     takes them, `saved` too); judged by the pass conditions it keeps (view/conditions.json, wireskein-format §5.12:
-    the capture's form asked them), the buses to measure being those its saved hints name."""
+    the capture's form asked them), the buses to measure being those its saved hints name. pins: those channels alone."""
     from . import summary
     rec = summary.rec_of(target)
     n, k = len(rec["ticks"]), part or 0
@@ -1294,12 +1295,13 @@ def _summary_of_file(target: Path, part: int | None, hint: str | None, window, t
     hints = hint_or_saved(hint, target)
     from .decode import analyze_file
     doc = analyze_file(target, hints, "final", [], False, "protocol", window, None, None, False, thresholds or {},
-                       k if n > 1 else None, None, None, None)
+                       k if n > 1 else None, None, pins, None)
     if not window:
         for m in given.not_read(doc, hints):
             print(m, file=sys.stderr)
     r = summary.recording(target.name, rec["tick_hz"], rec["ticks"][k] if rec["ticks"] else 0, n, k,
-                          rec["channels"][k] if rec["channels"] else [], rec["lost"])
+                          [c for c in (rec["channels"][k] if rec["channels"] else []) if not pins or c in pins],
+                          rec["lost"])
     s = summary.of_document(r, doc)
     c = summary.saved_conditions(target)
     if c and any(c.values()):          # the pass conditions the capture's form gave it
@@ -1333,7 +1335,8 @@ def _summary_one(target: Path, args) -> bool:
         from . import verify
         s = summary.of_report(verify.verify(run))
     else:
-        s = _summary_of_file(target, args.part, args.hint, args.window, _thresholds(args.threshold))
+        s = _summary_of_file(target, args.part, args.hint, args.window, _thresholds(args.threshold),
+                             _pins(args.pins))
     if s.get("recording") and not s["recording"]["complete"]:
         _incomplete(target)
     print(export.dumps(s) if args.json else "\n".join(summary.text(s)))
@@ -1900,6 +1903,7 @@ def _parser():
     sm.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                     help="only the items inside this time range of the part")
     _from_to(sm)
+    sm.add_argument(*LINES, default=None, help=PINS_HELP)
     sm.add_argument("--hint", default=None, help=HINT_HELP)
     sm.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                     help="read this analog channel as logic at V (repeatable; those that are digital signals are "

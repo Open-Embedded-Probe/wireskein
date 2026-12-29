@@ -193,7 +193,7 @@ def test_the_channels_and_a_time_range_are_said_alike_in_every_command(cli, tmp_
         assert code == 0, (args, err)
         return re.sub(r'"analysis_seconds": ?[\d.e-]+', "", text)
 
-    for cmd in (("analyze", f), ("survey", f), ("states", f), ("image", f, "-o", "-", "--plain")):
+    for cmd in (("analyze", f), ("summary", f), ("survey", f), ("states", f), ("image", f, "-o", "-", "--plain")):
         said = [out(*cmd, name, "SCL,SDA") for name in ("--pins", "--pin", "--lines")]
         assert said[0] == said[1] == said[2] and said[0] != out(*cmd), cmd
     assert out("states", f, "--pin", "SCL,SDA") == out("states", f, "--pin", "SCL", "--pin", "SDA")

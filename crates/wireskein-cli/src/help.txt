@@ -371,6 +371,9 @@ options:
   --window FROM TO        only the items inside this time range of the part
   --from T                --from T --to T: as --window
   --to T                  see --from
+  --pins, --pin, --lines PINS
+                          only these channels, comma-separated (the others are dropped before
+                          anything reads them)
   --hint HINT             protocols to try: names ("rvswd", "uart,spi"), buses ("uart(TX,9600)
                           i2c(SCL,SDA)"), or JSON ({"protocols": [...], "pins": {pin: {"protocol",
                           "role", "baud"}}, ...}), or @file.json, or saved (the hints the recording

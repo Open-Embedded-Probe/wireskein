@@ -49,7 +49,7 @@ Every task starts with the summary: what the recording is, the buses found, how 
 
 | Where | Form |
 | --- | --- |
-| `wireskein summary FILE\|RUN_DIR...` | A few lines of text; `--json` the document below. Takes `--part K`, `--window FROM TO`, `--hint`, `--threshold NAME=V` (an analog channel read as logic at V), and for a run `--allow-unchecked`. Several are read one after another (with `--json` one a line; one that cannot be read is said, the others go on, exit 1) |
+| `wireskein summary FILE\|RUN_DIR...` | A few lines of text; `--json` the document below. Takes `--part K`, `--window FROM TO`, `--hint`, `--pins A,B`, `--threshold NAME=V` (an analog channel read as logic at V), and for a run `--allow-unchecked`. Several are read one after another (with `--json` one a line; one that cannot be read is said, the others go on, exit 1) |
 | MCP `summarize_file` | `path`, and `part`, `window`, `hints`; a run's directory too. Answers the document below |
 | MCP `gui_summary`, `GET /api/summary` | The same for a tab of the desktop app (`tab`) |
 
