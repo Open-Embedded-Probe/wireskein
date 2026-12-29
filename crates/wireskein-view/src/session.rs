@@ -5541,10 +5541,9 @@ impl Session {
                     cells.push(r.to_string());
                     cells.push(axis.label(it.s as f64));
                     cells.push(axis.duration((it.e - it.s) as f64));
-                    cells.extend(
-                        (3..cols.len())
-                            .map(|k| crate::list::cell_shown(&v, &cols[k], radix, bytes[k], crate::list::CELL_BYTES)),
-                    );
+                    cells.extend((3..cols.len()).map(|k| {
+                        crate::list::cell_shown(&v, &cols[k], &axis, radix, bytes[k], crate::list::CELL_BYTES)
+                    }));
                     cells
                 });
                 RowView {
@@ -5609,7 +5608,7 @@ impl Session {
             for (c, b) in cols.iter().zip(&bytes).skip(3) {
                 text.push('\t');
                 // (a tab or a line's end in a text would break the row)
-                let cell = crate::list::cell_shown(&v, c, radix, *b, usize::MAX);
+                let cell = crate::list::cell_shown(&v, c, &axis, radix, *b, usize::MAX);
                 text += &cell.replace(['\t', '\n', '\r'], " ");
             }
             text.push('\n');

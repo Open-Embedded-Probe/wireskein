@@ -813,7 +813,9 @@ mod tests {
                 "reading": {"fit": 80, "framed": 80},
                 "layers": {"bytes": [{"s": 0, "e": 9, "value": 79}]}
             }]}]});
-            crate::analysis::from_document(&doc, 0, &["D7".into()]).claims.remove(0)
+            crate::analysis::from_document(doc.clone(), 0, &["D7".into()])
+                .claims
+                .remove(0)
         };
         assert_eq!(why_unsure(&claim("confirmed", 0.99, 0.4), Lang::En), None);
         // the demo's old D7 (`OK` again and again): every frame read, the score under its bar, the margin wide
@@ -858,7 +860,9 @@ mod tests {
                 "protocol": p, "verdict": "confirmed", "score": 1.0, "margin": 0.5, "roles": {role: "A"},
                 "params": params, "layers": {"frames": [{"s": 0, "e": 9}], "bytes": [{"s": 0, "e": 9, "value": 79}]}
             }]}]});
-            crate::analysis::from_document(&doc, 0, &["A".into()]).claims.remove(0)
+            crate::analysis::from_document(doc.clone(), 0, &["A".into()])
+                .claims
+                .remove(0)
         };
         let uart = |baud: f64| claim("uart", "data", serde_json::json!({"baud": baud}));
         let said = |c: &Claim, hz: f64| set_speed(c, Some(hz));
@@ -913,7 +917,9 @@ mod tests {
                 "protocol": "i2s", "verdict": "confirmed", "score": 1.0, "margin": 0.5, "roles": {"bck": "A"},
                 "params": {"format": "i2s", "clock_hz": 64.0 * hz / gap as f64}, "layers": {"frames": frames}
             }]}]});
-            crate::analysis::from_document(&doc, 0, &["A".into()]).claims.remove(0)
+            crate::analysis::from_document(doc.clone(), 0, &["A".into()])
+                .claims
+                .remove(0)
         };
         assert_eq!(said(&i2s(1000, 48e6), 48e6).as_deref(), Some("48k"));
         assert_eq!(said(&i2s(454, 20e6), 20e6).as_deref(), Some("44.1k"));
@@ -1001,7 +1007,7 @@ mod tests {
         let doc = serde_json::json!({"parts": [{"part": 0, "claims": [
             spi("CLK", Some("CS_SD")), spi("CLK", Some("CS_BME")), spi("SCK2", Some("CS2")), spi("SCK3", None)]}]});
         let lines = ["CLK", "MOSI", "CS_SD", "CS_BME", "SCK2", "CS2", "SCK3"].map(String::from);
-        let all = crate::analysis::from_document(&doc, 0, &lines).claims;
+        let all = crate::analysis::from_document(doc.clone(), 0, &lines).claims;
         assert_eq!(
             all.iter().map(|c| select_of(c, &all)).collect::<Vec<_>>(),
             [Some("CS_SD"), Some("CS_BME"), None, None]

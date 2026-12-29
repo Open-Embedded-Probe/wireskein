@@ -497,20 +497,21 @@ pub(crate) fn view_of<'a>(lines: &'a [Line], rate: f64, n: i64) -> Result<View<'
     )
 }
 
-/// Items shifted to the part's ticks, each kept by the piece whose own ticks it starts in.
-pub(crate) fn join_items(per: &[(&Piece, &Value)]) -> Vec<Value> {
+/// Items shifted to the part's ticks, each kept by the piece whose own ticks it starts in. Moved, not copied: a long
+/// part's are most of what its analysis holds.
+pub(crate) fn join_items<'p>(per: impl IntoIterator<Item = (&'p Piece, Value)>) -> Vec<Value> {
     let mut out = vec![];
     for (p, v) in per {
-        for x in v.as_array().into_iter().flatten() {
+        let Value::Array(items) = v else { continue };
+        for mut x in items {
             let Some(s) = x.get("s").and_then(|v| v.as_i64()) else {
-                out.push(x.clone());
+                out.push(x);
                 continue;
             };
             if !(p.s <= s + p.a && s + p.a < p.e) {
                 continue;
             }
-            let mut y = x.clone();
-            let o = y.as_object_mut().unwrap();
+            let o = x.as_object_mut().unwrap();
             for k in ["s", "e"] {
                 if let Some(t) = o.get(k).and_then(|v| v.as_i64()) {
                     o.insert(k.into(), json!(t + p.a));
@@ -525,7 +526,7 @@ pub(crate) fn join_items(per: &[(&Piece, &Value)]) -> Vec<Value> {
                     o.insert(k.into(), Value::Array(v));
                 }
             }
-            out.push(y);
+            out.push(x);
         }
     }
     out

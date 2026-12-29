@@ -357,7 +357,7 @@ impl Session {
                     .filter(|c| !matches!(c.as_str(), "s" | "e" | "t"))
                     .take(16)
                 {
-                    let text = crate::list::cell(&v, col, self.layout.radix);
+                    let text = crate::list::cell_shown(&v, col, &axis, self.layout.radix, false, 0);
                     if !text.is_empty() {
                         let name = crate::text::field_title(col, lang).unwrap_or(col);
                         out.rows.push(row(name, text));

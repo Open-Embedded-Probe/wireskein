@@ -833,17 +833,12 @@ fn bus(
         out.insert("empty_selections".into(), json!(empty));
     }
     out.insert("idle_ticks".into(), json!(idle));
-    let frames: Vec<Value> = nd
+    let frames: &[Value] = nd
         .as_ref()
-        .and_then(|n| {
-            n.lay
-                .get(report::frame_key(&n.lay, &n.protocol))
-                .and_then(|v| v.as_array())
-                .cloned()
-        })
-        .unwrap_or_default();
+        .and_then(|n| n.lay.get(report::frame_key(&n.lay, &n.protocol))?.as_array())
+        .map_or(&[], Vec::as_slice);
     let speeds = if clk.is_some() {
-        report::clock_speeds(rate, &frames)
+        report::clock_speeds(rate, frames)
     } else {
         vec![]
     };
@@ -863,7 +858,7 @@ fn bus(
             .filter(|(r, _)| r != "clk")
             .filter_map(|(_, p)| line(lines, p))
             .collect();
-        let mut rd = report::reading(&frames, Some(&un), &speeds, &pin_lines, clk, &data, n_ticks);
+        let mut rd = report::reading(frames, Some(&un), &speeds, &pin_lines, clk, &data, n_ticks);
         if !empty.is_empty() {
             rd.insert("empty_selections".into(), json!(empty.len()));
         }
@@ -1547,13 +1542,12 @@ impl Items {
                 let mut lines = self.lines(j, p, res);
                 let keys: Vec<String> = res.keys().cloned().collect();
                 for k in keys {
-                    let Value::Array(v) = &res[&k] else { continue };
-                    if k == "dm" && dm_bus {
+                    if !res[&k].is_array() || k == "dm" && dm_bus {
                         continue;
                     }
                     let rows = match lines.take_if(|_| k == "lines") {
                         Some(l) => l,
-                        None => split::join_items(&[(p, &Value::Array(v.clone()))]),
+                        None => split::join_items([(p, res[&k].take())]),
                     };
                     self.write(j, &k, &rows)?;
                     if k == "dmi" && dm_bus {
@@ -1563,7 +1557,7 @@ impl Items {
                 }
                 res.remove("dm");
             }
-            let un = split::join_items(&[(p, b.get("uninterpreted").unwrap_or(&json!([])))]);
+            let un = split::join_items(b.remove("uninterpreted").map(|v| (p, v)));
             self.unread[j].extend(
                 un.iter()
                     .map(|u| json!({"s": u.get("s"), "e": u.get("e"), "edges": u.get("edges")})),
@@ -1718,12 +1712,17 @@ fn join_speeds(groups: &[Value], rate: f64) -> Vec<Value> {
 
 /// A bus's results from the pieces as one (Python's `decode._join_bus`).
 /// order: the bus's lines in its spec's order (the order its lines are told in, as Python's dicts keep it).
-fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order: &[&str]) -> Map<String, Value> {
+fn join_bus(
+    per: &mut [(&Piece, &mut Map<String, Value>)],
+    rate: f64,
+    sunk: bool,
+    order: &[&str],
+) -> Map<String, Value> {
     let first = per
         .iter()
-        .map(|x| x.1)
+        .map(|x| &*x.1)
         .find(|b| b.get("decoded") == Some(&json!(true)))
-        .unwrap_or(per[0].1);
+        .unwrap_or(&*per[0].1);
     let mut out: Map<String, Value> = first
         .iter()
         .filter(|(k, _)| !matches!(k.as_str(), "result" | "uninterpreted" | "fit" | "_owned"))
@@ -1750,7 +1749,7 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
         out.insert("fit".into(), Value::Object(w));
     }
     let mut keys: Vec<String> = vec![];
-    for (_, b) in per {
+    for (_, b) in per.iter() {
         for k in b
             .get("result")
             .and_then(|v| v.as_object())
@@ -1764,18 +1763,18 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
     }
     let mut res = Map::new();
     for k in keys {
-        let vals: Vec<(&Piece, &Value)> = per
-            .iter()
-            .filter_map(|(p, b)| b["result"].get(&k).map(|v| (*p, v)))
+        let vals: Vec<(&Piece, Value)> = per
+            .iter_mut()
+            .filter_map(|(p, b)| Some((*p, b.get_mut("result")?.as_object_mut()?.remove(&k)?)))
             .collect();
-        let v0 = vals[0].1;
+        let v0 = &vals[0].1;
         let joined = if v0.is_array() {
-            Value::Array(split::join_items(&vals))
+            Value::Array(split::join_items(vals))
         } else if v0
             .as_object()
             .is_some_and(|o| o.values().any(|x| x.is_array()) && (o.contains_key("t") || o.contains_key("s")))
         {
-            split::join_columns(&vals)
+            split::join_columns(&vals.iter().map(|(p, v)| (*p, v)).collect::<Vec<_>>())
         } else {
             v0.clone()
         };
@@ -1803,14 +1802,12 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
     }
     out.remove("undersampled");
     out.remove("clock_speeds");
-    let sp: Vec<(&Piece, Value)> = per
-        .iter()
-        .map(|(p, b)| (*p, b.get("clock_speeds").cloned().unwrap_or(json!([]))))
-        .collect();
-    let speeds = join_speeds(
-        &split::join_items(&sp.iter().map(|(p, v)| (*p, v)).collect::<Vec<_>>()),
-        rate,
-    );
+    let mut of = |k: &str| {
+        let v = per.iter_mut().filter_map(|(p, b)| Some((*p, b.remove(k)?)));
+        split::join_items(v.collect::<Vec<_>>())
+    };
+    let speeds = join_speeds(&of("clock_speeds"), rate);
+    let uninterpreted = of("uninterpreted");
     if !speeds.is_empty() {
         out.insert("clock_speeds".into(), json!(speeds));
     }
@@ -1828,12 +1825,8 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
         us["restored"] = json!(restored);
         out.insert("undersampled".into(), us);
     }
-    let un: Vec<(&Piece, Value)> = per
-        .iter()
-        .map(|(p, b)| (*p, b.get("uninterpreted").cloned().unwrap_or(json!([]))))
-        .collect();
-    let uninterpreted = split::join_items(&un.iter().map(|(p, v)| (*p, v)).collect::<Vec<_>>());
     out.remove("reading");
+    let per: Vec<(&Piece, &Map<String, Value>)> = per.iter().map(|(p, b)| (*p, &**b)).collect();
     let rs: Vec<&Map<String, Value>> = per
         .iter()
         .filter_map(|(_, b)| b.get("reading").and_then(|v| v.as_object()))
@@ -1946,7 +1939,7 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
             }
             report::shares(&mut r);
         }
-        r.extend(join_faults(per, order));
+        r.extend(join_faults(&per, order));
         out.insert("reading".into(), Value::Object(r));
     }
     out.insert("uninterpreted_summary".into(), split::unread_summary(&uninterpreted));
@@ -2066,7 +2059,7 @@ pub(crate) fn sunk(out: &mut Map<String, Value>, s: &Items, name: &str) {
 
 /// The pieces' part documents as one (Python's `decode._join_part`).
 pub(crate) fn join_part(
-    outs: Vec<(Piece, Map<String, Value>)>,
+    mut outs: Vec<(Piece, Map<String, Value>)>,
     spec: &Spec,
     n: i64,
     rate: f64,
@@ -2079,8 +2072,9 @@ pub(crate) fn join_part(
         o.remove("_reanalysis");
         return o;
     }
-    let o0 = &outs[0].1;
-    let mut out: Map<String, Value> = o0
+    // (what is doubtful of each told of its result, before that is moved into the part's)
+    let doubts: Vec<Vec<String>> = outs.iter().map(|(p, o)| doubt_why(p, o)).collect();
+    let mut out: Map<String, Value> = (outs[0].1)
         .iter()
         .filter(|(k, _)| !matches!(k.as_str(), "buses" | "lines" | "undeclared" | "claims" | "_reanalysis"))
         .map(|(k, v)| (k.clone(), v.clone()))
@@ -2088,17 +2082,17 @@ pub(crate) fn join_part(
     out.insert("ticks".into(), json!(n));
     let buses: Vec<Value> = (0..spec.buses.len())
         .map(|j| {
-            let per: Vec<(&Piece, &Map<String, Value>)> = outs
-                .iter()
-                .map(|(p, o)| (p, o["buses"][j].as_object().unwrap()))
+            let mut per: Vec<(&Piece, &mut Map<String, Value>)> = outs
+                .iter_mut()
+                .map(|(p, o)| (&*p, o["buses"][j].as_object_mut().unwrap()))
                 .collect();
             let order: Vec<&str> = spec.buses[j].pins.iter().map(|(_, p)| p.as_str()).collect();
-            Value::Object(join_bus(&per, rate, sunk, &order))
+            Value::Object(join_bus(&mut per, rate, sunk, &order))
         })
         .collect();
     out.insert("buses".into(), Value::Array(buses));
     let mut lines = vec![];
-    for (j, ln) in o0["lines"].as_array().into_iter().flatten().enumerate() {
+    for (j, ln) in outs[0].1["lines"].as_array().into_iter().flatten().enumerate() {
         let mut edges = vec![];
         for (p, o) in &outs {
             for e in o["lines"][j]["edges"]
@@ -2143,8 +2137,7 @@ pub(crate) fn join_part(
     }
     out.insert("undeclared".into(), json!(und));
     let mut doubtful = vec![];
-    for (p, o) in &outs {
-        let why = doubt_why(p, o);
+    for ((p, o), why) in outs.iter().zip(doubts) {
         if !why.is_empty() && p.edges > 0 {
             let mut d =
                 json!({"s": p.s, "e": p.e, "seconds": [p.s as f64 / rate, p.e as f64 / rate], "why": why.join("; ")});

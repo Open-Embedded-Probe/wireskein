@@ -1127,7 +1127,7 @@ mod tests {
                     {"s": 1000, "e": 4200, "type": "DR", "bits": bits, "tdi": "5", "tdo": "c"}]}}]}]})
         };
         let names = ["TCK", "TMS", "TDI", "TDO"].map(String::from);
-        let claim = |bits: usize| crate::analysis::from_document(&a(bits), 0, &names).claims.remove(0);
+        let claim = |bits: usize| crate::analysis::from_document(a(bits), 0, &names).claims.remove(0);
         let at = [1400.0, 1800.0, 3400.0, 3800.0];
         let want = |bits: [u8; 4]| at.into_iter().zip(bits).collect::<Vec<_>>();
         assert_eq!(
@@ -1160,7 +1160,7 @@ mod tests {
             "layers": {"transactions": [
                 {"s": 1000, "e": 3900, "op": "READ", "addr": 1, "data": "2", "words": 1, "ok": true}]}}]}]});
         let names = ["SK", "DI", "DO"].map(String::from);
-        let c = crate::analysis::from_document(&a, 0, &names).claims.remove(0);
+        let c = crate::analysis::from_document(a.clone(), 0, &names).claims.remove(0);
         let at = |tpp: f64| seen(&doc, &c, Viewport::new(0.0, tpp, 1000.0));
         let di = [(1000.0, 1), (1400.0, 1), (1800.0, 0), (2200.0, 0), (2600.0, 1)];
         let want = [("DI", di.to_vec()), ("DO", vec![(3200.0, 1), (3600.0, 0)])];
@@ -1220,7 +1220,7 @@ mod tests {
             let a = json!({"capture": {"tick_hz": [60_000_000, 1]}, "parts": [{"part": 0, "claims": [{
                 "protocol": protocol, "verdict": "confirmed", "score": 1.0, "params": params, "roles": {"data": on},
                 "layers": {"frames": [frame]}}]}]});
-            let c = crate::analysis::from_document(&a, 0, &["RX", "M1"].map(String::from))
+            let c = crate::analysis::from_document(a.clone(), 0, &["RX", "M1"].map(String::from))
                 .claims
                 .remove(0);
             let at = |tpp: f64| -> Vec<Bit> {

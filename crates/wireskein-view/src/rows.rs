@@ -931,7 +931,9 @@ mod tests {
             "layers": {"bytes": {"s": s, "hex": hex}, "lines": ["OK"], "chars": chars,
                        "blocks": [{"s": 0, "e": 1200, "unit_samples": 10.0}]}
         }]}]});
-        crate::analysis::from_document(&doc, 0, &["RX".into()]).claims.remove(0)
+        crate::analysis::from_document(doc.clone(), 0, &["RX".into()])
+            .claims
+            .remove(0)
     }
 
     fn view(t0: f64, ticks: f64) -> Viewport {
@@ -997,7 +999,7 @@ mod tests {
             }]}]})
         };
         let of = |said: &[&str]| {
-            crate::analysis::from_document(&doc(said), 0, &["TX".into()])
+            crate::analysis::from_document(doc(said), 0, &["TX".into()])
                 .claims
                 .remove(0)
         };
@@ -1048,7 +1050,9 @@ mod tests {
                 "params": {"bit_s": 1.25e-6},
                 "layers": {"frames": [frame(100, 48, "ff000000ff00"), frame(5000, 16, "ffee")]}
             }]}]});
-            let c = crate::analysis::from_document(&doc, 0, &["D".into()]).claims.remove(0);
+            let c = crate::analysis::from_document(doc.clone(), 0, &["D".into()])
+                .claims
+                .remove(0);
             assert_eq!(c.items, [("frames".to_string(), 2)].into_iter().collect());
             let keys: Vec<String> = rows_of(&c).into_iter().map(|r| r.key).collect();
             assert_eq!(keys, ["frames"]);
@@ -1090,7 +1094,7 @@ mod tests {
         };
         let names = |d: serde_json::Value| -> Vec<String> {
             let lines = ["D3", "D4", "D6"].map(String::from);
-            let c = crate::analysis::from_document(&d, 0, &lines).claims.remove(0);
+            let c = crate::analysis::from_document(d.clone(), 0, &lines).claims.remove(0);
             merges_of(&c).into_iter().map(|m| merged_label(&c, m)).collect()
         };
         assert_eq!(names(doc("mosi", "miso")), ["SPI MOSI", "SPI MISO"]);
@@ -1108,7 +1112,7 @@ mod tests {
                                  word(200, "RS", 255), word(200, "SDA", 7)]}
         }]}]});
         let lines = ["SCL", "CS", "RS", "SDA"].map(String::from);
-        let c = crate::analysis::from_document(&doc, 0, &lines).claims.remove(0);
+        let c = crate::analysis::from_document(doc.clone(), 0, &lines).claims.remove(0);
         let ms = merges_of(&c);
         assert_eq!(
             ms.iter().map(|&m| merged_label(&c, m)).collect::<Vec<_>>(),
@@ -1135,7 +1139,7 @@ mod tests {
                        "words": [word(0, 0x2a, 0), word(100, 0, 1), word(200, 7, 1)]}
         }]}]});
         let lines = ["SCL", "CS", "SDA"].map(String::from);
-        let c = crate::analysis::from_document(&doc, 0, &lines).claims.remove(0);
+        let c = crate::analysis::from_document(doc.clone(), 0, &lines).claims.remove(0);
         let m = merges_of(&c)[0];
         let row: Vec<Option<String>> = match merged_content(&c, m, &view(0.0, 300.0), 7.0, |_, _| (false, false)) {
             LaneContent::Ann(b) => b.into_iter().map(|b| b.text).collect(),
@@ -1156,7 +1160,7 @@ mod tests {
                 "transactions": [{"s": 0, "e": 290, "addr": 1, "rw": "read", "addr_ack": true, "bytes": "60da"}],
                 "words": [word(0, 0x06), word(100, 0xc0), word(200, 0x1b4)]}
         }]}]});
-        let c = crate::analysis::from_document(&doc, 0, &["CLK", "DIO"].map(String::from))
+        let c = crate::analysis::from_document(doc.clone(), 0, &["CLK", "DIO"].map(String::from))
             .claims
             .remove(0);
         assert_eq!(
@@ -1190,7 +1194,7 @@ mod tests {
                     part("BME280", json!({"address": 0x76}))],
                 "transactions": [{"s": 0, "e": 290, "addr": 0x44, "rw": "write", "addr_ack": true, "bytes": "2400"}]}
         }]}]});
-        let c = crate::analysis::from_document(&doc, 0, &["SCL", "SDA"].map(String::from))
+        let c = crate::analysis::from_document(doc.clone(), 0, &["SCL", "SDA"].map(String::from))
             .claims
             .remove(0);
         let keys: Vec<String> = rows_of(&c).into_iter().map(|r| r.key).collect();

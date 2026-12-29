@@ -1352,7 +1352,7 @@ mod tests {
             (lower["margin"].as_f64(), lower["verdict"].as_str()),
             (Some(0.15), Some("likely"))
         );
-        let a = crate::analysis::from_document(&doc, 0, &["D0".into(), "D1".into(), "D2".into()]);
+        let a = crate::analysis::from_document(doc.clone(), 0, &["D0".into(), "D1".into(), "D2".into()]);
         assert_eq!(a.tables.len(), 1);
         let l = a.claims[0].layers.iter().find(|l| l.name == "my.link").unwrap();
         assert_eq!(l.track.item(0).s, 5);

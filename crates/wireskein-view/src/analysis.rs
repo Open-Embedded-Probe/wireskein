@@ -253,7 +253,7 @@ pub fn unanswered(protocol: &str, params: &Value, layers: &serde_json::Map<Strin
         }
         "i2c" => {
             let mut answers = std::collections::BTreeMap::new();
-            for t in rows_of(layers.get("transactions")?)? {
+            for t in rows_of(layers.get("transactions")?)?.iter() {
                 if let (Some(a), Some(ack)) = (
                     t.get("addr").and_then(|a| a.as_i64()),
                     t.get("addr_ack").and_then(|a| a.as_bool()),
@@ -681,9 +681,11 @@ pub fn item_text(it: &Value) -> (String, String) {
 }
 
 /// A layer's items as rows: an array of objects with "s", or an object of columns ({"s": [...], ...}).
-fn rows_of(v: &Value) -> Option<Vec<Value>> {
+fn rows_of(v: &Value) -> Option<Cow<'_, [Value]>> {
     match v {
-        Value::Array(a) if a.first().is_some_and(|x| x.get("s").is_some_and(|s| s.is_number())) => Some(a.clone()),
+        Value::Array(a) if a.first().is_some_and(|x| x.get("s").is_some_and(|s| s.is_number())) => {
+            Some(Cow::Borrowed(a))
+        }
         Value::Object(o) if o.get("s").is_some_and(|x| x.is_array()) => {
             let n = o["s"].as_array().map(|s| s.len()).unwrap_or(0);
             let mut rows = Vec::with_capacity(n);
@@ -702,9 +704,19 @@ fn rows_of(v: &Value) -> Option<Vec<Value>> {
                 }
                 rows.push(Value::Object(r));
             }
-            Some(rows)
+            Some(Cow::Owned(rows))
         }
         _ => None,
+    }
+}
+
+/// `rows_of` a layer the document gives up: rows it has as they are moved out of it, not copied (a long recording's
+/// are most of what its document holds).
+fn take_rows(v: &mut Value) -> Vec<Value> {
+    let as_they_are = matches!(rows_of(v), Some(Cow::Borrowed(_)));
+    match v {
+        Value::Array(a) if as_they_are => std::mem::take(a),
+        v => rows_of(v).map(Cow::into_owned).unwrap_or_default(),
     }
 }
 
@@ -742,11 +754,17 @@ pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>,
             }
         }
     }
-    // (what it says first, how its clock was last)
+    // (what it says first, whom it asks and which way beside it, how it began and ended after what it carried, how its
+    // clock was last)
     columns.sort_by_key(|k| match k.as_str() {
         "text" => 0,
-        "high_ns" | "period_ns" => 2,
-        _ => 1,
+        "addr" => 1,
+        "rw" => 2,
+        "addr_ack" => 3,
+        "start_cond" => 5,
+        "end_cond" => 6,
+        "high_ns" | "period_ns" | "scl_low_ticks" => 7,
+        _ => 4,
     });
     let starts: Vec<Tick> = items.iter().map(|x| tick_of(x.get("s")).unwrap_or(0)).collect();
     let (mut restored, mut repaired, mut incomplete) = (0, 0, 0);
@@ -1025,8 +1043,15 @@ fn led_rows(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option<f
     (!rows.is_empty()).then_some(rows)
 }
 
+/// A layer of a claim: made, or its rows still in the document (its key there and its name, how its items end, the rows
+/// beside them), taken out of it once all else has been read from it.
+enum Slot<'k> {
+    Made(u8, Box<Layer>),
+    Rows(&'k str, String, Ends, Vec<Value>),
+}
+
 fn claim_of(
-    c: &Value,
+    c: &mut Value,
     roles_key: &str,
     layers_of: &[&str],
     verdict: Verdict,
@@ -1051,7 +1076,8 @@ fn claim_of(
         .or(roles.iter().max_by_key(|(_, n)| line_names.iter().position(|l| l == n)))
         .map(|(_, n)| n.clone())
         .filter(|n| line_names.contains(n));
-    let protocol = c["protocol"].as_str().unwrap_or("?");
+    let protocol = c["protocol"].as_str().unwrap_or("?").to_string();
+    let protocol = protocol.as_str();
     // a document without its rate (a part's analysis run apart): a UART's baud is its rate over its first
     // stretch's bit time, so they give the rate back
     let rate = rate.or_else(|| {
@@ -1059,8 +1085,11 @@ fn claim_of(
         let b = c["params"]["baud"].as_f64()?;
         (u > 0.0 && b > 0.0).then_some(u * b)
     });
+    let first_bit = protocol == "spi" && c["params"]["dc"] == "first_bit";
+    // (a chip framed as I2C is, with no address and each byte its lowest bit first)
+    let mut turned = false;
     // each layer with its rank (`layer_rank`)
-    let mut layers: Vec<(u8, Layer)> = vec![];
+    let mut slots: Vec<Slot> = vec![];
     let mut reads = None;
     let mut silent = None;
     let mut parts = vec![];
@@ -1074,8 +1103,7 @@ fn claim_of(
             if measured.is_empty() {
                 measured = wireskein_analysis::measured(protocol, o, o.get("devices").or(c.get("devices")));
             }
-            // (a chip framed as I2C is, with no address and each byte its lowest bit first)
-            let turned = protocol == "i2c"
+            turned = protocol == "i2c"
                 && o.get("devices")
                     .and_then(|d| d.as_array())
                     .is_some_and(|d| d.iter().any(|d| d["device"] == "TM1637" && d["level"] == "identified"));
@@ -1084,42 +1112,27 @@ fn claim_of(
             // (a CAN's frames broken by an error flag are among its frames, as they came)
             let broken = |k: &str| {
                 (protocol == "can" && k == "frames")
-                    .then(|| rows_of(o.get("errors")?))
+                    .then(|| rows_of(o.get("errors")?).map(Cow::into_owned))
                     .flatten()
             };
             for (k, v) in o.iter().filter(|(k, _)| protocol != "can" || *k != "errors") {
-                if let Some(mut rows) = rows_of(v).filter(|r| !r.is_empty()) {
-                    if let Some(more) = broken(k) {
-                        rows.extend(more);
-                        rows.sort_by_key(|r| r["s"].as_i64());
-                    }
+                if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
                     let ends = ends_of(protocol, k, o, &c["params"], rate);
                     if let Some((_, dc)) = roles.iter().find(|(r, _)| protocol == "spi" && r == "dc") {
-                        rows = display_rows(rows, dc);
-                    } else if protocol == "spi" && c["params"]["dc"] == "first_bit" {
-                        // (a display on three wires: a word that is a command says so itself)
-                        for w in rows.iter_mut().filter(|r| r["pin"].is_string()) {
-                            if let Some(dc) = w.as_object_mut().and_then(|w| w.remove("dc"))
-                                && dc == 0
-                            {
-                                w["command"] = true.into();
-                            }
+                        for (pin, rows) in by_pin(display_rows(rows.into_owned(), dc), &roles) {
+                            let mut l = layer_with(k, rows, &ends, rate, protocol);
+                            l.pin = pin;
+                            slots.push(Slot::Made(layer_rank(protocol, k), l.into()));
                         }
-                    }
-                    if turned {
-                        rows = rows.into_iter().map(turned_row).collect();
-                    }
-                    for (pin, rows) in by_pin(rows, &roles) {
-                        let mut l = layer_with(k, rows, &ends, rate, protocol);
-                        l.pin = pin;
-                        layers.push((layer_rank(protocol, k), l));
+                    } else {
+                        slots.push(Slot::Rows(key, k.clone(), ends, broken(k).unwrap_or_default()));
                     }
                 } else if let Some(rows) = text_lines(o, &c["params"], rate).filter(|_| k == "lines") {
                     // a UART's text lines, timed by its bytes
-                    layers.push((layer_rank(protocol, k), layer_of(k, rows)));
+                    slots.push(Slot::Made(layer_rank(protocol, k), layer_of(k, rows).into()));
                 } else if let Some(rows) = v.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
                     // a protocol of one's own's messages (a table's: `drafts`, `wireskein --definitions`)
-                    layers.push((0, layer_of(k, rows)));
+                    slots.push(Slot::Made(0, layer_of(k, rows.into_owned()).into()));
                 } else if k == "devices"
                     && let Some(a) = v.as_array()
                 {
@@ -1130,7 +1143,7 @@ fn claim_of(
                         let alike = a.iter().filter(|o| said(o) && o["device"] == d["device"]).count();
                         let called = part_of(d).filter(|_| alike > 1).map_or(name.into(), |p| p.text());
                         if let Some(rows) = d.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
-                            layers.push((0, layer_of(&called, rows)));
+                            slots.push(Slot::Made(0, layer_of(&called, rows.into_owned()).into()));
                         }
                     }
                 }
@@ -1139,23 +1152,80 @@ fn claim_of(
                 && !["lines", "devices"].iter().any(|k| o.contains_key(*k))
                 && let Some(rows) = unended_text(o, &c["params"], rate)
             {
-                layers.push((layer_rank(protocol, "lines"), layer_of("lines", rows)));
+                slots.push(Slot::Made(
+                    layer_rank(protocol, "lines"),
+                    layer_of("lines", rows).into(),
+                ));
             }
             if protocol == "rgb_led"
                 && let Some(rows) = led_rows(o, &c["params"], rate)
             {
-                layers.push((
+                slots.push(Slot::Made(
                     layer_rank(protocol, "leds"),
-                    layer_with("leds", rows, &Ends::Next, rate, protocol),
+                    layer_with("leds", rows, &Ends::Next, rate, protocol).into(),
                 ));
             }
-            if !layers.is_empty() {
+            if !slots.is_empty() {
                 break;
             }
         }
     }
     if parts.is_empty() {
         parts = parts_of(c.get("devices"));
+    }
+    let mut claim = Claim {
+        protocol: protocol.into(),
+        verdict,
+        score: c["score"].as_f64().unwrap_or(0.0),
+        margin: c["margin"].as_f64(),
+        roles: vec![],
+        anchor,
+        layers: vec![],
+        items: final_items(c),
+        unread: uninterpreted(c.get("uninterpreted")),
+        bus: c.get("bus").and_then(scalar),
+        params: c.get("params").cloned().unwrap_or(Value::Null),
+        reading: c.get("reading").cloned().unwrap_or(Value::Null),
+        undersampled: c.get("undersampled").cloned().unwrap_or(Value::Null),
+        clock_hz: clock_hz(c),
+        clock_ticks: clock_ticks(c),
+        reads,
+        unanswered: silent,
+        parts,
+        measured,
+    };
+    let mut layers: Vec<(u8, Layer)> = vec![];
+    for slot in slots {
+        let (key, k, ends, more) = match slot {
+            Slot::Made(rank, l) => {
+                layers.push((rank, *l));
+                continue;
+            }
+            Slot::Rows(key, k, ends, more) => (key, k, ends, more),
+        };
+        let mut rows = take_rows(&mut c[key][&k]);
+        if !more.is_empty() {
+            rows.extend(more);
+            rows.sort_by_key(|r| r["s"].as_i64());
+        }
+        if first_bit {
+            // (a display on three wires: a word that is a command says so itself)
+            for w in rows.iter_mut().filter(|r| r["pin"].is_string()) {
+                if let Some(dc) = w.as_object_mut().and_then(|w| w.remove("dc"))
+                    && dc == 0
+                {
+                    w["command"] = true.into();
+                }
+            }
+        }
+        if turned {
+            rows = rows.into_iter().map(turned_row).collect();
+        }
+        for (pin, rows) in by_pin(rows, &roles) {
+            let mut l = layer_with(&k, rows, &ends, rate, protocol);
+            l.pin = pin;
+            layers.push((layer_rank(protocol, &k), l));
+        }
     }
     // (a flash's transfers, each line's bits by themselves, say less than its commands and their parts: after them)
     if layers.iter().any(|(_, l)| l.name == "commands") {
@@ -1171,28 +1241,9 @@ fn claim_of(
         let framing = FRAMING_LAYERS.iter().position(|f| *f == l.name).unwrap_or(0);
         (*rank, framing, l.len())
     });
-    let layers = layers.into_iter().map(|(_, l)| l).collect();
-    Claim {
-        protocol: protocol.into(),
-        verdict,
-        score: c["score"].as_f64().unwrap_or(0.0),
-        margin: c["margin"].as_f64(),
-        roles,
-        anchor,
-        layers,
-        items: final_items(c),
-        unread: uninterpreted(c.get("uninterpreted")),
-        bus: c.get("bus").and_then(scalar),
-        params: c.get("params").cloned().unwrap_or(Value::Null),
-        reading: c.get("reading").cloned().unwrap_or(Value::Null),
-        undersampled: c.get("undersampled").cloned().unwrap_or(Value::Null),
-        clock_hz: clock_hz(c),
-        clock_ticks: clock_ticks(c),
-        reads,
-        unanswered: silent,
-        parts,
-        measured,
-    }
+    claim.layers = layers.into_iter().map(|(_, l)| l).collect();
+    claim.roles = roles;
+    claim
 }
 
 /// A layer's rows split by the data line they are of (`pin`: a clocked reading's words), the lines in the order of
@@ -1300,7 +1351,7 @@ pub fn clock_ticks(c: &Value) -> Option<f64> {
 }
 
 /// A claim's layer `k` as rows (its "all" mode layers, else its result).
-fn claim_rows(c: &Value, k: &str) -> Vec<Value> {
+fn claim_rows<'a>(c: &'a Value, k: &str) -> Cow<'a, [Value]> {
     c["layers"]
         .as_object()
         .or(c["result"].as_object())
@@ -1329,30 +1380,25 @@ fn rate_of(doc: &Value) -> Option<f64> {
 
 /// The claims of an analysis document's part `part` (its first part when it has no such one): each claim's layers
 /// ("all" mode) or its result (a part read in pieces gives the final layer as the result).
-pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysis {
-    let parts = doc["parts"].as_array().map(|a| &a[..]).unwrap_or(&[]);
-    let p = parts
-        .iter()
-        .find(|p| p["part"].as_u64() == Some(part as u64))
-        .or(parts.first());
-    let rate = rate_of(doc);
+pub fn from_document(mut doc: Value, part: usize, line_names: &[String]) -> Analysis {
+    let rate = rate_of(&doc);
+    let mut p = doc["parts"].as_array_mut().and_then(|parts| {
+        let i = parts.iter().position(|p| p["part"].as_u64() == Some(part as u64));
+        parts.get_mut(i.unwrap_or(0)).map(Value::take)
+    });
     let claims = p
-        .and_then(|p| p["claims"].as_array())
+        .as_mut()
+        .and_then(|p| p["claims"].as_array_mut())
         .map(|cs| {
-            cs.iter()
+            cs.iter_mut()
                 .map(|c| {
-                    claim_of(
-                        c,
-                        "roles",
-                        &["layers", "result"],
-                        Verdict::of(c["verdict"].as_str().unwrap_or("")),
-                        line_names,
-                        rate,
-                    )
+                    let verdict = Verdict::of(c["verdict"].as_str().unwrap_or(""));
+                    claim_of(c, "roles", &["layers", "result"], verdict, line_names, rate)
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let p = p.as_ref();
     Analysis {
         claims,
         origin: Origin::Analyze,
@@ -1383,22 +1429,14 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
 
 /// The buses of a decode document's part (`decode::part`'s result: {"buses": [{protocol, pins, result, ...}]}),
 /// each a claim as declared.
-pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
+pub fn from_decode(mut part_doc: Value, line_names: &[String]) -> Analysis {
+    let rate = rate_of(&part_doc);
     let claims = part_doc["buses"]
-        .as_array()
+        .as_array_mut()
         .map(|bs| {
-            bs.iter()
+            bs.iter_mut()
                 .filter(|b| b["decoded"].as_bool() != Some(false))
-                .map(|b| {
-                    claim_of(
-                        b,
-                        "pins",
-                        &["layers", "result"],
-                        Verdict::Declared,
-                        line_names,
-                        rate_of(part_doc),
-                    )
-                })
+                .map(|b| claim_of(b, "pins", &["layers", "result"], Verdict::Declared, line_names, rate))
                 .collect()
         })
         .unwrap_or_default();
@@ -1528,7 +1566,7 @@ mod tests {
             });
             let doc =
                 serde_json::json!({"capture": {"tick_hz": [1_000_000, 1]}, "parts": [{"part": 0, "claims": [claim]}]});
-            let c = from_document(&doc, 0, &["RX".into()]).claims.remove(0);
+            let c = from_document(doc.clone(), 0, &["RX".into()]).claims.remove(0);
             assert_eq!(c.items, [("frames".to_string(), 2)].into_iter().collect());
             assert_eq!(c.layers.len(), 1);
             let t = &c.layers[0].track;
@@ -1586,7 +1624,7 @@ mod tests {
             },
             "uninterpreted": [{"s": 500, "e": 600, "edges": 7}]
         }]}]});
-        let a = from_document(&doc, 0, &["D0".into(), "D1".into()]);
+        let a = from_document(doc.clone(), 0, &["D0".into(), "D1".into()]);
         assert_eq!(a.claims.len(), 1);
         let c = &a.claims[0];
         assert_eq!(c.anchor.as_deref(), Some("D1"));
@@ -1619,7 +1657,7 @@ mod tests {
                 "chars": [{"s": 0, "e": 99, "value": 79, "ok": true}]
             }
         }]}]});
-        let a = from_document(&doc, 0, &["RX".into()]);
+        let a = from_document(doc.clone(), 0, &["RX".into()]);
         let c = &a.claims[0];
         assert_eq!(c.items, [("lines".to_string(), 2)].into_iter().collect());
         let l = c
@@ -1647,7 +1685,7 @@ mod tests {
                 "transfers": [{"s": 0, "e": 40, "IO0": "eb", "IO1": "ff"}]
             }
         }]}]});
-        let a = from_document(&doc, 0, &["C".into(), "S".into(), "IO0".into(), "IO1".into()]);
+        let a = from_document(doc.clone(), 0, &["C".into(), "S".into(), "IO0".into(), "IO1".into()]);
         let names: Vec<&str> = a.claims[0].layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["commands", "phases", "transfers"]);
         assert_eq!(a.claims[0].layers[0].track.text(0), "QUAD_IO_READ 0x001000 48 65");
@@ -1677,9 +1715,9 @@ mod tests {
         let doc = json!({"part": 0, "rate": 10000.0, "buses": [bus.clone()]});
         let want: Vec<(String, Tick, Tick)> =
             vec![("OK".into(), 0, 400), ("".into(), 400, 600), ("a\rb".into(), 600, 1000)];
-        assert_eq!(line_spans(&from_decode(&doc, &["RX".into()])), want);
+        assert_eq!(line_spans(&from_decode(doc.clone(), &["RX".into()])), want);
         // without its rate: a character as long as the shortest step between two bytes
         let doc = json!({"part": 0, "buses": [bus]});
-        assert_eq!(line_spans(&from_decode(&doc, &["RX".into()])), want);
+        assert_eq!(line_spans(&from_decode(doc.clone(), &["RX".into()])), want);
     }
 }

@@ -469,7 +469,9 @@ impl AnalysisWork {
                 )?
             }
         };
-        let mut part = json!({"part": p.part, "claims": claims});
+        // (moved in, not given to `json!`, which copies what it is given: a long part's claims are most of its memory)
+        let mut part = json!({"part": p.part});
+        part["claims"] = Value::Array(claims);
         let lines: &[wireskein_io::Line] = lines_owned.as_deref().unwrap_or(&p.lines);
         let claims = part["claims"].as_array().map_or(&[][..], |c| c);
         let does = wireskein_analysis::other_lines::of(
@@ -499,7 +501,8 @@ impl AnalysisWork {
             part["findings"] = Value::Array(findings);
         }
         // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
-        let mut doc = json!({ "parts": [part], "rate": p.tick_hz });
+        let mut doc = json!({"rate": p.tick_hz});
+        doc["parts"] = Value::Array(vec![part]);
         // the tables written in the app, as `wireskein --definitions DIR analyze` runs a directory's after its engine
         if !self.tables.is_empty() {
             let pr = crate::drafts::provider();
@@ -524,12 +527,14 @@ impl AnalysisWork {
         let (claims, relations) = wireskein_core::analyze_full(&view, &self.hints);
         let shape = wireskein_analysis::Shape::of("all");
         let docs = wireskein_analysis::claims_shaped(&claims, &shape, &p.lines, p.tick_hz, p.n_ticks, None);
-        let mut part = json!({"part": p.part, "claims": docs});
+        let mut part = json!({"part": p.part});
+        part["claims"] = Value::Array(docs);
         if !relations.is_empty() {
             part["relations"] = Value::Array(relations);
         }
         // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
-        let mut doc = json!({ "parts": [part], "rate": p.tick_hz });
+        let mut doc = json!({"rate": p.tick_hz});
+        doc["parts"] = Value::Array(vec![part]);
         if !self.tables.is_empty() {
             let pr = crate::drafts::provider();
             crate::drafts::run_on(&mut doc, &self.tables, p.tick_hz, pr.as_deref());
@@ -648,8 +653,8 @@ impl Work for DecodeWork {
 pub fn output_of(request: &Value, doc: Result<Value, String>, part: usize, line_names: &[String]) -> Analysis {
     let decode = request.get("decode").is_some();
     let mut a = match (doc, decode) {
-        (Ok(d), false) => analysis::from_document(&d, part, line_names),
-        (Ok(d), true) => analysis::from_decode(&d, line_names),
+        (Ok(d), false) => analysis::from_document(d, part, line_names),
+        (Ok(d), true) => analysis::from_decode(d, line_names),
         (Err(e), false) => Analysis::failed(Origin::Analyze, e),
         (Err(e), true) => Analysis::failed(Origin::Decode, e),
     };

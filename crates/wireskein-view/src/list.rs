@@ -11,6 +11,7 @@
 use crate::analysis::{Analysis, Layer};
 use crate::layout::Radix;
 use crate::search;
+use crate::time::{TimeAxis, fmt_time};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -317,10 +318,16 @@ pub fn bytes_text(hex: &str, radix: Radix, most: usize) -> String {
 /// The bytes a cell of a list shows at most.
 pub const CELL_BYTES: usize = 64;
 
-/// A cell as a list shows it: `cell`, and a column of bytes (`holds_bytes`) in the radix too.
-pub fn cell_shown(v: &Value, col: &str, radix: Radix, bytes: bool, most: usize) -> String {
+/// The columns whose numbers are lengths of time told in ticks (those in ns end in `_ns`).
+const TICK_COLUMNS: [&str; 3] = ["scl_low_ticks", "unit_samples", "reset_ticks"];
+
+/// A cell as the screen shows it: `cell`, a column of bytes (`holds_bytes`) in the radix too, and a length of time as
+/// the row's own is written (the files keep the document's ticks and ns).
+pub fn cell_shown(v: &Value, col: &str, axis: &TimeAxis, radix: Radix, bytes: bool, most: usize) -> String {
     match v.get(col) {
         Some(Value::String(s)) if bytes => bytes_text(s, radix, most),
+        Some(Value::Number(n)) if TICK_COLUMNS.contains(&col) => axis.duration(n.as_f64().unwrap_or(0.0)),
+        Some(Value::Number(n)) if col.ends_with("_ns") => fmt_time(n.as_f64().unwrap_or(0.0) * 1e-9),
         _ => cell(v, col, radix),
     }
 }
@@ -362,6 +369,19 @@ pub fn cell(v: &Value, col: &str, radix: Radix) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_of_time_are_shown_as_times() {
+        let axis = TimeAxis::new(1e8);
+        let v = serde_json::json!({"scl_low_ticks": 500.0, "high_ns": 1106.2, "reset_ticks": null, "bits": 8});
+        let shown = |c| cell_shown(&v, c, &axis, Radix::Hex, false, 9);
+        assert_eq!(shown("scl_low_ticks"), axis.duration(500.0));
+        assert_eq!(shown("high_ns"), "1.1062 µs");
+        assert_eq!(shown("reset_ticks"), "–");
+        assert_eq!(shown("bits"), "8");
+        // a file's cells stay the document's
+        assert_eq!(cell(&v, "scl_low_ticks", Radix::Hex), "500.0");
+    }
 
     #[test]
     fn bytes_are_written_in_the_radix() {

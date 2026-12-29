@@ -472,9 +472,10 @@ impl Core {
         let Remote { job, request } = self.remote.remove(i);
         let parsed: Result<Value, String> = serde_json::from_str::<Value>(result)
             .map_err(|e| e.to_string())
-            .and_then(|v| match v.get("error").and_then(|e| e.as_str()) {
+            .and_then(|mut v| match v.get("error").and_then(|e| e.as_str()) {
                 Some(e) => Err(e.to_string()),
-                None => Ok(v.get("doc").cloned().unwrap_or(Value::Null)),
+                // (taken out, not copied: a long recording's is hundreds of megabytes)
+                None => Ok(v.get_mut("doc").map(Value::take).unwrap_or_default()),
             });
         // the recording it was for: the reference's analysis read with the reference's lines
         let of = self
@@ -1069,7 +1070,7 @@ impl Engine {
             d.job_document(&req)
         })();
         match r {
-            Ok(doc) => json!({"doc": doc}).to_string(),
+            Ok(doc) => format!("{{\"doc\":{doc}}}"),
             Err(e) => json!({"error": e}).to_string(),
         }
     }

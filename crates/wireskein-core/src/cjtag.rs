@@ -172,7 +172,8 @@ fn running(kc: &Channel, kd: &Channel, k: i64) -> Option<Candidate> {
             let ir: Vec<&Scan> = sc.iter().filter(|s| s.ir).collect();
             let held = ir.iter().filter(|s| s.tdo.starts_with(&[1, 0])).count();
             let lengths: Vec<usize> = ir.iter().map(|s| s.tdi.len()).collect();
-            let same = lengths.iter().filter(|&&x| Some(x) == mode(&lengths)).count();
+            let usual = mode(&lengths);
+            let same = lengths.iter().filter(|&&x| Some(x) == usual).count();
             let said: std::collections::BTreeSet<_> = sc.iter().map(|s| (&s.tdi, &s.tdo)).collect();
             if held < RUNNING.0 || held < ir.len() || same < ir.len() || said.len() < RUNNING.1 {
                 continue;
