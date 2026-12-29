@@ -35,7 +35,10 @@ pub fn parse_fast(text: Option<&str>) -> Result<Option<Vec<u32>>, String> {
 /// "20M", "250k", "1000" -> a count, a rate's unit after it or not ("20MHz", "20 MS/s"); only k / K, M and G.
 pub fn parse_count(text: &str) -> Result<u64, String> {
     let t = text.trim();
-    let t = ["Hz", "S/s", "Sps"].iter().find_map(|u| t.strip_suffix(u)).unwrap_or(t);
+    let t = ["Hz", "S/s", "Sps"]
+        .iter()
+        .find_map(|u| t.strip_suffix(u))
+        .map_or(t, str::trim_end);
     // ("1e3": the e of a power is no unit)
     let power = |i: usize, c: char| "eE".contains(c) && t[i + 1..].starts_with(|c: char| c.is_ascii_digit());
     let (num, suf) = match t.char_indices().find(|&(i, c)| c.is_ascii_alphabetic() && !power(i, c)) {
