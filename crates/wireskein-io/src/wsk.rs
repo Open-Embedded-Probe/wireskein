@@ -2,7 +2,7 @@
 //! channels decoded to logic lines, the parts of a timeline that follow on without a gap joined.
 
 use crate::sound::{TICKS_MAX, samples, sound, span};
-use crate::{Analog, Capture, Events, Kind, Line, Part, fraction, packed_edges};
+use crate::{Analog, Capture, Events, Kind, Line, Part, fraction};
 use serde_json::{Map, Value, json};
 use std::io::{Cursor, Read, Seek};
 
@@ -181,11 +181,60 @@ pub(crate) fn length(name: &str, len: u64, n: usize, width: usize) -> Result<(),
     }
 }
 
+/// The encodings of a bit a sample.
+const PACKED: [&str; 3] = ["bits", "any_high", "any_low"];
+
+/// A line of a bit a sample, its changes picked out of the entry as it is inflated: the bits of a line that hardly
+/// changes are many times what it holds, and are not kept.
+fn read_packed<R: Read + Seek>(z: &mut zip::ZipArchive<R>, c: &Value) -> Result<Line, String> {
+    let name = c["name"].as_str().unwrap_or("").to_string();
+    let enc = c["encoding"].as_str().unwrap_or("");
+    let entry = c["file"].as_str().unwrap_or("");
+    let mut f = z.by_name(entry).map_err(|e| format!("{entry}: {e}"))?;
+    let (n, step, phase) = (count(c, "n")?, int(c, "step")?, int(c, "phase")?);
+    samples(n as i64, step, phase)?;
+    let mut buf = vec![0u8; 1 << 18];
+    let (mut len, mut initial, mut level, mut edges) = (0usize, 0, 0, vec![]);
+    loop {
+        let mut got = 0;
+        while got < buf.len() {
+            match f.read(&mut buf[got..]).map_err(|e| format!("{entry}: {e}"))? {
+                0 => break,
+                k => got += k,
+            }
+        }
+        if got == 0 {
+            break;
+        }
+        if len == 0 {
+            initial = buf[0] & 1;
+            level = initial;
+        }
+        let at = 8 * len;
+        let here = (8 * got).min(n.saturating_sub(at));
+        crate::flips(&buf[..got], here, &mut level, |k| {
+            edges.push(phase + (at + k) as i64 * step)
+        });
+        len += got;
+    }
+    length(&name, len as u64, n, 1)?;
+    Ok(Line {
+        name,
+        initial,
+        edges,
+        step,
+        phase,
+        reduction: (enc != "bits").then(|| enc.to_string()),
+        acquisition: acquisition_of(c),
+    })
+}
+
+/// A channel of another encoding, its entry's bytes read.
 fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
     let name = c["name"].as_str().unwrap_or("").to_string();
     let enc = c["encoding"].as_str().unwrap_or("");
     let acq = acquisition_of(c);
-    let line = |initial, edges, step, phase, reduction: Option<&str>| {
+    let line = |initial, edges, step, phase| {
         Decoded::Line(
             Line {
                 name: name.clone(),
@@ -193,27 +242,13 @@ fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
                 edges,
                 step,
                 phase,
-                reduction: reduction.map(String::from),
+                reduction: None,
                 acquisition: acq.clone(),
             },
             None,
         )
     };
     Ok(match enc {
-        "bits" => {
-            let (n, step, phase) = (count(c, "n")?, int(c, "step")?, int(c, "phase")?);
-            samples(n as i64, step, phase)?;
-            length(&name, data.len() as u64, n, 1)?;
-            let (init, e) = packed_edges(data, n, step, phase);
-            line(init, e, step, phase, None)
-        }
-        "any_high" | "any_low" => {
-            let (n, step, phase) = (count(c, "n")?, int(c, "step")?, int(c, "phase")?);
-            samples(n as i64, step, phase)?;
-            length(&name, data.len() as u64, n, 1)?;
-            let (init, e) = packed_edges(data, n, step, phase);
-            line(init, e, step, phase, Some(enc))
-        }
         "events" => {
             let (step, phase) = (int(c, "step")?, int(c, "phase")?);
             let start = level(c, int(c, "start_level")?)?;
@@ -226,7 +261,7 @@ fn decode(c: &Value, data: &[u8], ticks: i64) -> Result<Decoded, String> {
                     init ^= 1;
                     ks = &ks[1..];
                 }
-                line(init, ks.iter().map(|&k| phase + k).collect(), 1, phase, None)
+                line(init, ks.iter().map(|&k| phase + k).collect(), 1, phase)
             } else {
                 let n = c
                     .get("n")
@@ -413,7 +448,11 @@ fn read_with<R: Read + Seek>(r: R, join: bool, only: Option<usize>) -> Result<Ca
                 analog.push(read_analog(c, &read_entry(&mut z, c["file"].as_str().unwrap_or(""))?)?);
                 continue;
             }
-            let known = ["bits", "events", "any_high", "any_low", "change_latch"].contains(&enc);
+            if PACKED.contains(&enc) {
+                lines.push(read_packed(&mut z, c)?);
+                continue;
+            }
+            let known = ["events", "change_latch"].contains(&enc);
             let data = if known {
                 read_entry(&mut z, c["file"].as_str().unwrap_or(""))?
             } else {

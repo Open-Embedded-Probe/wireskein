@@ -69,11 +69,13 @@ pub fn read_header(path: &Path) -> Result<J, String> {
 
 /// The entries whose names start with `prefix`, in the zip's order (Python's `attachments` with "attach/").
 pub fn entries(path: &Path, prefix: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    entries_where(path, |n| n.starts_with(prefix))
+}
+
+/// The entries of the names `wanted`, in the zip's order; the others (a long recording's lines) are not read.
+pub fn entries_where(path: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut z = open(path)?;
-    let names: Vec<String> = crate::zip_names(&z)
-        .into_iter()
-        .filter(|n| n.starts_with(prefix))
-        .collect();
+    let names: Vec<String> = crate::zip_names(&z).into_iter().filter(|n| wanted(n)).collect();
     let mut order: Vec<(usize, String)> = names
         .into_iter()
         .filter_map(|n| z.index_for_name(&n).map(|i| (i, n)))
@@ -102,10 +104,9 @@ pub fn extras(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
                 .flat_map(|p| p.get("channels").list().iter().filter_map(|c| c.get("file").s()))
                 .map(String::from)
                 .collect();
-            Ok(entries(path, "")?
-                .into_iter()
-                .filter(|(n, _)| n != IDENT && n != CAPTURE && !own.contains(n) && !n.ends_with('/'))
-                .collect())
+            entries_where(path, |n| {
+                n != IDENT && n != CAPTURE && !own.iter().any(|o| o == n) && !n.ends_with('/')
+            })
         }
         Some(crate::Kind::Sr) => {
             let mut z = open(path)?;
@@ -124,10 +125,9 @@ pub fn extras(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
                 }
                 None => vec![],
             };
-            Ok(entries(path, "")?
-                .into_iter()
-                .filter(|(n, _)| n.starts_with("attach/") || n.starts_with("notes/") || listed.contains(n))
-                .collect())
+            entries_where(path, |n| {
+                n.starts_with("attach/") || n.starts_with("notes/") || listed.iter().any(|x| x == n)
+            })
         }
         _ => Ok(vec![]),
     }

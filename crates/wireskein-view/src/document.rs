@@ -480,7 +480,19 @@ impl Document {
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
             notes = wireskein_io::attach::notes(path)?;
-            for (name, data) in wireskein_io::markers::entries(path, "")? {
+            // (these alone: the lines, however long, are read already)
+            let kept = [
+                wireskein_io::markers::VIEW_LAYOUT,
+                wireskein_io::markers::VIEW_HINTS,
+                crate::plan::CONDITIONS_ENTRY,
+                wireskein_io::markers::VIEW_MEASURES,
+                wireskein_io::markers::VIEW_ANALYSIS,
+                wireskein_io::markers::VIEW_CALLOUTS,
+                wireskein_io::markers::VIEW_MASK,
+                wireskein_io::markers::ALIGNMENT,
+                wireskein_io::markers::VERDICTS,
+            ];
+            for (name, data) in wireskein_io::markers::entries_where(path, |n| kept.contains(&n))? {
                 if name == wireskein_io::markers::VIEW_LAYOUT {
                     view_layout = layout_value(&data);
                 } else if name == wireskein_io::markers::VIEW_HINTS {

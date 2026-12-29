@@ -150,6 +150,15 @@ on its own: the survey and the pieces tell it, and what to do with it is the use
 
 ## 6. Speed
 
-On 38 s of a LinkE's SDI monitor (25 MHz, 160 million changes, 950 MB as a `.sr`), RVSWD decoded with
-`--split workers=4 --items`: 6 min 54 s, 530 MB (the main process). Converting the `.sr` to a WireSkein file: 13 s,
-180 MB.
+`analyze` on real recordings, one process (CPU time on a 4-core PC; the time goes with the changes far more than with
+the length):
+
+| Recording | Changes | Time |
+|---|---|---|
+| 2 s of a WCH-LinkE's SDI monitor (RVSWD, 25 MHz) | 7.9 million | 10 s |
+| 64 KB of flash read by a WCH-LinkE (RVSWD) | 2.2 million | 3.5 s |
+| 17 s that hardly change (RVSWD, 160 MHz, 2.8 billion samples a line) | 58,000 | 2 s |
+
+Measured earlier, before the reading was made faster: on 38 s of a LinkE's SDI monitor (25 MHz, 160 million changes,
+950 MB as a `.sr`), RVSWD decoded with `--split workers=4 --items`: 6 min 54 s, 530 MB (the main process). Converting
+the `.sr` to a WireSkein file: 13 s, 180 MB.

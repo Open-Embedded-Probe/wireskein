@@ -111,4 +111,12 @@ wireskein survey long.sr --json --plan         # 文書（wireskein-survey/1）�
 
 ## 6. 速度
 
-LinkE の SDI モニターを 38 秒間取り込んだデータ（25 MHz、1.6 億エッジ、`.sr` で 950 MB）で、RVSWD を `--split workers=4 --items` でデコードすると 6 分 54 秒、530 MB（メインプロセス）でした。その `.sr` の WireSkein のファイルへの変換は 13 秒、180 MB でした。
+実機の記録を `analyze` で解析した時間です（1 プロセス、4 コアの PC での CPU 時間）。時間は、記録の長さよりもエッジの数で大きく変わります。
+
+| 記録 | エッジ数 | 時間 |
+|---|---|---|
+| WCH-LinkE の SDI モニター 2 秒間（RVSWD、25 MHz） | 790 万 | 10 秒 |
+| WCH-LinkE による 64 KB のフラッシュ読み出し（RVSWD） | 220 万 | 3.5 秒 |
+| ほとんど変化しない 17 秒間（RVSWD、160 MHz、1 本あたり 28 億サンプル） | 5.8 万 | 2 秒 |
+
+次は、読み込みを速くする前の計測です。LinkE の SDI モニターを 38 秒間取り込んだデータ（25 MHz、1.6 億エッジ、`.sr` で 950 MB）で、RVSWD を `--split workers=4 --items` でデコードすると 6 分 54 秒、530 MB（メインプロセス）でした。その `.sr` の WireSkein のファイルへの変換は 13 秒、180 MB でした。
