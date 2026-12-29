@@ -26,8 +26,8 @@ DATA = {1: "Source_Capabilities", 2: "Request", 3: "BIST", 4: "Sink_Capabilities
 EVIDENCE_BITS = 8
 
 
-def _bits(edges: np.ndarray, rate: float) -> list[tuple[int, list[int]]]:
-    """Bursts of BMC bits: [(the burst's first edge, bits)]. Intervals of a half bit pair into a 1, of a whole bit
+def _bits(edges: np.ndarray, rate: float) -> list[tuple[int, int, list[int]]]:
+    """Bursts of BMC bits: [(the burst's first edge, its last, bits)]. Intervals of a half bit pair into a 1, of a whole bit
     are a 0; a gap of several bits ends a burst."""
     out = []
     if len(edges) < 64:
@@ -51,7 +51,7 @@ def _bits(edges: np.ndarray, rate: float) -> list[tuple[int, list[int]]]:
                 i += 1
                 break
         if len(bits) >= 64:
-            out.append((start, bits))
+            out.append((start, int(round(edges[min(i, n)])), bits))
     return out
 
 
@@ -81,10 +81,11 @@ def _unbias(edges: np.ndarray, initial: int) -> np.ndarray:
     return out
 
 
-def packets(edges: np.ndarray, rate: float, initial: int = 0) -> list[dict]:
+def packets(edges: np.ndarray, rate: float, initial: int = 0, n: int | None = None) -> list[dict]:
+    """The packets of a CC line's edges (`n`: the recording's length, for the packet its end cuts)."""
     out = []
     edges = _unbias(np.asarray(edges, np.int64), initial)
-    for start, bits in _bits(edges, rate):
+    for start, end, bits in _bits(edges, rate):
         # the preamble alternates 0 1 ...: the ordered set starts where that stops
         k = 0
         while k + 1 < len(bits) and bits[k] != bits[k + 1]:
@@ -128,8 +129,11 @@ def packets(edges: np.ndarray, rate: float, initial: int = 0) -> list[dict]:
                 break
             nib.append(DATA_4B5B[v])
         data = bytes(nib[q] | (nib[q + 1] << 4) for q in range(0, len(nib) - 1, 2))
+        # cut by the recording's end: its bits go on there, no EOP seen
+        cut = (n is not None and n - end < 2 * rate / PD_RATE[0] and "eop" not in row and "error" not in row
+               and j + 5 > len(bits))
         if len(data) < 6:
-            row.update(ok=False, error=row.get("error", "short"))
+            row.update({"complete": False} if cut else {"ok": False, "error": row.get("error", "short")})
             out.append(row)
             continue
         hdr = int.from_bytes(data[:2], "little")
@@ -137,9 +141,14 @@ def packets(edges: np.ndarray, rate: float, initial: int = 0) -> list[dict]:
         mtype = hdr & 0x1F
         body, crc = data[:2 + 4 * nobj], data[2 + 4 * nobj:6 + 4 * nobj]
         row.update(header=hdr, type=(DATA if nobj else CONTROL).get(mtype, f"type{mtype}"), id=(hdr >> 9) & 7,
-                   objects=[int.from_bytes(body[2 + 4 * q:6 + 4 * q], "little") for q in range(nobj)],
+                   objects=[int.from_bytes(body[2 + 4 * q:6 + 4 * q], "little")
+                            for q in range(min(nobj, (len(data) - 2) // 4) if cut else nobj)],
                    power_role="source" if hdr & 0x100 else "sink", data_role="DFP" if hdr & 0x20 else "UFP",
                    spec_rev=((hdr >> 6) & 3) + 1)
+        if cut:
+            row["complete"] = False
+            out.append(row)
+            continue
         row["ok"] = len(crc) == 4 and zlib.crc32(body) == int.from_bytes(crc, "little") and bool(row.get("eop"))
         out.append(row)
     return out
@@ -154,12 +163,12 @@ class UsbPdPlugin:
         rate = float(c.cap.rate)
         if rate < 1.2e6:                              # a half bit (1.7 us) needs two samples
             return []
-        pk = packets(np.asarray(ch.edges, np.int64), rate, int(ch.initial))
+        pk = packets(np.asarray(ch.edges, np.int64), rate, int(ch.initial), c.cap.n_samples)
         good = [p for p in pk if p.get("ok")]
         if len(good) < 2:
             return []
         # evidence: each packet's ordered set (4 K-codes: 8) and CRC32 (32)
         info = sum(8 + (32 if "header" in p else 0) for p in good)
-        score = (len(good) / len(pk)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
+        score = (len(good) / sum("ok" in p for p in pk)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
         return [Node("usb_pd", {}, {"cc": ch.name}, Stream("usb_pd.packets", pk),
                      {"packets": len(pk), "ok": len(good)}, layer_score=score, total=score)]

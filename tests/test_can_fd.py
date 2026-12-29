@@ -3,8 +3,10 @@ switched rate (BRS), data of up to 64 bytes, the stuff count and CRC-17 / CRC-21
 written here, apart from the reader (the CRCs as registers of bits, the stuffing from the bits as sent)."""
 
 import numpy as np
+import pytest
 
-from wireskein import decode
+from wireskein import _rust, decode
+from wireskein._engine import gen
 from wireskein._engine.model import Capture, Channel
 
 RATE = 80e6
@@ -178,7 +180,6 @@ def test_classic_alone_is_the_declared_reading():
 def test_few_fd_frames_among_classic_ones():
     """Six classic frames and two FD ones (the data phase at 4x): the line's bit time from its runs fell between the
     rates (1.25 nominal bits) and nothing was read (2026-11-21, synth-protocols-35)."""
-    from wireskein._engine import gen
     frames = [{"id": 47, "fd": False, "data": [0x18, 0x57, 0x74, 0x54]},
               {"id": 1372, "fd": False, "data": list(bytes.fromhex("d07ffabf5ba900e0"))},
               {"id": 813, "fd": True, "brs": True, "data": []},
@@ -197,7 +198,6 @@ def test_nominal_bit_from_the_commonest_run():
     """1 Mb/s nominal, the data phase at 5 Mb/s, at 20 MS/s (4 samples a data bit): the median run gave 24 samples a
     bit and the shortest 8, the nominal 20 never tried (2026-11-21, synth-protocols-593); and the nominal rate read
     within 3 % (an FD frame's data phase took bit_time 4 % off, synth-protocols-665)."""
-    from wireskein._engine import gen
     frames = [{"id": 1739, "fd": False, "data": list(bytes.fromhex("7e0843f6c2c439"))},
               {"id": 1540, "fd": True, "brs": False, "data": list(bytes.fromhex("fafde7df"))},
               {"id": 173, "fd": True, "brs": True, "data": [0xAC]},
@@ -237,3 +237,25 @@ def test_a_node_of_fd_frames_alone_is_can():
     assert [(f["id"], f["data"], f["ack"], f["ok"], f["error"]) for f in got] == \
         [(0x123, "010203", False, False, "ack_delimiter")] * 6
     assert "errors" not in c["result"] and {f["data_ratio"] for f in got} == {4}
+
+
+@pytest.mark.parametrize("engine", ["none", "rust"])
+@pytest.mark.parametrize("nominal, data, rate", [(500e3, 2e6, 40e6), (1e6, 5e6, 100e6), (250e3, 1e6, 20e6)])
+def test_a_few_frames_are_read(engine, nominal, data, rate, monkeypatch):
+    """One to three frames, short and long: a data phase at four times the rate has intervals of 0.75 and 1.25 nominal
+    bits, which pulled the bit time 5 % off, and half of such recordings went unread."""
+    if engine == "rust":
+        if not _rust.built():
+            pytest.skip("the Rust core is not built")
+        monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+    else:
+        monkeypatch.setenv("WIRESKEIN_RUST", "none")
+    for size in (4, 12, 32, 64):
+        for n in (1, 2, 3):
+            rng = np.random.default_rng(size + n)
+            want = [(int(rng.integers(0, 2047)), rng.integers(0, 256, size).astype(np.uint8).tobytes()) for _ in range(n)]
+            w = gen.Wave(1)
+            end = gen.can_fd(w, 1e-4, [{"id": i, "data": d} for i, d in want], nominal, data)
+            (c,) = _claims(gen.quantize({"RX": w}, rate, end + 1e-4, rng))
+            assert [(f["id"], f["data"]) for f in c["result"]["frames"]] == [(i, d.hex()) for i, d in want], (size, n)
+            assert abs(c["params"]["bitrate"] / nominal - 1) < 0.005, (size, n)

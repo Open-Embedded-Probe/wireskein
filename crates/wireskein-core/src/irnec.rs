@@ -54,11 +54,13 @@ fn marks(ch: &Channel, rate: f64) -> (Vec<(i64, i64)>, Option<f64>) {
 
 struct Frame {
     repeat: bool,
+    /// the recording ended within it
+    cut: bool,
     cmd_ok: Option<bool>,
     row: Map<String, Value>,
 }
 
-fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
+fn frames(mk: &[(i64, i64)], n: i64, rate: f64) -> Vec<Frame> {
     let near = |v: i64, nominal: f64| (v as f64 / rate / nominal - 1.0).abs() <= TOL;
     let mut out = vec![];
     let mut i = 0usize;
@@ -72,6 +74,7 @@ fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
         if near(sp, REPEAT_SPACE) {
             out.push(Frame {
                 repeat: true,
+                cut: false,
                 cmd_ok: None,
                 row: obj(vec![
                     ("s", json!(s)),
@@ -103,6 +106,11 @@ fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
         let e = mk[j.min(mk.len() - 1)].1;
         let mut row = obj(vec![("s", json!(s)), ("e", json!(e)), ("repeat", json!(false))]);
         let mut cmd_ok = None;
+        // (its bits go on where the recording ends)
+        let cut = bits.len() < 32 && j + 1 >= mk.len() && ((n - e) as f64) < 4.0 * SPACE_1 * rate;
+        if cut {
+            row.insert("complete".into(), json!(false));
+        }
         if data.len() == 4 {
             let (a, na, c, nc) = (data[0], data[1], data[2], data[3]);
             let ext = a ^ na != 0xFF;
@@ -117,6 +125,7 @@ fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
         }
         out.push(Frame {
             repeat: false,
+            cut,
             cmd_ok,
             row,
         });
@@ -125,16 +134,17 @@ fn frames(mk: &[(i64, i64)], rate: f64) -> Vec<Frame> {
     out
 }
 
-fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
+fn read(ch: &Channel, n: i64, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
     let (mk, carrier) = marks(ch, rate);
-    let fr = frames(&mk, rate);
+    let fr = frames(&mk, n, rate);
     let data = fr.iter().filter(|f| !f.repeat).count();
     let good = fr.iter().filter(|f| f.cmd_ok == Some(true)).count();
     if good == 0 {
         return None;
     }
     let reps = fr.len() - data;
-    let score = good as f64 / data as f64 * q(2.0 * good as f64 + 0.5 * reps as f64, 1.0);
+    let cut = fr.iter().filter(|f| f.cut).count();
+    let score = good as f64 / (data - cut) as f64 * q(2.0 * good as f64 + 0.5 * reps as f64, 1.0);
     let ev = obj(vec![
         ("frames", json!(data)),
         ("repeats", json!(reps)),
@@ -155,11 +165,11 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
     ))
 }
 
-fn read_line(ch: &Channel, rate: f64, outer: i64) -> Option<Candidate> {
+fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for (v, dg) in views(ch.edges, ticks_k(SHORTEST, rate), false) {
         let c = Channel::new(ch.name, ch.initial, &v);
-        if let Some(r) = read(&c, rate, if outer != 0 { outer } else { dg }, ch.name)
+        if let Some(r) = read(&c, n, rate, if outer != 0 { outer } else { dg }, ch.name)
             && best.as_ref().is_none_or(|b| r.score > b.score)
         {
             best = Some(r);
@@ -173,7 +183,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 4)
-        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.rate, k)))
+        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.n_samples, view.rate, k)))
         .collect()
 }
 

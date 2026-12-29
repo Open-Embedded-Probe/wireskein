@@ -345,7 +345,7 @@ def test_a_baud_reads_what_is_too_little_to_tell_it_by(tmp_path, data, times):
 
 @pytest.mark.skipif(engine() != "rust", reason="read by the Rust engine")
 def test_a_bus_said_is_read_by_one_item(tmp_path):
-    """A 1-Wire's reset (a sensor asked for, there or not), a DALI's frame, a key: too little to find a bus by, enough
+    """A 1-Wire's reset (a sensor asked for, there or not), a DALI's frame, a DCC packet, a SENT message, a key: too little to find a bus by, enough
     where a spec says what it is."""
     def read(protocol, rate, pins, waves, t):
         p = tmp_path / f"{protocol}.wireskein"
@@ -363,6 +363,12 @@ def test_a_bus_said_is_read_by_one_item(tmp_path):
     w = gen.Wave(1)
     (f,) = read("dali", 1e6, {"dali": "D"}, {"D": w}, gen.dali(w, 1e-2, [(0xFF08, 16, 0.02)]))
     assert (f["kind"], f["to"], f["data"]) == ("forward", "broadcast", 8)
+    w = gen.Wave(0)
+    (f,) = read("dcc", 1e6, {"track": "D"}, {"D": w}, gen.dcc(w, 1e-3, [[3, 0x64]]))
+    assert (f["address"], f["bytes"], f["ok"]) == (3, "036467", True)
+    w = gen.Wave(1)
+    (f,) = read("sent", 10e6, {"data": "D"}, {"D": w}, gen.sent(w, 1e-3, [[0, 1, 2, 3, 4, 5, 6]]))
+    assert (f["status"], f["data"], f["ok"]) == (0, [0, 1, 2, 3, 4, 5, 6], True)
     c, d = gen.Wave(1), gen.Wave(1)
     (k,) = read("ps2", 1e6, {"clk": "C", "data": "D"}, {"C": c, "D": d}, gen.ps2(c, d, 1e-3, b"\x1c"))
     assert (k["data"], k["ok"]) == (0x1C, True)

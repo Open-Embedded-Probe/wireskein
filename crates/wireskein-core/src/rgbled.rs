@@ -33,6 +33,8 @@ struct Frame {
     bits: usize,
     data: Vec<u8>,
     leftover: usize,
+    /// the recording ended within it
+    cut: bool,
     /// Its bits that keep the string's pace (the period to the next within PACE of the bit), and the 1s of them.
     paced: (usize, usize),
 }
@@ -45,7 +47,7 @@ struct Read {
     bit: f64,
 }
 
-fn decode(ch: &Channel) -> Option<Read> {
+fn decode(ch: &Channel, n: i64) -> Option<Read> {
     let (st, w) = pulses(ch, 1);
     if st.len() < 2 {
         return None;
@@ -110,14 +112,20 @@ fn decode(ch: &Channel) -> Option<Read> {
             bits: b - a,
             data,
             leftover,
+            cut: false,
             paced: (paced.len(), paced.iter().filter(|&&k| one[k]).count()),
         });
+    }
+    // the recording ended before the last frame's reset: cut where its bytes are not whole, or fewer than another's
+    let most = r.frames.iter().rev().skip(1).map(|f| f.bits).max().unwrap_or(0);
+    if let Some(f) = r.frames.last_mut() {
+        f.cut = ((n - f.end) as f64) < 5.0 * bit && (f.leftover > 0 || f.bits < most);
     }
     Some(r)
 }
 
-fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Candidate> {
-    let r = decode(ch)?;
+fn read(ch: &Channel, n: i64, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Candidate> {
+    let r = decode(ch, n)?;
     let fr: Vec<&Frame> = r.frames.iter().filter(|f| f.bits >= 8).collect();
     if fr.is_empty() {
         return None;
@@ -202,12 +210,16 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Can
     let rows: Vec<Map<String, Value>> = fr
         .iter()
         .map(|f| {
-            obj(vec![
+            let mut row = obj(vec![
                 ("s", json!(f.t)),
                 ("e", json!(f.end)),
                 ("bits", json!(f.bits)),
                 ("data", json!(hex(&f.data))),
-            ])
+            ]);
+            if f.cut {
+                row.insert("complete".into(), json!(false));
+            }
+            row
         })
         .collect();
     Some(candidate(
@@ -224,7 +236,7 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Can
 
 /// The reading of one line (as it is given): idle low (a capture begun inside a bit's high read from its first
 /// fall), as it is, with pulses shorter than any of an LED line's out, with bounces merged; the best.
-fn read_line(ch: &Channel, rate: f64, outer: i64, raw: &[i64]) -> Option<Candidate> {
+fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64, raw: &[i64]) -> Option<Candidate> {
     let (initial, e) = if ch.initial != 0 {
         if ch.edges.len() < 2 || ch.edges[0] as f64 > CUT_HIGH_S * rate {
             return None;
@@ -236,7 +248,7 @@ fn read_line(ch: &Channel, rate: f64, outer: i64, raw: &[i64]) -> Option<Candida
     let mut best: Option<Candidate> = None;
     for (v, dg) in views(e, ticks_k(SHORTEST, rate), true) {
         let c = Channel::new(ch.name, initial, &v);
-        if let Some(r) = read(&c, rate, if outer != 0 { outer } else { dg }, ch.name, raw)
+        if let Some(r) = read(&c, n, rate, if outer != 0 { outer } else { dg }, ch.name, raw)
             && best.as_ref().is_none_or(|b| r.score > b.score)
         {
             best = Some(r);
@@ -250,7 +262,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 16)
-        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.rate, k, ch.edges)))
+        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.n_samples, view.rate, k, ch.edges)))
         // a string all dark is pulses all alike, as a clock's: no string where another line keeps to it as data (an
         // SPI clock high for a tenth of its period, its transfers of 96 bits; Python's staged._clocks_a_bus)
         .filter(|c| {
@@ -325,7 +337,7 @@ mod tests {
                 e.extend([t, t + 4]);
             }
         }
-        let r = decode(&Channel::new("L", 0, &e)).expect("a reading");
+        let r = decode(&Channel::new("L", 0, &e), i64::MAX / 2).expect("a reading");
         let all: usize = r.frames.iter().map(|f| f.bits).sum();
         let zeros: usize = r
             .frames

@@ -303,15 +303,19 @@ def layers_of(n, up=None) -> dict:
     elif a == "parallel":
         out |= {"bits": n.output.meta["bits"], "words": n.output.meta["words"], "transfers": list(n.output.items)}
     elif a == "rgb_led":
-        out["frames"] = [{"s": f["t"], "e": f["e"], "bits": f["bits"], "data": f["data"]}
+        out["frames"] = [{"s": f["t"], "e": f["e"], "bits": f["bits"], "data": f["data"],
+                          **{k: f[k] for k in ("complete",) if k in f}}
                          for f in n.output.items["frames"]]
     elif a == "onewire":
-        out["resets"] = [{"s": z["t"], "e": z["e"], "reset_ticks": z["reset"], "presence": z["presence"], "data": z["data"],
-                          **{k: z[k] for k in ("speed", "overdrive_after_bits") if k in z},
-                          **onewire_said(bytes.fromhex(z["data"]), z["presence"])}
-                         for z in n.output.items]
+        # (the recording ended before a device could be heard: whether one is there is not known)
+        unheard = [z.get("complete") is False and not z["presence"] and not z["bits"] for z in n.output.items]
+        out["resets"] = [{"s": z["t"], "e": z["e"], "reset_ticks": z["reset"],
+                          **({} if u else {"presence": z["presence"]}), "data": z["data"],
+                          **{k: z[k] for k in ("speed", "overdrive_after_bits", "complete") if k in z},
+                          **onewire_said(bytes.fromhex(z["data"]), z["presence"] or u)}
+                         for z, u in zip(n.output.items, unheard)]
     elif a == "ir_nec":
-        out["frames"] = [{"s": f["t"], "e": f["e"], **{k: f[k] for k in ("repeat", "addr", "ext", "cmd", "cmd_ok") if k in f}}
+        out["frames"] = [{"s": f["t"], "e": f["e"], **{k: f[k] for k in ("repeat", "addr", "ext", "cmd", "cmd_ok", "complete") if k in f}}
                          for f in n.output.items]
     return out
 

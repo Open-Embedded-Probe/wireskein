@@ -143,6 +143,16 @@ def reading(ch, msgs: list[dict]):
     return (1 - 0.5 ** (6 * len(good) / EVIDENCE_BITS)) * cover, good, cover
 
 
+def cut_last(n_falls: int, last: int, n: int, rate: float, m: dict, data_len: int) -> dict:
+    """The line's last message `m`, where the recording's end cuts it: its pulses ran out there (`last`: the line's last
+    falling edge), fewer than the line's messages have (`data_len`), the next no longer than a nibble so far. Its
+    nibbles are data as far as read, its CRC not seen: no error of the line's."""
+    if m["_j"] + 1 != n_falls or len(m["data"]) >= data_len or n - last >= NIBBLE[1] * m["tick_s"] * rate:
+        return m
+    return {**{k: v for k, v in m.items() if k not in ("crc", "crc_kind", "ok")}, "data": [*m["data"], m["crc"]],
+            "complete": False}
+
+
 class SentPlugin:
     """SENT on one line."""
     name = "sent"
@@ -165,12 +175,15 @@ class SentPlugin:
             m = msgs if line is ch else messages(line, n, rate)
             r = reading(line, m)
             if r is not None and (best is None or r[0] > best[0][0]):
-                best = (r, m)
+                best = (r, m, line)
         if best is None:
             return []
-        (score, good, cover), msgs = best
-        msgs = [{k: v for k, v in m.items() if k[0] != "_"} for m in msgs]
+        (score, good, cover), msgs, line = best
+        e = np.asarray(line.edges, np.int64)
+        f = e[line.level_at(e) == 0]
         lens = [len(m["data"]) for m in good]
+        msgs[-1] = cut_last(len(f), int(f[-1]), n, rate, msgs[-1], max(set(lens), key=lens.count))
+        msgs = [{k: v for k, v in m.items() if k[0] != "_"} for m in msgs]
         return [Node("sent", {"tick_s": float(np.median([m["tick_s"] for m in good])),
                               "data_nibbles": max(set(lens), key=lens.count)}, {"data": ch.name},
                      Stream("sent.messages", msgs), {"messages": len(msgs), "ok": len(good), "explained": cover},

@@ -62,9 +62,11 @@ def _byte(bits):
     return int("".join(map(str, bits)), 2)
 
 
-def transactions(fr: list[dict]) -> list[dict]:
+def transactions(fr: list[dict], n: int) -> list[dict]:
     """The commands and their bytes."""
     out, i = [], 0
+    # whether the recording ended before a frame more could come, two of the longest's length after the last
+    ended = bool(fr) and n - fr[-1]["e"] < 2 * max(f["e"] - f["s"] for f in fr)
     while i < len(fr):
         f = fr[i]
         if f["who"] != "host" or len(f["bits"]) != 3:
@@ -73,6 +75,7 @@ def transactions(fr: list[dict]) -> list[dict]:
         cmd = COMMANDS.get(_byte(f["bits"]), f"CMD{_byte(f['bits'])}")
         t = {"s": f["s"], "e": f["e"], "cmd": cmd, "ok": f["parity_ok"] and f["ack"] == 1}
         i += 1
+        cut = cmd in ("ROTF", "WOTF") and i + 4 > len(fr) and ended        # (its bytes go on where the recording ends)
         if cmd in ("ROTF", "WOTF") and i + 4 <= len(fr) and all(len(x["bits"]) == 8 for x in fr[i:i + 4]):
             hdr = fr[i:i + 4]
             t["count"] = _byte(hdr[0]["bits"])
@@ -86,6 +89,10 @@ def transactions(fr: list[dict]) -> list[dict]:
                 t["e"] = fr[i]["e"]
                 i += 1
             t["data"] = bytes(data).hex()
+            cut = ended and i == len(fr) and len(data) < max(1, t["count"])
+        if cut and t["ok"]:
+            del t["ok"]
+            t["complete"] = False
         out.append(t)
     return out
 
@@ -103,9 +110,9 @@ class SwimPlugin:
         # a frame's parity and acknowledge hold by chance one time in four: a line of other pulses has some
         if len(good) < 3 or len(good) < SWIM_GOOD * len(fr):
             return []
-        tr = transactions(fr)
+        tr = transactions(fr, c.cap.n_samples)
         # a host reads or writes: a ROTF / WOTF with its count and address
-        if not any("addr" in t and t["ok"] for t in tr):
+        if not any("addr" in t and t.get("ok") is not False for t in tr):
             return []
         # evidence in bits: each frame's parity and acknowledge (2), the frames' lengths (3 or 8 bits: 1)
         info = 3 * len(good)

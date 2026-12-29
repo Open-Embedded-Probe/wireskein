@@ -55,6 +55,8 @@ def _address(b: list[int]) -> dict:
 
 def packets(ch, n: int, rate: float) -> list[dict]:
     bits, at = bits_of(ch, n, rate)
+    # (its last half still going on where the recording ends)
+    on = len(ch.edges) > 0 and n - int(ch.edges[-1]) < ZERO_HALF[1] * rate
     out, i = [], 0
     while i < len(bits):
         # a preamble: ten 1s at least, then the packet start bit 0
@@ -78,7 +80,12 @@ def packets(ch, n: int, rate: float) -> list[dict]:
             for v in data[:-1]:
                 x ^= v
             row = {"s": at[i], "e": at[min(j, len(at) - 1)], "bytes": bytes(data).hex(),
-                   "ok": ok and end_ok and x == data[-1], **_address(data)}
+                   **_address(data)}
+            # cut by the recording's end: its bits ran out before its end bit
+            if on and ok and j + 9 > len(bits) and -1 not in bits[j:] and not end_ok:
+                row["complete"] = False
+            else:
+                row["ok"] = ok and end_ok and x == data[-1]
             out.append(row)
         i = max(j, k + 1)
     return out
@@ -94,11 +101,11 @@ class DccPlugin:
         if rate < 50e3:
             return []
         pk = packets(ch, c.cap.n_samples, rate)
-        good = [p for p in pk if p["ok"]]
+        good = [p for p in pk if p.get("ok")]
         if len(good) < 3:
             return []
         # evidence in bits: each packet's preamble (a run of 1s of DCC's halves) and its error detection byte (8)
         info = sum(10 for _ in good)
-        score = (len(good) / len(pk)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
+        score = (len(good) / sum("ok" in p for p in pk)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
         return [Node("dcc", {}, {"track": ch.name}, Stream("dcc.packets", pk),
                      {"packets": len(pk), "ok": len(good)}, layer_score=score, total=score)]

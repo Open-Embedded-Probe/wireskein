@@ -303,10 +303,11 @@ class NecPlugin:
         r = pc.nec(ch, c.cap.n_samples, c.cap.rate)
         fr = r["frames"]
         data = [f for f in fr if not f["repeat"]]
+        cut = sum(f.get("complete") is False for f in data)
         good = [f for f in data if f.get("cmd_ok")]
         if not good:
             return []
-        score = len(good) / len(data) * q(2 * len(good) + 0.5 * (len(fr) - len(data)), 1)
+        score = len(good) / (len(data) - cut) * q(2 * len(good) + 0.5 * (len(fr) - len(data)), 1)
         m = {"frames": len(data), "repeats": len(fr) - len(data), "cmd_ok": len(good),
              "carrier_hz": r.get("carrier_hz")}
         return [Node("ir_nec", {"carrier_hz": r.get("carrier_hz"), "idle": r["idle"], "deglitch": dg}, {"data": name},

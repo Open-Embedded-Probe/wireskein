@@ -133,6 +133,11 @@ def rgb_led(ch: Channel, n: int, rate: float, limits=None) -> dict:
             out["resets"].append((end, nxt - end))
         elif ch.level_at(np.array([n - 1]))[0] == 0:
             out["tail_low"] = (end, n - end)          # the low after the last frame, cut by the window
+    # the recording ended before the last frame's reset: cut where its bytes are not whole, or fewer than another's
+    last = out["frames"][-1]
+    most = max((f["bits"] for f in out["frames"][:-1]), default=0)
+    if n - last["e"] < 5 * bit and (last["leftover_bits"] or last["bits"] < most):
+        last["complete"] = False
     out["split"] = split
     out["bit"] = bit
     return out
@@ -235,6 +240,12 @@ def onewire(ch: Channel, n: int, rate: float, speed: str = "standard") -> dict:
             mode, last = "overdrive", None
             cur["overdrive_after_bits"] = 8
     close()
+    # the recording ended before a device's presence pulse could be over, or within a byte
+    if cur is not None:
+        sp = ONEWIRE[mode]
+        wait = (2 * sp["wait"][1] + sp["presence"][1]) if not bits and not cur["presence"] else 4 * sp["slot"][0]
+        if (cur["leftover_bits"] or not bits and not cur["presence"]) and n - cur["e"] < wait * rate:
+            cur["complete"] = False
     return out
 
 
@@ -324,6 +335,9 @@ def nec(ch: Channel, n: int, rate: float, tol: float = 0.25) -> dict:
             a, na, c, nc = data
             ext = a ^ na != 0xFF
             f.update(addr=(a | na << 8) if ext else a, ext=ext, cmd=c, cmd_ok=c ^ nc == 0xFF)
+        # (its bits go on where the recording ends)
+        if len(bits) < 32 and j + 1 >= len(mk) and n - f["e"] < 4 * NEC["space_1"] * rate:
+            f["complete"] = False
         out["frames"].append(f)
         i = j + 1
     return out

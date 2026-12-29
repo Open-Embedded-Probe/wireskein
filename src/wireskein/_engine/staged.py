@@ -952,7 +952,7 @@ class LinPlugin:
                                  DMX_CHAR_BITS)
                 if len(ch.breaks) < 2:
                     continue
-            r = UL.lin(ch, u)
+            r = UL.lin(ch, u, c.cap.n_samples)
             ck = r["checks"]
             if not UL.lin_enough(ck):
                 continue
@@ -964,7 +964,8 @@ class LinPlugin:
             # the evidence in bits, as the declared protocols count it: what random characters pass by chance (the
             # sync byte 8, the PID's parity 2, the checksum 8); three whole frames are 54 bits, not a count of 3
             # (headers of one identifier over and over are one: any line that repeats itself gives the same again)
-            silent = len({f["id"] for f in r["frames"] if f.get("answered") is False})
+            silent = len({f["id"] for f in r["frames"]
+                          if f.get("answered") is False or (f.get("complete") is False and not f["data"])})
             info = 8 * ck["sync"] + 2 * ck["pid_parity"] + 8 * ck["checksum"] + 10 * silent
             # frames of 0x55 alone are what a clock's bursts give as well: no evidence of LIN
             score = passed * (1 - 0.5 ** (info / EVIDENCE_BITS)) * (1 - ck["alternating"] / (ck["frames"] + ck["silent"]))
@@ -975,6 +976,7 @@ class LinPlugin:
 
 CAN_FORBIDDEN_RUNS = 0.05  # runs of 6 to 10 bits, this share of a line's at most for CAN at a bit time
 CAN_MAX_NOMINAL = 1.05e6  # a nominal bit rate above this is no CAN's
+CAN_FD_SAME = 0.01        # a bit time fit twice over, within this share of one tried: the same
 CAN_FD_GIVE_UP = 2        # errors with no frame read, at a nominal rate tried, before the next (a line of no CAN)
 CAN_SHORT_PCT = 5         # the shortest runs' percentile: a data phase's bit, a base for the nominal one
 CAN_FD_CHECK_BITS = 4     # a CAN FD frame's stuff count (three bits Gray-coded and a parity) checked, beside its CRC
@@ -1013,12 +1015,16 @@ class CanFdPlugin:
                 if mode >= 2 and all(abs(mode / b - 1) > 0.1 for b in bases):
                     bases.append(mode)
         tried = []
-        for b0, m in [(b, m) for b in bases for m in canbus.FD_RATIOS]:
+        # each multiple twice: of the base fit as a bit of its own (a data phase's: both phases' intervals are whole
+        # ones of it), and fit itself (a data phase's intervals of 0.75 and 1.25 nominal bits pull it 5 % off: a clean
+        # line of two or three long frames went unread)
+        fits = {} if given else {b: canbus.bit_time(ch, b, nb.idle) or b for b in bases}
+        for b0, m, whole in [(b, m, w) for b in bases for m in canbus.FD_RATIOS for w in (True, False)]:
             # a CAN bus's nominal rate is 1 Mb/s at most (FD's data phase alone goes faster)
             if c.cap.rate / (b0 * m) > CAN_MAX_NOMINAL or (given and m != 1):
                 continue
-            u = b0 if given else canbus.bit_time(ch, b0 * m, nb.idle) or b0 * m
-            if any(abs(u / v - 1) < 0.03 for v in tried):
+            u = b0 if given else fits[b0] * m if whole else canbus.bit_time(ch, b0 * m, nb.idle) or b0 * m
+            if any(abs(u / v - 1) < (0.03 if whole else CAN_FD_SAME) for v in tried):
                 continue
             tried.append(u)
             # stuffing keeps a frame's runs to 5 bits, the bus's idle 11 or more: runs between (an error flag's
@@ -1077,7 +1083,7 @@ class DmxPlugin:
                 # lows 7 bits long fits 6 data bits, every slot 0) is no slot
                 ch = typed.chars(c.cap, typed.async_symbols_segment(c.cap, c.sv, rb.pin, s0, s1, u, rb.idle),
                                  DMX_CHAR_BITS)
-            r = UL.dmx512(ch, u)
+            r = UL.dmx512(ch, u, c.cap.n_samples)
             ck = r["checks"]
             # packets of a slot or two (a USB line's keep-alives between its idle gaps read as breaks) are no DMX512:
             # its controllers send a universe's channels, 24 and more a packet as a rule

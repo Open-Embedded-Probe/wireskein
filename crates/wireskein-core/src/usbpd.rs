@@ -190,7 +190,7 @@ struct Packet {
     row: Map<String, Value>,
 }
 
-fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
+fn packets(ch: &Channel, n: i64, rate: f64) -> Vec<Packet> {
     let mut out = vec![];
     let edges = unbias(ch);
     for (start, end, bits) in bursts(&edges, rate) {
@@ -259,9 +259,15 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
             .step_by(2)
             .map(|q| nib[q] | (nib[q + 1] << 4))
             .collect();
+        // cut by the recording's end: its bits go on there, no EOP seen
+        let cut = !eop && error.is_none() && j + 5 > bits.len() && ((n - end) as f64) < 2.0 * rate / PD_RATE.0;
         if data.len() < 6 {
-            row.insert("ok".into(), json!(false));
-            row.insert("error".into(), json!(error.unwrap_or("short")));
+            if cut {
+                row.insert("complete".into(), json!(false));
+            } else {
+                row.insert("ok".into(), json!(false));
+                row.insert("error".into(), json!(error.unwrap_or("short")));
+            }
             out.push(Packet {
                 s: start,
                 e: end,
@@ -277,7 +283,9 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
         let body = &data[..(2 + 4 * nobj).min(data.len())];
         let crc = &data[(2 + 4 * nobj).min(data.len())..(6 + 4 * nobj).min(data.len())];
         let le = |b: &[u8]| b.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64);
-        let objects: Vec<u64> = (0..nobj)
+        // (the objects read whole)
+        let there = if cut { nobj.min((data.len() - 2) / 4) } else { nobj };
+        let objects: Vec<u64> = (0..there)
             .map(|q| le(&body[(2 + 4 * q).min(body.len())..(6 + 4 * q).min(body.len())]))
             .collect();
         let name = if nobj > 0 { data_type(mtype) } else { control(mtype) };
@@ -295,7 +303,11 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
         row.insert("data_role".into(), json!(if hdr & 0x20 != 0 { "DFP" } else { "UFP" }));
         row.insert("spec_rev".into(), json!(((hdr >> 6) & 3) + 1));
         let ok = crc.len() == 4 && crc32(body) as u64 == le(crc) && eop;
-        row.insert("ok".into(), json!(ok));
+        if cut {
+            row.insert("complete".into(), json!(false));
+        } else {
+            row.insert("ok".into(), json!(ok));
+        }
         out.push(Packet {
             s: start,
             e: end,
@@ -308,7 +320,7 @@ fn packets(ch: &Channel, rate: f64) -> Vec<Packet> {
 }
 
 fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
-    let pk = packets(ch, rate);
+    let pk = packets(ch, n, rate);
     let good: Vec<&Packet> = pk.iter().filter(|p| p.ok).collect();
     // (one packet whose CRC32 holds is one)
     if good.len() < 2 && !good.iter().any(|p| p.header) {

@@ -31,7 +31,7 @@ def chars(frames: list[bytes]) -> Chars:
 
 
 def score(ch: Chars) -> float:
-    c = SimpleNamespace(cap=SimpleNamespace(rate=4e6))
+    c = SimpleNamespace(cap=SimpleNamespace(rate=4e6, n_samples=10**7))
     nodes = LinPlugin().run(c, SimpleNamespace(idle=1, pin="D0"), [((0, 10**7, UNIT), None, ch)])
     return nodes[0].total if nodes else 0.0
 

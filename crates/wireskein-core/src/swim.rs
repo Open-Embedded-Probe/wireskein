@@ -93,8 +93,11 @@ fn byte(bits: &[u8]) -> u32 {
 }
 
 /// The commands and their bytes: (row, ok, has an address).
-fn transactions(fr: &[Frame]) -> Vec<(Map<String, Value>, bool, bool)> {
+fn transactions(fr: &[Frame], n: i64) -> Vec<(Map<String, Value>, bool, bool)> {
     let mut out = vec![];
+    // whether the recording ended before a frame more could come, two of the longest's length after the last
+    let longest = fr.iter().map(|f| f.e - f.s).max().unwrap_or(0);
+    let ended = fr.last().is_some_and(|f| n - f.e < 2 * longest);
     let mut i = 0usize;
     while i < fr.len() {
         let f = &fr[i];
@@ -113,6 +116,11 @@ fn transactions(fr: &[Frame]) -> Vec<(Map<String, Value>, bool, bool)> {
         let mut ok = f.parity_ok && f.ack == 1;
         let mut addr = false;
         i += 1;
+        // (its bytes go on where the recording ends)
+        let mut cut = false;
+        if (cmd == "ROTF" || cmd == "WOTF") && i + 4 > fr.len() {
+            cut = ended;
+        }
         if (cmd == "ROTF" || cmd == "WOTF") && i + 4 <= fr.len() && fr[i..i + 4].iter().all(|x| x.bits.len() == 8) {
             let h = &fr[i..i + 4];
             let count = byte(&h[0].bits);
@@ -132,8 +140,13 @@ fn transactions(fr: &[Frame]) -> Vec<(Map<String, Value>, bool, bool)> {
                 i += 1;
             }
             row.insert("data".into(), json!(hex(&data)));
+            cut = ended && i == fr.len() && data.len() < count.max(1) as usize;
         }
-        row.insert("ok".into(), json!(ok));
+        if cut && ok {
+            row.insert("complete".into(), json!(false));
+        } else {
+            row.insert("ok".into(), json!(ok));
+        }
         out.push((row, ok, addr));
     }
     out
@@ -151,7 +164,7 @@ fn read(ch: &Channel, n: i64, k: i64) -> Option<Candidate> {
     if good < 3 || (good as f64) < GOOD * whole {
         return None;
     }
-    let tr = transactions(&fr);
+    let tr = transactions(&fr, n);
     // a host reads or writes: a ROTF / WOTF with its count and address
     if !tr.iter().any(|&(_, ok, addr)| ok && addr) {
         return None;

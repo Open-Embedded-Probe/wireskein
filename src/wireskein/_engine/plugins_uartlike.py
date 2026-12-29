@@ -34,15 +34,23 @@ def _split_on_breaks(ch):
     return out
 
 
-def lin(ch, u: float = 0.0) -> dict:
+NEXT_CHAR_BITS = 20        # a frame's next byte begins within so many bits of the one before: its own ten, the space
+
+
+def lin(ch, u: float = 0.0, n: int | None = None) -> dict:
     """LIN: break, sync 0x55, PID with parity, data, a checksum of the identifier and the data (enhanced) or of the data
-    alone (classic, LIN 1's); a header alone where no slave answers (`u`: a bit, for the frames' ends)."""
+    alone (classic, LIN 1's); a header alone where no slave answers (`u`: a bit, for the frames' ends; `n`: the recording's
+    length, for the frame its end cuts)."""
     frames, checks = [], {"sync": 0, "pid_parity": 0, "checksum": 0, "frames": 0, "alternating": 0, "silent": 0}
-    for t, v, ok, last in _split_on_breaks(ch):
+    split = _split_on_breaks(ch)
+    for i, (t, v, ok, last) in enumerate(split):
+        e = last + int(10 * u + 0.5)
+        # the recording ended before the frame's next byte could be told missing: what follows is not known
+        open_ = n is not None and i == len(split) - 1 and n - e < NEXT_CHAR_BITS * u
         if len(v) == 2 and v[0] == 0x55 and lin_pid(int(v[1]) & 0x3F) == v[1]:
             checks["silent"] += 1
-            frames.append({"s": t, "e": last + int(10 * u + 0.5), "id": int(v[1]) & 0x3F, "data": "", "ok": True,
-                           "answered": False})
+            frames.append({"s": t, "e": e, "id": int(v[1]) & 0x3F, "data": "",
+                           **({"complete": False} if open_ else {"ok": True, "answered": False})})
         if len(v) < 3:
             continue
         checks["frames"] += 1
@@ -55,7 +63,12 @@ def lin(ch, u: float = 0.0) -> dict:
         checks["sync"] += good[0]
         checks["pid_parity"] += good[1]
         checks["checksum"] += good[2]
-        frames.append({"s": t, "e": last + int(10 * u + 0.5), "id": pid & 0x3F, "data": data.hex(), "ok": all(good),
+        if open_ and good[0] and good[1] and not good[2]:
+            # (its bytes are data as far as read, the checksum not seen)
+            frames.append({"s": t, "e": e, "id": pid & 0x3F, "data": bytes(int(x) for x in v[2:]).hex(),
+                           "complete": False})
+            continue
+        frames.append({"s": t, "e": e, "id": pid & 0x3F, "data": data.hex(), "ok": all(good),
                        # (the diagnostic frames' is classic in every LIN)
                        **({"checksum": "classic"} if all(good) and not enhanced and pid & 0x3F < 0x3C else {})})
     return {"frames": frames, "checks": checks}
@@ -81,10 +94,15 @@ def rdm_ok(v) -> bool:
     return sum(int(x) for x in v[:n]) & 0xFFFF == int(v[n]) << 8 | int(v[n + 1])
 
 
-def dmx512(ch, u: float = 0.0) -> dict:
-    """DMX512: break, start code, up to 512 slots (`u`: a bit, for the packets' ends)."""
+DMX_SLOTS = 512            # a packet's, at most
+
+
+def dmx512(ch, u: float = 0.0, n: int | None = None) -> dict:
+    """DMX512: break, start code, up to 512 slots (`u`: a bit, for the packets' ends; `n`: the recording's length, for the
+    packet its end cuts)."""
     packets, checks = [], {"packets": 0, "start_code_0": 0, "rdm": 0, "framing_ok": 0, "chars": 0}
-    for t, v, ok, last in _split_on_breaks(ch):
+    split, most = _split_on_breaks(ch), 0
+    for i, (t, v, ok, last) in enumerate(split):
         if len(v) < 2:
             continue
         checks["packets"] += 1
@@ -93,6 +111,11 @@ def dmx512(ch, u: float = 0.0) -> dict:
         checks["rdm"] += rdm
         checks["framing_ok"] += int(ok.sum())
         checks["chars"] += len(ok)
-        packets.append({"s": t, "e": last + int(10 * u + 0.5), "start_code": int(v[0]),
-                        "data": bytes(int(x) for x in v[1:]).hex(), **({"ok": rdm} if v[0] == 0xCC else {})})
+        e = last + int(10 * u + 0.5)
+        # (the recording ended before its next slot could: fewer than another packet has, or than there may be)
+        cut = (n is not None and i == len(split) - 1 and n - e < NEXT_CHAR_BITS * u
+               and len(v) - 1 < (most or DMX_SLOTS) and not rdm)
+        most = max(most, len(v) - 1)
+        packets.append({"s": t, "e": e, "start_code": int(v[0]), "data": bytes(int(x) for x in v[1:]).hex(),
+                        **({"complete": False} if cut else {"ok": rdm} if v[0] == 0xCC else {})})
     return {"packets": packets, "checks": checks}

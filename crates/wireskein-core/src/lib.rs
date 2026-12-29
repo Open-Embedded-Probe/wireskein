@@ -556,7 +556,8 @@ fn jtag_given(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
     out
 }
 
-/// The 1-Wire, the DALI and the PS/2 the hints give, their first reset, frame or byte enough, as `fixed`.
+/// The 1-Wire, the DALI, the DCC, the SENT and the PS/2 the hints give, their first reset, frame, packet, message or
+/// byte enough, as `fixed`.
 fn one_given(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
     let mut out = vec![];
     for s in &h.buses {
@@ -565,6 +566,8 @@ fn one_given(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
             _ if cands.iter().any(|c| c.protocol == s.protocol && c.roles == s.roles) => None,
             "onewire" => of("dq").and_then(|c| onewire::fixed(view, c)),
             "dali" => of("dali").and_then(|c| dali::fixed(view, c)),
+            "dcc" => of("track").and_then(|c| dcc::fixed(view, c)),
+            "sent" => of("data").and_then(|c| sent::fixed(view, c)),
             "ps2" => (of("clk").zip(of("data"))).and_then(|(c, d)| ps2::fixed(view, c, d)),
             _ => None,
         };

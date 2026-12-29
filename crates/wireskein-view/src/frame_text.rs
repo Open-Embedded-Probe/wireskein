@@ -235,7 +235,10 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             }
         }
         "onewire" => {
-            it.get("presence")?;
+            // (one the recording ended before a device could answer has none)
+            if !is(it, "complete", false) {
+                it.get("presence")?;
+            }
             p.push("RESET".into());
             // (in words, where its bytes are known)
             if let Some(t) = word(it, "text") {
@@ -266,6 +269,8 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             p.extend(hex(it, "addr", 4));
             p.extend(bytes(it, "data"));
         }
+        // (one not read whole: how much of it was)
+        "dali" if it.get("data").is_none() => p.push(format!("{} bits", num(it, "bits")?)),
         "dali" => {
             let v = num(it, "data")?;
             if word(it, "kind")? == "backward" {
@@ -297,7 +302,9 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
             let address = num(it, "address");
             // (a long address takes two bytes; the last is the check's)
             let at = 1 + is(it, "long", true) as usize;
+            // (one the recording cut: its last byte is no check's)
             let said = address
+                .filter(|_| !is(it, "complete", false))
                 .and(sent.get(at..sent.len().saturating_sub(1)))
                 .and_then(names::dcc_instruction);
             if word(it, "address") == Some("idle") {
@@ -355,7 +362,7 @@ pub fn frame_text(it: &Value, protocol: &str) -> Option<(String, String)> {
         "ir_nec" => {
             if is(it, "repeat", true) {
                 p.push("repeat".into());
-            } else {
+            } else if !is(it, "complete", false) {
                 p.push(format!(
                     "addr {}",
                     hex(it, "addr", if is(it, "ext", true) { 4 } else { 2 })?
@@ -623,6 +630,8 @@ mod tests {
                 "addr 0x04 cmd 0x08",
             ),
             ("ir_nec", json!({"repeat": true}), "repeat"),
+            ("ir_nec", json!({"repeat": false, "complete": false}), "..."),
+            ("onewire", json!({"data": "", "complete": false}), "RESET ..."),
             (
                 "lin",
                 json!({"id": 0x11, "data": "", "answered": false}),
@@ -682,6 +691,13 @@ mod tests {
                 "3: 03 e4 04 e3",
             ),
             ("dcc", json!({"address": "idle", "bytes": "ff00ff", "ok": true}), "idle"),
+            (
+                "dcc",
+                json!({"address": 3, "bytes": "033f85", "complete": false}),
+                "3: 03 3f 85 ...",
+            ),
+            ("dali", json!({"bits": 5, "complete": false}), "5 bits ..."),
+            ("usb_pd", json!({"sop": "SOP", "complete": false}), "..."),
             (
                 "rgb_led",
                 json!({"s": 1, "e": 9, "led": 0, "data": "ff0000"}),

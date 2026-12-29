@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 const HALF_S: f64 = 1.0 / 2400.0;
 const TOL: f64 = 0.25; // runs within this share of a whole number of halves
+const STOP: f64 = 4.0; // the stop condition's halves: the line high as long is at rest
 const GOOD: f64 = 0.8; // frames of valid Manchester and length, this share of all at least
 
 fn address(a: u32, m: &mut Map<String, Value>) {
@@ -78,8 +79,23 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
             }
         }
         let (s0, e0) = (st[i], if j < st.len() { st[j] } else { n });
-        i = j.max(i + 1);
         let nb = bits.len() as i64 - 1;
+        // cut by the recording: begun before it (the high before is its first, shorter than the stop condition), or
+        // its bits going on where the recording ends
+        let begun = i <= 2 && k[i - 1] < STOP;
+        let open = ok && j + 1 == st.len() && k[j] < if level[j] == 1 { STOP } else { 2.0 + TOL };
+        i = j.max(i + 1);
+        if (begun || open) && nb != 16 {
+            if bits.len() > 2 {
+                out.push(obj(vec![
+                    ("s", json!(s0)),
+                    ("e", json!(e0)),
+                    ("complete", json!(false)),
+                    ("bits", json!(nb)),
+                ]));
+            }
+            continue;
+        }
         if !ok || bits.is_empty() || bits[0] != 1 || (nb != 8 && nb != 16) {
             if bits.len() > 2 {
                 out.push(obj(vec![
@@ -112,7 +128,7 @@ pub fn frames(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
 /// `least`: frames of valid Manchester to read the line by.
 fn read(ch: &Channel, n: i64, rate: f64, k: i64, least: usize) -> Option<Candidate> {
     let fr = frames(ch, n, rate);
-    let good: Vec<&Map<String, Value>> = fr.iter().filter(|f| f["ok"] == json!(true)).collect();
+    let good: Vec<&Map<String, Value>> = fr.iter().filter(|f| f.get("ok") == Some(&json!(true))).collect();
     let whole = (fr.len() - crate::pulse::cut_rows(&fr, n)) as f64;
     if good.len() < least || (good.len() as f64) < GOOD * whole {
         return None;

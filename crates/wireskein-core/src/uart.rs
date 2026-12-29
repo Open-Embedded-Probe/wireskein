@@ -1400,6 +1400,7 @@ pub const DMX_CHAR_BITS: usize = 10;
 pub const DMX_SHORT_RUNS: f64 = 0.1;
 pub const DMX_SQUARE: f64 = 0.9;
 pub const DMX_MIN_SLOTS: f64 = 8.0;
+pub const DMX_SLOTS: f64 = 512.0; // a packet's, at most
 pub const DMX_RATE_BITS: f64 = 5.0;
 pub const DMX_GRID_CHANCE: f64 = 0.5;
 pub const DMX_GRID_SPAN: f64 = 0.4;
@@ -1407,6 +1408,10 @@ pub const DMX_GRID_SPAN: f64 = 0.4;
 fn q4(n: f64) -> f64 {
     1.0 - (-n / 4.0).exp()
 }
+
+/// The next byte of a LIN frame, or slot of a DMX packet, begins within this many bits of the one before (its own ten,
+/// the space between them): one the recording ends before is open, not wrong.
+const NEXT_CHAR_BITS: f64 = 20.0;
 
 /// The bit time (in samples) that LIN's sync byte gives, the first after a break: a low run of 11 bits or more, the
 /// delimiter, then the byte 0x55's start bit and eight data bits, nine runs of a bit each.
@@ -1447,14 +1452,29 @@ fn lin_of(view: &View, line: &str, chs: &Chars, u: f64, idle: u8, k: i64) -> Opt
         count.add(&f);
         let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
         let id = v[1] & 0x3F;
+        // the recording ended before the frame's next byte could be told missing: what follows is not known
+        let open = w[1] == i64::MAX && ((view.n_samples - e) as f64) < NEXT_CHAR_BITS * u;
         if f.silent {
             silent.insert(id);
-            frames.push(json!({"s": w[0], "e": e, "id": id, "data": "", "ok": true, "answered": false}));
+            let mut one = json!({"s": w[0], "e": e, "id": id, "data": ""});
+            if open {
+                one["complete"] = json!(false);
+            } else {
+                one["ok"] = json!(true);
+                one["answered"] = json!(false);
+            }
+            frames.push(one);
             continue;
         }
         alt += v.iter().all(|&x| x == 0x55) as usize;
-        let hex: String = v[2..v.len() - 1].iter().map(|x| format!("{x:02x}")).collect();
+        let hex = |v: &[i64]| v.iter().map(|x| format!("{x:02x}")).collect::<String>();
         let ok = f.sync && f.parity && f.checksum;
+        // (its bytes are data as far as read, the checksum not seen)
+        if open && f.sync && f.parity && !ok {
+            frames.push(json!({"s": w[0], "e": e, "id": id, "data": hex(&v[2..]), "complete": false}));
+            continue;
+        }
+        let hex = hex(&v[2..v.len() - 1]);
         let mut one = json!({"s": w[0], "e": e, "id": id, "data": hex, "ok": ok});
         // (the diagnostic frames' is classic in every LIN)
         if ok && f.classic && id < 0x3C {
@@ -1527,7 +1547,7 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
     b.push(i64::MAX);
     let (mut packets, mut zero, mut framing_ok, mut nchars) = (vec![], 0usize, 0usize, 0usize);
     let mut rdms = 0usize;
-    let mut slots = vec![];
+    let mut slots: Vec<f64> = vec![];
     for w in b.windows(2) {
         let lo = chs.start.partition_point(|&s| s <= w[0]);
         let hi = chs.start.partition_point(|&s| s < w[1]);
@@ -1544,7 +1564,15 @@ fn dmx_of(view: &View, ch: &Channel, idle: u8, u: f64, k: i64) -> Option<crate::
         let hex: String = v[1..].iter().map(|x| format!("{x:02x}")).collect();
         let e = chs.start[hi - 1] + (10.0 * u + 0.5) as i64;
         let mut p = json!({"s": w[0], "e": e, "start_code": v[0], "data": hex});
-        if v[0] == 0xCC {
+        // (the recording ended before its next slot could: fewer than another packet has, or than there may be)
+        let most = slots[..slots.len() - 1]
+            .iter()
+            .copied()
+            .reduce(f64::max)
+            .unwrap_or(DMX_SLOTS);
+        if w[1] == i64::MAX && ((n - e) as f64) < NEXT_CHAR_BITS * u && slots[slots.len() - 1] < most && !rdm {
+            p["complete"] = json!(false);
+        } else if v[0] == 0xCC {
             p["ok"] = json!(rdm);
         }
         packets.push(p);

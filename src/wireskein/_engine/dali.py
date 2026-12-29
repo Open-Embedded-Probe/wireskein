@@ -13,6 +13,7 @@ DALI_HALF = 1 / 2400       # a half bit, seconds
 DALI_TOL = 0.25            # runs within this share of a whole number of halves
 EVIDENCE_BITS = 8
 DALI_GOOD = 0.8           # frames of valid Manchester and length, this share of all at least
+DALI_STOP = 4.0            # the stop condition's halves: the line high as long is at rest
 
 
 def _address(a: int) -> dict:
@@ -66,7 +67,15 @@ def frames(ch, n: int, rate: float) -> list[dict]:
                 ok = False
                 break
         s0, e0 = int(st[i]), int(st[j]) if j < len(st) else n
+        # cut by the recording: begun before it (the high before is its first, shorter than the stop condition), or
+        # its bits going on where the recording ends
+        begun = i <= 2 and k[i - 1] < DALI_STOP
+        open_ = ok and j + 1 == len(st) and k[j] < (DALI_STOP if level[j] == 1 else 2 + DALI_TOL)
         i = max(j, i + 1)
+        if (begun or open_) and len(bits) - 1 != 16:
+            if len(bits) > 2:
+                out.append({"s": s0, "e": e0, "complete": False, "bits": len(bits) - 1})
+            continue
         if not ok or not bits or bits[0] != 1 or len(bits) - 1 not in (8, 16):
             if len(bits) > 2:
                 out.append({"s": s0, "e": e0, "ok": False, "bits": len(bits) - 1})
@@ -91,10 +100,11 @@ class DaliPlugin:
             return []
         fr = frames(ch, c.cap.n_samples, rate)
         good = [f for f in fr if f.get("ok")]
-        if len(good) < 2 or len(good) < DALI_GOOD * len(fr):
+        whole = sum("ok" in f for f in fr)            # (what the recording cut is no error of the line's)
+        if len(good) < 2 or len(good) < DALI_GOOD * whole:
             return []
         # evidence in bits: each frame's halves all valid Manchester pairs at DALI's own rate, and its length 8 or 16
         info = sum(4 + (2 if f["kind"] == "forward" else 1) for f in good)
-        score = (len(good) / len(fr)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
+        score = (len(good) / whole) * (1 - 0.5 ** (info / EVIDENCE_BITS))
         return [Node("dali", {}, {"dali": ch.name}, Stream("dali.frames", fr),
                      {"frames": len(fr), "ok": len(good)}, layer_score=score, total=score)]

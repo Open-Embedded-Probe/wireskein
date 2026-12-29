@@ -30,6 +30,7 @@ pub const MIN_EDGES: usize = 12; // the fewest changes a frame has (of no data; 
 pub const GIVE_UP: usize = 16; // errors with no frame read, classic: a line of no CAN at this bit time
 pub const FD_GIVE_UP: usize = 2; // ... and at each nominal rate tried for CAN FD
 pub const SHORT_PCT: f64 = 0.05; // the shortest runs' quantile: a data phase's bit, a base for the nominal one
+const FD_SAME: f64 = 0.01; // a bit time fit twice over, within this share of one tried: the same
 pub const FD_CHECK_BITS: f64 = 4.0; // an FD frame's stuff count (three bits Gray-coded and a parity) checked
 
 fn crc15(bits: &[u8]) -> u32 {
@@ -754,16 +755,18 @@ fn fd_reading(
     let mut tried: Vec<f64> = vec![];
     let mut found = None;
     'bases: for &b0 in &bases {
-        for &m in &FD_RATIOS {
+        // each multiple twice: of the base fit as a bit of its own (a data phase's: both phases' intervals are whole
+        // ones of it), and fit itself (a data phase's intervals of 0.75 and 1.25 nominal bits pull it 5 % off: a clean
+        // line of two or three long frames went unread)
+        let fit = |u: f64| bit_time(ch, u, idle).unwrap_or(u);
+        let own = if given { b0 } else { fit(b0) };
+        for (m, whole) in FD_RATIOS.iter().flat_map(|&m| [(m, true), (m, false)]) {
             if view.rate / (b0 * m) > MAX_NOMINAL || (given && m != 1.0) {
                 continue;
             }
-            let u = if given {
-                b0
-            } else {
-                bit_time(ch, b0 * m, idle).unwrap_or(b0 * m)
-            };
-            if u < 2.0 || tried.iter().any(|&v| (u / v - 1.0).abs() < 0.03) {
+            let u = if given || whole { own * m } else { fit(b0 * m) };
+            let same = if whole { 0.03 } else { FD_SAME };
+            if u < 2.0 || tried.iter().any(|&v| (u / v - 1.0).abs() < same) {
                 continue;
             }
             tried.push(u);

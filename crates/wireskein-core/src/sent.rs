@@ -188,8 +188,9 @@ fn cleanings(ch: &Channel, msgs: &[Msg], rate: f64) -> Vec<Vec<i64>> {
 type Reading = (f64, Vec<usize>, f64);
 
 /// The reading of the messages read on a line, or None where too few are good.
-fn reading(ch: &Channel, msgs: &[Msg]) -> Option<Reading> {
-    if msgs.len() < 3 {
+/// (`least`: so many good).
+fn reading(ch: &Channel, msgs: &[Msg], least: usize) -> Option<Reading> {
+    if msgs.len() < least.min(3) {
         return None;
     }
     // a sensor's messages share its tick and its count of data nibbles: those that do are its
@@ -201,7 +202,7 @@ fn reading(ch: &Channel, msgs: &[Msg]) -> Option<Reading> {
             (m.tick_s / tick - 1.0).abs() < TICK_TOL && m.data_len == md && m.ok
         })
         .collect();
-    if good.len() < MIN || (good.len() as f64) < GOOD * msgs.len() as f64 {
+    if good.len() < least || (good.len() as f64) < GOOD * msgs.len() as f64 {
         return None;
     }
     // each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); times the share of the line's falling
@@ -213,7 +214,25 @@ fn reading(ch: &Channel, msgs: &[Msg]) -> Option<Reading> {
     Some((evidence(6.0 * good.len() as f64) * cover, good, cover))
 }
 
-fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
+/// A message the recording's end cuts: its pulses ran out there, fewer than the line's messages have (`data_len`), the
+/// next no longer than a nibble so far. Its nibbles are data as far as read, its CRC not seen: no error of the line's.
+fn cut_last(ch: &Channel, n: i64, rate: f64, msgs: &mut [Msg], data_len: usize) {
+    let falls = ch.edges.iter().zip(level_after(ch)).filter(|x| x.1 == 0);
+    let (count, last) = falls.fold((0, 0), |a, x| (a.0 + 1, *x.0));
+    let Some(m) = msgs.last_mut() else { return };
+    if m.j + 1 != count || m.data_len >= data_len || (n - last) as f64 >= NIBBLE.1 * m.tick_s * rate {
+        return;
+    }
+    m.ok = false;
+    if let (Some(Value::Array(d)), Some(crc)) = (m.row.get("data").cloned(), m.row.remove("crc")) {
+        m.row.insert("data".into(), d.into_iter().chain([crc]).collect());
+    }
+    m.row.remove("ok");
+    m.row.remove("crc_kind");
+    m.row.insert("complete".into(), json!(false));
+}
+
+fn read(ch: &Channel, n: i64, rate: f64, k: i64, least: usize) -> Option<Candidate> {
     let first = messages(ch, rate);
     if first.is_empty() {
         return None;
@@ -223,16 +242,16 @@ fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
     // beside a neighbour's crosstalk, or bouncing now and then, was held to likely by them: rust plan notes §68). The
     // best reading kept (the first of those tied)
     let lines = cleanings(ch, &first, rate);
-    let mut best: Option<(Reading, Vec<Msg>)> = reading(ch, &first).map(|r| (r, first));
+    let mut best: Option<(Reading, Vec<Msg>)> = reading(ch, &first, least).map(|r| (r, first));
     for e in &lines {
         let msgs = messages(&Channel::new(ch.name, ch.initial, e), rate);
-        if let Some(r) = reading(&Channel::new(ch.name, ch.initial, e), &msgs)
+        if let Some(r) = reading(&Channel::new(ch.name, ch.initial, e), &msgs, least)
             && best.as_ref().is_none_or(|b| r.0 > b.0.0)
         {
             best = Some((r, msgs));
         }
     }
-    let ((score, good, cover), msgs) = best?;
+    let ((score, good, cover), mut msgs) = best?;
     let good: Vec<&Msg> = good.iter().map(|&i| &msgs[i]).collect();
     let params = obj(vec![
         (
@@ -244,11 +263,13 @@ fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
             json!(mode(&good.iter().map(|m| m.data_len).collect::<Vec<_>>())),
         ),
     ]);
+    let usual = mode(&good.iter().map(|m| m.data_len).collect::<Vec<_>>());
     let ev = obj(vec![
         ("messages", json!(msgs.len())),
         ("ok", json!(good.len())),
         ("explained", json!(cover)),
     ]);
+    cut_last(ch, n, rate, &mut msgs, usual);
     let rows: Vec<Map<String, Value>> = msgs.into_iter().map(|m| m.row).collect();
     Some(candidate(
         "sent",
@@ -270,8 +291,13 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 20)
-        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.rate, k)))
+        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k, MIN)))
         .collect()
+}
+
+/// A line the hints give as SENT, one message enough.
+pub fn fixed(view: &View, ch: &Channel) -> Option<Candidate> {
+    best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k, 1))
 }
 
 #[cfg(test)]
@@ -347,7 +373,7 @@ mod tests {
         }
         bounce.sort_unstable();
         for noisy in [&xtalk, &bounce] {
-            let c = read(&Channel::new("S", 1, noisy), rate, 0).unwrap();
+            let c = read(&Channel::new("S", 1, noisy), t as i64 + 1000, rate, 0, MIN).unwrap();
             assert_eq!(c.evidence["explained"], 1.0);
             assert_eq!(c.evidence["ok"], 10);
         }

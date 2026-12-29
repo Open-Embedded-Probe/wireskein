@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 struct Speed {
     name: &'static str,
     wait_max: f64,
+    presence_max: f64,
     slot_min: f64,
     low_0_max: f64,
     low_1_min: f64,
@@ -24,6 +25,7 @@ struct Speed {
 const STANDARD: Speed = Speed {
     name: "standard",
     wait_max: 60e-6,
+    presence_max: 240e-6,
     slot_min: 61e-6,
     low_0_max: 120e-6,
     low_1_min: 1e-6,
@@ -33,6 +35,7 @@ const STANDARD: Speed = Speed {
 const OVERDRIVE: Speed = Speed {
     name: "overdrive",
     wait_max: 6e-6,
+    presence_max: 24e-6,
     slot_min: 7e-6,
     low_0_max: 16e-6,
     low_1_min: 1e-6,
@@ -314,25 +317,42 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64, asked: bool) -> Option
         }
     }
     let (score, over, r, dg) = best?;
+    // the recording ended before a device's presence pulse could be over (whether one is there is not known), or within
+    // a byte
+    let last = r.resets.len().wrapping_sub(1);
+    let ended = |i: usize, z: &Reset, s: f64| i == last && ((n - z.e) as f64) < s * rate;
     let rows: Vec<Map<String, Value>> = r
         .resets
         .iter()
-        .map(|z| {
+        .enumerate()
+        .map(|(i, z)| {
+            let p = if z.overdrive_after || z.speed.is_some() {
+                &OVERDRIVE
+            } else {
+                sp(over)
+            };
+            let unheard = !z.presence && z.bits.is_empty() && ended(i, z, 2.0 * p.wait_max + p.presence_max);
+            let cut = unheard || (!z.bits.len().is_multiple_of(8) && ended(i, z, 4.0 * p.slot_min));
             let data = to_bytes(&z.bits, true).0;
             let mut m = obj(vec![
                 ("s", json!(z.t)),
                 ("e", json!(z.e)),
                 ("reset_ticks", json!(z.reset)),
-                ("presence", json!(z.presence)),
                 ("data", json!(hex(&data))),
             ]);
+            if !unheard {
+                m.insert("presence".into(), json!(z.presence));
+            }
+            if cut {
+                m.insert("complete".into(), json!(false));
+            }
             if let Some(s) = z.speed {
                 m.insert("speed".into(), json!(s));
             }
             if z.overdrive_after {
                 m.insert("overdrive_after_bits".into(), json!(8));
             }
-            m.extend(said(&data, z.presence));
+            m.extend(said(&data, z.presence || unheard));
             m
         })
         .collect();

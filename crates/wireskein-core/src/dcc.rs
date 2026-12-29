@@ -69,8 +69,10 @@ fn address(b: &[u8], m: &mut Map<String, Value>) {
 }
 
 /// The packets on a line: {s, e, bytes, ok, address, ...}.
-pub fn packets(ch: &Channel, rate: f64) -> Vec<Map<String, Value>> {
+pub fn packets(ch: &Channel, n: i64, rate: f64) -> Vec<Map<String, Value>> {
     let (bits, at) = bits_of(ch, rate);
+    // (its last half still going on where the recording ends)
+    let on = ch.edges.last().is_some_and(|&e| ((n - e) as f64) < ZERO_HALF.1 * rate);
     let mut out = vec![];
     let mut i = 0usize;
     while i < bits.len() {
@@ -100,8 +102,14 @@ pub fn packets(ch: &Channel, rate: f64) -> Vec<Map<String, Value>> {
                 ("s", json!(at[i])),
                 ("e", json!(at[j.min(at.len() - 1)])),
                 ("bytes", json!(hex(&data))),
-                ("ok", json!(ok && end_ok && x == data[data.len() - 1])),
             ]);
+            // cut by the recording's end: its bits ran out before its end bit
+            if on && ok && j + 9 > bits.len() && bits[j.min(bits.len())..].iter().all(|&b| b == 0 || b == 1) && !end_ok
+            {
+                row.insert("complete".into(), json!(false));
+            } else {
+                row.insert("ok".into(), json!(ok && end_ok && x == data[data.len() - 1]));
+            }
             address(&data, &mut row);
             out.push(row);
         }
@@ -110,10 +118,11 @@ pub fn packets(ch: &Channel, rate: f64) -> Vec<Map<String, Value>> {
     out
 }
 
-fn read(ch: &Channel, n: i64, rate: f64, k: i64) -> Option<Candidate> {
-    let pk = packets(ch, rate);
-    let good = pk.iter().filter(|p| p["ok"] == json!(true)).count();
-    if good < 2 {
+/// `least`: packets whose check holds to read the line by.
+fn read(ch: &Channel, n: i64, rate: f64, k: i64, least: usize) -> Option<Candidate> {
+    let pk = packets(ch, n, rate);
+    let good = pk.iter().filter(|p| p.get("ok") == Some(&json!(true))).count();
+    if good < least {
         return None;
     }
     // evidence in bits: each packet's preamble (a run of 1s of DCC's halves) and its error detection byte
@@ -140,8 +149,13 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 40)
-        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k)))
+        .filter_map(|ch| best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k, 2)))
         .collect()
+}
+
+/// A track the hints give as DCC, one packet enough.
+pub fn fixed(view: &View, ch: &Channel) -> Option<Candidate> {
+    best_of_views(ch, |c, k| read(c, view.n_samples, view.rate, k, 1))
 }
 
 #[cfg(test)]
