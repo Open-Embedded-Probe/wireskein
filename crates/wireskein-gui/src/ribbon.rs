@@ -569,10 +569,10 @@ fn quick_combo(ui: &mut egui::Ui, cx: &mut Ctx, q: &Quick) {
             if !q.rows.is_empty() {
                 ui.separator();
                 ui.strong(t(cx, "start.trigger_lines"));
+                look::hint(ui, &pal, t(cx, "start.trigger_tip"));
                 if let Some(c) = trigger_rows(ui, &q.rows) {
                     picked = Some(c);
                 }
-                look::hint(ui, &pal, t(cx, "start.trigger_tip"));
             }
             if let Some(n) = &q.note {
                 look::hint(ui, &pal, n);

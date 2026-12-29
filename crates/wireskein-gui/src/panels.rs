@@ -248,10 +248,10 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
                                         None,
                                         open,
                                         |ui| {
+                                            crate::look::hint(ui, &pal, tr(cx, "start.trigger_tip"));
                                             if let Some(c) = crate::ribbon::trigger_rows(ui, &q.rows) {
                                                 cmds.push(c);
                                             }
-                                            crate::look::hint(ui, &pal, tr(cx, "start.trigger_tip"));
                                         },
                                     );
                                 }

@@ -600,8 +600,8 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; said?: string
               <ChoiceRows />
               <Show when={m().rows.length}>
                 <b>{t('start.trigger_lines')}</b>
-                <ChoiceGrid rows={m().rows.map((r) => ({ name: r.name, choices: r.choices.map((c) => ({ label: c.label, on: c.on, tip: c.tip, run: () => void runAct(c.act) })) }))} />
                 <Hint>{t('start.trigger_tip')}</Hint>
+                <ChoiceGrid rows={m().rows.map((r) => ({ name: r.name, choices: r.choices.map((c) => ({ label: c.label, on: c.on, tip: c.tip, run: () => void runAct(c.act) })) }))} />
               </Show>
             </Opens>
             <Notes />

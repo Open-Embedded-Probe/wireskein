@@ -231,6 +231,7 @@ export function StartScreen() {
             <Choices kind="trigger" />
             <Show when={quick('trigger')?.rows.length} fallback={<Hint>{quick('trigger')?.note}</Hint>}>
               <Folded name={t('start.trigger_lines')} open={!!st()?.setup?.trigger} id="start-trigger">
+                <Hint>{t('start.trigger_tip')}</Hint>
                 <ChoiceGrid
                   off={capturing()}
                   rows={(quick('trigger')?.rows ?? []).map((r) => ({
@@ -238,7 +239,6 @@ export function StartScreen() {
                     choices: r.choices.map((c) => ({ label: c.label, on: c.on, tip: c.detail, run: () => void C(c.cmd) })),
                   }))}
                 />
-                <Hint>{t('start.trigger_tip')}</Hint>
               </Folded>
             </Show>
           </Step>
