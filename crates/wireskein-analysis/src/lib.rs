@@ -1314,10 +1314,9 @@ pub fn analyze_file_asked(
     {
         return Err(at(wireskein_io::no_part(k, cap.n_parts)));
     }
-    Ok(
-        json!({"format": FORMAT, "wireskein": env!("CARGO_PKG_VERSION"), "hints": hints,
-              "capture": capture, "parts": parts}),
-    )
+    let mut out = json!({"format": FORMAT, "wireskein": env!("CARGO_PKG_VERSION"), "hints": hints, "capture": capture});
+    out["parts"] = Value::Array(parts);
+    Ok(out)
 }
 
 /// A file's SHA-256, read a block at a time.

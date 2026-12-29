@@ -506,6 +506,9 @@ pub(crate) fn join_items(per: &[(&Piece, &Value)]) -> Vec<Value> {
                 out.push(x.clone());
                 continue;
             };
+            if !(p.s <= s + p.a && s + p.a < p.e) {
+                continue;
+            }
             let mut y = x.clone();
             let o = y.as_object_mut().unwrap();
             for k in ["s", "e"] {
@@ -522,9 +525,7 @@ pub(crate) fn join_items(per: &[(&Piece, &Value)]) -> Vec<Value> {
                     o.insert(k.into(), Value::Array(v));
                 }
             }
-            if p.s <= s + p.a && s + p.a < p.e {
-                out.push(y);
-            }
+            out.push(y);
         }
     }
     out
@@ -776,23 +777,26 @@ pub fn analyze(
     if let (Some(s), Some((_, name))) = (&sink, items) {
         decode::sunk(&mut joined, s, name);
     }
-    let buses = joined
-        .get("buses")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
+    let Some(Value::Array(buses)) = joined.remove("buses") else {
+        return Err("the pieces joined without their buses".into());
+    };
     let claims: Vec<Value> = keep
         .iter()
-        .zip(&buses)
-        .map(|(c, b)| {
-            let mut d = c.as_object().unwrap().clone();
-            d.insert("result".into(), b.get("result").cloned().unwrap_or(json!({})));
+        .zip(buses)
+        .map(|(c, mut b)| {
+            let mut d: Map<String, Value> = (c.as_object().unwrap().iter())
+                .filter(|(k, _)| *k != "result")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let mut of = |k: &str| b.as_object_mut().and_then(|b| b.remove(k));
+            d.insert("result".into(), of("result").unwrap_or(json!({})));
+            let left = of("uninterpreted");
             d.insert(
                 "fit_pieces".into(),
                 b["fit"].get("pieces").cloned().unwrap_or(Value::Null),
             );
-            if let Some(u) = b.get("uninterpreted").filter(|u| crate::nonempty(u)) {
-                d.insert("uninterpreted".into(), u.clone());
+            if let Some(u) = left.filter(crate::nonempty) {
+                d.insert("uninterpreted".into(), u);
             }
             d.insert(
                 "uninterpreted_summary".into(),

@@ -1201,7 +1201,11 @@ fn part_found(
             }
         }
     }
-    out.insert("buses".into(), json!(buses));
+    // (moved, not written out anew: a long part's items are in them)
+    out.insert(
+        "buses".into(),
+        Value::Array(buses.into_iter().map(Value::Object).collect()),
+    );
     out.insert(
         "lines".into(),
         json!(
@@ -1355,43 +1359,34 @@ pub(crate) fn piece(
     if let Some(Value::Array(bs)) = o.get_mut("buses") {
         for (j, b) in spec.buses.iter().enumerate() {
             let bo = bs[j].as_object_mut().unwrap();
-            let fr: Option<Vec<Value>> = bo.get("result").and_then(|res| {
+            // the frames of the piece's own ticks: how many, and of them ok, unanswered, restored, repaired
+            let counts = bo.get("result").and_then(|res| {
                 let v = if res.get("dmi").is_some_and(|v| v.is_array()) {
                     res.get("dmi")
                 } else {
                     res.get(report::lower(&b.protocol))
                 };
-                v.and_then(|v| v.as_array()).cloned()
-            });
-            let Some(Value::Object(r)) = bo.get_mut("reading") else {
-                continue;
-            };
-            if let Some(fr) = fr {
-                let own: Vec<&Value> = fr
-                    .iter()
+                let own: Vec<&Value> = (v?.as_array()?.iter())
                     .filter(|x| {
                         x.get("s")
                             .and_then(|s| s.as_i64())
                             .is_some_and(|s| p.s <= s + p.a && s + p.a < p.e)
                     })
                     .collect();
-                r.insert("frames".into(), json!(own.len()));
-                r.insert(
-                    "ok".into(),
-                    json!(own.iter().filter(|x| x.get("ok") != Some(&json!(false))).count()),
-                );
-                r.insert(
-                    "unanswered".into(),
-                    json!(own.iter().filter(|x| x.get("answered") == Some(&json!(false))).count()),
-                );
-                r.insert(
-                    "restored".into(),
-                    json!(own.iter().filter(|x| x.get("restored").is_some()).count()),
-                );
-                r.insert(
-                    "repaired".into(),
-                    json!(own.iter().filter(|x| x.get("repaired").is_some()).count()),
-                );
+                let n = |of: &dyn Fn(&Value) -> bool| own.iter().filter(|x| of(x)).count();
+                Some([
+                    ("frames", own.len()),
+                    ("ok", n(&|x| x.get("ok") != Some(&json!(false)))),
+                    ("unanswered", n(&|x| x.get("answered") == Some(&json!(false)))),
+                    ("restored", n(&|x| x.get("restored").is_some())),
+                    ("repaired", n(&|x| x.get("repaired").is_some())),
+                ])
+            });
+            let Some(Value::Object(r)) = bo.get_mut("reading") else {
+                continue;
+            };
+            for (k, n) in counts.into_iter().flatten() {
+                r.insert(k.into(), json!(n));
             }
             if r.contains_key("same_sample")
                 && let (Some(scl), Some(sda)) = (
@@ -1801,9 +1796,9 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
     }
     let proto = out["protocol"].as_str().unwrap_or("").to_string();
     if (proto == "rvswd" || proto == "swio") && res.contains_key("dmi") && !sunk {
-        let mut m = Map::new();
-        m.insert("dmi".into(), res["dmi"].clone());
+        let mut m = Map::from_iter(res.remove_entry("dmi"));
         let dm = wireskein_core::upper::riscv_dm(&m).map(|x| x.1).unwrap_or_default();
+        res.append(&mut m);
         res.insert("dm".into(), Value::Array(dm));
     }
     out.remove("undersampled");
@@ -1955,7 +1950,7 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
         out.insert("reading".into(), Value::Object(r));
     }
     out.insert("uninterpreted_summary".into(), split::unread_summary(&uninterpreted));
-    out.insert("uninterpreted".into(), json!(uninterpreted));
+    out.insert("uninterpreted".into(), Value::Array(uninterpreted));
     out.insert("result".into(), Value::Object(res));
     out
 }
@@ -2101,7 +2096,7 @@ pub(crate) fn join_part(
             Value::Object(join_bus(&per, rate, sunk, &order))
         })
         .collect();
-    out.insert("buses".into(), json!(buses));
+    out.insert("buses".into(), Value::Array(buses));
     let mut lines = vec![];
     for (j, ln) in o0["lines"].as_array().into_iter().flatten().enumerate() {
         let mut edges = vec![];
