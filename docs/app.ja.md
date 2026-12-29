@@ -31,7 +31,7 @@ GitHub のリリースから、使い方に合わせて選びます。
   - 展開して、中の `wireskein-gui` を起動します。
   - 設定はアプリの隣の `wireskein-config` フォルダに置かれるので、USB メモリーに入れて持ち歩けます。PC には何も書きません。
 
-設定の置き場所は `wireskein-gui --where` で確かめられます。
+ターミナルからは `wireskein-gui FILE` で記録を開けます（`wireskein-rs gui FILE` でも同じです）。設定の置き場所は `wireskein-gui --where` で確かめられます。
 
 どちらにも、コマンドラインの `wireskein-rs` が入っています。`.deb` は `/usr/bin` に、ポータブル版はアプリの隣に置きます。Windows と macOS のインストーラーではアプリのフォルダの中にあり、PATH には足しません。Python の環境があるなら、`pip install wireskein` で入るコマンドラインの `wireskein` と、ブラウザで記録を見る web アプリ（`wireskein gui`）も使えます。
 

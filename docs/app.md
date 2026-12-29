@@ -31,7 +31,7 @@ From a GitHub release, choose what suits you.
   - Unpack it and start `wireskein-gui` in it.
   - Its settings stay in the `wireskein-config` folder beside it, so it can live on a USB stick. It writes nothing to the PC.
 
-`wireskein-gui --where` tells where the settings are.
+From a terminal, `wireskein-gui FILE` opens a recording, as `wireskein-rs gui FILE` does. `wireskein-gui --where` tells where the settings are.
 
 Both hold the command line, `wireskein-rs`. The `.deb` puts it in `/usr/bin`, the portable app has it beside the app. From the Windows and macOS installers it is in the app's folder, not added to PATH. With Python, `pip install wireskein` gives the `wireskein` command line and a web app to look at recordings in the browser (`wireskein gui`).
 

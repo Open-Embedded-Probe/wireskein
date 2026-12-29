@@ -8,7 +8,18 @@ import textwrap
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "crates/wireskein-cli/src/help.txt"
-PYTHONS = ("gui",)                   # not in the Rust command line
+# its own in the Rust command line: gui starts the desktop app (Python's shows the web app)
+OWN = {"gui": ("the desktop app (wireskein-gui) opened on a recording or a run", """\
+usage: {PROG} gui [FILE | RUN_DIR ...] [the app's options]
+
+starts the desktop app, wireskein-gui, with the arguments given: the one beside {PROG}, else the one on
+PATH. With the app already open, the files open in its tabs.
+
+  FILE                    a recording (.wireskein, .sr, .vcd)
+  RUN_DIR                 a test run: its directory, or its run.json
+
+`wireskein-gui --help` tells the app's options.
+""")}
 WIDTH, LEFT = 100, 26
 
 
@@ -43,9 +54,13 @@ def text() -> str:
     from wireskein.cli import _parser
     _, sub = _parser()
     whats = {c.dest: c.help or "" for c in sub._choices_actions}
-    commands = [c for c in sub.choices if c not in PYTHONS]
+    whats |= {c: what for c, (what, _) in OWN.items()}
+    commands = list(sub.choices)
     out = ["%% ", *(_row(c, whats[c], 13) for c in commands), ""]
     for c in commands:
+        if c in OWN:
+            out += [f"%% {c}", OWN[c][1]]
+            continue
         p = sub.choices[c]
         acts = [a for a in p._actions if a.help != argparse.SUPPRESS and not isinstance(a, argparse._HelpAction)]
         files, options = [a for a in acts if not a.option_strings], [a for a in acts if a.option_strings]

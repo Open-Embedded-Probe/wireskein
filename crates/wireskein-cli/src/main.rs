@@ -40,6 +40,7 @@ mod analyze;
 mod capture;
 mod files;
 mod given;
+mod gui;
 mod image;
 mod interrupt;
 mod mcp;
@@ -619,7 +620,9 @@ fn help() {
         "--definitions DIR (repeatable; WIRESKEIN_DEFINITIONS too): a definitions directory's device packs (devices/), \
          protocol tables (protocols/) and marker dialects (markers/)."
     );
-    println!("Only in Python's `wireskein`: gui, and capture from a probe only oep-client-python reaches.");
+    println!(
+        "Only in Python's `wireskein`: the screen in a browser (its gui), and capture from a probe only oep-client-python reaches."
+    );
 }
 
 /// `wireskein verify`: the lines, the summary, the report and JUnit when asked; 1 when the run fails.
@@ -895,7 +898,7 @@ fn run() -> ExitCode {
         "attach" => notes::attach(rest),
         "capture" => capture::capture(rest),
         "mcp" => mcp::mcp(rest),
-        "gui" => usage_error(cmd, "gui is not in the Rust command line yet: use `wireskein gui`"),
+        "gui" => gui::gui(rest),
         // a file named without a command
         f if !f.starts_with('-') && (f.contains(['.', '/', '\\']) || std::path::Path::new(f).is_file()) => {
             summary::summary(&args)

@@ -9,6 +9,7 @@
   convert    convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT
              ends in .sr / .vcd / .csv, else WireSkein)
   capture    capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)
+  gui        the desktop app (wireskein-gui) opened on a recording or a run
   mcp        an MCP server on stdio for AI agents: the desktop app's automation API (wireskein-gui
              --listen) and analyze / decode without it
   states     each logic line as its stretches (levels, waves) and the odd pulses between them
@@ -266,6 +267,17 @@ options:
                           1.4 or 1.4V)
   -o, --output, --out OUTPUT
                           OUT.wireskein (or OUT.sr)
+
+%% gui
+usage: {PROG} gui [FILE | RUN_DIR ...] [the app's options]
+
+starts the desktop app, wireskein-gui, with the arguments given: the one beside {PROG}, else the one on
+PATH. With the app already open, the files open in its tabs.
+
+  FILE                    a recording (.wireskein, .sr, .vcd)
+  RUN_DIR                 a test run: its directory, or its run.json
+
+`wireskein-gui --help` tells the app's options.
 
 %% mcp
 usage: {PROG} mcp [options]
