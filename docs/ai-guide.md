@@ -224,7 +224,7 @@ A recording that lost data (`complete: false`, `lost` in the file and in the sum
 
 ### 4.4 What was not read
 
-Say it plainly: "SPI read 20 transfers; 3 stretches on MISO were not read (ticks ...); the rate is short for the 10 MHz clock (capture at 50 MS/s at least)". Do not guess a byte from the waveform, a protocol from a line's look, or a cause the evidence does not show. When asked to say more than was read, say what would read it: a higher rate, a hint, the wiring.
+Say it plainly: "SPI read 20 transfers; 3 stretches on MISO were not read (ticks ...); the rate is short for the 10 MHz clock (capture at 50 MS/s at least)". Do not guess a byte from the waveform, a protocol from a line's look, or a cause the evidence does not show. When asked to say more than was read, say what would read it: a higher rate, a hint, the wiring. A bus `decode_file` was given and did not read may have `reads_as`: what its lines do read as (SCL and SDA swapped, another baud). Correct the spec by it and say so.
 
 ## 5. What not to do
 

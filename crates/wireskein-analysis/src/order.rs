@@ -278,6 +278,7 @@ const BUS: &[&str] = &[
     "result",
     "devices",
     "roles_unknown",
+    "reads_as",
     "uninterpreted",
     "empty_selections",
     "idle_ticks",
@@ -295,6 +296,7 @@ const BUS_JOINED: &[&str] = &[
     "params",
     "devices",
     "roles_unknown",
+    "reads_as",
     "empty_selections",
     "idle_ticks",
     "shared",
@@ -508,6 +510,7 @@ const PIECE: &[&str] = &["s", "e", "edges", "cut", "ratio", "read"];
 const DOUBTFUL: &[&str] = &["s", "e", "seconds", "why", "holds"];
 const NOT_CARRIED: &[&str] = &["protocol", "roles", "verdict"];
 const HOLDS: &[&str] = &["protocol", "roles", "verdict", "score", "params"];
+const READS_AS: &[&str] = &["protocol", "roles", "verdict", "params"];
 const UNDECLARED: &[&str] = &["pin", "edges", "s", "e", "bursts"];
 const SUMMARY: &[&str] = &["count", "edges", "sizes", "largest"];
 const LARGEST: &[&str] = &["s", "e", "edges"];
@@ -577,6 +580,7 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         (_, "pieces") if parent == SPLIT => K::Own(PIECE),
         (_, "doubtful") if parent == SPLIT => K::Own(DOUBTFUL),
         (_, "not_carried") if parent == SPLIT => K::Own(NOT_CARRIED),
+        (_, "reads_as") if parent == BUS || parent == BUS_JOINED => K::Own(READS_AS),
         (_, "holds") if parent == DOUBTFUL => K::Own(HOLDS),
         (_, "devices") if parent == CLAIM || parent == BUS || parent == BUS_JOINED => K::Own(DEVICE),
         (_, "evidence") if parent == DEVICE => K::Own(DEVICE_EVIDENCE),
@@ -609,7 +613,7 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
         (Value::Object(o), K::Own(order)) => {
             let mut lines = cx.lines.clone();
             let mut protocol = cx.protocol.clone();
-            if order == CLAIM || order == BUS || order == BUS_JOINED {
+            if order == CLAIM || order == BUS || order == BUS_JOINED || order == READS_AS {
                 let who = o.get("roles").or_else(|| o.get("pins"));
                 let mut rp: Vec<(String, String)> = who
                     .and_then(|r| r.as_object())

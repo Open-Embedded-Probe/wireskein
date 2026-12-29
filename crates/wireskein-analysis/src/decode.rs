@@ -1041,6 +1041,42 @@ fn bursts(e: &[i64], idle: i64) -> Vec<Vec<i64>> {
     report::split_at_gaps(e, idle)
 }
 
+/// What the lines of a bus that did not read do read as, asked nothing of them: the buses confirmed or likely on them
+/// alone (its roles the other way round, another baud, another protocol; Python's `decode._reads_as`).
+fn reads_as(
+    lines: &[Line],
+    rate: f64,
+    n: i64,
+    b: &SpecBus,
+    packs: &PackSet,
+    tables: &[Value],
+) -> Result<Vec<Value>, String> {
+    let pins = b.pin_set();
+    let mut mine: Vec<Line> = lines
+        .iter()
+        .filter(|l| pins.iter().any(|p| *p == l.name))
+        .cloned()
+        .collect();
+    mine.sort_by(|a, b| a.name.cmp(&b.name));
+    if mine.iter().all(|l| l.edges.is_empty()) {
+        return Ok(vec![]);
+    }
+    let got = read(&split::view_of(&mine, rate, n)?, &json!({}), packs, tables);
+    Ok(got
+        .up
+        .iter()
+        .map(|c| crate::claim_doc(c, "final", &mine, rate, n, None, false))
+        .filter(|d| matches!(d["verdict"].as_str(), Some("confirmed" | "likely")) && d["protocol"] != "sync_unknown")
+        .map(|d| {
+            let keep = ["protocol", "roles", "verdict", "params"].into_iter();
+            Value::Object(
+                keep.filter_map(|k| d.get(k).map(|v| (k.to_string(), v.clone())))
+                    .collect(),
+            )
+        })
+        .collect())
+}
+
 /// A part read with the spec's roles (Python's `decode._part`). strict: only the spec's protocols on the spec's pins
 /// (a piece of a long part). head: the part's keys (part, tick0, start_ns ...).
 pub fn part(
@@ -1139,8 +1175,14 @@ fn part_found(
         })
         .collect();
     shared(&mut buses, lines);
-    for b in buses.iter_mut() {
+    for (b, asked) in buses.iter_mut().zip(&spec.buses) {
         b.remove("_spans");
+        if !strict && b.get("decoded") == Some(&json!(false)) && !b.contains_key("roles_unknown") {
+            let found = reads_as(lines, rate, n, asked, &packs, &spec.tables)?;
+            if !found.is_empty() {
+                b.insert("reads_as".into(), json!(found));
+            }
+        }
     }
     out.insert("buses".into(), json!(buses));
     out.insert(

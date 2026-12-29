@@ -3,6 +3,7 @@
 //! by without a word and answer something else than was asked.
 
 use serde_json::{Map, Value};
+use wireskein_io::j::J;
 use wireskein_io::meant;
 use wireskein_view::protocols;
 
@@ -183,6 +184,60 @@ pub fn lines(hints: &Value, path: &std::path::Path, given: &str) {
     if !miss.is_empty() {
         eprintln!("note: {given}: {}", wireskein_io::not_there("lines", &miss, &there));
     }
+}
+
+/// The buses the hints name that no part was read as (Python's `given.not_read`): a line named is read as what the
+/// hint says or not at all. A bus of roles is one, a line named without a role one by itself.
+pub fn not_read(doc: &J, hints: &Value, given: &str) -> Vec<String> {
+    type Of = (String, Option<String>, Option<f64>);
+    let mut asked: Vec<((String, String), Vec<Of>)> = vec![];
+    let mut pins: Vec<(&String, &Value)> = hints["pins"].as_object().into_iter().flatten().collect();
+    pins.sort_by_key(|(l, _)| *l);
+    let word = |v: &Value| v.as_str().filter(|x| !x.is_empty()).map(str::to_string);
+    for (line, x) in pins {
+        let Some(p) = word(&x["protocol"]) else { continue };
+        let role = word(&x["role"]);
+        let key = (p, role.as_ref().map_or(format!("line {line}"), |_| String::new()));
+        let one = (line.clone(), role, x["baud"].as_f64());
+        match asked.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, of)) => of.push(one),
+            None => asked.push((key, vec![one])),
+        }
+    }
+    for (k, b) in hints["buses"].as_array().into_iter().flatten().enumerate() {
+        if let (Some(p), Some(pins)) = (word(&b["protocol"]), b["pins"].as_object()) {
+            let baud = b["params"]["baud"].as_f64();
+            let mut of: Vec<(&String, &str)> = pins.iter().filter_map(|(r, l)| Some((r, l.as_str()?))).collect();
+            of.sort();
+            let of = of.into_iter().map(|(r, l)| (l.to_string(), Some(r.clone()), baud));
+            asked.push(((p, format!("bus {k}")), of.collect()));
+        }
+    }
+    let read = |p: &str, of: &[Of]| {
+        doc.get("parts").list().iter().any(|part| {
+            part.get("claims").list().iter().any(|c| {
+                c.get("protocol").s() == Some(p)
+                    && (c.get("roles").items().iter()).any(|(_, l)| of.iter().any(|(x, _, _)| l.s() == Some(x)))
+            })
+        })
+    };
+    (asked.iter().filter(|((p, _), of)| !read(p, of)))
+        .map(|((p, _), of)| {
+            let said = of.iter().map(|(line, role, baud)| {
+                let baud = baud.map(|b| format!("{} baud", wireskein_io::pyfmt::g(b, 10)));
+                let w: Vec<String> = role.clone().into_iter().chain(baud).collect();
+                match w.is_empty() {
+                    true => line.clone(),
+                    false => format!("{line} ({})", w.join(", ")),
+                }
+            });
+            format!(
+                "note: {given}: no {p} read on {}: not as given, or too little on it; without the hint, analyze says \
+                 what is there",
+                said.collect::<Vec<_>>().join(", ")
+            )
+        })
+        .collect()
 }
 
 /// Told on stderr: a pattern of device definitions that is none's path (it picks nothing).

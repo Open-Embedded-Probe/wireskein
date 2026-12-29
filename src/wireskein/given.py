@@ -129,6 +129,32 @@ def hints(doc, given: str = "--hint", note: bool = True) -> None:
         _settings(b.get("protocol"), b.get("params"), given)
 
 
+def not_read(doc: dict, hints: dict | None, given: str = "--hint") -> list[str]:
+    """The buses the hints name that no part was read as: a line named is read as what the hint says or not at all,
+    so one that is wrong (SCL for SDA, another baud) leaves its lines in no bus. A bus of roles is one, a line named
+    without a role one by itself."""
+    asked: dict = {}
+    for line, x in sorted(((hints or {}).get("pins") or {}).items()):
+        if p := x.get("protocol"):
+            asked.setdefault((p, None if x.get("role") else line), []).append((line, x.get("role"), x.get("baud")))
+    for k, b in enumerate((hints or {}).get("buses") or []):
+        if b.get("protocol") and isinstance(b.get("pins"), dict):
+            baud = (b.get("params") or {}).get("baud")
+            asked[(b["protocol"], k)] = [(line, r, baud) for r, line in sorted(b["pins"].items())]
+    out = []
+    for (p, _), of in asked.items():
+        lines = {x[0] for x in of}
+        if any(c.get("protocol") == p and lines & set((c.get("roles") or {}).values())
+               for part in doc.get("parts", []) for c in part.get("claims", [])):
+            continue
+        said = [f"{line} ({', '.join(w)})" if (w := [*([r] if r else []), *(
+            [f"{b:.10g} baud"] if isinstance(b, (int, float)) and not isinstance(b, bool) else [])]) else line
+                for line, r, b in of]
+        out.append(f"note: {given}: no {p} read on {', '.join(said)}: not as given, or too little on it; "
+                   "without the hint, analyze says what is there")
+    return out
+
+
 def spec(doc, given: str = "--spec", note: bool = True) -> None:
     """A decode's spec as written (analysis-format §1)."""
     look = f'{{"buses": [{A_BUS}]}}'

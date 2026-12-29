@@ -312,7 +312,7 @@ def summarize(doc: dict, max_items: int = 20) -> dict:
                 if not isinstance(c, dict):
                     continue
                 e = {k: c[k] for k in ("protocol", "verdict", "score", "roles", "pins", "decoded", "params", "fit",
-                                       "reading", "device", "bus") if k in c}
+                                       "reading", "device", "bus", "reads_as") if k in c}
                 e["layers"] = _layers(c.get("result") if "result" in c else c.get("layers"), max_items)
                 if c.get("uninterpreted"):
                     e["uninterpreted"] = len(c["uninterpreted"])

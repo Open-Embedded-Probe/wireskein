@@ -552,6 +552,13 @@ def _say_findings(part: dict, prefix: str, tick_hz) -> None:
               f"{(f['e'] - f['s']) * us:g} us long", file=sys.stderr)
 
 
+def _reads_as(c: dict) -> str:
+    """What the lines of a bus not read do read as: "i2c(scl=SCL, sda=SDA) confirmed", a UART with its baud."""
+    baud = (c.get("params") or {}).get("baud")
+    at = f" at {int(baud + 0.5)} baud" if baud else ""
+    return f"{c['protocol']}({', '.join(f'{r}={p}' for r, p in c['roles'].items())}){at} {c['verdict']}"
+
+
 def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
     r = x.get("reading")
     name = (f"{prefix}{x['protocol']}("
@@ -564,6 +571,8 @@ def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
         why = None if ru else given.roles(x["protocol"], x.get("pins") or {})
         # (a bus the spec names: said, never left out)
         print(f"{name}: not read{': ' + why if why else ''}", file=sys.stderr)
+        for c in x.get("reads_as", []):
+            print(f"  its lines read as {_reads_as(c)}", file=sys.stderr)
         return
     if not r and not split:
         return
@@ -1926,6 +1935,9 @@ def _main() -> None:
         sys.exit(f"wireskein analyze: {_said(e)}")
     lost = _incomplete(args.capture, doc)
     _warn(doc, "claims")
+    if not (args.window or args.segment or args.select):
+        for m in given.not_read(doc, hints):
+            print(m, file=sys.stderr)
     missing = _missing(doc, args.require or [])
     for m in missing:
         print(m, file=sys.stderr)
