@@ -951,7 +951,8 @@ class Server:
 
     def t_read_items(self, a: dict) -> Any:
         """A claim's layer's items, a page at a time: {"total", "first", "items"}."""
-        args = ["analyze", _abs(a["path"]), "--mode", "all"]
+        name = a.get("layer")                          # (none: the claim's final layer, what the summary counts)
+        args = ["analyze", _abs(a["path"]), "--mode", "final" if name is None else "all"]
         lo, hi = a.get("from"), a.get("to")
         w = None
         if lo is not None or hi is not None:
@@ -969,11 +970,12 @@ class Server:
             raise ToolError(f"claim {k}: " + (f"the part's are {there}" if there else "no bus was found in the part"))
         c = claims[k]
         lay = {**(c.get("layers") or {}), **(c.get("result") or {})}
-        name = a.get("layer")
         if name not in lay:
             names = [n for n, v in lay.items() if isinstance(v, (list, dict))]
             if name is None and names:
-                name = names[0]
+                name = next((n for n in names if n != "errors"), names[0])
+            elif name is None:
+                raise ToolError(f"claim {k}: nothing was read of it at its last layer: name a layer, bits or frames")
             else:
                 raise ToolError(f"layer {name!r}{given.meant(str(name), names)}: the claim's layers are "
                                 f"{', '.join(names)}")
@@ -1526,9 +1528,9 @@ TOOLS: dict[str, dict] = {
     "read_items": _tool(
         "Read a bus's items, a page at a time (no app)",
         "The items of a claim's layer (claim: summarize_file's bus index; layer: its name, transactions, lines, "
-        "frames, bits, ...; the first one by default) in a range (from / to: times from the part's start), a page "
-        "at a time (first, count: 50 by default); fields keeps those keys of each item. Answers {total, first, "
-        "items}. hints as given to summarize_file, so the claims are the same.",
+        "frames, bits, ...; by default the one the summary's items counts) in a range (from / to: times from the "
+        "part's start), a page at a time (first, count: 50 by default); fields keeps those keys of each item. "
+        "Answers {total, first, items}. hints as given to summarize_file, so the claims are the same.",
         _obj({"path": {"type": "string"}, "claim": {"type": "integer", "minimum": 0, "default": 0},
               "layer": {"type": "string"}, "from": TIME, "to": TIME, "part": {"type": "integer", "minimum": 0},
               "first": {"type": "integer", "minimum": 0, "default": 0},

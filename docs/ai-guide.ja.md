@@ -131,7 +131,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 
 要約で見る所がわかったら、その項目だけを読みます。
 
-- MCP `read_items`: `path`、`claim`（要約の番号）、`layer`（層の名前: `transactions`、`lines`）、`from` / `to`（区画の先頭からの時間、`"1.5ms"`）、`first`、`count`（既定 50）、`fields`（残すキー。例 `["s", "addr", "bytes", "acks"]`）。`{"total", "first", "items": [...]}` を返します。
+- MCP `read_items`: `path`、`claim`（要約の番号）、`layer`（層の名前: `transactions`、`lines`。省くと要約の `items` が数える層）、`from` / `to`（区画の先頭からの時間、`"1.5ms"`）、`first`、`count`（既定 50）、`fields`（残すキー。例 `["s", "addr", "bytes", "acks"]`）。`{"total", "first", "items": [...]}` を返します。
 - デスクトップアプリでは `gui_rows`（`claim`、`layer`、`from` / `to`、`first`、`count`。既定は MCP 経由で 200、`/api/rows` で 1000、上限 100,000）。
 - コマンドラインでは、時間窓と層で絞って jq で取り出します。
 

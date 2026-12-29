@@ -131,7 +131,7 @@ What each choice does:
 
 When the summary shows where to look, read those items only:
 
-- MCP `read_items`: `path`, `claim` (the summary's index), `layer` (the layer's name: `transactions`, `lines`), `from` / `to` (times from the part's start, `"1.5ms"`), `first`, `count` (50 by default), `fields` (keys to keep, e.g. `["s", "addr", "bytes", "acks"]`). Answers `{"total", "first", "items": [...]}`.
+- MCP `read_items`: `path`, `claim` (the summary's index), `layer` (the layer's name: `transactions`, `lines`; without it the one the summary's `items` counts), `from` / `to` (times from the part's start, `"1.5ms"`), `first`, `count` (50 by default), `fields` (keys to keep, e.g. `["s", "addr", "bytes", "acks"]`). Answers `{"total", "first", "items": [...]}`.
 - With the desktop app: `gui_rows` (`claim`, `layer`, `from` / `to`, `first`, `count`: 200 by default through MCP, 1000 through `/api/rows`, 100,000 at most).
 - On the command line: a window and a layer, picked with jq:
 

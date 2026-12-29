@@ -239,7 +239,7 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 | `gui_summary` | アプリのタブについて同じもの（`tab`。§7.1 の `GET /api/summary`） |
 | `analyze_file` | アプリなしでファイルに `wireskein analyze` を実行する（`path`、`hints`（`"saved"` も）、`mode`、`select`（`--select` と同じパス。モードは `select`）、`part`、`window`、`pins`、`threshold`（`{NAME: V か [LOW, HIGH]}`）、`segment`、`depth`。`detail` は `summary` / `full`、`max_items`、`out`）。要約は主張ごとに層と項目の数を出す（`all` モードでも） |
 | `decode_file` | 指定（spec）を使ってファイルに `wireskein decode` を実行する（`path`、`spec`。ほかは上と同じ） |
-| `read_items` | アプリなしで主張の層の項目を 1 ページずつ読む（`path`、`claim`: 要約の番号、`layer`: 層の名前（既定は最初の層）、`from` / `to`: 区画の始まりからの時刻、`first`、`count`（既定 50）、`fields`: 残すキー、`part`、`hints`）: `{claim, protocol, layer, total, first, items}` |
+| `read_items` | アプリなしで主張の層の項目を 1 ページずつ読む（`path`、`claim`: 要約の番号、`layer`: 層の名前（既定は要約の `items` が数える層。I2C なら `transactions`）、`from` / `to`: 区画の始まりからの時刻、`first`、`count`（既定 50）、`fields`: 残すキー、`part`、`hints`）: `{claim, protocol, layer, total, first, items}` |
 | `survey_file` | `wireskein survey --json`（`path`、`bins`（既定 20）、`top`（既定 5）、`pins`、`part`） |
 | `verify_run` | テスト実行のディレクトリ、または `checks` を付けて取り込みデータのファイルに `wireskein verify` を実行する（`verify CAPTURE --checks`）: `run`、`summary`、`passed`、`results`（`detail` が `summary`（既定）なら OK 以外の結果、`full` なら全部。`fields` は残すキー。`allow_unchecked`） |
 | `list_devices` | `wireskein capture --list`（`source`: その種類だけ）: `devices`。それぞれ `source` と `label` |

@@ -607,6 +607,8 @@ def test_the_tools_for_files():
         want = truth[0]["expect"]["transactions"]
         assert r["protocol"] == "i2c" and r["total"] == len(want) and r["first"] == 0
         assert [(x["addr"], x["rw"]) for x in r["items"]] == [(t["addr"], t["rw"]) for t in want[:2]]
+        r = m.call("read_items", path=str(f), claim=k, count=1, timeout=300)["structuredContent"]
+        assert (r["layer"], r["total"]) == ("transactions", len(want))      # (no layer: what the summary counts)
         r = m.call("read_items", path=str(f), claim=k, layer="nope", timeout=300)
         assert r["isError"] and "transactions" in r["content"][0]["text"]
         sv = m.call("survey_file", path=str(f), bins=5, top=2, timeout=300)
