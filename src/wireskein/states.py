@@ -186,10 +186,12 @@ def of_file(path: str | Path, pins: list[str] | None = None, part: int | None = 
     analog channels that are digital signals (thresholds: as decode.analyze_file takes them)."""
     from . import _fileformat as fileformat, given
     from ._engine import analog, fileio
-    from .decode import _with_analog
-    if fileformat.sniff(path) is None:
+    from .decode import _load_all, _with_analog
+    path = Path(path)
+    if (kind := fileformat.sniff(path)) is None:
         raise ValueError(f"{path}: {fileformat.not_known(path)}")
-    caps = fileio.load_runs(Path(path))                # parts that follow on without a gap, as one
+    # parts that follow on without a gap, as one
+    caps = fileio.load_runs(path) if kind == "wireskein" else _load_all(path)
     if part is not None and not 0 <= part < len(caps):
         raise ValueError(f"{path}: {given.no_part(part, len(caps))}")
     there = [c.name for cap in caps for c in (*cap.channels, *cap.analog)]

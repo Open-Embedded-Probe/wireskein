@@ -286,3 +286,16 @@ def test_measures_not_there_are_told(cli, tmp_path):
     assert rc == 1 and "--markers: not JSON; give {" in err
     none.write_text('{"pin": "d", "dialect": "heading"}')
     assert run(cli, "analyze", f, "--markers", f"@{none}")[0] == 0
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_the_same_waves_are_read_alike_from_every_kind_of_file(cli, tmp_path):
+    """A command that takes a recording takes one of any kind: the states of a .vcd, a .sr and a .csv are the
+    WireSkein file's."""
+    f = tmp_path / "x.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "20k", "-o", f)[0] == 0
+    first = run(cli, "states", f)
+    assert first[0] == 0 and "level" in first[1]
+    for kind in ("sr", "vcd", "csv"):
+        assert run(cli, "convert", f, tmp_path / f"x.{kind}")[0] == 0
+        assert run(cli, "states", tmp_path / f"x.{kind}")[:2] == first[:2], kind
