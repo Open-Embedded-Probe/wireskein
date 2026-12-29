@@ -159,7 +159,7 @@ No bus or line name has to be given.
 
 **To see what is sent right after a reset**, press *● Capture* first and then reset the circuit.
 
-**To wait for something that comes at an unknown time**, use the trigger. At ④, choose a condition for a line (↑ rising edge, ↓ falling edge, H while high, L while low), and the capture is taken when that comes. A UART rests high, so ↓ catches it from its first character.
+**To wait for something that comes at an unknown time**, use the trigger. At ④, open *Wait for a change of a line…* and choose a condition for a line (↑ rising edge, ↓ falling edge, H while high, L while low), and the capture is taken when that comes. A UART rests high, so ↓ catches it from its first character.
 
 For finer settings see [Using the app](app.md#3-capturing) §3.
 
