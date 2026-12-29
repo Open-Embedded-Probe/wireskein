@@ -68,6 +68,7 @@ pub mod rgbled;
 pub mod riscv_dm;
 pub mod rvswd;
 pub mod sampled;
+mod scout;
 pub mod sdmmc;
 pub mod sdspi;
 pub mod sent;
@@ -669,6 +670,8 @@ pub struct Hints {
     pub settings: Vec<Setting>,
     /// The buses the hints name (`buses`: each one's protocol and roles, its `params` as given, maybe none)
     pub buses: Vec<Setting>,
+    /// The views an SPI's clock is read in, by the clock (`spi::Given::views`): not a caller's hint, `scout`'s
+    pub spi_views: std::collections::BTreeMap<String, u8>,
 }
 
 /// A protocol's settings on some lines (role → line), as the hints give them.
@@ -722,6 +725,17 @@ pub struct PinHint {
 }
 
 impl Hints {
+    /// Whether nothing is hinted that a reading would be narrowed by.
+    fn none(&self) -> bool {
+        self.protocols.is_empty()
+            && self.pins.is_empty()
+            && self.exclude.is_empty()
+            && self.settings.is_empty()
+            && self.buses.is_empty()
+            && self.reject.is_empty()
+            && self.groups.is_empty()
+    }
+
     pub fn from_json(v: &serde_json::Value) -> Hints {
         let mut h = Hints::default();
         let strs = |x: &serde_json::Value| -> Vec<String> {
@@ -879,11 +893,15 @@ impl Hints {
                     rise: spi_edge(&g).map(|e| e == "rise"),
                     cs_active: spi_cs_active(&g),
                     word_bits: spi_word_bits(&g),
+                    views: 0,
                 };
                 if given != spi::Given::default() {
                     out.insert(l.clone(), given);
                 }
             }
+        }
+        for (clk, &views) in &self.spi_views {
+            out.entry(clk.clone()).or_default().views = views;
         }
         out
     }
@@ -1093,8 +1111,16 @@ fn without_a_counter<'a>(view: &View<'a>, hints: &serde_json::Value) -> Option<V
     Some(of)
 }
 
+/// The claims chosen of every reading. A long part is searched in a few places first (`scout`), and read whole for what
+/// they agree on where nothing is hinted.
+fn searched(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
+    let whole = |v: &View| choose(readings(v, hints));
+    let known = Hints::from_json(hints).none().then(|| scout::claims(view, whole));
+    known.flatten().unwrap_or_else(|| whole(view))
+}
+
 fn read_once(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
-    let mut claims = choose(readings(view, hints));
+    let mut claims = searched(view, hints);
     displays_without_select(view, hints, &mut claims);
     spi::command_lines_of_claims(view, &mut claims);
     spi::quiet_lines_of_claims(view, &mut claims);
@@ -1159,14 +1185,7 @@ fn displays_without_select(view: &View, hints: &serde_json::Value, claims: &mut 
 pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
     let h = Hints::from_json(hints);
     // (a reading refused takes no line from another as well: a line's SENT refused, its UART is read)
-    if h.protocols.is_empty()
-        && h.pins.is_empty()
-        && h.exclude.is_empty()
-        && h.settings.is_empty()
-        && h.buses.is_empty()
-        && h.reject.is_empty()
-        && h.groups.is_empty()
-    {
+    if h.none() {
         return candidates(view);
     }
     let kept = View {

@@ -72,6 +72,12 @@ for quiet; `analyze` looks at every line.
 pieces), then decodes every piece with them; with none, `split.no_roles` says so.
 State across frames (the RISC-V Debug Module) is read over the pieces as one.
 
+Looking for the buses is most of an analysis' time, so 300,000 changes or more are not searched whole: three stretches
+of 25,000 changes, at the start, the middle and the end, tell which bus is on which lines, and all of it is then read
+for those buses, each on its own lines. The lines in none of them are searched by themselves, but for clocks that never
+stop. Where the stretches disagree or a bus is in doubt, the whole of it is searched after all, which takes the longest.
+With hints given it is searched as they say.
+
 ### 3.1 Options
 
 `--split KEY=VALUE,...` on `analyze` and `decode` (Python: `split=`, or `"split"` in a decode spec), `--split off` to

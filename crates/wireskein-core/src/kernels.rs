@@ -89,55 +89,73 @@ pub fn shortest_first(edges: &[i64], k: i64) -> Vec<i64> {
 
 /// `shortest_first`; `middle`: of three touching runs of a width, the middle one (a clock whose runs are about 3
 /// samples: a pulse inside a run splits it in three of a sample, the two at the ends holding the run's own edges).
+///
+/// A removal joins runs into a longer one, never a shorter: each run is looked at when its width's turn comes and not
+/// before, the short ones sorted once and those a removal makes in a heap beside them (a pass over every change for
+/// each width took a third of a noisy recording's time).
 pub fn shortest_first_middle(edges: &[i64], k: i64, middle: bool) -> Vec<i64> {
-    let mut e = edges.to_vec();
-    // the widths in turn from the shortest, skipping those no run has (a removal joins runs into a longer one, never a
-    // shorter: the same as every width from 1, and a k of hundreds of samples costs only the widths there are)
-    let mut w = 0;
-    while e.len() > 1 {
-        let Some(next) = e.windows(2).map(|p| p[1] - p[0]).filter(|&d| d > w && d < k).min() else {
-            break;
-        };
-        w = next;
-        loop {
-            if e.len() < 2 {
-                break;
+    const NONE: usize = usize::MAX;
+    let e = edges;
+    let mut short: Vec<(i64, usize)> = (1..e.len())
+        .map(|j| (e[j] - e[j - 1], j - 1))
+        .filter(|&(w, _)| w > 0 && w < k)
+        .collect();
+    if short.is_empty() {
+        return e.to_vec();
+    }
+    short.sort_unstable();
+    let mut short = short.into_iter().peekable();
+    let mut made = std::collections::BinaryHeap::new();
+    // each change's neighbours among those left
+    let mut next: Vec<usize> = (1..=e.len()).collect();
+    next[e.len() - 1] = NONE;
+    let mut prev: Vec<usize> = (0..e.len()).map(|i| i.wrapping_sub(1)).collect();
+    let mut left = vec![true; e.len()];
+    // the runs of a width by their first changes, and those of them to take out
+    let (mut runs, mut out): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
+    while let Some(w) = (short.peek().map(|x| x.0).into_iter())
+        .chain(made.peek().map(|x: &std::cmp::Reverse<(i64, usize)>| x.0.0))
+        .min()
+    {
+        runs.clear();
+        while let Some((_, i)) = short.next_if(|x| x.0 == w) {
+            runs.push(i);
+        }
+        let sorted = runs.len();
+        while made.peek().is_some_and(|x| x.0.0 == w) {
+            runs.extend(made.pop().map(|x| x.0.1));
+        }
+        if runs.len() > sorted {
+            runs.sort_unstable();
+            runs.dedup();
+        }
+        // (one a removal joined to its neighbours is of this width no more)
+        runs.retain(|&i| left[i] && next[i] != NONE && e[next[i]] - e[i] == w);
+        out.clear();
+        let mut rest = runs.as_slice();
+        while !rest.is_empty() {
+            let touching = 1 + rest.windows(2).take_while(|p| next[p[0]] == p[1]).count();
+            let (group, after) = rest.split_at(touching);
+            let from = usize::from(middle && touching == 3);
+            out.extend(group.iter().skip(from).step_by(2));
+            rest = after;
+        }
+        for &i in &out {
+            let (a, j) = (prev[i], next[i]);
+            let b = next[j];
+            (left[i], left[j]) = (false, false);
+            if a != NONE {
+                next[a] = b;
             }
-            let idx: Vec<usize> = (0..e.len() - 1).filter(|&i| e[i + 1] - e[i] == w).collect();
-            if idx.is_empty() {
-                break;
+            if b != NONE {
+                prev[b] = a;
             }
-            let mut drop = vec![false; e.len()];
-            // each run's place in its group of touching runs, and the group's size
-            let mut pos = vec![0usize; idx.len()];
-            for j in 1..idx.len() {
-                if idx[j - 1] + 1 == idx[j] {
-                    pos[j] = pos[j - 1] + 1;
-                }
+            if a != NONE && b != NONE && e[b] - e[a] < k {
+                made.push(std::cmp::Reverse((e[b] - e[a], a)));
             }
-            let mut size = vec![0usize; idx.len()];
-            for j in (0..idx.len()).rev() {
-                size[j] = if j + 1 < idx.len() && pos[j + 1] == pos[j] + 1 {
-                    size[j + 1]
-                } else {
-                    pos[j] + 1
-                };
-            }
-            for (j, &i) in idx.iter().enumerate() {
-                let keep = if middle && size[j] == 3 {
-                    pos[j] == 1
-                } else {
-                    pos[j].is_multiple_of(2)
-                };
-                if keep {
-                    drop[i] = true;
-                    drop[i + 1] = true;
-                }
-            }
-            e = e.iter().zip(&drop).filter(|&(_, &d)| !d).map(|(&x, _)| x).collect();
         }
     }
-    e
+    e.iter().zip(&left).filter(|&(_, &l)| l).map(|(&x, _)| x).collect()
 }
 
 /// Pulses shorter than `k` dropped: an edge within `k` of the previous kept edge cancels it (`kernels.deglitch`).
@@ -583,6 +601,86 @@ pub(crate) mod tests {
         let (at, mut along) = ([10, 20, 20, 30], Along::new(&[10, 20, 20, 30]));
         for v in [5, 20, 21, 40, 10, 11, 30, 0] {
             assert_eq!(along.below(v), at.partition_point(|&e| e < v), "before {v}");
+        }
+    }
+
+    /// `shortest_first_middle` as it is told: the widths in turn, a pass over every change for each.
+    fn width_by_width(edges: &[i64], k: i64, middle: bool) -> Vec<i64> {
+        let mut e = edges.to_vec();
+        // the widths in turn from the shortest, skipping those no run has (a removal joins runs into a longer one, never a
+        // shorter: the same as every width from 1, and a k of hundreds of samples costs only the widths there are)
+        let mut w = 0;
+        while e.len() > 1 {
+            let Some(next) = e.windows(2).map(|p| p[1] - p[0]).filter(|&d| d > w && d < k).min() else {
+                break;
+            };
+            w = next;
+            loop {
+                if e.len() < 2 {
+                    break;
+                }
+                let idx: Vec<usize> = (0..e.len() - 1).filter(|&i| e[i + 1] - e[i] == w).collect();
+                if idx.is_empty() {
+                    break;
+                }
+                let mut drop = vec![false; e.len()];
+                // each run's place in its group of touching runs, and the group's size
+                let mut pos = vec![0usize; idx.len()];
+                for j in 1..idx.len() {
+                    if idx[j - 1] + 1 == idx[j] {
+                        pos[j] = pos[j - 1] + 1;
+                    }
+                }
+                let mut size = vec![0usize; idx.len()];
+                for j in (0..idx.len()).rev() {
+                    size[j] = if j + 1 < idx.len() && pos[j + 1] == pos[j] + 1 {
+                        size[j + 1]
+                    } else {
+                        pos[j] + 1
+                    };
+                }
+                for (j, &i) in idx.iter().enumerate() {
+                    let keep = if middle && size[j] == 3 {
+                        pos[j] == 1
+                    } else {
+                        pos[j].is_multiple_of(2)
+                    };
+                    if keep {
+                        drop[i] = true;
+                        drop[i + 1] = true;
+                    }
+                }
+                e = e.iter().zip(&drop).filter(|&(_, &d)| !d).map(|(&x, _)| x).collect();
+            }
+        }
+        e
+    }
+
+    #[test]
+    fn short_runs_go_as_a_pass_for_each_width_takes_them() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut some = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for case in 0..3000 {
+            let (n, widest) = (some(60) as usize, 1 + some(14));
+            // (runs of nothing too: two changes at one tick)
+            let least = u64::from(case % 3 > 0);
+            let mut t = 0;
+            let e: Vec<i64> = (0..n)
+                .map(|_| {
+                    t += (least + some(widest)) as i64;
+                    t
+                })
+                .collect();
+            let k = some(20) as i64;
+            for middle in [false, true] {
+                let (is, was) = (shortest_first_middle(&e, k, middle), width_by_width(&e, k, middle));
+                assert_eq!(is, was, "{e:?} under {k}, middle {middle}");
+            }
         }
     }
 }

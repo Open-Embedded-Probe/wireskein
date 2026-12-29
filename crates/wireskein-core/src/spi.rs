@@ -1074,6 +1074,14 @@ pub struct Given {
     pub rise: Option<bool>,
     pub cs_active: Option<u8>,
     pub word_bits: Option<usize>,
+    /// The views of the clock to read it in, a bit each (`view_named`), and no other line a clock: what a search of a
+    /// stretch of the part found (`scout`). 0: every view, every clock.
+    pub views: u8,
+}
+
+/// The view of a clock a reading's `clean` names, as `Given::views` has it (0: none of them).
+pub(crate) fn view_named(clean: &str) -> u8 {
+    CLEAN_NAMES.iter().position(|n| *n == clean).map_or(0, |i| 1 << i)
 }
 
 /// How many bits of the first transfer go before its first whole word, where the capture starts inside it and holds its
@@ -1616,7 +1624,11 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         Vec<(String, String)>,
         (Vec<i64>, Vec<(usize, usize)>, Vec<String>),
     > = Default::default();
-    let (act, clocks) = crate::clocked::active(view);
+    let (act, mut clocks) = crate::clocked::active(view);
+    let views = given.values().fold(0, |v, g| v | g.views);
+    if views != 0 {
+        clocks.retain(|c| given.get(c.name).is_some_and(|g| g.views != 0));
+    }
     let once: Vec<Channel> = view
         .channels
         .iter()
@@ -1645,6 +1657,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     let mut seen: Vec<Seen> = vec![];
     for (clean, how) in cleans {
         for clk in &clocks {
+            if views != 0 && given[clk.name].views & (1 << how) == 0 {
+                continue;
+            }
             if (how == 3 || how == 4 || how == GRIDDED) && !bounced(clk.edges) {
                 continue; // the clock rebuilt from its period only where its short runs are a bounce's
             }
@@ -3041,6 +3056,7 @@ fn with_command_line(
         rise: Some(params.get("sample_edge")?.as_str()? == "rise"),
         cs_active: params.get("cs_active").and_then(|v| v.as_u64()).map(|a| a as u8),
         word_bits: None,
+        views: 0,
     };
     spare.iter().find_map(|l| {
         // (what the levels at the transfers' ends tell before any byte is read: low as two begin, or as one does where
@@ -3166,6 +3182,7 @@ fn with_quiet_line(view: &View, c: &crate::Claim, spare: &[&Channel]) -> Option<
         rise: Some(c.params.get("sample_edge")?.as_str()? == "rise"),
         cs_active: c.params.get("cs_active").and_then(|v| v.as_u64()).map(|a| a as u8),
         word_bits: None,
+        views: 0,
     };
     let shifts: Vec<i64> = {
         let ck = view.channel(clk)?;

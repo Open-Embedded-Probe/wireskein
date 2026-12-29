@@ -61,6 +61,11 @@ pub fn upper_bits<'a>(view: &View<'a>) -> Vec<&'a str> {
     if found.len() >= LINES { found } else { vec![] }
 }
 
+/// Whether a line is a clock that never stops, of `CHANGES` changes or more.
+pub fn steady_clock(c: &Channel) -> bool {
+    c.edges.len() >= CHANGES && steady(c.edges)
+}
+
 fn steady(e: &[i64]) -> bool {
     let periods = || e.windows(3).map(|w| w[2] - w[0]);
     periods().max() <= periods().min().map(|p| 2 * p)
