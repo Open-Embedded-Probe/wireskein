@@ -2,7 +2,7 @@
 //! their lines: apart, a bus on two of them cannot be read. The CSV is ours (`time_s,tick,...`), so whatever reads a
 //! recording's bytes reads it. Python's `_engine.csvjoin` makes the same.
 
-use crate::csv::{field, is_logic};
+use crate::csv::field;
 use crate::pyfmt::repr_f64;
 use crate::table::{Read, read};
 use crate::{Kind, waves};
@@ -168,9 +168,9 @@ pub fn csv(files: &[(&str, &str)], sure: bool) -> Result<(String, String), Strin
     let (names, shot) = named(&of, all.iter().map(own).collect(), sure)?;
     let mut out = String::from("time_s,tick");
     for (r, own) in all.iter().zip(&names) {
-        for ((name, col), (_, unit)) in own.iter().zip(&r.cols).zip(&r.heads) {
+        for (j, (name, (_, unit))) in own.iter().zip(&r.heads).enumerate() {
             out.push(',');
-            out += &field(&match is_logic(col) {
+            out += &field(&match r.cols.is_logic(j) {
                 true => name.clone(),
                 false => format!("{name} ({unit})"),
             });
@@ -180,9 +180,9 @@ pub fn csv(files: &[(&str, &str)], sure: bool) -> Result<(String, String), Strin
     let (num, den) = (first.tick_hz.0 as f64, first.tick_hz.1 as f64);
     for (i, t) in first.ticks.iter().enumerate() {
         out += &format!("{},{t}", repr_f64(*t as f64 * den / num));
-        for c in all.iter().flat_map(|r| &r.cols) {
+        for (r, j) in all.iter().flat_map(|r| (0..r.cols.columns()).map(move |j| (r, j))) {
             out.push(',');
-            out += &c[i];
+            out += r.cols.at(j, i);
         }
         out.push('\n');
     }

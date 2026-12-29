@@ -27,6 +27,7 @@ use crate::pyfmt::repr_f64;
 use crate::sound::TICKS_MAX;
 use crate::{Analog, Capture, Kind, Line, Part};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::path::Path;
 
 /// The most rows written: a range with more changes and samples is refused.
@@ -747,61 +748,107 @@ fn rate_of(text: &str) -> Option<(i64, i64)> {
     (n > 0).then(|| reduced(n * mult, d))
 }
 
+/// Columns' cells, a row after the other: as the text has them, not copied (a row a sample is millions).
+#[derive(Default)]
+pub struct Cells<'a> {
+    cells: Vec<Cow<'a, str>>,
+    /// a row's cells, and which of them each column is
+    width: usize,
+    of: Vec<usize>,
+}
+
+impl<'a> Cells<'a> {
+    /// None yet, of `width` columns and room for `rows`.
+    pub fn new(width: usize, rows: usize) -> Self {
+        Self {
+            cells: Vec::with_capacity(width * rows),
+            width,
+            of: (0..width).collect(),
+        }
+    }
+
+    /// The next cells.
+    pub fn extend(&mut self, row: impl Iterator<Item = Cow<'a, str>>) {
+        self.cells.extend(row);
+    }
+
+    pub fn columns(&self) -> usize {
+        self.of.len()
+    }
+
+    /// Column `j`'s cell at row `i`.
+    pub fn at(&self, j: usize, i: usize) -> &str {
+        &self.cells[i * self.width + self.of[j]]
+    }
+
+    /// Column `j`'s cells.
+    pub fn col(&self, j: usize) -> impl Iterator<Item = &str> {
+        self.cells.iter().skip(self.of[j]).step_by(self.width).map(|c| &**c)
+    }
+
+    /// Whether column `j` is a logic line's.
+    pub fn is_logic(&self, j: usize) -> bool {
+        self.col(j).all(|x| x == "0" || x == "1")
+    }
+}
+
+/// A CSV's records: their fields one after the other, and where in them each record ends.
+type Records<'a> = (Vec<Cow<'a, str>>, Vec<usize>);
+
 /// A CSV's records (RFC 4180: fields quoted with their quotes doubled, a line break inside quotes kept); a line
 /// ends at `\n` or `\r\n`. Empty lines are no record.
-fn records(text: &str) -> Result<Vec<Vec<String>>, String> {
-    let mut out = vec![];
-    let mut rec: Vec<String> = vec![];
-    let mut f = String::new();
-    let mut quoted = false;
-    let mut at_start = true;
-    let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
-        if quoted {
-            if c == '"' {
-                if it.peek() == Some(&'"') {
-                    it.next();
-                    f.push('"');
-                } else {
-                    quoted = false;
+fn records(text: &str) -> Result<Records<'_>, String> {
+    let b = text.as_bytes();
+    let (mut out, mut ends) = (vec![], vec![]);
+    // where the field starts, and the record
+    let (mut at, mut from) = (0, 0);
+    while at < b.len() {
+        let mut quoted = None;
+        if b[at] == b'"' {
+            let mut f = String::new();
+            loop {
+                let n = text[at + 1..].find('"').ok_or("a quoted field not closed")?;
+                f.push_str(&text[at + 1..at + 1 + n]);
+                at += n + 2;
+                if b.get(at) != Some(&b'"') {
+                    break;
                 }
+                f.push('"');
+            }
+            quoted = Some(f);
+        }
+        let end = (b[at..].iter())
+            .position(|&c| c == b',' || c == b'\n')
+            .map_or(b.len(), |n| at + n);
+        let line = b.get(end) == Some(&b'\n');
+        let mut f = &text[at..end];
+        if line {
+            f = f.strip_suffix('\r').unwrap_or(f);
+        }
+        out.push(match quoted {
+            Some(q) => Cow::Owned(q + f),
+            None => Cow::Borrowed(f),
+        });
+        at = end + 1;
+        if line {
+            if out.len() == from + 1 && out[from].is_empty() {
+                out.pop();
             } else {
-                f.push(c);
-            }
-            continue;
-        }
-        match c {
-            '"' if at_start => {
-                quoted = true;
-                at_start = false;
-            }
-            ',' => {
-                rec.push(std::mem::take(&mut f));
-                at_start = true;
-            }
-            '\r' if it.peek() == Some(&'\n') => {}
-            '\n' => {
-                rec.push(std::mem::take(&mut f));
-                if !(rec.len() == 1 && rec[0].is_empty()) {
-                    out.push(std::mem::take(&mut rec));
-                }
-                rec.clear();
-                at_start = true;
-            }
-            _ => {
-                f.push(c);
-                at_start = false;
+                ends.push(out.len());
+                from = out.len();
             }
         }
     }
-    if quoted {
-        return Err("a quoted field not closed".into());
+    if b.last() == Some(&b',') {
+        out.push(Cow::Borrowed(""));
     }
-    if !f.is_empty() || !rec.is_empty() {
-        rec.push(f);
-        out.push(rec);
+    if out.len() == from + 1 && out[from].is_empty() {
+        out.pop();
     }
-    Ok(out)
+    if out.len() > from {
+        ends.push(out.len());
+    }
+    Ok((out, ends))
 }
 
 pub(crate) fn gcd(a: i128, b: i128) -> i128 {
@@ -994,10 +1041,11 @@ pub fn read(text: &str) -> Result<Capture, String> {
     if !known && let Some(t) = crate::table::read(text)? {
         return build(&t.heads, &t.cols, t.ticks, t.tick_hz);
     }
-    let recs = records(rest)?;
-    let Some((head, rows)) = recs.split_first() else {
+    let (mut cells, ends) = records(rest)?;
+    let Some(&width) = ends.first() else {
         return Err("an empty CSV".into());
     };
+    let (head, rows): (Vec<String>, _) = (cells[..width].iter().map(|f| f.to_string()).collect(), ends.len() - 1);
     let foreign = if head.len() >= 2 && head[0] == "time_s" && head[1] == "tick" {
         None
     } else if !comments.is_empty() && head.first().is_some_and(|h| h == "Time(s)") {
@@ -1011,32 +1059,27 @@ pub fn read(text: &str) -> Result<Capture, String> {
                 .into(),
         );
     };
-    if rows.is_empty() {
+    if rows == 0 {
         return Err("a CSV of no rows".into());
     }
-    for (i, r) in rows.iter().enumerate() {
-        if r.len() != head.len() {
-            return Err(format!(
-                "line {}: {} fields, the head has {}",
-                i + 2,
-                r.len(),
-                head.len()
-            ));
-        }
+    if let Some(i) = ends.windows(2).position(|w| w[1] - w[0] != width) {
+        let n = ends[i + 1] - ends[i];
+        return Err(format!("line {}: {n} fields, the head has {width}", i + 2));
     }
-    if rows.len() < 2 {
+    if rows < 2 {
         return Err("a CSV of one row: no time to tell its tick rate from".into());
     }
+    drop(ends);
     let Some(foreign) = foreign else {
-        return read_ours(head, rows);
+        return read_ours(&head, cells);
     };
     // the time column: Logic 2's analog export has the time from its trigger first
     let tc = (head[0] == "Trigger [s]") as usize;
     if tc == 1 && head.get(1).is_none_or(|h| h != "Time [s]") {
         return Err("not a CSV of lines: Trigger [s] without Time [s] after it".into());
     }
-    let mut times = Vec::with_capacity(rows.len());
-    for (i, r) in rows.iter().enumerate() {
+    let mut times = Vec::with_capacity(rows);
+    for (i, r) in cells.chunks_exact(width).skip(1).enumerate() {
         let s: f64 = r[tc]
             .trim()
             .parse()
@@ -1084,35 +1127,44 @@ pub fn read(text: &str) -> Result<Capture, String> {
         }
     };
     // the value columns, names trimmed (DSView's come after a space); Logic 2's X: the level before held
-    let mut names = vec![];
-    let mut cols: Vec<Vec<String>> = vec![];
-    for j in tc + 1..head.len() {
-        let mut col: Vec<String> = rows.iter().map(|r| r[j].trim().to_string()).collect();
-        if foreign == Foreign::Logic2 {
-            if col.iter().all(|c| c == "X") {
-                continue;
+    let (mut names, mut of) = (vec![], vec![]);
+    for (j, name) in head.iter().enumerate().skip(tc + 1) {
+        let col = || (1..=rows).map(|i| i * width + j);
+        for k in col() {
+            if let t = cells[k].trim()
+                && t.len() < cells[k].len()
+            {
+                cells[k] = Cow::Owned(t.to_string());
             }
-            let mut before = col.iter().find(|c| *c != "X").cloned().unwrap_or_default();
-            for c in &mut col {
-                if c == "X" {
-                    c.clone_from(&before);
+        }
+        if foreign == Foreign::Logic2 {
+            let Some(mut before) = col().map(|k| &cells[k]).find(|c| *c != "X").cloned() else {
+                continue;
+            };
+            for k in col() {
+                if cells[k] == "X" {
+                    cells[k].clone_from(&before);
                 } else {
-                    before.clone_from(c);
+                    before.clone_from(&cells[k]);
                 }
             }
         }
-        names.push(head[j].trim().to_string());
-        cols.push(col);
+        names.push(name.trim().to_string());
+        of.push(j);
     }
+    cells.drain(..width);
+    let cols = Cells { cells, width, of };
     let unit = if foreign == Foreign::Logic2 { "V" } else { "" };
     build(&heads_of(&names, &cols, unit), &cols, ticks, tick_hz)
 }
 
-/// `read` of a CSV as `lines_csv` writes it (`time_s,tick,...`).
-fn read_ours(head: &[String], rows: &[Vec<String>]) -> Result<Capture, String> {
-    let mut times = Vec::with_capacity(rows.len());
-    let mut ticks = Vec::with_capacity(rows.len());
-    for (i, r) in rows.iter().enumerate() {
+/// `read` of a CSV as `lines_csv` writes it (`time_s,tick,...`): the head's fields and all the records', it too.
+fn read_ours(head: &[String], mut cells: Vec<Cow<str>>) -> Result<Capture, String> {
+    let width = head.len();
+    let rows = cells.len() / width - 1;
+    let mut times = Vec::with_capacity(rows);
+    let mut ticks = Vec::with_capacity(rows);
+    for (i, r) in cells.chunks_exact(width).skip(1).enumerate() {
         let at = i + 2;
         let s: f64 = r[0]
             .trim()
@@ -1134,58 +1186,45 @@ fn read_ours(head: &[String], rows: &[Vec<String>]) -> Result<Capture, String> {
         return Err("its times do not go forward: no tick rate".into());
     }
     let tick_hz = tick_rate(dt, ds);
-    let names: Vec<String> = head[2..].to_vec();
-    let cols: Vec<Vec<String>> = (2..head.len())
-        .map(|j| rows.iter().map(|r| r[j].clone()).collect())
-        .collect();
-    build(&heads_of(&names, &cols, ""), &cols, ticks, tick_hz)
-}
-
-/// Whether a column is a logic line's.
-pub(crate) fn is_logic(col: &[String]) -> bool {
-    col.iter().all(|x| x == "0" || x == "1")
+    cells.drain(..width);
+    let of = (2..width).collect();
+    let cols = Cells { cells, width, of };
+    build(&heads_of(&head[2..], &cols, ""), &cols, ticks, tick_hz)
 }
 
 /// Each column's name and unit: an analog one's from its name (`name (unit)`), else `unit`.
-fn heads_of(names: &[String], cols: &[Vec<String>], unit: &str) -> Vec<(String, String)> {
-    (names.iter().zip(cols))
+fn heads_of(names: &[String], cols: &Cells, unit: &str) -> Vec<(String, String)> {
+    (names.iter().enumerate())
         .map(
-            |(name, col)| match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
-                Some((n, u)) if !u.contains(['(', ')']) && !is_logic(col) => (n.to_string(), u.to_string()),
+            |(j, name)| match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
+                Some((n, u)) if !u.contains(['(', ')']) && !cols.is_logic(j) => (n.to_string(), u.to_string()),
                 _ => (name.clone(), unit.to_string()),
             },
         )
         .collect()
 }
 
-/// A capture of one part from the value columns (their names and units `heads`; `cols[j]`: column j's cell at each
-/// row) at the rows' ticks (from 0).
-fn build(
-    heads: &[(String, String)],
-    cols: &[Vec<String>],
-    ticks: Vec<i64>,
-    tick_hz: (i64, i64),
-) -> Result<Capture, String> {
+/// A capture of one part from the value columns (their names and units `heads`) at the rows' ticks
+/// (from 0).
+fn build(heads: &[(String, String)], cols: &Cells, ticks: Vec<i64>, tick_hz: (i64, i64)) -> Result<Capture, String> {
     let n_rows = ticks.len();
     let n_ticks = ticks[n_rows - 1] + 1;
-    let is_dig: Vec<bool> = cols.iter().map(|c| is_logic(c)).collect();
+    let is_dig: Vec<bool> = (0..cols.columns()).map(|j| cols.is_logic(j)).collect();
     let mut dig = vec![false; n_rows];
+    let changes = |j: usize, i: usize| cols.at(j, i) != cols.at(j, i - 1);
     for (i, d) in dig.iter_mut().enumerate().skip(1) {
-        *d = cols.iter().zip(&is_dig).any(|(c, &g)| g && c[i] != c[i - 1]);
+        *d = (0..).zip(&is_dig).any(|(j, &g)| g && changes(j, i));
     }
-    let end = n_rows > 1 && cols.iter().all(|c| c[n_rows - 1] == c[n_rows - 2]);
+    let end = n_rows > 1 && !(0..cols.columns()).any(|j| changes(j, n_rows - 1));
     let mut lines = vec![];
     let mut traces = vec![];
     let mut skipped = vec![];
     let mut heads = heads.to_vec();
     crate::distinct(heads.iter_mut().map(|h| &mut h.0));
-    for ((name, unit), (col, &g)) in heads.into_iter().zip(cols.iter().zip(&is_dig)) {
+    for ((name, unit), (j, &g)) in heads.into_iter().zip(is_dig.iter().enumerate()) {
         if g {
-            let initial = (col[0] == "1") as u8;
-            let edges = (1..n_rows)
-                .filter(|&i| col[i] != col[i - 1])
-                .map(|i| ticks[i])
-                .collect();
+            let initial = (cols.at(j, 0) == "1") as u8;
+            let edges = (1..n_rows).filter(|&i| changes(j, i)).map(|i| ticks[i]).collect();
             lines.push(Line {
                 name,
                 initial,
@@ -1199,7 +1238,7 @@ fn build(
         }
         let mut cells = Vec::with_capacity(n_rows);
         let mut seen = false;
-        for (i, c) in col.iter().enumerate() {
+        for (i, c) in cols.col(j).enumerate() {
             let c = c.trim();
             if c.is_empty() {
                 if seen {

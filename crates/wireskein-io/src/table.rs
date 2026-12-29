@@ -16,7 +16,7 @@
 //! sample); other times are read to the nanosecond, a row where something changes. Python's `_engine.csvtable` reads the
 //! same.
 
-use crate::csv::{gcd, reduced};
+use crate::csv::{Cells, gcd, reduced};
 use crate::pyfmt::repr_f64;
 use std::borrow::Cow;
 
@@ -39,6 +39,9 @@ const INTERVALS: [&str; 5] = ["sample interval", "xinc", "x inc", "x increment",
 
 /// A decimal number as written, nothing else (`inf`, `1_000`, `0x10`).
 fn number(s: &str) -> Option<f64> {
+    if let [c @ b'0'..=b'9'] = s.as_bytes() {
+        return Some((c - b'0') as f64); // (a logic line's, most of them)
+    }
     let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
     let (m, e) = match s.split_once(['e', 'E']) {
         Some((m, e)) => (m, Some(e)),
@@ -59,24 +62,22 @@ fn number(s: &str) -> Option<f64> {
     s.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-/// A line's fields without the empty ones at its end; a decimal comma made a point.
-fn split(line: &str, d: char) -> Vec<String> {
-    let mut out: Vec<String> = line
-        .split(d)
-        .map(|f| f.trim().trim_matches('"').trim().to_string())
-        .collect();
-    while out.last().is_some_and(String::is_empty) {
+/// A line's fields without the empty ones at its end; a decimal comma made a point. As the line has them, not copied:
+/// a table of a row a sample has millions.
+fn split<'a>(line: &'a str, d: char, out: &mut Vec<Cow<'a, str>>) {
+    out.clear();
+    out.extend((line.split(d)).map(|f| Cow::Borrowed(f.trim().trim_matches('"').trim())));
+    while out.last().is_some_and(|f| f.is_empty()) {
         out.pop();
     }
     if d != ',' {
-        for f in &mut out {
+        for f in out.iter_mut().filter(|f| f.bytes().filter(|&c| c == b',').count() == 1) {
             let p = f.replace(',', ".");
             if number(&p).is_some() {
-                *f = p;
+                *f = Cow::Owned(p);
             }
         }
     }
-    out
 }
 
 fn bare(s: &str) -> String {
@@ -210,9 +211,14 @@ fn rate_of(line: &str) -> Option<Option<f64>> {
 
 /// The numbers' rows and what the lines before them say.
 #[derive(Default)]
-struct Table {
-    /// (line number, fields)
-    rows: Vec<(usize, Vec<String>)>,
+struct Table<'l, 'a> {
+    /// (line number, line): its fields read from it each time (`row`)
+    rows: &'l [(usize, &'a str)],
+    /// what the fields are apart by
+    d: char,
+    /// the fields before the numbers' own
+    skip: usize,
+    /// the fields of a row
     n: usize,
     names: Vec<String>,
     units: Vec<String>,
@@ -224,32 +230,45 @@ struct Table {
     timed: bool,
 }
 
-impl Table {
-    fn new(lines: &[(usize, &str)], d: char) -> Self {
-        let rows: Vec<(usize, Vec<String>)> = lines.iter().map(|&(at, x)| (at, split(x, d))).collect();
+impl<'l, 'a> Table<'l, 'a> {
+    fn new(lines: &'l [(usize, &'a str)], d: char) -> Self {
+        let mut r = vec![];
+        split(lines[lines.len() - 1].1, d, &mut r);
         // (words beside the numbers of the first rows)
-        let skip = rows[rows.len() - 1].1.iter().position(|f| !f.is_empty()).unwrap_or(0);
-        let mut cut: Vec<(usize, Vec<String>)> = rows
-            .iter()
-            .map(|(at, r)| (*at, r.get(skip..).unwrap_or_default().to_vec()))
-            .collect();
-        let numbers = |r: &[String]| {
-            r.first().is_some_and(|f| !f.is_empty()) && r.iter().all(|f| f.is_empty() || number(f).is_some())
-        };
-        let first = (cut.windows(2)).position(|w| numbers(&w[0].1) && numbers(&w[1].1) && w[0].1.len() == w[1].1.len());
-        let Some(first) = first else {
+        let skip = r.iter().position(|f| !f.is_empty()).unwrap_or(0);
+        // the first of two rows of as many numbers
+        let mut last = None;
+        let first = lines.iter().position(|(_, x)| {
+            split(x, d, &mut r);
+            let r = r.get(skip..).unwrap_or_default();
+            let numbers =
+                r.first().is_some_and(|f| !f.is_empty()) && r.iter().all(|f| f.is_empty() || number(f).is_some());
+            let n = numbers.then_some(r.len());
+            std::mem::replace(&mut last, n) == n && n.is_some()
+        });
+        let Some(first) = first.map(|i| i - 1) else {
             return Self::default();
         };
         let mut t = Self {
-            rows: cut.split_off(first),
+            rows: &lines[first..],
+            d,
+            skip,
             timed: true,
             ..Self::default()
         };
-        t.n = t.rows[0].1.len();
+        t.row(0, &mut r);
+        t.n = r.len();
+        // the lines before, and the first of the numbers' where words stand beside them
+        let said: Vec<Vec<String>> = (lines[..(first + if skip > 0 { 20 } else { 0 }).min(lines.len())].iter())
+            .map(|(_, x)| {
+                split(x, d, &mut r);
+                r.iter().map(|f| f.to_string()).collect()
+            })
+            .collect();
         let rate = lines[..first].iter().find_map(|(_, x)| rate_of(x).flatten());
-        let mut before: Vec<Vec<String>> = (cut.into_iter().zip(lines))
+        let mut before: Vec<Vec<String>> = (said[..first].iter().zip(lines))
             .filter(|(_, (_, x))| rate_of(x).is_none())
-            .map(|((_, r), _)| r)
+            .map(|(r, _)| r.get(skip..).unwrap_or_default().to_vec())
             .collect();
         // the units' line and the names'
         let values = |r: &[String]| r.iter().take(t.n).skip(1).cloned().collect::<Vec<_>>();
@@ -267,7 +286,7 @@ impl Table {
         }
         // (a data frame's own numbers of the rows)
         if t.names.len() == t.n && t.n > 2 && t.rows_numbered() {
-            t.rows.iter_mut().for_each(|(_, r)| drop(r.remove(0)));
+            t.skip += 1;
             t.names.remove(0);
             t.units.drain(..t.units.len().min(1));
             t.n -= 1;
@@ -288,20 +307,19 @@ impl Table {
             let head = t.names.first().map(|n| n.to_lowercase()).unwrap_or_default();
             t.timed = ["time", "x", "second"].iter().any(|w| head.starts_with(w));
         }
-        let said = &rows[..(first + if skip > 0 { 20 } else { 0 }).min(rows.len())];
         if t.step.is_none() {
             let key = |r: &[String]| {
                 r.first()
                     .is_some_and(|f| INTERVALS.contains(&f.trim_end_matches(':').trim().to_lowercase().as_str()))
             };
-            if let Some((_, r)) = said.iter().find(|(_, r)| key(r)) {
+            if let Some(r) = said.iter().find(|r| key(r)) {
                 t.step = (r[1..].iter()).find_map(|f| number(f.rsplit(':').next().unwrap_or("").trim()));
                 t.timed = t.n > 1;
             }
         }
         if let (None, Some(rate)) = (t.step, rate) {
             t.step = Some(1.0 / rate);
-            let at: Vec<f64> = t.rows.iter().filter_map(|(_, r)| number(r.first()?)).collect();
+            let at = t.firsts();
             let name = t.names.first().map(|n| n.trim().to_lowercase()).unwrap_or_default();
             t.counted = COUNTS.contains(&name.as_str());
             let on = at.iter().any(|v| *v != 0.0 && *v != 1.0) || !at.contains(&0.0) || !at.contains(&1.0);
@@ -312,14 +330,37 @@ impl Table {
         }
         t.step = t.step.filter(|&s| s > 0.0);
         if t.names.is_empty() && skip > 0 && t.n == 2 {
-            let of = said
-                .iter()
-                .find(|(_, r)| r.len() > 1 && r[0].to_lowercase() == "source");
-            if let Some((_, r)) = of.filter(|(_, r)| !r[1].is_empty()) {
+            let of = said.iter().find(|r| r.len() > 1 && r[0].to_lowercase() == "source");
+            if let Some(r) = of.filter(|r| !r[1].is_empty()) {
                 t.names = vec![String::new(), r[1].clone()];
             }
         }
         t
+    }
+
+    /// Row `i`'s fields.
+    fn row(&self, i: usize, out: &mut Vec<Cow<'a, str>>) {
+        split(self.rows[i].1, self.d, out);
+        out.drain(..self.skip.min(out.len()));
+    }
+
+    /// Whether every row's first field (None: it has no fields) is so.
+    fn every(&self, so: impl Fn(Option<&str>) -> bool) -> bool {
+        let mut r = vec![];
+        (0..self.rows.len()).all(|i| {
+            self.row(i, &mut r);
+            so(r.first().map(|f| &**f))
+        })
+    }
+
+    /// The numbers among the rows' first fields.
+    fn firsts(&self) -> Vec<f64> {
+        let mut r = vec![];
+        let of = (0..self.rows.len()).filter_map(|i| {
+            self.row(i, &mut r);
+            number(r.first()?)
+        });
+        of.collect()
     }
 
     /// Whether the first column numbers the rows, the times in the second.
@@ -330,12 +371,14 @@ impl Table {
         (first.is_empty() || COUNTS.contains(&first.as_str()))
             && self.units.first().is_none_or(String::is_empty)
             && (times || seconds(&bare(name)).or(seconds(&unit_word(name))).is_some())
-            && self.rows.iter().all(|(_, r)| r.first().is_some_and(|f| count(f)))
+            && self.every(|f| f.is_some_and(count))
     }
 
     /// The first row's time in seconds, 0 where the file has none.
     fn start(&self) -> f64 {
-        let first = self.rows.first().and_then(|(_, r)| number(r.first()?)).unwrap_or(0.0);
+        let mut r = vec![];
+        self.row(0, &mut r);
+        let first = r.first().and_then(|f| number(f)).unwrap_or(0.0);
         let head = (self.names.iter()).position(|n| n.to_lowercase() == "start");
         match self.step {
             Some(step) if self.counted => {
@@ -354,8 +397,7 @@ impl Table {
         let said = self.step.is_some()
             || (["time", "x", "second"].iter()).any(|w| name.to_lowercase().starts_with(w))
             || self.unit().is_some();
-        let level = |r: &[String]| (r.first()).is_none_or(|f| matches!(number(f), Some(v) if v == 0.0 || v == 1.0));
-        !said && self.rows.iter().all(|(_, r)| level(r))
+        !said && self.every(|f| f.is_none_or(|f| matches!(number(f), Some(v) if v == 0.0 || v == 1.0)))
     }
 
     fn ok(&self) -> bool {
@@ -417,24 +459,29 @@ impl Table {
             && self.step.is_none()
             && (self.names.first()).is_some_and(|n| COUNTS.contains(&n.trim().to_lowercase().as_str()))
             && self.unit().is_none()
-            && self.rows.iter().all(|(_, r)| r.first().is_none_or(|f| count(f)))
+            && self.every(|f| f.is_none_or(count))
     }
 }
 
-fn table(text: &str, whole: bool) -> Option<Table> {
-    let mut lines: Vec<(usize, &str)> = (text.split('\n').enumerate())
+/// A text's lines that are not empty, each with its number. `whole`: to the end, else cut in the middle of the last.
+fn lines_of(text: &str, whole: bool) -> Vec<(usize, &str)> {
+    let text = match whole {
+        true => text,
+        false => text.rsplit_once('\n').map_or("", |x| x.0),
+    };
+    (text.split('\n').enumerate())
         .map(|(k, x)| (k + 1, x.trim_end_matches('\r')))
-        .collect();
-    if !whole {
-        lines.pop(); // (cut in the middle)
-    }
-    lines.retain(|(_, x)| !x.trim().is_empty());
+        .filter(|(_, x)| !x.trim().is_empty())
+        .collect()
+}
+
+fn table<'l, 'a>(lines: &'l [(usize, &'a str)]) -> Option<Table<'l, 'a>> {
     if lines.len() < 2 {
         return None;
     }
     let mut one = None;
     for d in ['\t', ';', ','] {
-        let t = Table::new(&lines, d);
+        let t = Table::new(lines, d);
         if t.ok() {
             if t.n >= 2 {
                 return Some(t);
@@ -473,19 +520,21 @@ pub fn looks_like(bytes: &[u8]) -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(b);
-    let Some(t) = table(text.strip_prefix('\u{feff}').unwrap_or(&text), b.len() < HEAD) else {
+    let lines = lines_of(text.strip_prefix('\u{feff}').unwrap_or(&text), b.len() < HEAD);
+    let Some(t) = table(&lines) else {
         return false;
     };
-    let at: Vec<f64> = t.rows.iter().filter_map(|(_, r)| number(r.first()?)).collect();
+    let at = t.firsts();
     !t.timed || at.is_sorted() && at[0] < at[at.len() - 1]
 }
 
 /// The worth of the last digit each time is written with: of those with an exponent each its own, of the others the
 /// finest (zeros at the end may be left out).
-pub(crate) fn quanta(texts: &[&str]) -> Vec<f64> {
+pub(crate) fn quanta<S: AsRef<str>>(texts: &[S]) -> Vec<f64> {
     let each: Vec<(bool, i32)> = texts
         .iter()
         .map(|s| {
+            let s = s.as_ref();
             let (m, e) = s.split_once(['e', 'E']).unwrap_or((s, ""));
             let part = m.split_once('.').map_or(0, |(_, p)| p.len() as i32);
             (!e.is_empty(), e.parse::<i32>().unwrap_or(0) - part)
@@ -523,10 +572,10 @@ pub(crate) fn round_rate(rate: f64, off: f64) -> (i64, i64) {
 }
 
 /// Such a table's value columns at its rows' ticks.
-pub struct Read {
+pub struct Read<'a> {
     /// each column's name and unit
     pub heads: Vec<(String, String)>,
-    pub cols: Vec<Vec<String>>,
+    pub cols: Cells<'a>,
     /// from 0
     pub ticks: Vec<i64>,
     pub tick_hz: (i64, i64),
@@ -535,11 +584,18 @@ pub struct Read {
 }
 
 /// The table read; None: the text is none.
-pub fn read(text: &str) -> Result<Option<Read>, String> {
-    let Some(t) = table(text, true) else {
+pub fn read(text: &str) -> Result<Option<Read<'_>>, String> {
+    let lines = lines_of(text, true);
+    let Some(t) = table(&lines) else {
         return Ok(None);
     };
-    for (at, r) in &t.rows {
+    let from = t.timed as usize;
+    let of: Vec<_> = (from..t.n).map(|j| t.column(j)).collect();
+    let mut cols = Cells::new(of.len(), t.rows.len());
+    let mut texts = Vec::with_capacity(if from > 0 { t.rows.len() } else { 0 });
+    let mut r = vec![];
+    for (i, (at, _)) in t.rows.iter().enumerate() {
+        t.row(i, &mut r);
         if r.len() != t.n {
             return Err(format!(
                 "line {at}: {} fields, the first numbers' line has {}",
@@ -553,6 +609,15 @@ pub fn read(text: &str) -> Result<Option<Read>, String> {
         if r[0].is_empty() {
             return Err(format!("line {at}: its first field is empty"));
         }
+        let mut row = r.drain(..);
+        texts.extend(row.by_ref().take(from));
+        cols.extend(
+            row.zip(&of)
+                .map(|(f, (_, _, by))| match (*by != 1.0).then(|| number(&f)).flatten() {
+                    Some(v) => Cow::Owned(repr_f64(v * by)),
+                    None => f,
+                }),
+        );
     }
     if t.only_counts() {
         return Err(format!(
@@ -566,7 +631,6 @@ pub fn read(text: &str) -> Result<Option<Read>, String> {
     let (ticks, tick_hz) = match t.step {
         Some(step) if !t.timed => (each(), round_rate(1.0 / step, 1e-9)),
         _ => {
-            let texts: Vec<&str> = t.rows.iter().map(|(_, r)| r[0].as_str()).collect();
             let unit = t.step.filter(|_| t.counted).unwrap_or_else(|| t.seconds());
             let x: Vec<f64> = texts.iter().filter_map(|s| number(s)).collect();
             if let Some(i) = (1..n).find(|&i| x[i] < x[i - 1]) {
@@ -604,21 +668,8 @@ pub fn read(text: &str) -> Result<Option<Read>, String> {
             }
         }
     };
-    let (mut heads, mut cols) = (vec![], vec![]);
-    for j in t.timed as usize..t.n {
-        let (name, unit, by) = t.column(j);
-        heads.push((name, unit));
-        cols.push(
-            (t.rows.iter())
-                .map(|(_, r)| match number(&r[j]) {
-                    Some(v) if by != 1.0 => repr_f64(v * by),
-                    _ => r[j].clone(),
-                })
-                .collect(),
-        );
-    }
     Ok(Some(Read {
-        heads,
+        heads: of.into_iter().map(|(name, unit, _)| (name, unit)).collect(),
         cols,
         ticks,
         tick_hz,
@@ -630,7 +681,7 @@ pub fn read(text: &str) -> Result<Option<Read>, String> {
 mod tests {
     use super::*;
 
-    fn read_of(text: &str) -> Read {
+    fn read_of(text: &str) -> Read<'_> {
         assert!(looks_like(text.as_bytes()), "{text}");
         read(text).unwrap().unwrap()
     }
@@ -654,7 +705,7 @@ mod tests {
             let r = read_of(&text);
             assert_eq!(r.heads, [("CH1".to_string(), "V".to_string())], "{text}");
             assert_eq!((r.tick_hz, r.ticks.len()), ((2_500_000, 1), 4), "{text}");
-            let got: Vec<f64> = r.cols[0].iter().map(|c| c.parse().unwrap()).collect();
+            let got: Vec<f64> = r.cols.col(0).map(|c| c.parse().unwrap()).collect();
             assert_eq!(got, v, "{text}");
         }
     }

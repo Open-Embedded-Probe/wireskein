@@ -448,20 +448,36 @@ pub fn packed_edges(data: &[u8], n: usize, step: i64, phase: i64) -> (u8, Vec<i6
 /// The samples of `data`'s first n (packed as `packed_edges` has them, n of them there) that differ from the one
 /// before, the first from `level`, which is the last one's after: 64 at a time, a stretch without a change passed over.
 pub(crate) fn flips(data: &[u8], n: usize, level: &mut u8, mut at: impl FnMut(usize)) {
-    for (i, eight) in data[..n.div_ceil(8)].chunks(8).enumerate() {
-        let mut w = [0u8; 8];
-        w[..eight.len()].copy_from_slice(eight);
-        let w = u64::from_le_bytes(w);
-        let here = (n - 64 * i).min(64);
-        let mut d = w ^ (w << 1 | *level as u64);
-        if here < 64 {
-            d &= (1 << here) - 1;
+    let data = &data[..n.div_ceil(8)];
+    let mut from = 0;
+    while from < data.len() {
+        // (512 samples as the one before: most of a line that hardly changes)
+        if let Some(block) = data[from..].first_chunk::<64>() {
+            let still = (*level as u64).wrapping_neg();
+            let of = block.as_chunks::<8>().0.iter();
+            if of.fold(0, |d, c| d | (u64::from_le_bytes(*c) ^ still)) == 0 {
+                from += 64;
+                continue;
+            }
         }
-        *level = (w >> (here - 1)) as u8 & 1;
-        while d != 0 {
-            at(64 * i + d.trailing_zeros() as usize);
-            d &= d - 1;
+        let to = (from + 64).min(data.len());
+        for (i, eight) in (from / 8..).zip(data[from..to].chunks(8)) {
+            let w = match eight.first_chunk() {
+                Some(c) => u64::from_le_bytes(*c),
+                None => eight.iter().rfold(0, |w, &b| w << 8 | b as u64),
+            };
+            let here = (n - 64 * i).min(64);
+            let mut d = w ^ (w << 1 | *level as u64);
+            if here < 64 {
+                d &= (1 << here) - 1;
+            }
+            *level = (w >> (here - 1)) as u8 & 1;
+            while d != 0 {
+                at(64 * i + d.trailing_zeros() as usize);
+                d &= d - 1;
+            }
         }
+        from = to;
     }
 }
 
