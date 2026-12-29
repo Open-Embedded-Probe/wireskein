@@ -96,6 +96,40 @@ pub(crate) fn extra_of<R: Read + std::io::Seek>(z: &mut zip::ZipArchive<R>) -> R
     })
 }
 
+/// The samples of `data` (`unitsize` bytes each, the lowest first) with their index, those alone that differ from the
+/// one before when `changed` (`last`: the sample before the first, None at the start; the last one after). Samples all
+/// as the one before them are passed over 64 at a time, then 8.
+pub(crate) fn each_sample(
+    data: &[u8],
+    unitsize: usize,
+    changed: bool,
+    last: &mut Option<u64>,
+    mut at: impl FnMut(usize, u64),
+) {
+    let n = data.len() / unitsize;
+    let still = |i: usize, many: usize| {
+        i > 0 && i + many <= n && {
+            let (a, long) = (i * unitsize, many * unitsize);
+            data[a..a + long] == data[a - unitsize..a - unitsize + long]
+        }
+    };
+    let mut i = 0;
+    while i < n {
+        let over = [64, 8].into_iter().find(|&k| still(i, k));
+        if let Some(many) = over.filter(|_| changed && i.is_multiple_of(8)) {
+            i += many;
+            continue;
+        }
+        let s = &data[i * unitsize..(i + 1) * unitsize];
+        let v = s.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64);
+        if !changed || *last != Some(v) {
+            *last = Some(v);
+            at(i, v);
+        }
+        i += 1;
+    }
+}
+
 /// A sigrok session read from a reader (a file on disk: its chunks decompressed as they are read).
 pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
     let mut z = zip::ZipArchive::new(r).map_err(|e| e.to_string())?;
@@ -174,17 +208,10 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
             }
             carry.extend_from_slice(&buf[..got]);
             let whole = carry.len() / unitsize * unitsize;
-            for s in carry[..whole].chunks_exact(unitsize) {
-                let v = s.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64);
-                if first_sample.is_none() {
-                    first_sample = Some(v);
-                }
-                // the same sample as the one before: no line of one tick a sample changes (most of a capture)
-                if every_tick && last == Some(v) {
-                    idx += 1;
-                    continue;
-                }
-                last = Some(v);
+            // (the samples as the one before passed over where every line is of one tick a sample: most of a capture)
+            each_sample(&carry[..whole], unitsize, every_tick, &mut last, |i, v| {
+                let idx = idx + i as i64;
+                first_sample.get_or_insert(v);
                 for (st, &(b, _, step, phase)) in state.iter_mut().zip(&plan) {
                     if idx < phase || (idx - phase) % step != 0 {
                         continue;
@@ -202,8 +229,8 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
                         _ => {}
                     }
                 }
-                idx += 1;
-            }
+            });
+            idx += (whole / unitsize) as i64;
             carry.drain(..whole);
         }
     }
@@ -369,4 +396,42 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
             skipped,
         }],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_samples_that_differ_are_told_however_they_are_cut() {
+        // stretches of no pattern between ones that hold their sample
+        let mut x = 99u64;
+        let mut next = |of: u64| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) % of
+        };
+        for unitsize in [1, 2, 3] {
+            let mut samples: Vec<u64> = vec![];
+            while samples.len() < 5000 {
+                let v = next(1 << (8 * unitsize));
+                let long = if next(3) == 0 { next(400) } else { next(12) };
+                samples.extend(std::iter::repeat_n(v, 1 + long as usize));
+            }
+            let bytes: Vec<u8> = (samples.iter())
+                .flat_map(|v| v.to_le_bytes()[..unitsize].to_vec())
+                .collect();
+            let mut want: Vec<(usize, u64)> = samples.iter().copied().enumerate().collect();
+            let mut all = vec![];
+            each_sample(&bytes, unitsize, false, &mut None, |i, v| all.push((i, v)));
+            assert_eq!(all, want);
+            want.dedup_by_key(|(_, v)| *v);
+            for piece in [1, 7, 8, 100, 9000] {
+                let (mut last, mut got) = (None, vec![]);
+                for (k, d) in bytes.chunks(piece * unitsize).enumerate() {
+                    each_sample(d, unitsize, true, &mut last, |i, v| got.push((k * piece + i, v)));
+                }
+                assert_eq!(got, want, "{unitsize} bytes a sample, {piece} at a time");
+            }
+        }
+    }
 }

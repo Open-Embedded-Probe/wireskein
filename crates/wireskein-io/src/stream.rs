@@ -370,12 +370,11 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
     let init = initial.clone();
     std::thread::spawn(move || {
         const SAMPLES: usize = 1 << 20;
-        // the samples passed over at once where the lines are still
-        const MANY: usize = 64;
         let run = || -> Result<(), String> {
             let mut z = zip::ZipArchive::new(std::fs::File::open(&path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
             let mut last = init;
+            let mut prev: Option<u64> = None;
             let mut idx: i64 = 0;
             let mut buf = vec![0u8; SAMPLES * unitsize];
             let mut carry: Vec<u8> = vec![];
@@ -389,29 +388,16 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
                     carry.extend_from_slice(&buf[..got]);
                     let whole = carry.len() / unitsize * unitsize;
                     let mut out: Vec<Vec<i64>> = vec![vec![]; bits.len()];
-                    let mut prev: Option<u64> = None;
-                    for (i, many) in carry[..whole].chunks(MANY * unitsize).enumerate() {
-                        // (each sample as the one before it: nothing changes in all of them)
-                        let from = i * MANY * unitsize;
-                        if i > 0 && *many == carry[from - unitsize..from - unitsize + many.len()] {
-                            idx += (many.len() / unitsize) as i64;
-                            continue;
-                        }
-                        for s in many.chunks_exact(unitsize) {
-                            let v = s.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64);
-                            if prev != Some(v) {
-                                prev = Some(v);
-                                for (k, &b) in bits.iter().enumerate() {
-                                    let lv = ((v >> b) & 1) as u8;
-                                    if lv != last[k] {
-                                        out[k].push(idx);
-                                        last[k] = lv;
-                                    }
-                                }
+                    crate::sr::each_sample(&carry[..whole], unitsize, true, &mut prev, |i, v| {
+                        for (k, &b) in bits.iter().enumerate() {
+                            let lv = ((v >> b) & 1) as u8;
+                            if lv != last[k] {
+                                out[k].push(idx + i as i64);
+                                last[k] = lv;
                             }
-                            idx += 1;
                         }
-                    }
+                    });
+                    idx += (whole / unitsize) as i64;
                     carry.drain(..whole);
                     if tx.send(Ok((idx, out))).is_err() {
                         return Ok(());
