@@ -64,12 +64,13 @@ from ._engine import export, markers
 
 
 OUT_HELP = "write the document to this file, not to stdout"
-HINT_HELP = ('protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols": [...], "pins": {pin: {"protocol", '
+HINT_HELP = ('protocols to try: names ("rvswd", "uart,spi"), buses ("uart(TX,9600) i2c(SCL,SDA)"), or JSON ({"protocols": [...], "pins": {pin: {"protocol", '
              '"role", "baud"}}, ...}), or @file.json, or saved (the hints the recording keeps, view/hints.json)')
 
 
 def parse_hint(text: str | None) -> dict | None:
-    """--hint: JSON, @file.json, or protocol names alone ("rvswd", "uart,spi": {"protocols": [...]})."""
+    """--hint: JSON, @file.json, protocol names alone ("rvswd", "uart,spi": {"protocols": [...]}), or buses written
+    short ("uart(TX,9600)": {"buses": [...]})."""
     if not text:
         return None
     text = _text_of(text)
@@ -81,9 +82,11 @@ def parse_hint(text: str | None) -> dict | None:
             raise ValueError(f"--hint: not JSON ({e.msg} at {e.pos}); give JSON, @file.json or protocol names")
         given.hints(doc)
         return doc
+    if short := given.short_spec(t, "--hint"):
+        return short
     names = [x.strip() for x in t.split(",") if x.strip()]
     if not names or not all(x.replace("_", "").replace(".", "").isalnum() for x in names):
-        raise ValueError(f"--hint: {text!r} is neither JSON nor protocol names")
+        raise ValueError(f"--hint: {text!r} is neither JSON nor protocol names, nor buses as i2c(SCL,SDA)")
     given.known_protocols(names)
     return {"protocols": names}
 
@@ -425,9 +428,12 @@ def decode_cmd(args) -> None:
     src = args.spec[1:] if args.spec.startswith("@") else args.spec
     try:
         if not src.lstrip().startswith(("{", "[")):
-            if not Path(src).is_file():
-                raise ValueError(f"--spec: neither JSON nor a file: {src}")
-            src = Path(src).read_text(encoding="utf-8")
+            if Path(src).is_file():
+                src = Path(src).read_text(encoding="utf-8")
+            elif short := None if args.spec.startswith("@") else given.short_spec(src):
+                src = json.dumps(short)
+            else:
+                raise ValueError(f"--spec: neither JSON nor a file, nor buses as i2c(SCL,SDA): {src}")
         try:
             spec = json.loads(src)
         except json.JSONDecodeError as e:
@@ -456,25 +462,21 @@ def _upper_checks(r: dict) -> str:
 
 
 def _require(text: str) -> tuple[str, list]:
-    """--require "i2c(scl=SCL,sda=SDA)" or "uart": a bus required, (protocol, [(role, line), ...])."""
+    """--require "i2c(SCL,SDA)", "i2c(scl=SCL,sda=SDA)" or "uart": a bus required, (protocol, [(role, line), ...])."""
     import re
-    bad = argparse.ArgumentTypeError(f"not PROTOCOL or PROTOCOL(ROLE=LINE,...): {text!r}")
-    m = re.fullmatch(r"\s*(\w+)\s*(?:\((.*)\))?\s*", text)
-    if not m:
-        raise bad
-    roles = []
-    for kv in (x.strip() for x in (m.group(2) or "").split(",")):
-        if not kv:
-            continue
-        k, sep, v = kv.partition("=")
-        if not sep or not re.fullmatch(r"\w+", k.strip()) or not v.strip():
-            raise bad
-        roles.append((k.strip(), v.strip()))
     try:
-        given.known_protocols([m.group(1)], "")
+        if re.fullmatch(r"\s*\w+\s*", text):
+            given.known_protocols([text.strip()], "")
+            return text.strip(), []
+        buses = (given.short_spec(text, "") or {}).get("buses", [])
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e).removeprefix(": ")) from None
-    return m.group(1), roles
+    if len(buses) != 1:
+        raise argparse.ArgumentTypeError(f"not PROTOCOL or PROTOCOL(LINE,...), one bus: {text!r}")
+    if "params" in buses[0]:
+        raise argparse.ArgumentTypeError(f"a bus and its lines, without settings ({', '.join(buses[0]['params'])}): "
+                                         f"{text!r}")
+    return buses[0]["protocol"], list(buses[0]["pins"].items())
 
 
 def _missing(doc: dict, required: list) -> list[str]:
@@ -1650,6 +1652,7 @@ def _parser():
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("analyze", help="find the buses by itself and decode them, as JSON (wireskein-analysis/1)")
     a.add_argument("capture", type=Path)
+    a.add_argument("--json", action="store_true", help="as JSON: as it is anyway")
     a.add_argument("--mode", choices=["final", "all", "select"], default="final",
                    help="final (default): each bus's last layer, what it says; all: every layer below it as well, with "
                         "the evidence; select: the layers --select names")
@@ -1681,14 +1684,18 @@ def _parser():
                    "--window / --segment when there are several")
     a.add_argument("--events", action="store_true",
                    help="with --segment: include text lines as events (always included in --mode all)")
-    a.add_argument("--require", action="append", type=_require, default=None, metavar="PROTOCOL[(ROLE=LINE,...)]",
+    a.add_argument("--require", action="append", type=_require, default=None, metavar="PROTOCOL[(LINE,...)]",
                    help="a bus that must be found in every part read (a claim confirmed or likely, on those lines when "
                         "given); one not found is said on stderr and the exit is 1, the document written all the same "
                         "(repeatable)")
     dc = sub.add_parser("decode", help="decode the buses you name, on the lines you name, as JSON (wireskein-analysis/1)")
     dc.add_argument("capture", type=Path)
-    dc.add_argument("--spec", required=True, metavar="JSON",
-                    help='{"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]}; @FILE or a file path')
+    dc.add_argument("--json", action="store_true", help="as JSON: as it is anyway")
+    dc.add_argument("--spec", required=True, metavar="BUSES|JSON|FILE",
+                    help="the buses, as 'i2c(SCL,SDA) uart(RX,115200) spi(clk=SCK,mosi=MOSI,cs=CS,mode=0)': lines in "
+                         "the order of the protocol's roles or as ROLE=LINE, then SETTING=VALUE; or as JSON, "
+                         '{"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]}, @FILE or a file '
+                         "path")
     dc.add_argument("--out", "-o", "--output", type=_out, default=None, help=OUT_HELP)
     dc.add_argument("--split", default=None, help=SPLIT_HELP)
     dc.add_argument("--items", type=_out, default=None,
@@ -1914,7 +1921,7 @@ def _parser():
     an = sub.add_parser("annotate", help="decoding results as rows for the viewer (decode/annotations.json)")
     an.add_argument("file", type=Path)
     an.add_argument("--save", action="store_true", help="store them in the file")
-    an.add_argument("--hint", default=None, help="as for analyze: JSON or @file.json")
+    an.add_argument("--hint", default=None, help="as for analyze")
     an.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                     help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")

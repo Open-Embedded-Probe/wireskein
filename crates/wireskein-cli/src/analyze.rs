@@ -414,25 +414,28 @@ fn split_of(cmd: &str, v: Option<&str>) -> Result<Option<split::Options>, ExitCo
 /// A bus `--require` names: its protocol and the lines of its roles given.
 type Required = (String, Vec<(String, String)>);
 
-/// "i2c(scl=SCL,sda=SDA)" or "uart" as a bus required; None when it is neither.
-fn require_of(text: &str) -> Option<Required> {
+/// "i2c(SCL,SDA)", "i2c(scl=SCL,sda=SDA)" or "uart" as a bus required.
+fn require_of(text: &str) -> Result<Required, String> {
+    let given = "argument --require";
     let t = text.trim();
-    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c == '_' || c.is_alphanumeric());
-    let Some((proto, rest)) = t.split_once('(') else {
-        return word(t).then(|| (t.to_string(), vec![]));
-    };
-    let inner = rest.strip_suffix(')')?;
-    let mut roles = vec![];
-    for kv in inner.split(',').map(str::trim).filter(|x| !x.is_empty()) {
-        let (k, v) = kv.split_once('=')?;
-        let (k, v) = (k.trim(), v.trim());
-        if !word(k) || v.is_empty() {
-            return None;
-        }
-        roles.push((k.to_string(), v.to_string()));
+    if !t.is_empty() && t.chars().all(|c| c == '_' || c.is_alphanumeric()) {
+        crate::given::known_protocols(std::iter::once(t), given)?;
+        return Ok((t.to_string(), vec![]));
     }
-    let proto = proto.trim();
-    word(proto).then(|| (proto.to_string(), roles))
+    let mut buses = crate::given::short_buses(text, given)?.unwrap_or_default();
+    let (Some(bus), true) = (buses.pop(), buses.is_empty()) else {
+        return Err(format!(
+            "{given}: not PROTOCOL or PROTOCOL(LINE,...), one bus: '{text}'"
+        ));
+    };
+    if !bus.params.is_empty() {
+        let names: Vec<&str> = bus.params.iter().map(|(k, _)| k.as_str()).collect();
+        return Err(format!(
+            "{given}: a bus and its lines, without settings ({}): '{text}'",
+            names.join(", ")
+        ));
+    }
+    Ok((bus.protocol, bus.pins))
 }
 
 /// The buses required that a part read does not have (a claim of the protocol, confirmed or likely, on the lines
@@ -481,7 +484,7 @@ pub fn analyze(args: &[String]) -> ExitCode {
             "--part",
             "--require",
         ],
-        flags: &["--alternatives", "--events"],
+        flags: &["--alternatives", "--events", "--json"], // (--json: as it is anyway)
         lists: &[("--select", None), ("--devices", None), ("--window", Some(2))],
     };
     let a = match Args::parse(args, &takes) {
@@ -494,18 +497,8 @@ pub fn analyze(args: &[String]) -> ExitCode {
     let mut required = vec![];
     for r in a.all("--require") {
         match require_of(r) {
-            Some(x) => {
-                if let Err(e) = crate::given::known_protocols(std::iter::once(x.0.as_str()), "argument --require") {
-                    return usage_error("analyze", &e);
-                }
-                required.push(x)
-            }
-            None => {
-                return usage_error(
-                    "analyze",
-                    &format!("argument --require: not PROTOCOL or PROTOCOL(ROLE=LINE,...): '{r}'"),
-                );
-            }
+            Ok(x) => required.push(x),
+            Err(e) => return usage_error("analyze", &e),
         }
     }
     let mode = a.get("--mode").unwrap_or("final");
@@ -630,7 +623,7 @@ pub fn analyze(args: &[String]) -> ExitCode {
 pub fn decode(args: &[String]) -> ExitCode {
     let takes = Takes {
         values: &["--spec", "--out", "--split", "--items", "--pins", "--threshold"],
-        flags: &[],
+        flags: &["--json"],
         lists: &[],
     };
     let a = match Args::parse(args, &takes) {
@@ -641,15 +634,24 @@ pub fn decode(args: &[String]) -> ExitCode {
     let (file, spec) = match (a.pos.as_slice(), a.get("--spec")) {
         ([f], Some(s)) => (f, s.to_string()),
         ([f, s], None) => (f, s.clone()),
-        _ => return usage_error("decode", "give CAPTURE and --spec JSON|@FILE|FILE"),
+        _ => return usage_error("decode", "give CAPTURE and --spec BUSES|JSON|@FILE|FILE"),
     };
     let src = spec.strip_prefix('@').unwrap_or(&spec);
     let text = if src.trim_start().starts_with(['{', '[']) {
         src.to_string()
     } else {
-        match std::fs::read_to_string(src) {
+        let short = |given: &str| match given.starts_with('@') {
+            true => Ok(None),
+            false => crate::given::short_spec(given, "--spec"),
+        };
+        match std::fs::read_to_string(src).map_err(|_| short(&spec)) {
             Ok(t) => t,
-            Err(_) => return fail("decode", &format!("--spec: neither JSON nor a file: {src}")),
+            Err(Ok(Some(spec))) => spec.dumps(),
+            Err(Ok(None)) => {
+                let said = format!("--spec: neither JSON nor a file, nor buses as i2c(SCL,SDA): {src}");
+                return fail("decode", &said);
+            }
+            Err(Err(e)) => return fail("decode", &e),
         }
     };
     let named: serde_json::Value = match serde_json::from_str(&text) {

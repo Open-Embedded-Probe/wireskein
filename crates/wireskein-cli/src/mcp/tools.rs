@@ -826,6 +826,10 @@ impl Drop for Temp {
 }
 
 fn decode_file(a: &J) -> Result<J, String> {
+    if let Some(short) = a.get("spec").s() {
+        // (as --spec takes it: `i2c(SCL,SDA)`)
+        return document(&args_of(["decode", &path_of(a), &format!("--spec={short}")]), a);
+    }
     let spec = Temp::new("spec");
     write(&spec.path(), a.get("spec").dumps().as_bytes())?;
     document(

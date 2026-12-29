@@ -184,6 +184,65 @@ def spec(doc, given: str = "--spec", note: bool = True) -> None:
         _settings(b.get("protocol"), b.get("params"), given)
 
 
+_FRAME = re.compile(r"([5-9])([neo])([12])", re.I)                 # 8n1
+_SHORT = re.compile(r"\s*([A-Za-z_]\w*)\s*\(([^()]*)\)\s*[;,+]?")
+
+
+def short_spec(text: str, given: str = "--spec") -> dict | None:
+    """A decode's spec written short: buses as `i2c(SCL,SDA) uart(RX,115200,8n1) spi(clk=SCK,mosi=MOSI,mode=3)`, the
+    lines in the order of the protocol's roles or named (ROLE=LINE), then its settings (SETTING=VALUE; a UART's baud and
+    frame bare). None: written in no such way."""
+    from . import plugins
+    from .sources import parse_count
+    at, found = 0, []
+    while at < len(text.rstrip()):
+        m = _SHORT.match(text, at)
+        if m is None:
+            return None
+        found.append((m.group(1).lower(), [x.strip() for x in m.group(2).split(",") if x.strip()]))
+        at = m.end()
+    known_protocols([p for p, _ in found], given)
+    buses = []
+    for proto, items in found:
+        sets = plugins.registry().get(proto, {}).get("roles") or []
+        sets = sets if sets and isinstance(sets[0], list) else [sets]
+        names = list(dict.fromkeys(x.rstrip("+?") for s in sets for x in s))
+        many = [x[:-1] for s in sets for x in s if x.endswith("+")]
+        order = [x for x in sets[0] if not x.endswith(("+", "?"))]
+        there = keys()["settings"].get(proto, [])
+        pins, params = {}, {}
+        for x in items:
+            key, eq, v = (t.strip() for t in x.partition("="))
+            if eq and not v:
+                raise ValueError(f"{given}: {proto}: {key}=: nothing after it")
+            if eq and (key in names or any(re.fullmatch(m + r"[0-9]+", key) for m in many)):
+                pins[key] = v
+            elif eq and key in there:
+                try:
+                    params[key] = parse_count(v)
+                except ValueError:
+                    params[key] = v
+            elif eq:
+                raise ValueError(f"{given}: {proto} has no {key}{meant(key, [*names, *there])} (its roles: "
+                                 f"{', '.join(names)}" + (f"; its settings: {', '.join(there)}" if there else "") + ")")
+            elif proto == "uart" and pins and (m := _FRAME.fullmatch(x)):
+                params.update(data_bits=int(m.group(1)), stop_bits=int(m.group(3)),
+                              parity={"n": "none", "e": "even", "o": "odd"}[m.group(2).lower()])
+            elif proto == "uart" and pins:
+                try:
+                    params["baud"] = parse_count(x)
+                except ValueError:
+                    raise ValueError(f"{given}: uart: {x}: neither a baud rate nor a frame as 8n1") from None
+            elif role := next((r for r in order if r not in pins), None):
+                pins[role] = x
+            else:
+                left = [r for r in names if r not in pins]
+                raise ValueError(f"{given}: {proto}: {x}: " + (f"say which line it is, ROLE={x} (roles left: "
+                                                              f"{', '.join(left)})" if left else "a line too many"))
+        buses.append({"protocol": proto, "pins": pins, **({"params": params} if params else {})})
+    return {"buses": buses} if buses else None
+
+
 def select(paths: list, given: str = "--select") -> None:
     """The layers named, PROTOCOL.LAYER: a protocol there is not is refused, a layer a protocol has not told on stderr
     (it picks nothing)."""

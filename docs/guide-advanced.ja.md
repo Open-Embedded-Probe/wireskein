@@ -237,12 +237,12 @@ uart(data=RX) confirmed: 140 of 140 frames fit
 
 ```sh
 wireskein analyze buses.wireskein --hint uart,i2c                                       # このプロトコルだけ
-wireskein analyze buses.wireskein --hint '{"pins": {"RX": {"protocol": "uart", "baud": 57600}}}'
+wireskein analyze buses.wireskein --hint 'uart(RX,57600)'                               # この線のこのバス
 wireskein analyze buses.wireskein --hint @hints.json                                    # ファイルから
 wireskein analyze buses.wireskein --hint saved                                          # 記録に保存したヒント
 ```
 
-`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。GUI で与えたヒント（「この読みではない」「この信号線は 1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
+バスの書き方は `decode` と同じです（§4.3）。ヒントで伝えられるほかのことは JSON で書きます（[解析結果の形式](analysis-format.ja.md) §4.1）。`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。GUI で与えたヒント（「この読みではない」「この信号線は 1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
 
 ヒントで指定した線は、指定のとおりに読むか、まったく読まないかのどちらかです。そのとおりに読めなかったときは、標準エラー出力の `note:` で知らせます（`no uart read on TX (9600 baud)`）。ヒントを外して解析すると、その線に何が流れているかが分かります。
 
@@ -250,13 +250,8 @@ wireskein analyze buses.wireskein --hint saved                                  
 
 配線が分かっているなら、`decode` はスペックに書いたバスを、短い取り込みデータでもそのとおりにデコードし、どれだけ合っているか、何が読めなかったかを返します（[解析結果の形式](analysis-format.ja.md) §1）。
 
-```json
-{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}},
-           {"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 115200}}]}
-```
-
 ```sh
-wireskein decode buses.wireskein --spec @spec.json --out decoded.json
+wireskein decode buses.wireskein --spec 'i2c(SCL,SDA) uart(TX,115200)' --out decoded.json
 ```
 
 ```text
@@ -264,6 +259,14 @@ i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
 uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 13390 bytes -> decoded.json
 ```
+
+バスは `プロトコル(線,...)` と書きます。線はプロトコルの役割の順に並べるか、上の結果の表示と同じく役割を付けて `spi(clk=SCK,mosi=MOSI,cs=CS,mode=3)` のように書きます。設定は線の後に `設定=値` で続けます。UART のボーレートとフレームの形式は名前なしで書けます（`uart(TX,9600,8e1)`）。この書き方に収まらないもの（デコード全体の設定、コンマを含む線の名前）は、同じスペックを JSON で、オプションに直接かファイルで渡します（`--spec @spec.json`）。
+
+```json
+{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}},
+           {"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 115200}}]}
+```
+
 
 文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら主張したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いたチャンネルは区画の `undeclared` に並ぶので、信号線の上の何かが黙って抜け落ちることはありません。
 
@@ -439,10 +442,10 @@ wireskein measure new.wireskein --setup measures.json --json    # 新しい取�
 「正しいか」ではなく「バスがあるか」を問うなら、`analyze --require` で解析そのものを関門にできます。
 
 ```sh
-wireskein analyze boot.wireskein --hint uart,i2c --require 'i2c(scl=SCL,sda=SDA)' --require uart --out analysis.json
+wireskein analyze boot.wireskein --hint uart,i2c --require 'i2c(SCL,SDA)' --require uart --out analysis.json
 ```
 
-`--require PROTOCOL[(ROLE=LINE,...)]` はそれぞれ、読んだすべての区画で、そのプロトコルの確定（`confirmed`）か有力（`likely`）の主張（チャンネルを書いたときはそのチャンネルで）によって満たされなければなりません。満たされないものは標準エラー出力に書き（`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`）、終了コードは 1 です。文書はそれでも書きます。もっと細かい条件は文書を jq で（§5.1）、またはチェックで（§6.3）。
+`--require PROTOCOL[(LINE,...)]` はそれぞれ、読んだすべての区画で、そのプロトコルの確定（`confirmed`）か有力（`likely`）の主張（チャンネルを書いたときはそのチャンネルで）によって満たされなければなりません。満たされないものは標準エラー出力に書き（`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`）、終了コードは 1 です。文書はそれでも書きます。もっと細かい条件は文書を jq で（§5.1）、またはチェックで（§6.3）。
 
 ## 7. 自分の Python テストに組み込む
 

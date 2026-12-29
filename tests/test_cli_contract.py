@@ -299,3 +299,47 @@ def test_the_same_waves_are_read_alike_from_every_kind_of_file(cli, tmp_path):
     for kind in ("sr", "vcd", "csv"):
         assert run(cli, "convert", f, tmp_path / f"x.{kind}")[0] == 0
         assert run(cli, "states", tmp_path / f"x.{kind}")[:2] == first[:2], kind
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_the_buses_to_decode_are_written_short(cli, tmp_path):
+    """decode --spec 'uart(TX,115200)': the spec the JSON says, and what is wrong with one said."""
+    f = tmp_path / "x.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "20k", "-o", f)[0] == 0
+
+    def spec(text):
+        code, out, err = run(cli, "decode", f, "--json", "--spec", text)
+        return json.loads(out)["spec"]["buses"] if code == 0 else err.partition("--spec: ")[2].strip()
+
+    uart = {"protocol": "uart", "pins": {"data": "TX"}}
+    framed = {**uart, "params": {"baud": 115200, "data_bits": 8, "parity": "even", "stop_bits": 1}}
+    i2c = {"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}, "params": {}}
+    assert spec("uart(TX,115.2k,8E1)") == spec(json.dumps({"buses": [framed]})) == [framed]
+    assert spec("I2C(SCL, SDA); uart(data=TX,baud=115200)") == [i2c, {**uart, "params": {"baud": 115200}}]
+    spi = {"protocol": "spi", "pins": {"clk": "SCLK", "mosi": "MOSI", "cs": "CS"}}
+    assert spec("spi(SCLK,MOSI,cs=CS,mode=0,bit_order=msb)") == [{**spi, "params": {"mode": 0, "bit_order": "msb"}}]
+    assert spec("spi(SCLK,MOSI,CS)") == "spi: CS: say which line it is, ROLE=CS (roles left: miso, cs, dc, data)"
+    assert spec("i2c(clk=SCL,sda=SDA)").startswith("i2c has no clk (its roles: scl, sda; its settings: freq_hz")
+    assert spec("i2c(SCL,SDA,CS)") == "i2c: CS: a line too many"
+    assert spec("uart(data=)") == "uart: data=: nothing after it"
+    assert spec("uart(TX,fast)") == "uart: fast: neither a baud rate nor a frame as 8n1"
+    assert spec("uartt(TX)").startswith("no protocol uartt, did you mean uart?")
+    assert spec("uart(TX") == "neither JSON nor a file, nor buses as i2c(SCL,SDA): uart(TX"
+
+    def hints(text):
+        code, out, err = run(cli, "analyze", f, "--hint", text)
+        return json.loads(out)["hints"] if code == 0 else err.partition("--hint: ")[2].strip()
+
+    assert hints("uart(TX,115200)") == {"buses": [{**uart, "params": {"baud": 115200}}]}
+    assert hints("uart(tx=TX)").startswith("uart has no tx (its roles: data; its settings: baud")
+    assert hints("uart(TX") == "'uart(TX' is neither JSON nor protocol names, nor buses as i2c(SCL,SDA)"
+
+    def required(text):
+        code, _, err = run(cli, "analyze", f, "--out", tmp_path / "a.json", "--require", text)
+        return code, err.partition("--require: ")[2].strip()
+
+    assert required("uart(TX)") == required("uart(data=TX)") == required("uart") == (0, "")
+    assert required("uart(RX)")[0] == 1 and required("i2c(SCL,SDA)")[0] == 1
+    assert required("uart(tx=TX)")[1].startswith("uart has no tx (its roles: data")
+    assert required("uart(TX,9600)") == (2, "a bus and its lines, without settings (baud): 'uart(TX,9600)'")
+    assert required("uart(TX) uart(RX)") == (2, "not PROTOCOL or PROTOCOL(LINE,...), one bus: 'uart(TX) uart(RX)'")

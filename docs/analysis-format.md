@@ -11,6 +11,8 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 
 ## 1. Spec
 
+On the command line a spec of buses alone can be written short, `--spec 'i2c(SCL,SDA) spi(clk=SCK,mosi=MOSI,cs=CS,mode=0) uart(RX,115200,8n1)'`: a bus is `PROTOCOL(ITEM,...)`, an ITEM a line (`LINE`, in the order of the protocol's roles, those it cannot do without; `ROLE=LINE` for any of them) or a setting of `params` (`SETTING=VALUE`; for a UART the baud and the frame `8n1` by themselves). A role or a setting the protocol has not is an error. The document's `spec` holds it as the JSON below. `analyze --require` takes a bus and its lines alike.
+
 ```json
 {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}},
            {"protocol": "spi", "pins": {"clk": "SCK", "mosi": "MOSI", "miso": "MISO", "cs": "CS"},
@@ -404,7 +406,7 @@ protocol does not have is noted on stderr and changes nothing.
 | --- | --- |
 | `protocols` | Only these protocols tried (`--hint uart,spi` is this alone) |
 | `pins` | `{line: {"protocol", "role", "baud", ...}}`: a line read only as that protocol and role; `baud` replaces the rate found; its other keys are settings (below) |
-| `buses` | `[{"protocol", "pins": {role: line}, "params": {...}}]`: a bus named; a clocked one tried as a group even where the lines do not look like one (a few clocks only); `params` its settings (below) |
+| `buses` | `[{"protocol", "pins": {role: line}, "params": {...}}]`: a bus named; a clocked one tried as a group even where the lines do not look like one (a few clocks only); `params` its settings (below). On the command line `--hint 'uart(TX,9600)'`, as a spec's (§1), is this alone |
 | `exclude_pins` | Lines left out |
 | `reject` | `[{"protocol", "lines": [...]}]` (or a reading's `"pins": {role: line}`): that protocol on exactly those lines not tried (a viewer's "not this") |
 | `groups` | `[[line, ...]]`: lines that are one bus; a reading takes all its lines from inside a group or none |

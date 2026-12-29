@@ -30,14 +30,16 @@ usage: {PROG} analyze CAPTURE [options]
 find the buses by itself and decode them, as JSON (wireskein-analysis/1)
 
 options:
+  --json                  as JSON: as it is anyway
   --mode {final,all,select}
                           final (default): each bus's last layer, what it says; all: every layer
                           below it as well, with the evidence; select: the layers --select names
   --select [PROTOCOL.LAYER ...]
                           the layers to give, such as i2c.transactions uart.lines "spi.*"
-  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
-                          [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
-                          or saved (the hints the recording keeps, view/hints.json)
+  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), buses ("uart(TX,9600)
+                          i2c(SCL,SDA)"), or JSON ({"protocols": [...], "pins": {pin: {"protocol",
+                          "role", "baud"}}, ...}), or @file.json, or saved (the hints the recording
+                          keeps, view/hints.json)
   --alternatives          give the other readings each bus's lines could have as well
   --depth {transport,frames,protocol,device}
                           how far up the interpretation goes in final mode
@@ -70,19 +72,23 @@ options:
                           --segment when there are several
   --events                with --segment: include text lines as events (always included in --mode
                           all)
-  --require PROTOCOL[(ROLE=LINE,...)]
+  --require PROTOCOL[(LINE,...)]
                           a bus that must be found in every part read (a claim confirmed or likely,
                           on those lines when given); one not found is said on stderr and the exit
                           is 1, the document written all the same (repeatable)
 
 %% decode
-usage: {PROG} decode CAPTURE --spec JSON [options]
+usage: {PROG} decode CAPTURE --spec BUSES|JSON|FILE [options]
 
 decode the buses you name, on the lines you name, as JSON (wireskein-analysis/1)
 
 options:
-  --spec JSON             {"buses": [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]};
-                          @FILE or a file path
+  --json                  as JSON: as it is anyway
+  --spec BUSES|JSON|FILE  the buses, as 'i2c(SCL,SDA) uart(RX,115200)
+                          spi(clk=SCK,mosi=MOSI,cs=CS,mode=0)': lines in the order of the protocol's
+                          roles or as ROLE=LINE, then SETTING=VALUE; or as JSON, {"buses":
+                          [{"protocol", "pins": {role: pin}, "params"}], "lines": [...]}, @FILE or a
+                          file path
   --out, -o, --output OUT
                           write the document to this file, not to stdout
   --split SPLIT           a capture of more changes than max_edges is read in pieces cut where the
@@ -106,9 +112,10 @@ usage: {PROG} segments CAPTURE [options]
 the marker segment tree with per-segment activity and decoded items
 
 options:
-  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
-                          [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
-                          or saved (the hints the recording keeps, view/hints.json)
+  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), buses ("uart(TX,9600)
+                          i2c(SCL,SDA)"), or JSON ({"protocols": [...], "pins": {pin: {"protocol",
+                          "role", "baud"}}, ...}), or @file.json, or saved (the hints the recording
+                          keeps, view/hints.json)
   --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
                           read this analog channel as logic at V (repeatable; those that are digital
                           signals are read at a threshold found from their samples unless off)
@@ -364,9 +371,10 @@ options:
   --window FROM TO        only the items inside this time range of the part
   --from T                --from T --to T: as --window
   --to T                  see --from
-  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
-                          [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
-                          or saved (the hints the recording keeps, view/hints.json)
+  --hint HINT             protocols to try: names ("rvswd", "uart,spi"), buses ("uart(TX,9600)
+                          i2c(SCL,SDA)"), or JSON ({"protocols": [...], "pins": {pin: {"protocol",
+                          "role", "baud"}}, ...}), or @file.json, or saved (the hints the recording
+                          keeps, view/hints.json)
   --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
                           read this analog channel as logic at V (repeatable; those that are digital
                           signals are read at a threshold found from their samples unless off)
@@ -409,7 +417,7 @@ decoding results as rows for the viewer (decode/annotations.json)
 
 options:
   --save                  store them in the file
-  --hint HINT             as for analyze: JSON or @file.json
+  --hint HINT             as for analyze
   --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
                           read this analog channel as logic at V (repeatable; those that are digital
                           signals are read at a threshold found from their samples unless off)

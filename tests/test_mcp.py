@@ -296,7 +296,7 @@ def test_an_argument_mistyped_is_told(tmp_path):
                 ("read_items", {"path": "x", "claim": "i2c"}, 'claim: a whole number, not "i2c"'),
                 ("read_items", {"path": "x", "claim": 3}, "claim 3: no bus was found in the part"),
                 ("survey_file", {"path": "x", "bins": 0}, "bins: 1 at least, not 0"),
-                ("decode_file", {"path": "x", "spec": [1]}, 'spec: an object, not [1]. {"buses": ['),
+                ("decode_file", {"path": "x", "spec": [1]}, "spec: a text or an object, not [1]. The buses, as text"),
                 ("measure_file", {"path": "x", "setup": "gone.json"}, "gone.json: no such file"),
                 ("capture", {"source": "demo"}, "missing: path")):
             r = m.call(tool, **args)
@@ -341,6 +341,8 @@ def test_analyze_without_the_app(tmp_path):
         full = m.call("decode_file", path="c.wireskein", spec={"buses": []}, detail="full")["structuredContent"]
         assert full["document"] == doc
         assert json.loads(full["notes"][0])[0] == "decode"
+        short = m.call("decode_file", path="c.wireskein", spec="i2c(SCL,SDA)", detail="full")["structuredContent"]
+        assert "--spec=i2c(SCL,SDA)" in json.loads(short["notes"][0])
     finally:
         m.close()
 
@@ -798,7 +800,8 @@ def test_the_two_servers_answer_alike(token_file, tmp_path):
              ("read_items", {"path": f, "layer": "bits", "count": 3}), ("read_items", {"path": f, "from": "1ms"}),
              ("summarize_file", {"path": f}), ("summarize_file", {"path": str(tmp_path)}),
              ("summarize_file", {"path": f, "hints": {"protocols": ["i2c"]}, "window": [0, "2ms"]}),
-             ("decode_file", {"path": f, "spec": {"buses": 1}}), ("decode_file", {"path": f, "spec": "{"}),
+             ("decode_file", {"path": f, "spec": {"buses": 1}}), ("decode_file", {"path": f, "spec": "i2c("}),
+             ("decode_file", {"path": f, "spec": "uart(TX,115200)"}),
              ("verify_run", {"path": f, "checks": [{"kind": "nope"}]}), ("verify_run", {"path": f}),
              ("list_devices", {"source": "demo"}), ("capture", {"source": "oep:x", "path": str(tmp_path / "n")}),
              ("capture", {"source": "demo", "path": str(tmp_path / "no" / "n")}), ("capture", {"source": 1})]

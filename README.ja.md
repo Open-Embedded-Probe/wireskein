@@ -359,7 +359,7 @@ wireskein convert long.sr part.wireskein --from 0.1 --to 0.5   # 抜粋。先頭
 
 ```sh
 wireskein analyze capture.wireskein          # WireSkein ファイル、sigrok の .sr、VCD、CSV（オシロスコープのものも）
-wireskein analyze capture.sr --hint '{"protocols": ["i2c"]}'
+wireskein analyze capture.sr --hint i2c
 wireskein analyze m.wireskein --threshold TX=1.0,2.3        # アナログチャンネルをこの電圧でロジックとして読む（指定しなければ、サンプルからしきい値を見つける）
 wireskein analyze capture.sr --mode all --out result.json
 wireskein segments capture.sr --results                   # UART にマーカー行がある取り込みデータ
@@ -370,7 +370,7 @@ wireskein segments capture.sr --results                   # UART にマーカー
 配線が分かっている場合（バス経由で部品を動かしたテスト実行など）は、`wireskein decode` が spec で指定したバスを、短いケースで見えるものがどれだけ少なくても、指定どおりの役割でデコードします。取り込みデータの区画ごとに、解読できなかった部分と欠落した部分も併せて出力します（[docs/analysis-format.ja.md](docs/analysis-format.ja.md)）。
 
 ```sh
-wireskein decode c0001.wireskein --spec '{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]}' --out analysis.json
+wireskein decode c0001.wireskein --spec 'i2c(SCL,SDA)' --out analysis.json
 ```
 
 ```python

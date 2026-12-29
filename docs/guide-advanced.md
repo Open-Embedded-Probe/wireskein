@@ -237,12 +237,12 @@ A hint narrows what is tried; what is read is still claimed only on its evidence
 
 ```sh
 wireskein analyze buses.wireskein --hint uart,i2c                                       # only these protocols
-wireskein analyze buses.wireskein --hint '{"pins": {"RX": {"protocol": "uart", "baud": 57600}}}'
+wireskein analyze buses.wireskein --hint 'uart(RX,57600)'                               # this bus on this line
 wireskein analyze buses.wireskein --hint @hints.json                                    # from a file
 wireskein analyze buses.wireskein --hint saved                                          # the hints kept in the recording
 ```
 
-`--hint saved` takes the hints the recording keeps (`view/hints.json`): those given in the GUI ("not this reading", "these lines are one bus") are used on the command line as they were there (§11.2).
+A bus is written as `decode` takes it (§4.3); the rest of what a hint can say is JSON ([analysis format](analysis-format.md) §4.1). `--hint saved` takes the hints the recording keeps (`view/hints.json`): those given in the GUI ("not this reading", "these lines are one bus") are used on the command line as they were there (§11.2).
 
 A line named in a hint is read as the hint says or not at all. When nothing was read that way, a `note:` on stderr says so (`no uart read on TX (9600 baud)`): leave the hint out to see what the line holds.
 
@@ -250,13 +250,8 @@ A line named in a hint is read as the hint says or not at all. When nothing was 
 
 When the wiring is known, `decode` decodes exactly the buses a spec names, however little a short capture shows, and says how well they fit and what was not read ([analysis format](analysis-format.md) §1):
 
-```json
-{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}},
-           {"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 115200}}]}
-```
-
 ```sh
-wireskein decode buses.wireskein --spec @spec.json --out decoded.json
+wireskein decode buses.wireskein --spec 'i2c(SCL,SDA) uart(TX,115200)' --out decoded.json
 ```
 
 ```text
@@ -264,6 +259,14 @@ i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
 uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 13390 bytes -> decoded.json
 ```
+
+A bus is written `PROTOCOL(LINE,...)`, its lines in the order of the protocol's roles, or by role, as the answer above says them: `spi(clk=SCK,mosi=MOSI,cs=CS,mode=3)`. Settings follow the lines (`SETTING=VALUE`); a UART's baud and frame need no name (`uart(TX,9600,8e1)`). What this does not hold (settings of the decode as a whole, a line's name with a comma) goes in the same spec as JSON, in the option or in a file (`--spec @spec.json`):
+
+```json
+{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}},
+           {"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 115200}}]}
+```
+
 
 Each bus in the document has `decoded`, `fit` (`score`, `claimed`, `verdict`: would analyze have claimed it), `result` and `uninterpreted` (the stretches with activity that did not decode). Lines the spec does not name but that moved are listed in the part's `undeclared`, so nothing on the wire goes unmentioned.
 
@@ -439,10 +442,10 @@ On a run, `measure RUN_DIR` works out each section's capture (`--section GLOB` f
 When the question is "is the bus there" rather than "is it right", `analyze --require` makes the analysis itself the gate:
 
 ```sh
-wireskein analyze boot.wireskein --hint uart,i2c --require 'i2c(scl=SCL,sda=SDA)' --require uart --out analysis.json
+wireskein analyze boot.wireskein --hint uart,i2c --require 'i2c(SCL,SDA)' --require uart --out analysis.json
 ```
 
-Each `--require PROTOCOL[(ROLE=LINE,...)]` must be met in every part read by a claim of that protocol, `confirmed` or `likely`, on those lines when given. One not met is said on stderr (`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`) and the exit is 1; the document is written all the same. For anything finer, jq on the document (§5.1), or a check (§6.3).
+Each `--require PROTOCOL[(LINE,...)]` must be met in every part read by a claim of that protocol, `confirmed` or `likely`, on those lines when given. One not met is said on stderr (`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`) and the exit is 1; the document is written all the same. For anything finer, jq on the document (§5.1), or a check (§6.3).
 
 ## 7. In your own Python tests
 

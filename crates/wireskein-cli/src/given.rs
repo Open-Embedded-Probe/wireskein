@@ -3,6 +3,7 @@
 //! by without a word and answer something else than was asked.
 
 use serde_json::{Map, Value};
+use wireskein_io::j::J;
 use wireskein_io::meant;
 use wireskein_view::protocols;
 
@@ -305,6 +306,175 @@ pub fn spec(doc: &Value, given: &str) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// The buses `PROTOCOL(ITEM,...)` a text holds, one after another (a space, `;`, `,` or `+` between); None when it
+/// holds anything else.
+fn buses_in(text: &str) -> Option<Vec<(String, Vec<&str>)>> {
+    let mut left = text.trim();
+    let mut out = vec![];
+    while !left.is_empty() {
+        let (name, rest) = left.split_once('(')?;
+        let (items, rest) = rest.split_once(')')?;
+        let name = name.trim_end();
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        if name.is_empty() || !name.chars().all(word) || name.starts_with(char::is_numeric) || items.contains('(') {
+            return None;
+        }
+        let items = items.split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
+        out.push((name.to_lowercase(), items));
+        let rest = rest.trim_start();
+        left = rest.strip_prefix([';', ',', '+']).unwrap_or(rest).trim_start();
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// A UART's frame, `8n1`: its data bits, parity and stop bits.
+fn frame(x: &str) -> Option<(i32, &'static str, i32)> {
+    let c: Vec<char> = x.to_ascii_lowercase().chars().collect();
+    let &[bits, parity, stop] = c.as_slice() else {
+        return None;
+    };
+    let parity = match parity {
+        'n' => "none",
+        'e' => "even",
+        'o' => "odd",
+        _ => return None,
+    };
+    let bits = bits.to_digit(10).filter(|b| (5..=9).contains(b))?;
+    let stop = stop.to_digit(10).filter(|s| (1..=2).contains(s))?;
+    Some((bits as i32, parity, stop as i32))
+}
+
+/// A bus written short, its lines and settings in the order given.
+#[derive(Default)]
+pub struct Short {
+    pub protocol: String,
+    /// (role, line)
+    pub pins: Vec<(String, String)>,
+    pub params: Vec<(String, J)>,
+}
+
+impl Short {
+    fn has(&self, role: &str) -> bool {
+        self.pins.iter().any(|(r, _)| r == role)
+    }
+}
+
+/// `of`'s value for a key, one given before replaced (as a dict takes it).
+fn put<T>(of: &mut Vec<(String, T)>, key: &str, v: T) {
+    match of.iter_mut().find(|(k, _)| k == key) {
+        Some(x) => x.1 = v,
+        None => of.push((key.to_string(), v)),
+    }
+}
+
+/// Buses written short, `i2c(SCL,SDA) uart(RX,115200,8n1) spi(clk=SCK,mosi=MOSI,mode=3)`: the lines in the order of the
+/// protocol's roles or named (ROLE=LINE), then its settings (SETTING=VALUE; a UART's baud and frame bare). None:
+/// written in no such way.
+pub fn short_buses(text: &str, given: &str) -> Result<Option<Vec<Short>>, String> {
+    let Some(found) = buses_in(text) else {
+        return Ok(None);
+    };
+    known_protocols(found.iter().map(|(p, _)| p.as_str()), given)?;
+    let all = Keys::read();
+    let buses = found.into_iter().map(|(p, items)| short_bus(p, &items, &all, given));
+    buses.collect::<Result<_, _>>().map(Some)
+}
+
+fn short_bus(proto: String, items: &[&str], all: &Keys, given: &str) -> Result<Short, String> {
+    let sets = protocols::ledger_roles(&proto);
+    let mut names: Vec<&str> = vec![];
+    for r in sets.iter().flatten() {
+        if !names.contains(&r.name.as_str()) {
+            names.push(&r.name);
+        }
+    }
+    let is_role = |key: &str| {
+        names.contains(&key)
+            || sets.iter().flatten().filter(|r| r.many).any(|r| {
+                let n = key.strip_prefix(r.name.as_str());
+                n.is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            })
+    };
+    let order = sets.first().into_iter().flatten();
+    let order: Vec<&str> = order
+        .filter(|r| !r.many && !r.optional)
+        .map(|r| r.name.as_str())
+        .collect();
+    let there = all.settings(&proto);
+    let count = |v: &str| crate::capture::parse_count(v).map(|n| J::Int(n as i64));
+    let mut b = Short {
+        protocol: proto,
+        ..Default::default()
+    };
+    for &x in items {
+        if let Some((key, v)) = x.split_once('=').map(|(k, v)| (k.trim(), v.trim())) {
+            if v.is_empty() {
+                return Err(format!("{given}: {}: {key}=: nothing after it", b.protocol));
+            }
+            if is_role(key) {
+                put(&mut b.pins, key, v.to_string());
+            } else if there.contains(&key) {
+                put(&mut b.params, key, count(v).unwrap_or_else(|_| v.into()));
+            } else {
+                let every: Vec<&str> = names.iter().chain(&there).copied().collect();
+                let settings = if there.is_empty() {
+                    String::new()
+                } else {
+                    format!("; its settings: {}", there.join(", "))
+                };
+                return Err(format!(
+                    "{given}: {} has no {key}{} (its roles: {}{settings})",
+                    b.protocol,
+                    meant(key, &every),
+                    names.join(", ")
+                ));
+            }
+        } else if b.protocol == "uart" && !b.pins.is_empty() {
+            if let Some((bits, parity, stop)) = frame(x) {
+                put(&mut b.params, "data_bits", bits.into());
+                put(&mut b.params, "stop_bits", stop.into());
+                put(&mut b.params, "parity", parity.into());
+            } else {
+                let not = |_| format!("{given}: uart: {x}: neither a baud rate nor a frame as 8n1");
+                put(&mut b.params, "baud", count(x).map_err(not)?);
+            }
+        } else if let Some(role) = order.iter().find(|r| !b.has(r)) {
+            put(&mut b.pins, role, x.to_string());
+        } else {
+            let left: Vec<&str> = names.iter().filter(|r| !b.has(r)).copied().collect();
+            let what = if left.is_empty() {
+                "a line too many".to_string()
+            } else {
+                format!("say which line it is, ROLE={x} (roles left: {})", left.join(", "))
+            };
+            return Err(format!("{given}: {}: {x}: {what}", b.protocol));
+        }
+    }
+    Ok(b)
+}
+
+/// Buses written short as a decode's spec, or as hints: `{"buses": [...]}`.
+pub fn short_spec(text: &str, given: &str) -> Result<Option<J>, String> {
+    let Some(buses) = short_buses(text, given)? else {
+        return Ok(None);
+    };
+    let bus = |b: Short| {
+        let mut o = J::dict();
+        o.set("protocol", b.protocol);
+        o.set(
+            "pins",
+            J::Dict(b.pins.into_iter().map(|(r, l)| (r, l.into())).collect()),
+        );
+        if !b.params.is_empty() {
+            o.set("params", J::Dict(b.params));
+        }
+        o
+    };
+    let mut doc = J::dict();
+    doc.set("buses", J::List(buses.into_iter().map(bus).collect()));
+    Ok(Some(doc))
 }
 
 /// The layers named, PROTOCOL.LAYER: a protocol there is not is refused, a layer a protocol has not told on stderr (it

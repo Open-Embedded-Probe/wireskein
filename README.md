@@ -452,7 +452,7 @@ A logic `.sr` is converted a block of samples at a time, straight into the WireS
 
 ```sh
 wireskein analyze capture.wireskein          # a WireSkein file, a sigrok .sr, a VCD or a CSV (an oscilloscope's too)
-wireskein analyze capture.sr --hint '{"protocols": ["i2c"]}'
+wireskein analyze capture.sr --hint i2c
 wireskein analyze m.wireskein --threshold TX=1.0,2.3        # an analog channel read as logic there (else at a threshold found from its samples)
 wireskein analyze capture.sr --mode all --out result.json
 wireskein segments capture.sr --results                   # a capture with marker lines on a UART
@@ -463,7 +463,7 @@ wireskein segments capture.sr --results                   # a capture with marke
 When the wiring is known (a run that drove a part through its bus), `wireskein decode` gives the buses a spec names, decoded with exactly those roles however little a short case shows, every part of the capture on its own, with what was not read and what was lost beside them ([docs/analysis-format.md](docs/analysis-format.md)):
 
 ```sh
-wireskein decode c0001.wireskein --spec '{"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]}' --out analysis.json
+wireskein decode c0001.wireskein --spec 'i2c(SCL,SDA)' --out analysis.json
 ```
 
 ```python

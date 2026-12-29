@@ -1023,6 +1023,8 @@ class Server:
 
     def t_decode_file(self, a: dict) -> Any:
         spec = a["spec"]
+        if isinstance(spec, str):                                    # (as --spec takes it: `i2c(SCL,SDA)`)
+            return self._run_cli(["decode", _abs(a["path"]), f"--spec={spec}"], a)
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(spec, f)
         try:
@@ -1471,7 +1473,8 @@ TOOLS: dict[str, dict] = {
         "the document written there. Narrow with select, window, pins, part, segment.",
         _obj({"path": {"type": "string"},
               "hints": {"description": "What to try: {\"protocols\": [\"i2c\"], \"pins\": {\"TX\": {\"protocol\": "
-                                       "\"uart\", \"baud\": 9600}}}, or \"saved\" (the hints the recording keeps)."},
+                                       "\"uart\", \"baud\": 9600}}}, names (\"i2c,uart\"), buses "
+                                       "(\"uart(TX,9600)\"), or \"saved\" (the hints the recording keeps)."},
               "mode": {"type": "string", "enum": ["final", "all"], "default": "final"},
               "part": {"type": "integer", "minimum": 0},
               "window": WINDOW,
@@ -1571,8 +1574,11 @@ TOOLS: dict[str, dict] = {
         "[LOW, HIGH]}}. An analog line named is read as logic, at `thresholds` or at one found from its samples. Summary or full as "
         "analyze_file.",
         _obj({"path": {"type": "string"},
-              "spec": {"type": "object", "description": "{\"buses\": [{\"protocol\": \"i2c\", \"pins\": {\"scl\": "
-                                                        "\"SCL\", \"sda\": \"SDA\"}}]}"},
+              "spec": {"type": ["string", "object"],
+                       "description": "The buses, as text, \"i2c(SCL,SDA) uart(TX,115200) "
+                                      "spi(clk=SCK,mosi=MOSI,cs=CS,mode=0)\" (lines in the order of the protocol's "
+                                      "roles or as ROLE=LINE, then settings), or as an object: {\"buses\": "
+                                      "[{\"protocol\": \"i2c\", \"pins\": {\"scl\": \"SCL\", \"sda\": \"SDA\"}}]}"},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},
               "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},

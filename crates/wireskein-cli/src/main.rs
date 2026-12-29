@@ -516,7 +516,8 @@ pub fn markers(text: Option<&str>) -> Result<Option<serde_json::Value>, String> 
         .map_err(|_| r#"--markers: not JSON; give {"pin": "D6", "dialect": "heading"}, or @file.json"#.to_string())
 }
 
-/// --hint as Python's `parse_hint` reads it: JSON, @file.json, or protocol names ("rvswd", "uart,spi").
+/// --hint as Python's `parse_hint` reads it: JSON, @file.json, protocol names ("rvswd", "uart,spi") or buses
+/// ("uart(TX,9600)").
 pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
     let Some(text) = text.filter(|t| !t.is_empty()) else {
         return Ok(serde_json::Value::Null);
@@ -532,6 +533,9 @@ pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
         given::hints(&doc, "--hint")?;
         return Ok(doc);
     }
+    if let Some(buses) = given::short_spec(t, "--hint")? {
+        return serde_json::from_str(&buses.dumps()).map_err(|e| e.to_string());
+    }
     let names: Vec<&str> = t.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
     if names.is_empty()
         || !names
@@ -539,7 +543,7 @@ pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
             .all(|x| x.chars().all(|c| matches!(c, '_' | '.') || c.is_alphanumeric()))
     {
         return Err(format!(
-            "--hint: {} is neither JSON nor protocol names",
+            "--hint: {} is neither JSON nor protocol names, nor buses as i2c(SCL,SDA)",
             wireskein_io::j::py_str_repr(text)
         ));
     }
