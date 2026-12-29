@@ -1,5 +1,6 @@
 //! A Value Change Dump (Python's `_engine/vcdio.py`): its changes as logic lines. The tick: the `$comment wireskein
-//! {...}` block's where WireSkein wrote it, else the greatest common divisor of the change times. 1-bit variables
+//! {...}` block's where WireSkein wrote it, else the greatest common divisor of the change times, and in a simulator's
+//! (its times are exact, not samples) a part of it, by which no level is shorter than `FINE` ticks. 1-bit variables
 //! are lines, a vector one line a bit (`NAME[k]`), x and z read as 0 (counted); `real` variables are analog channels
 //! where the block gives their rate or their changes are evenly spaced (a sampled signal), else left out (named in
 //! meta's `vcd_not_read`); every one is also named among the channels not read as logic.
@@ -11,6 +12,13 @@ use serde_json::{Map, Value, json};
 const MARK: &str = "wireskein ";
 /// The widest vector read as lines, a line a bit (a wider one - a memory dumped whole - is named as not read).
 const WIDTH_MAX: usize = 4096;
+/// The ticks in the shortest level of a simulator's VCD: its divisor alone may be a whole bit, read as one sample.
+const FINE: i128 = 10;
+/// Words of a simulator's `$version` (one that names itself otherwise is known by its scopes and kinds).
+const SIMULATORS: [&str; 12] = [
+    "icarus", "verilat", "verilog", "ghdl", "modelsim", "questa", "vivado", "xcelium", "hardcaml", "myhdl", "wokwi",
+    "simulat",
+];
 
 /// Femtoseconds a timescale unit.
 fn unit_fs(u: &str) -> Option<i128> {
@@ -73,9 +81,11 @@ impl Var<'_> {
 }
 
 /// The variables in order (the same id under another name: the first kept). Those of one name in several scopes are
-/// told apart by their scopes, from where these part (`clk` and `dut.clk`), where these do.
-fn variables(head: &str) -> Result<Vec<Var<'_>>, String> {
+/// told apart by their scopes, from where these part (`clk` and `dut.clk`), where these do. And whether they are a
+/// design's, not an instrument's lines: in scopes in one another, or of a kind other than wire and real.
+fn variables(head: &str) -> Result<(Vec<Var<'_>>, bool), String> {
     let mut vars: Vec<Var> = vec![];
+    let mut design = false;
     let mut ids = std::collections::HashSet::new();
     let mut scope: Vec<&str> = vec![];
     let mut rest = head;
@@ -91,6 +101,7 @@ fn variables(head: &str) -> Result<Vec<Var<'_>>, String> {
         let Some(j) = rest[k..].find("$end") else { break };
         let w: Vec<&str> = rest[k..k + j].split_whitespace().collect();
         rest = &rest[k + j + 4..];
+        design |= kw == "var" && w.len() >= 4 && (scope.len() > 1 || !matches!(w[0], "wire" | "real"));
         match kw {
             "scope" => scope.push(w.get(1).copied().unwrap_or("")),
             "upscope" => _ = scope.pop(),
@@ -136,7 +147,7 @@ fn variables(head: &str) -> Result<Vec<Var<'_>>, String> {
             v.name = [&v.scope[shared..], &[v.name.as_str()]].concat().join(".");
         }
     }
-    Ok(vars)
+    Ok((vars, design))
 }
 
 /// A VCD read.
@@ -165,7 +176,7 @@ pub fn read(text: &str) -> Result<Capture, String> {
             .map(|(n, u)| n * u)
             .ok_or_else(|| format!("timescale {ts:?}"))?;
     }
-    let mut vars = variables(head)?;
+    let (mut vars, design) = variables(head)?;
     crate::own_names(vars.iter_mut().map(|v| &mut v.name), &extra);
     crate::distinct(vars.iter_mut().map(|v| &mut v.name));
     let vars = vars;
@@ -207,11 +218,22 @@ pub fn read(text: &str) -> Result<Capture, String> {
         }
         None => {
             let g = changes.iter().flatten().fold(0i128, |a, &(x, _)| gcd(a, x)).max(1);
-            // tick = 1 / (g * unit fs)
-            let (n, d) = (1_000_000_000_000_000i128, g.checked_mul(unit).ok_or_else(past)?);
+            // (a simulator's: k ticks in the divisor)
+            let version = blocks(head, "version").concat().to_ascii_lowercase();
+            let k = match design || SIMULATORS.iter().any(|s| version.contains(s)) {
+                true => {
+                    let gaps = changes.iter().flat_map(|c| c.windows(2).map(|w| w[1].0 - w[0].0));
+                    let shortest = gaps.filter(|&d| d > 0).min().unwrap_or(FINE * g) / g;
+                    (FINE + shortest - 1) / shortest
+                }
+                false => 1,
+            };
+            // tick = 1 / (g * unit fs / k)
+            let (n, d) = (1_000_000_000_000_000 * k, g.checked_mul(unit).ok_or_else(past)?);
             let gg = gcd(n, d).max(1);
             let d = i64::try_from(d / gg).map_err(|_| past())?;
-            (fraction((n / gg) as i64, d), g, 1)
+            let kk = gcd(g, k).max(1);
+            (fraction((n / gg) as i64, d), g / kk, k / kk)
         }
     };
     let up = |x: i128| -> Result<i64, String> {

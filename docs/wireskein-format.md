@@ -650,7 +650,7 @@ The conditions:
   - A name in a VCD is one word: `Channel 0` is written `Channel_0` (a second channel that would be named the same, `Channel_0_2`). When a name is anything but letters, digits and `_` (with one bit's number in `[ ]` or without), all the names go as they are into `names` of the comment (an array, in the order of the variables), and WireSkein reads them back.
   - Attachments and notes cannot go into VCD. `convert` reports this.
   - When reading VCD from other tools:
-    - The tick is the greatest common divisor of the change times.
+    - The tick is the greatest common divisor of the change times. A simulator's times are exact, not samples, and that divisor may be a whole bit: there it is divided (by 10 at most) so that no level is shorter than 10 ticks. A simulator's is a VCD whose `$version` names one, or that has scopes in one another or variables of a kind other than `wire` and `real`.
     - A change there and back at one time (the steps of no time a simulator writes) is no change; the level at time 0 is the last one given for it. A time earlier than the one before it refuses the file.
     - 1-bit variables become logic; vectors become one channel per bit (`NAME[k]`, k as the declared range numbers it, `[15:8]` or `[0:7]`; without one from 0 at the right; one wider than 4096 bits is not read, and its name is shown). Signals of one name in several scopes are named with their scopes from where these part (`clk`, `dut.clk`). x and z are read as 0, and their count goes into `meta.vcd_x_or_z`.
     - `real` is read as analog only when the change interval is constant (a sampled signal). Others are not read; their names are shown (so as not to create samples that do not exist).

@@ -9,7 +9,9 @@ notes have no place in a VCD.
 
 Reading a VCD from elsewhere (Saleae, DSView, simulators): the tick is the
 greatest common divisor of the change times, so a 100 MHz export at a 1 ns
-timescale gives 100 MHz ticks. 1-bit variables become logic channels,
+timescale gives 100 MHz ticks. A simulator's times are exact, not samples, and
+the divisor may be a whole bit: its tick is a part of it, by which no level is
+shorter than FINE ticks. 1-bit variables become logic channels,
 vectors one channel per bit (NAME[k]); x and z read as 0 (counted in the
 metadata). `real` variables become analog channels only when their changes
 are evenly spaced (a sampled signal); others are skipped and named, since
@@ -32,6 +34,10 @@ from .model import AnalogTrace, Capture, Channel
 
 MARK = "wireskein "
 WIDTH_MAX = 4096        # the widest vector read as lines, a line a bit (a memory dumped whole is named as not read)
+FINE = 10               # the ticks in the shortest level of a simulator's VCD
+# words of a simulator's $version (one that names itself otherwise is known by its scopes and kinds)
+SIMULATORS = ("icarus", "verilat", "verilog", "ghdl", "modelsim", "questa", "vivado", "xcelium", "hardcaml", "myhdl",
+              "wokwi", "simulat")
 UNITS = [("s", Fraction(1)), ("ms", Fraction(1, 10**3)), ("us", Fraction(1, 10**6)), ("ns", Fraction(1, 10**9)),
          ("ps", Fraction(1, 10**12)), ("fs", Fraction(1, 10**15))]
 
@@ -200,6 +206,24 @@ def _variables(head: str, extra: dict) -> dict:
     return {vid: (*v[:2], n, v[3]) for (vid, v), n in zip(out.items(), names)}
 
 
+def _simulated(head: str) -> bool:
+    """Whether a simulator wrote it: named in its $version, or its variables a design's, not an instrument's lines (in
+    scopes in one another, or of a kind other than wire and real)."""
+    version = "".join(re.findall(r"\$version\b(.*?)\$end", head, re.S)).lower()
+    if any(s in version for s in SIMULATORS):
+        return True
+    depth = 0
+    for tok in re.finditer(r"\$(scope|upscope|var|comment)\b(.*?)\$end", head, re.S):
+        kind, rest = tok.group(1), tok.group(2).split()
+        if kind == "scope":
+            depth += 1
+        elif kind == "upscope":
+            depth = max(depth - 1, 0)
+        elif kind == "var" and len(rest) >= 4 and (depth > 1 or rest[0] not in ("wire", "real")):
+            return True
+    return False
+
+
 def read_vcd(path: Path) -> Capture:
     if _rust.on("io"):                          # WIRESKEIN_RUST=io (wireskein._rust)
         return _rust.read_vcd(path)
@@ -267,7 +291,13 @@ def _read_vcd(path: Path) -> Capture:
         g = 0
         for x in all_t:
             g = math.gcd(g, x)
-        per_tick = Fraction(max(g, 1))
+        g = max(g, 1)
+        k = 1
+        if _simulated(head):                             # k ticks in the divisor
+            gaps = (b - a for ch in changes.values() for (a, _), (b, _) in zip(ch, ch[1:]))
+            shortest = min((d for d in gaps if d > 0), default=FINE * g) // g
+            k = -(-FINE // shortest)
+        per_tick = Fraction(g, k)
         tick = 1 / (per_tick * unit)
     # the recording lasts past its last change, and to the last time written: one with no change after it says how long
     # the lines stayed so (sigrok's, a simulator's) - the stop bit of a last character

@@ -200,7 +200,8 @@ fn a_simulators_vcd() {
                 $enddefinitions $end\n#0\n$dumpvars\nx!\n0\"\nb00 #\nb01 %\n0&\n0'\n0(\n$end\n1!\n#5\n1\"\nb10 #\n\
                 1&\n0&\n#10\n0!\n0\"\n1!\n#15\n0!\n";
     let cap = read_bytes(text.as_bytes()).unwrap();
-    assert_eq!(cap.tick_hz, (200_000_000, 1));
+    // (its times are exact: 10 ticks in the shortest level, 5 ns)
+    assert_eq!(cap.tick_hz, (2_000_000_000, 1));
     let p = &cap.parts[0];
     let lines: Vec<(&str, u8, &[i64])> = (p.lines.iter())
         .map(|l| (l.name.as_str(), l.initial, &l.edges[..]))
@@ -208,10 +209,10 @@ fn a_simulators_vcd() {
     assert_eq!(
         lines,
         [
-            ("clk", 1, &[3][..]),
-            ("dut.clk", 0, &[1, 2]),
+            ("clk", 1, &[30][..]),
+            ("dut.clk", 0, &[10, 20]),
             ("bus[8]", 0, &[]),
-            ("bus[9]", 0, &[1]),
+            ("bus[9]", 0, &[10]),
             ("le[1]", 1, &[]),
             ("le[0]", 0, &[]),
             ("d[3]", 0, &[]),
