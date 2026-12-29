@@ -429,30 +429,40 @@ pub fn dense_edges(samples: impl IntoIterator<Item = u8>, step: i64, phase: i64)
 }
 
 /// `dense_edges` of n samples packed a bit each (sample k at bit k % 8 of byte k / 8; bytes past the data read as
-/// 0), a byte the line holds its level through passed over whole (no sample list made).
+/// 0), with no sample list made (`flips`).
 pub fn packed_edges(data: &[u8], n: usize, step: i64, phase: i64) -> (u8, Vec<i64>) {
     if n == 0 {
         return (0, vec![]);
     }
-    let byte = |b: usize| data.get(b).copied().unwrap_or(0);
-    let first = byte(0) & 1;
+    let first = data.first().map_or(0, |b| b & 1);
     let (mut level, mut out) = (first, vec![]);
-    // (past the data the line is 0: its last change is at the first byte there)
-    for b in 0..n.div_ceil(8).min(data.len() + 1) {
-        let v = byte(b);
-        let k0 = b * 8;
-        if k0 + 8 <= n && v == if level == 1 { 0xFF } else { 0 } {
-            continue;
-        }
-        for i in 0..8.min(n - k0) {
-            let s = (v >> i) & 1;
-            if s != level {
-                out.push(phase + (k0 + i) as i64 * step);
-                level = s;
-            }
-        }
+    let there = n.min(8 * data.len());
+    flips(data, there, &mut level, |k| out.push(phase + k as i64 * step));
+    // (past the data the line is 0: its last change is at the first sample there)
+    if there < n && level == 1 {
+        out.push(phase + there as i64 * step);
     }
     (first, out)
+}
+
+/// The samples of `data`'s first n (packed as `packed_edges` has them, n of them there) that differ from the one
+/// before, the first from `level`, which is the last one's after: 64 at a time, a stretch without a change passed over.
+pub(crate) fn flips(data: &[u8], n: usize, level: &mut u8, mut at: impl FnMut(usize)) {
+    for (i, eight) in data[..n.div_ceil(8)].chunks(8).enumerate() {
+        let mut w = [0u8; 8];
+        w[..eight.len()].copy_from_slice(eight);
+        let w = u64::from_le_bytes(w);
+        let here = (n - 64 * i).min(64);
+        let mut d = w ^ (w << 1 | *level as u64);
+        if here < 64 {
+            d &= (1 << here) - 1;
+        }
+        *level = (w >> (here - 1)) as u8 & 1;
+        while d != 0 {
+            at(64 * i + d.trailing_zeros() as usize);
+            d &= d - 1;
+        }
+    }
 }
 
 /// Names as a form writes them that cannot hold any text: `safe` of each, each its own (a later one of a name
@@ -589,6 +599,14 @@ mod tests {
         for n in [0, 1, 7, 8, 9, 100, 3199, 3200, 3205] {
             let unpacked = (0..n).map(|k| (data.get(k / 8).copied().unwrap_or(0) >> (k % 8)) & 1);
             assert_eq!(packed_edges(&data, n, 3, 2), dense_edges(unpacked, 3, 2), "n {n}");
+        }
+        // (a block at a time, the level carried over, as the whole)
+        for block in [8, 72, 1000] {
+            let (mut level, mut got) = (data[0] & 1, vec![]);
+            for (i, bytes) in data.chunks(block / 8).enumerate() {
+                flips(bytes, 8 * bytes.len(), &mut level, |k| got.push((i * block + k) as i64));
+            }
+            assert_eq!(got, packed_edges(&data, 3200, 1, 0).1, "a block of {block}");
         }
         assert_eq!(fraction(200_000_000, 2), (100_000_000, 1));
         assert_eq!(limit_denominator(1e8), (100_000_000, 1));
