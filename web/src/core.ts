@@ -633,6 +633,8 @@ export const terminalText = (term: number) => request<string>({ t: 'termText', t
 
 export interface Protocol {
   name: string;
+  /** as the screen writes it */
+  title: string;
   role_sets: { name: string; many: boolean; optional: boolean }[][];
   settings: { key: string; label: string; kind: { int?: [number, number]; float?: [number, number]; choice?: unknown[] } }[];
 }

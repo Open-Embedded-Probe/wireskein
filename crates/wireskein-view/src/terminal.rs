@@ -211,22 +211,32 @@ pub fn sources(a: &Analysis) -> Vec<(TermSource, String)> {
     out
 }
 
-/// The layer of a claim's characters: one named `chars`, else the first whose rows have byte values.
+/// The layer of a claim's characters: one named `chars`, else the first whose rows have byte values, else a UART's
+/// `bytes` (all it has when it is read as given, or in pieces).
 fn char_layer(c: &Claim) -> Option<usize> {
-    let has_values = |l: &crate::analysis::Layer| {
+    let has = |l: &crate::analysis::Layer, names: &[&str]| {
         matches!(l.rows, Rows::Json(_))
-            && l.columns.iter().any(|x| x == "value" || x == "byte")
+            && l.columns.iter().any(|x| names.contains(&x.as_str()))
             && (0..l.len().min(64)).all(|i| byte_of(&l.value(i)).is_some())
     };
+    let values = |l: &crate::analysis::Layer| has(l, &["value", "byte"]);
     c.layers
         .iter()
-        .position(|l| l.name == "chars" && has_values(l))
-        .or_else(|| c.layers.iter().position(has_values))
+        .position(|l| l.name == "chars" && values(l))
+        .or_else(|| c.layers.iter().position(values))
+        .or_else(|| {
+            let bytes = |l: &crate::analysis::Layer| l.name == "bytes" && has(l, &["hex"]);
+            c.layers.iter().position(bytes).filter(|_| c.protocol == "uart")
+        })
 }
 
+/// A row's one byte: a number, or two digits of hex.
 fn byte_of(v: &serde_json::Value) -> Option<u8> {
-    let x = v.get("value").or_else(|| v.get("byte"))?.as_u64()?;
-    u8::try_from(x).ok()
+    if let Some(x) = v.get("value").or_else(|| v.get("byte")) {
+        return u8::try_from(x.as_u64()?).ok();
+    }
+    let h = v.get("hex")?.as_str().filter(|h| h.len() == 2)?;
+    u8::from_str_radix(h, 16).ok()
 }
 
 /// The claims of a relation's two lines (its roles' lines, in its roles' order), when both are claims with

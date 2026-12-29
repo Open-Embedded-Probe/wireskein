@@ -15,6 +15,8 @@ import { arrange, deleteSaved, keepArrangement, layoutNames } from './dock';
 import { PANELS, type Single } from './kinds';
 import { LaneHeight } from './laneheight';
 import { Hint, Item as Row, levelDot, type Level } from './look';
+import { paletteOpen } from './menu';
+import { binding } from './panels';
 import { ResultLine } from './resultline';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
 import { AddProbe, ChannelGrid, ChoiceGrid, blocked } from './start';
@@ -174,18 +176,21 @@ export function Ribbon() {
     },
   );
   onSettled(() => {
-    // a panel dropped goes at Escape
+    // a panel dropped goes at Escape (heard before the waveform's keys, which take Escape for their own; what is open
+    // over it goes first)
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || popOpen() || shell().settings) return;
+      if (st()?.confirm || st()?.chan_card || binding() || paletteOpen()) return;
       const s = shell();
       if (s.sheet) change((x) => (x.sheet = null));
       else if (s.drop && fixed()) change((x) => (x.drop = null));
       else return;
       e.preventDefault();
+      e.stopImmediatePropagation();
     };
-    window.addEventListener('keydown', esc);
+    window.addEventListener('keydown', esc, true);
     return () => {
-      window.removeEventListener('keydown', esc);
+      window.removeEventListener('keydown', esc, true);
     };
   });
   return (

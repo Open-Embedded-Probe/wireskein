@@ -1357,7 +1357,7 @@ export function DecodePanel() {
             <td>{t('ui.protocol')}</td>
             <td>
               <select value={proto()?.name} onChange={(e) => setF({ protocol: e.currentTarget.value, set: 0, pins: {}, settings: {} })}>
-                <For each={ps() ?? []}>{(p) => <option value={p.name} selected={p.name === proto()?.name}>{p.name}</option>}</For>
+                <For each={ps() ?? []}>{(p) => <option value={p.name} selected={p.name === proto()?.name}>{p.title}</option>}</For>
               </select>
             </td>
           </tr>
@@ -1368,7 +1368,7 @@ export function DecodePanel() {
                 <For each={proto()!.role_sets}>
                   {(rs, k) => (
                     <button class={{ on: f().set === k() }} onClick={() => setF({ ...f(), set: k(), pins: {} })}>
-                      {rs.map((r) => r.name).join(' ')}
+                      {rs.map((r) => r.name.toUpperCase()).join(' ')}
                     </button>
                   )}
                 </For>
@@ -1378,7 +1378,7 @@ export function DecodePanel() {
           <For each={proto()?.role_sets[Math.min(f().set, (proto()?.role_sets.length ?? 1) - 1)] ?? []}>
             {(r) => (
               <tr>
-                <td>{r.name}{r.optional ? ' ?' : ''}</td>
+                <td>{r.name.toUpperCase()} {r.optional ? t('ui.optional') : ''}</td>
                 <td>
                   <select value={f().pins[r.name] ?? ''} onChange={(e) => setF({ ...f(), pins: { ...f().pins, [r.name]: e.currentTarget.value } })}>
                     <option value="">–</option>
@@ -1424,7 +1424,7 @@ export function DecodePanel() {
       <For each={st()?.manual ?? []} fallback={<Dim>{t('ui.auto_analysis')}</Dim>}>
         {(b: { protocol: string; pins: [string, string][]; params: object }, i) => (
           <div class="row">
-            {b.protocol} ({b.pins.map(([r, l]) => `${r}=${l}`).join(' ')}) <span class="small">{Object.keys(b.params).length ? JSON.stringify(b.params) : ''}</span>
+            {(ps() ?? []).find((p) => p.name === b.protocol)?.title ?? b.protocol} ({b.pins.map(([r, l]) => `${r.toUpperCase()}=${l}`).join(' ')}) <span class="small">{Object.keys(b.params).length ? JSON.stringify(b.params) : ''}</span>
             <button onClick={() => cmd({ RemoveManualBus: i() })}>×</button>
           </div>
         )}

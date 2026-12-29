@@ -453,7 +453,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("menu.analysis", "Analysis", "解析"),
     ("menu.panels", "Panels", "パネル"),
     ("menu.help", "Help", "ヘルプ"),
-    ("panel.decode", "Decode by hand", "手動デコード"),
+    ("panel.decode", "Add a bus", "バスを足す"),
     ("panel.perf", "Frame times", "描画時間"),
     ("layout.standard", "Standard", "標準"),
     ("layout.list", "Results below", "結果一覧を下に"),
@@ -560,8 +560,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.analyze_again", "Analyze again", "再解析"),
     (
         "ui.manual_note",
-        "Showing the buses decoded by hand (Decode by hand); Analyze again goes back to the automatic analysis",
-        "手動デコードで追加したバスを表示しています。「再解析」で自動解析に戻ります",
+        "With buses added by hand; Analyze again lets them go and analyzes every line",
+        "手で足したバスがあります。「再解析」を押すと外し、全部の線を自動で解析します",
     ),
     // search
     ("ui.hits", "hits", "件"),
@@ -812,17 +812,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // decode by hand
     (
         "ui.decode_hint",
-        "Choose a protocol, a line for each role and its settings; the buses asked for are decoded together in place of the automatic analysis",
-        "プロトコル・役割ごとのチャンネル・設定を選びます。追加したバスはまとめてデコードされ、自動解析の代わりに表示されます",
+        "Choose a protocol, a line for each role and its settings. The bus is read as given; the other lines are still analyzed automatically",
+        "プロトコル・役割ごとのチャンネル・設定を選びます。このバスは指定どおりに読み、ほかの線はこれまでどおり自動で解析します",
     ),
     ("ui.protocol", "Protocol", "プロトコル"),
     ("ui.roles", "Roles", "役割"),
-    ("ui.add_decode", "Decode this bus", "このバスをデコード"),
-    ("ui.manual_buses", "Buses asked for", "手動で追加したバス"),
+    ("ui.add_decode", "Add this bus", "このバスを足す"),
+    ("ui.manual_buses", "Buses added by hand", "手で足したバス"),
+    ("ui.optional", "(optional)", "（省略可）"),
     (
         "ui.auto_analysis",
-        "None: the automatic analysis is shown",
-        "なし: 自動解析の結果を表示中",
+        "None: every line is analyzed automatically",
+        "なし: 全部の線を自動で解析しています",
     ),
     // keys
     (
@@ -1257,8 +1258,8 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ),
     (
         "ui.hints_waiting",
-        "The hints wait while buses asked for by hand are decoded",
-        "手動で追加したバスをデコードしている間、ヒントは使われません",
+        "Hints on the lines of the buses added by hand are not used",
+        "手で足したバスの線についてのヒントは使われません",
     ),
     ("ui.clear_hints", "Clear the hints", "ヒントをクリア"),
     ("ui.use_for_capture", "Use for the next capture", "次の取り込みに使う"),
@@ -1292,9 +1293,9 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ),
     (
         "ui.hint_note",
-        "A hint narrows what the automatic reading tries (of the settings it takes the baud rate); a decode by hand \
-         reads the bus as given",
-        "ヒントは自動解析が試す候補を絞り込みます（設定のうち使うのはボーレートだけです）。手動デコードは指定どおりにバスを読みます",
+        "A hint narrows what the automatic analysis tries (of the settings it takes the baud rate); a bus added is \
+         read as given",
+        "ヒントは自動解析が試す候補を絞り込みます（設定のうち使うのはボーレートだけです）。足したバスは指定どおりに読みます",
     ),
     ("panel.terminal", "Terminal", "ターミナル"),
     ("ui.terminal", "Terminal", "ターミナル"),

@@ -221,6 +221,8 @@ A click on a bus takes the waveform and the results list there and chooses its r
 - whether its score is under what *confirmed* needs, or another reading fits nearly as well
 - what makes it sure (a longer or more varied recording, or the bus given by hand with *Add a bus*)
 
+***Add a bus*** (Ctrl+D) takes a protocol, a channel for each role and settings such as the speed. The bus is read as given, and the other lines are still analyzed automatically. The buses added are listed under *Buses added by hand* in the same form, where × removes one; *Analyze again* removes them all and analyzes every line.
+
 ### 5.2 The list of results read
 
 What was decoded (frames, bytes, characters), in time order. Choosing a row moves the waveform there, and shows it as a band over its time and a frame.

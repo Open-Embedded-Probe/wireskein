@@ -2048,16 +2048,20 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
     let lang = cx.s.lang;
     let t = |k: &'static str| wireskein_view::text::tr(k, lang);
     let mut cmds = vec![];
+    use wireskein_view::lane_info::protocol_name;
     ui.label(RichText::new(t("ui.decode_hint")).color(pal.dim).small());
     // (each field under its name: the side is narrow, the names long)
     ui.scope(|ui| {
         ui.label(RichText::new(t("ui.protocol")).weak());
         let r = egui::ComboBox::from_id_salt("protocol")
-            .selected_text(&f.protocol)
+            .selected_text(protocol_name(&f.protocol))
             .height(400.0)
             .show_ui(ui, |ui| {
                 for p in ps {
-                    if ui.selectable_label(f.protocol == p.name, &p.name).clicked() {
+                    if ui
+                        .selectable_label(f.protocol == p.name, protocol_name(&p.name))
+                        .clicked()
+                    {
                         f.protocol = p.name.clone();
                         f.set = 0;
                         f.pins.clear();
@@ -2074,7 +2078,10 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
             ui.horizontal_wrapped(|ui| {
                 for (k, set) in p.role_sets.iter().enumerate() {
                     let names: Vec<&str> = set.iter().map(|r| r.name.as_str()).collect();
-                    if ui.selectable_label(f.set == k, names.join(" ")).clicked() {
+                    if ui
+                        .selectable_label(f.set == k, names.join(" ").to_uppercase())
+                        .clicked()
+                    {
                         f.set = k;
                         f.pins.clear();
                     }
@@ -2084,7 +2091,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
         let set = &p.role_sets[f.set.min(p.role_sets.len() - 1)];
         ui.add_space(4.0);
         for r in set {
-            let label = format!("{}{}", r.name, if r.optional { " ?" } else { "" });
+            let label = r.name.to_uppercase();
             let cur = f
                 .pins
                 .iter()
@@ -2107,6 +2114,9 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                     });
                 read_as(ui, &resp.response, &label);
+                if r.optional {
+                    ui.label(RichText::new(t("ui.optional")).weak());
+                }
             });
         }
         for st in &p.settings {

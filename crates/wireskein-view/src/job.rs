@@ -598,30 +598,60 @@ impl Work for AnalysisWork {
     }
 }
 
-/// decode of a part in memory with a spec's buses (the manual way: lines, protocol and settings chosen).
+/// decode of a part in memory with a spec's buses (the manual way: lines, protocol and settings chosen), and the
+/// automatic analysis of the lines they leave when it is given that one's hints.
 pub struct DecodeWork {
     input: PartInput,
     spec: Value,
+    rest: Option<Value>,
     out: Option<Analysis>,
 }
 
 impl DecodeWork {
     /// spec: {"buses": [{"protocol", "pins": {role: line}, "params"?}], "depth"?} (docs/analysis-format.md §2).
-    pub fn new(input: PartInput, spec: Value) -> Self {
-        DecodeWork { input, spec, out: None }
+    /// rest: the hints the lines of no bus of the spec are analysed with; None: they are not read.
+    pub fn new(input: PartInput, spec: Value, rest: Option<Value>) -> Self {
+        DecodeWork {
+            input,
+            spec,
+            rest,
+            out: None,
+        }
+    }
+    /// The analysis document of the lines of no bus of the spec (None: not asked for, or there are none).
+    fn rest_document(&self) -> Option<Result<Value, String>> {
+        let hints = self.rest.clone()?;
+        let named: Vec<&str> = (self.spec["buses"].as_array().into_iter().flatten())
+            .filter_map(|b| b["pins"].as_object())
+            .flat_map(|p| p.values().filter_map(Value::as_str))
+            .collect();
+        let of = |l: &&wireskein_io::Line| !named.contains(&l.name.as_str());
+        let lines: Vec<wireskein_io::Line> = self.input.lines.iter().filter(of).cloned().collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let mut input = self.input.clone();
+        input.lines = Arc::new(lines);
+        Some(AnalysisWork::new(input, hints).document())
     }
 }
 
 impl DecodeWork {
-    /// The decode document of the part (`decode::part`'s; `analysis::from_decode` reads it).
+    /// The decode document of the part (`decode::part`'s; `analysis::from_decode` reads it), the analysis document of
+    /// the other lines in it as `rest`.
     pub fn document(&self) -> Result<Value, String> {
         let p = &self.input;
         let spec = wireskein_analysis::decode::Spec::of(&self.spec)?;
         let gf = glitch_filter(&p.meta);
+        // (the other lines are read apart, or not at all)
+        let alone = self.rest.is_some();
         let mut m =
-            wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), false, gf.as_ref())?;
+            wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), alone, gf.as_ref())?;
         // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
         m.entry("rate").or_insert(json!(p.tick_hz));
+        if let Some(rest) = self.rest_document() {
+            m.insert("rest".into(), rest?);
+        }
         Ok(Value::Object(m))
     }
 }
@@ -638,7 +668,11 @@ impl Work for DecodeWork {
         false
     }
     fn request(&self) -> Option<Value> {
-        Some(self.input.with(json!({"decode": self.spec})))
+        let mut r = json!({"decode": self.spec});
+        if let Some(h) = &self.rest {
+            r["rest"] = h.clone();
+        }
+        Some(self.input.with(r))
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(

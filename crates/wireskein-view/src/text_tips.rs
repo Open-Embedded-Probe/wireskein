@@ -83,7 +83,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.short.analysis.run", "Read again", "読み直す"),
     ("rb.short.analysis.range", "Read the selection only", "選択範囲だけ読む"),
     ("rb.short.analysis.whole", "Read all of it", "全体を読む"),
-    ("rb.short.analysis.manual", "Decode by hand…", "手動デコード…"),
+    ("rb.short.analysis.manual", "Add a bus…", "バスを足す…"),
     (
         "rb.short.analysis.use_for_capture",
         "Use this reading for the next capture",

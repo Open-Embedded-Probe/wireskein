@@ -981,6 +981,7 @@ impl Core {
             .map(|p| {
                 json!({
                     "name": p.name,
+                    "title": wireskein_view::lane_info::protocol_name(&p.name),
                     "role_sets": p.role_sets.iter().map(|rs| rs.iter().map(|r| json!({
                         "name": r.name, "many": r.many, "optional": r.optional,
                     })).collect::<Vec<_>>()).collect::<Vec<_>>(),

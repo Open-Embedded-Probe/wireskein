@@ -531,11 +531,7 @@ const ANALYSIS: &[Shape] = &[
             C("analysis.range"),
         ],
     ),
-    (
-        "by_hand",
-        "rb.g.by_hand",
-        &[C("analysis.manual"), P("analysis", "rb.do.analysis", Settings)],
-    ),
+    ("by_hand", "rb.g.by_hand", &[P("analysis", "rb.do.analysis", Settings)]),
     ("judged", "rb.g.pass", &[P("run", "rb.do.run", Below)]),
 ];
 
@@ -1088,7 +1084,6 @@ mod tests {
             "decode",
             "analysis.run",
             "analysis.range",
-            "analysis.manual",
             "analysis",
             "drafts",
             "analysis.use_for_capture",

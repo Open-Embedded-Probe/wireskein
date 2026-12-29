@@ -235,8 +235,10 @@ pub struct Session {
     pub log: Vec<Command>,
     /// the message of the last command that could not be done
     pub last_error: Option<String>,
-    /// buses asked for by hand (decoded together in place of the automatic analysis while any is left)
+    /// buses added by hand (read as given, the automatic analysis reading the lines they leave)
     pub manual: Vec<crate::protocols::ManualBus>,
+    /// one was just added: shown in the results list as its reading comes
+    bus_added: bool,
     /// what the user said of the reading (`hints`: "not this", "it is this", "one bus"): the automatic analysis
     /// steered by them; kept with the recording (`view/hints.json`)
     pub hints: Vec<crate::hints::Hint>,
@@ -409,6 +411,7 @@ impl Session {
             log: vec![],
             last_error: None,
             manual: vec![],
+            bus_added: false,
             hints: vec![],
             definitions: vec![],
             drafts: vec![],
@@ -2634,6 +2637,40 @@ impl Session {
         }
         let q = self.search.query.clone();
         self.search = Search::run(&q, self.analysis());
+        self.show_bus_added();
+    }
+
+    /// The bus just added by hand shown in the first results list, once its reading is there.
+    fn show_bus_added(&mut self) {
+        use crate::analysis::{Origin, Verdict};
+        let Some(a) = self.analysis().filter(|a| self.bus_added && a.origin == Origin::Decode) else {
+            return;
+        };
+        let place = self.manual.last().and_then(|b| {
+            (a.claims.iter()).rposition(|c| {
+                c.verdict == Verdict::Declared
+                    && c.protocol == b.protocol
+                    && !c.layers.is_empty()
+                    && c.roles.iter().all(|r| b.pins.contains(r))
+            })
+        });
+        self.bus_added = false;
+        if let (Some(claim), Some(list)) = (place, self.lists.first().map(|l| l.id)) {
+            // (a list and a layer that are there)
+            let _ = self.show_in_list(list, claim, 0);
+        }
+    }
+
+    /// A results list put to a claim's layer, all its columns shown.
+    fn show_in_list(&mut self, list: ListId, claim: usize, layer: usize) -> Result<(), String> {
+        let l = self.list_mut(list)?;
+        l.claim = claim;
+        l.layer = layer;
+        l.away = None;
+        l.hidden.clear();
+        l.invalidate();
+        self.sync_list_terminals();
+        Ok(())
     }
 
     /// The language of what the session says, the words of what was found among it (`Analysis::word_findings`).
@@ -2949,11 +2986,7 @@ impl Session {
             return before;
         }
         let summaries = doc.summary_jobs();
-        let analysis = if self.manual.is_empty() {
-            doc.analysis_job(self.job_hints())
-        } else {
-            doc.decode_job(crate::protocols::spec(&self.manual))
-        };
+        let analysis = self.reading_job(&doc);
         let before = self.doc.replace(doc);
         for j in summaries {
             self.queue(j);
@@ -2981,26 +3014,36 @@ impl Session {
             vec![]
         };
         if d.analysis.is_none() {
-            jobs.push(if self.manual.is_empty() {
-                d.analysis_job(self.job_hints())
-            } else {
-                d.decode_job(crate::protocols::spec(&self.manual))
-            });
+            jobs.push(self.reading_job(d));
         }
         for j in jobs {
             self.queue(j);
         }
     }
 
-    /// The buses asked for by hand decoded (or the automatic analysis when none is left).
+    /// The job that reads a recording: the automatic analysis, or the buses added by hand read as given and the lines
+    /// they leave by the automatic analysis.
+    fn reading_job(&self, d: &Document) -> Job {
+        if self.manual.is_empty() {
+            return d.analysis_job(self.job_hints());
+        }
+        // (a hint of a line that a bus added by hand has says nothing of the others)
+        let given: Vec<&str> = (self.manual.iter())
+            .flat_map(|b| b.pins.iter().map(|(_, l)| l.as_str()))
+            .collect();
+        let hints: Vec<crate::hints::Hint> = (self.hints.iter())
+            .filter(|h| !h.lines().iter().any(|l| given.contains(l)))
+            .cloned()
+            .collect();
+        let mut rest = self.job_hints_with(&hints);
+        // (a segment is of the automatic analysis alone)
+        crate::drafts::take_segment(&mut rest);
+        d.decode_job(crate::protocols::spec(&self.manual), Some(rest))
+    }
+
+    /// The part read again (`reading_job`).
     pub(crate) fn decode_manual(&mut self) -> Result<(), String> {
-        let hints = self.job_hints();
-        let d = self.doc()?;
-        let j = if self.manual.is_empty() {
-            d.analysis_job(hints)
-        } else {
-            d.decode_job(crate::protocols::spec(&self.manual))
-        };
+        let j = self.reading_job(self.doc()?);
         self.queue(j);
         Ok(())
     }
@@ -3011,7 +3054,11 @@ impl Session {
     /// The hints analyze is told: the user's (`hints`) and the definitions directories' device packs (on a disk
     /// `device_dirs`, read without one `device_packs`).
     pub fn analysis_hints(&self) -> serde_json::Value {
-        let mut h = crate::hints::analyze_hints(&self.hints, &crate::hints::device_dirs(&self.definitions));
+        self.analysis_hints_with(&self.hints)
+    }
+
+    fn analysis_hints_with(&self, hints: &[crate::hints::Hint]) -> serde_json::Value {
+        let mut h = crate::hints::analyze_hints(hints, &crate::hints::device_dirs(&self.definitions));
         // the device packs written in the app after those of the definitions chosen
         let mut defs = self.definitions.clone();
         defs.extend(crate::drafts::definitions(&self.drafts));
@@ -3033,7 +3080,11 @@ impl Session {
     /// (`drafts::HINTS_KEY`) and the marker dialects after them (`drafts::DIALECTS_KEY`): the definitions
     /// directories' (`hints::protocol_tables`, `marker_dialects`), then those written in the app.
     pub fn job_hints(&self) -> serde_json::Value {
-        let mut h = self.analysis_hints();
+        self.job_hints_with(&self.hints)
+    }
+
+    fn job_hints_with(&self, hints: &[crate::hints::Hint]) -> serde_json::Value {
+        let mut h = self.analysis_hints_with(hints);
         let t = self.protocol_tables();
         let mut d = crate::hints::marker_dialects(&self.definitions);
         d.extend(crate::drafts::dialects(&self.drafts));
@@ -3056,9 +3107,9 @@ impl Session {
         h
     }
 
-    /// The part read again when what the analysis is given changed (not while buses asked for by hand are decoded).
+    /// The part read again when what the analysis is given changed.
     fn job_hints_changed(&mut self, before: serde_json::Value) -> Result<(), String> {
-        if self.job_hints() != before && self.doc.is_some() && self.manual.is_empty() {
+        if self.job_hints() != before && self.doc.is_some() {
             self.decode_manual()?;
         }
         Ok(())
@@ -3134,7 +3185,7 @@ impl Session {
             || protocol_tables(&defs) != protocol_tables(&self.definitions)
             || marker_dialects(&defs) != marker_dialects(&self.definitions);
         self.definitions = defs;
-        if again && self.doc.is_some() && self.manual.is_empty() {
+        if again && self.doc.is_some() {
             self.decode_manual()?;
         }
         Ok(())
@@ -3145,16 +3196,12 @@ impl Session {
         crate::hints::analyze_hints(&self.hints, &[])
     }
 
-    /// The hints changed: kept with the recording (written with its markers), the part read again (unless buses
-    /// asked for by hand are decoded in its place).
+    /// The hints changed: kept with the recording (written with its markers), the part read again.
     pub(crate) fn hints_changed(&mut self) -> Result<(), String> {
         let entry = self.hints_entry();
         let d = self.doc_mut()?;
         d.view_hints = Some(entry);
-        if self.manual.is_empty() {
-            self.decode_manual()?;
-        }
-        Ok(())
+        self.decode_manual()
     }
 
     /// Something for the frontend to take with the jobs' (`take_delivery`): an automated action's outcome.
@@ -4097,6 +4144,7 @@ impl Session {
                     return Err(e);
                 }
                 self.manual.push(bus);
+                self.bus_added = true;
                 self.decode_manual()?;
             }
             C::RemoveManualBus(i) => {
@@ -4242,7 +4290,7 @@ impl Session {
             }
             C::ShowTerminalLine { term, row } => self.show_terminal_line(term, row)?,
             C::Decode { spec } => {
-                let j = self.doc()?.decode_job(spec);
+                let j = self.doc()?.decode_job(spec, None);
                 self.queue(j);
             }
             C::CancelJob(id) => {
@@ -5127,13 +5175,7 @@ impl Session {
                 if !ok {
                     return Err("no such layer".into());
                 }
-                let l = self.list_mut(list)?;
-                l.claim = claim;
-                l.layer = layer;
-                l.away = None;
-                l.hidden.clear();
-                l.invalidate();
-                self.sync_list_terminals();
+                self.show_in_list(list, claim, layer)?;
             }
             C::ListText { list, on } => {
                 self.list_mut(list)?.text = on;

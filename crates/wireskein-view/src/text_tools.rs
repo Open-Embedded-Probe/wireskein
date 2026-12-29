@@ -203,11 +203,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("edit.what.hints", "Correct the reading", "解読の修正"),
     ("edit.what.pattern", "Change the pattern", "パターンの変更"),
     ("edit.what.rules", "Change the rules", "自動化ルールの変更"),
-    ("edit.what.add_manual_bus", "Add a bus by hand", "バスの手動追加"),
+    ("edit.what.add_manual_bus", "Add a bus by hand", "バスを足す"),
     (
         "edit.what.remove_manual_bus",
         "Remove a bus added by hand",
-        "手動で追加したバスの削除",
+        "手で足したバスの削除",
     ),
     (
         "edit.what.analysis_range",

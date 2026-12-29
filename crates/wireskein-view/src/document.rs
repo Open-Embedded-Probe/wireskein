@@ -1114,7 +1114,7 @@ impl Document {
         };
         let input = || self.part_input_for(&crate::derived::of_request(request), &extra, range_of_request(request));
         if let Some(spec) = request.get("decode") {
-            DecodeWork::new(input(), spec.clone()).document()
+            DecodeWork::new(input(), spec.clone(), request.get("rest").cloned()).document()
         } else if let Some(hints) = request.get("analyze") {
             AnalysisWork::new(input(), hints.clone()).document()
         } else if let Some(x) = request.get("export") {
@@ -1236,8 +1236,9 @@ impl Document {
         Ok((file, new))
     }
 
-    /// The job that decodes the part with a spec's buses (the manual way).
-    pub fn decode_job(&self, spec: Value) -> Job {
+    /// The job that decodes the part with a spec's buses (the manual way), and analyses the lines they leave with the
+    /// hints `rest` (None: those are not read).
+    pub fn decode_job(&self, spec: Value, rest: Option<Value>) -> Job {
         let label = spec["buses"]
             .as_array()
             .map(|b| {
@@ -1251,7 +1252,7 @@ impl Document {
             JobKind::Decode,
             &label,
             self.generation,
-            Box::new(DecodeWork::new(self.part_input(), spec)),
+            Box::new(DecodeWork::new(self.part_input(), spec, rest)),
         )
     }
 

@@ -3,6 +3,7 @@
 //! file): all through `apply`, on made-up recordings.
 
 use std::sync::Arc;
+use wireskein_view::analysis::Verdict;
 use wireskein_view::analysis_export::ExportWhat;
 use wireskein_view::command::Command;
 use wireskein_view::document::{Document, Source};
@@ -228,8 +229,68 @@ fn it_is_with_settings_narrows_the_reading() {
     assert!(claims(&s).contains(&("uart".to_string(), vec!["TX".to_string()])));
 }
 
+/// A bus added by hand stands beside what is found on the other lines, shown in the list; the lines it takes are not
+/// read twice, a hint of them says nothing of the others, and one of the others steers their reading.
 #[test]
-fn hints_wait_while_buses_asked_for_by_hand_are_decoded() {
+fn a_bus_added_by_hand_leaves_the_other_lines_to_the_analysis() {
+    let mut s = open(scpi_capture());
+    let before = claims(&s);
+    let (tx, rx) = (
+        ("uart".to_string(), vec!["TX".to_string()]),
+        ("uart".to_string(), vec!["RX".to_string()]),
+    );
+    assert!(before.contains(&tx) && before.contains(&rx), "{before:?}");
+    let baud = (s.analysis().unwrap().claims.iter())
+        .find(|c| c.protocol == "uart" && c.roles.iter().any(|r| r.1 == "RX"))
+        .and_then(|c| c.params["baud"].as_f64())
+        .unwrap();
+    s.apply(Command::AddManualBus(ManualBus {
+        protocol: "uart".into(),
+        pins: vec![("data".into(), "RX".into())],
+        params: serde_json::json!({"baud": baud.round() as i64})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    }))
+    .unwrap();
+    // a job's request carries both (the web's worker reads it)
+    let (job, req) = s.take_remote_job().unwrap();
+    assert!(req["decode"]["buses"].is_array() && req["rest"].is_object(), "{req}");
+    let d = s.doc.as_ref().unwrap();
+    let names: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
+    let a = wireskein_view::job::output_of(&req, d.job_document(&req), 0, &names);
+    s.finish_job_with(job, Some(wireskein_view::job::JobOutput::Analysis(a)));
+    run_jobs(&mut s);
+    let on = |s: &wireskein_view::Session, line: &str| -> Vec<Verdict> {
+        (s.analysis().unwrap().claims.iter())
+            .filter(|c| c.roles.iter().any(|r| r.1 == line))
+            .map(|c| c.verdict.clone())
+            .collect()
+    };
+    assert_eq!(on(&s, "RX"), [Verdict::Declared]);
+    assert!(!on(&s, "TX").is_empty() && !on(&s, "TX").contains(&Verdict::Declared));
+    // the one added is what the list shows
+    let shown = s.lists[0].claim;
+    assert_eq!(s.analysis().unwrap().claims[shown].verdict, Verdict::Declared);
+    // its characters as a terminal shows them, as those of a line found
+    let source = TermSource::Claim(shown);
+    let said: Vec<u8> = (wireskein_view::terminal::chars_of(s.analysis().unwrap(), source).iter())
+        .map(|c| c.byte)
+        .collect();
+    assert!(String::from_utf8_lossy(&said).contains("Volts high"), "{said:?}");
+    // a hint of a line left steers its reading
+    let not = Hint::Not {
+        protocol: "uart".into(),
+        lines: vec!["TX".into()],
+    };
+    s.apply(Command::AddHint(not)).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(on(&s, "RX"), [Verdict::Declared]);
+    assert!(!claims(&s).contains(&tx), "{:?}", claims(&s));
+}
+
+#[test]
+fn a_hint_of_the_lines_of_a_bus_added_by_hand_waits() {
     let mut s = open(wireskein_view::synth::i2c_capture(20, 3));
     s.apply(Command::AddManualBus(ManualBus {
         protocol: "i2c".into(),

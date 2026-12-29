@@ -1428,10 +1428,12 @@ pub fn from_document(mut doc: Value, part: usize, line_names: &[String]) -> Anal
 }
 
 /// The buses of a decode document's part (`decode::part`'s result: {"buses": [{protocol, pins, result, ...}]}),
-/// each a claim as declared.
+/// each a claim as declared, after those found on the other lines (its `rest`, an analysis document:
+/// `job::DecodeWork`), whose places what is told of them names.
 pub fn from_decode(mut part_doc: Value, line_names: &[String]) -> Analysis {
     let rate = rate_of(&part_doc);
-    let claims = part_doc["buses"]
+    let rest = part_doc.get_mut("rest").map(Value::take);
+    let declared: Vec<Claim> = part_doc["buses"]
         .as_array_mut()
         .map(|bs| {
             bs.iter_mut()
@@ -1440,17 +1442,24 @@ pub fn from_decode(mut part_doc: Value, line_names: &[String]) -> Analysis {
                 .collect()
         })
         .unwrap_or_default();
-    Analysis {
-        claims,
-        origin: Origin::Decode,
-        error: None,
-        relations: vec![],
-        findings: vec![],
-        other_lines: vec![],
-        tables: vec![],
-        segments: None,
-        segment: None,
-    }
+    let mut a = match rest {
+        // (a document of one part)
+        Some(doc) => from_document(doc, 0, line_names),
+        None => Analysis {
+            claims: vec![],
+            origin: Origin::Decode,
+            error: None,
+            relations: vec![],
+            findings: vec![],
+            other_lines: vec![],
+            tables: vec![],
+            segments: None,
+            segment: None,
+        },
+    };
+    a.origin = Origin::Decode;
+    a.claims.extend(declared);
+    a
 }
 
 #[cfg(test)]

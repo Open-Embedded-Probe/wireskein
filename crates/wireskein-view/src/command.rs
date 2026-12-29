@@ -1112,12 +1112,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
         None,
     ),
     c("analysis.whole", "Analyze all of the part", "区画全体を解析", None),
-    c(
-        "analysis.manual",
-        "Add a decode by hand…",
-        "手動デコードを追加…",
-        Some("Ctrl+D"),
-    ),
+    c("analysis.manual", "Add a bus…", "バスを足す…", Some("Ctrl+D")),
     c(
         "analysis.export",
         "Export the analysis (JSON)…",
