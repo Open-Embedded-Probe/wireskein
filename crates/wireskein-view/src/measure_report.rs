@@ -55,7 +55,10 @@ pub struct Request<'a> {
 /// A `wireskein-view-measures/1` file's setup (`measure --setup FILE`: the recording's `view/measures.json` as
 /// `unzip -p` gives it), its `measures` object.
 pub fn read_setup(path: &std::path::Path) -> Result<Value, String> {
-    let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let data = std::fs::read(path).map_err(|e| {
+        let why = wireskein_io::not_read_at(path).map_or(e.to_string(), |w| w.to_string());
+        format!("{}: {why}", path.display())
+    })?;
     let j = wireskein_io::markers::view_measures_of(&data).ok_or_else(|| {
         format!(
             "{}: not a {} file",
@@ -327,7 +330,7 @@ impl Report {
         let mut out = format!("part {}, {} .. {}\n", self.part, t(self.range.0), t(self.range.1));
         if self.items.is_empty() {
             out.push_str(
-                "nothing to measure: the recording keeps no items (add them in the app, or give --measures FILE.py)\n",
+                "nothing to measure: the recording keeps no items (add them in the app, or give --setup FILE.json or --measures FILE.py)\n",
             );
         }
         let w = self

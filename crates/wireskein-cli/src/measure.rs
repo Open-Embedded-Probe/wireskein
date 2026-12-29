@@ -59,6 +59,9 @@ pub fn measure(args: &[String]) -> ExitCode {
             Some((v, None)) => return usage_error("measure", &format!("argument {opt}: not a time: {v}")),
         }
     }
+    if let Some(f) = a.all("--measures").into_iter().find(|f| !Path::new(f).is_file()) {
+        return fail("measure", &format!("{f}: no such file"));
+    }
     let files = measure_files(a.all("--measures"));
     let mut providers: Vec<std::sync::Arc<dyn wireskein_view::custom::MeasureProvider>> = vec![];
     if !files.is_empty() {

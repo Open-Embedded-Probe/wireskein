@@ -412,14 +412,15 @@ fn count(p: &Part) -> String {
 /// `wireskein convert IN OUT`.
 pub fn convert(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--from", "--to", "--pins", "--part", "--every"],
+        values: &["-o", "--from", "--to", "--pins", "--part", "--every"],
         flags: &[],
         lists: &[],
     };
-    let a = match Args::parse(args, &takes) {
+    let mut a = match Args::parse(args, &takes) {
         Ok(a) => a,
         Err(e) => return usage_error("convert", &e),
     };
+    a.pos.extend(a.get("-o").map(String::from)); // (the file to write: last, or as -o OUT)
     let Some((output, inputs)) = a.pos.split_last().filter(|(_, i)| !i.is_empty()) else {
         return usage_error("convert", "give IN and OUT");
     };

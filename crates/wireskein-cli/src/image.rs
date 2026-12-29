@@ -10,20 +10,18 @@ use wireskein_view::picture::{Look, Request, Theme, file};
 pub fn image(args: &[String]) -> ExitCode {
     let takes = Takes {
         values: &[
-            "-o", "--output", "--part", "--from", "--to", "--lines", "--width", "--height", "--theme", "--lang",
+            "-o", "--part", "--from", "--to", "--lines", "--width", "--height", "--theme", "--lang",
         ],
         flags: &["--plain"],
         lists: &[],
     };
-    let a = match Args::parse(args, &takes) {
+    let mut a = match Args::parse(args, &takes) {
         Ok(a) => a,
         Err(e) => return usage_error("image", &e),
     };
-    let [path] = a.pos.as_slice() else {
-        return usage_error("image", "give FILE (one)");
-    };
-    let Some(out) = a.get("-o").or(a.get("--output")) else {
-        return usage_error("image", "the following arguments are required: -o/--output");
+    a.pos.extend(a.get("-o").map(String::from)); // (the file to write: last, or as -o OUT.svg)
+    let [path, out] = a.pos.as_slice() else {
+        return usage_error("image", "give FILE (one) and OUT.svg");
     };
     if let Some(why) = crate::no_place(out) {
         return usage_error("image", &format!("argument -o/--output/--out: {why}"));
@@ -41,16 +39,21 @@ pub fn image(args: &[String]) -> ExitCode {
     };
     let mut look = Look::default();
     for opt in ["--width", "--height"] {
-        match a.get(opt).map(|v| v.parse::<f32>()) {
+        match a.get(opt).map(|v| (v, v.parse::<f32>())) {
             None => {}
-            Some(Ok(x)) if x.is_finite() && x > 0.0 => {
+            Some((_, Ok(x))) if x.is_finite() && x > 0.0 => {
                 if opt == "--width" {
                     look.width = x
                 } else {
                     look.height = Some(x)
                 }
             }
-            Some(_) => return usage_error("image", &format!("argument {opt}: invalid float value")),
+            Some((v, _)) => {
+                return usage_error(
+                    "image",
+                    &format!("argument {opt}: {v}: a number of px over 0 is needed"),
+                );
+            }
         }
     }
     if let Some(t) = a.get("--theme") {

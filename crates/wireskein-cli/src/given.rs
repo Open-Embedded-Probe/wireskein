@@ -185,7 +185,27 @@ pub fn lines(hints: &Value, path: &std::path::Path, given: &str) {
     }
 }
 
-/// The buses the hints name that no part was read as (Python's `given.not_read`): a line named is read as what the
+/// The channels a recording has that were not read at all (Python's `given.channels_not_read`), as convert says them: an
+/// encoding of a later version, a VCD's real of values not evenly spaced.
+fn channels_not_read(doc: &Value) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for part in doc["parts"].as_array().into_iter().flatten() {
+        for c in part["skipped_channels"].as_array().into_iter().flatten() {
+            if c.get("analog").is_none()
+                && c.get("hidden").is_none()
+                && let (Some(name), Some(why)) = (c["name"].as_str(), c["encoding"].as_str())
+            {
+                let said = format!("note: {name} not read ({why})");
+                if !out.contains(&said) {
+                    out.push(said);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The channels not read, then the buses the hints name that no part was read as (Python's `given.not_read`): a line named is read as what the
 /// hint says or not at all. A bus of roles is one, a line named without a role one by itself.
 pub fn not_read(doc: &Value, hints: &Value, given: &str) -> Vec<String> {
     type Of = (String, Option<String>, Option<f64>);
@@ -220,23 +240,22 @@ pub fn not_read(doc: &Value, hints: &Value, given: &str) -> Vec<String> {
             lines.any(|l| of.iter().any(|(x, _, _)| l == x))
         })
     };
-    (asked.iter().filter(|((p, _), of)| !read(p, of)))
-        .map(|((p, _), of)| {
-            let said = of.iter().map(|(line, role, baud)| {
-                let baud = baud.map(|b| format!("{} baud", wireskein_io::pyfmt::g(b, 10)));
-                let w: Vec<String> = role.clone().into_iter().chain(baud).collect();
-                match w.is_empty() {
-                    true => line.clone(),
-                    false => format!("{line} ({})", w.join(", ")),
-                }
-            });
-            format!(
-                "note: {given}: no {p} read on {}: not as given, or too little on it; without the hint, analyze says \
+    let buses = (asked.iter().filter(|((p, _), of)| !read(p, of))).map(|((p, _), of)| {
+        let said = of.iter().map(|(line, role, baud)| {
+            let baud = baud.map(|b| format!("{} baud", wireskein_io::pyfmt::g(b, 10)));
+            let w: Vec<String> = role.clone().into_iter().chain(baud).collect();
+            match w.is_empty() {
+                true => line.clone(),
+                false => format!("{line} ({})", w.join(", ")),
+            }
+        });
+        format!(
+            "note: {given}: no {p} read on {}: not as given, or too little on it; without the hint, analyze says \
                  what is there",
-                said.collect::<Vec<_>>().join(", ")
-            )
-        })
-        .collect()
+            said.collect::<Vec<_>>().join(", ")
+        )
+    });
+    channels_not_read(doc).into_iter().chain(buses).collect()
 }
 
 /// Told on stderr: a pattern of device definitions that is none's path (it picks nothing).

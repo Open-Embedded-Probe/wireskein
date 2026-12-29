@@ -491,13 +491,36 @@ pub fn thresholds(items: &[&str]) -> Result<wireskein_analysis::analog::Cuts, St
     Ok(out)
 }
 
+/// A file's text, where an option names one (`@FILE`, `--preset FILE`): one that is not there in words (Python's
+/// `cli._text_of`).
+pub fn text_of_file(p: &str) -> Result<String, String> {
+    std::fs::read_to_string(p).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{p}: no such file"),
+        _ => wireskein_io::attach::os_error(&e, std::path::Path::new(p)),
+    })
+}
+
+/// --markers: JSON or @file.json (Python's `cli.parse_markers`).
+pub fn markers(text: Option<&str>) -> Result<Option<serde_json::Value>, String> {
+    let Some(text) = text.filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let body = match text.strip_prefix('@') {
+        Some(p) => text_of_file(p)?,
+        None => text.to_string(),
+    };
+    serde_json::from_str(&body)
+        .map(Some)
+        .map_err(|_| r#"--markers: not JSON; give {"pin": "D6", "dialect": "heading"}, or @file.json"#.to_string())
+}
+
 /// --hint as Python's `parse_hint` reads it: JSON, @file.json, or protocol names ("rvswd", "uart,spi").
 pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
     let Some(text) = text.filter(|t| !t.is_empty()) else {
         return Ok(serde_json::Value::Null);
     };
     let body = match text.strip_prefix('@') {
-        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("[Errno] {e}: {p:?}"))?,
+        Some(p) => text_of_file(p)?,
         None => text.to_string(),
     };
     let t = body.trim();
@@ -608,9 +631,7 @@ fn checks_of(text: &str) -> Result<wireskein_verify::J, String> {
     use wireskein_verify::J;
     let bare = !text.trim_start().starts_with(['[', '{']) && std::path::Path::new(text).is_file();
     let text = match text.strip_prefix('@').or(bare.then_some(text)) {
-        Some(f) => {
-            std::fs::read_to_string(f).map_err(|e| wireskein_io::attach::os_error(&e, std::path::Path::new(f)))?
-        }
+        Some(f) => text_of_file(f)?,
         None => text.to_string(),
     };
     let doc = J::parse(&text).map_err(|_| "argument --checks: not JSON, nor a file".to_string())?;

@@ -72,8 +72,7 @@ def parse_hint(text: str | None) -> dict | None:
     """--hint: JSON, @file.json, or protocol names alone ("rvswd", "uart,spi": {"protocols": [...]})."""
     if not text:
         return None
-    if text.startswith("@"):
-        text = Path(text[1:]).read_text(encoding="utf-8")
+    text = _text_of(text)
     t = text.strip()
     if t[:1] in "{[":
         try:
@@ -87,6 +86,26 @@ def parse_hint(text: str | None) -> dict | None:
         raise ValueError(f"--hint: {text!r} is neither JSON nor protocol names")
     given.known_protocols(names)
     return {"protocols": names}
+
+
+def _text_of(text: str) -> str:
+    """An option's text: as it is, or the file's that @FILE names."""
+    if not text.startswith("@"):
+        return text
+    try:
+        return Path(text[1:]).read_text(encoding="utf-8")
+    except OSError as e:
+        raise ValueError(_said(e)) from None
+
+
+def parse_markers(text: str | None) -> dict | None:
+    """--markers: JSON or @file.json."""
+    if not text:
+        return None
+    try:
+        return json.loads(_text_of(text))
+    except json.JSONDecodeError:
+        raise ValueError('--markers: not JSON; give {"pin": "D6", "dialect": "heading"}, or @file.json') from None
 
 
 def _said(e: BaseException) -> str:
@@ -108,6 +127,7 @@ def _no_place(path, stdout: bool = True) -> str | None:
             else f"{path}: a directory, not a file" if Path(path).is_dir() else None)
 
 
+OUTS = ("-o", "--output", "--out")                         # the option of the file to write, by its three names
 WRITTEN = ("out", "output", "items", "junit", "json")      # the arguments that name a file to write
 
 
@@ -122,6 +142,16 @@ def _over_input(args) -> str | None:
         if any(to.samefile(r) for r in read):
             return f"{to}: the file it reads is not written over; name another"
     return None
+
+
+def _px(text: str) -> float:
+    try:
+        x = float(text)
+    except ValueError:
+        x = 0.0
+    if not 0 < x < float("inf"):
+        raise argparse.ArgumentTypeError(f"{text}: a number of px over 0 is needed")
+    return x
 
 
 def _bins(text: str) -> int:
@@ -166,6 +196,9 @@ def measure_cmd(args) -> None:
     files = args.measures or [p for p in os.environ.get("WIRESKEIN_MEASURES", "").split(os.pathsep) if p]
     if args.save and args.setup is None:
         args.parser.error("argument --save: give --setup FILE")
+    for f in args.measures or ():
+        if not Path(f).is_file():
+            raise ValueError(f"{f}: no such file")
     js, text, failed = _rust.core().measure_file(str(args.file), args.part, args.start, args.end, files,
                                                  sys.executable, args.all, args.sections, args.section,
                                                  None if args.setup is None else str(args.setup), args.save)
@@ -391,7 +424,7 @@ def decode_cmd(args) -> None:
     from .decode import decode_file
     src = args.spec[1:] if args.spec.startswith("@") else args.spec
     try:
-        if not src.lstrip().startswith("{"):
+        if not src.lstrip().startswith(("{", "[")):
             if not Path(src).is_file():
                 raise ValueError(f"--spec: neither JSON nor a file: {src}")
             src = Path(src).read_text(encoding="utf-8")
@@ -826,6 +859,8 @@ def preset_settings(file, name: str | None) -> dict:
     exported from the capture panel): the one named, or the only one."""
     try:
         doc = json.loads(Path(file).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError(f"--preset {file}: no such file") from None
     except (OSError, ValueError) as e:
         raise ValueError(f"--preset {file}: {e}") from None
     n = doc.get("wireskein_presets") if isinstance(doc, dict) else None
@@ -1459,7 +1494,7 @@ def segments(args) -> None:
     from . import _rust
     if _rust.segments_runs(args.capture, hints):              # WIRESKEIN_RUST=segments (wireskein._rust)
         doc = _rust.segments_file(args.capture, hints, _thresholds(getattr(args, "threshold", None)),
-                                  json.loads(args.markers) if args.markers else None, args.results, args.events)
+                                  parse_markers(args.markers), args.results, args.events)
         if doc is None:
             sys.exit("no marker stream found (give --markers)")
         text = export.dumps(doc)
@@ -1473,7 +1508,7 @@ def segments(args) -> None:
     from . import _engines
     _engines.python_only("segments")
     res = _engines.main(cap, hints)
-    found = markers.find(res, cap, hint=json.loads(args.markers) if args.markers else None)
+    found = markers.find(res, cap, hint=parse_markers(args.markers))
     if found is None:
         sys.exit("no marker stream found (give --markers)")
     text = export.dumps(markers.describe(res, cap, found, results=args.results, with_events=args.events))
@@ -1488,13 +1523,8 @@ def _checks(text: str) -> list:
     """`verify --checks`: JSON, @FILE or FILE, an array of checks or {"checks": [...]} (run format §2.3)."""
     if not text.startswith("@") and text.strip()[:1] not in ("[", "{") and Path(text).is_file():
         text = "@" + text
-    if text.startswith("@"):
-        try:
-            text = Path(text[1:]).read_text(encoding="utf-8")
-        except OSError as e:
-            raise ValueError(str(e)) from None
     try:
-        doc = json.loads(text)
+        doc = json.loads(_text_of(text))
     except json.JSONDecodeError:
         raise ValueError("argument --checks: not JSON, nor a file") from None
     if isinstance(doc, dict) and isinstance(doc.get("checks"), list):
@@ -1642,7 +1672,7 @@ def _parser():
     a.add_argument("--segment", default=None, metavar="PATH",
                    help='only items inside a marker segment, e.g. "session/pwm/1kHz-25[1]" (glob; first match)')
     a.add_argument("--markers", default=None, metavar="JSON",
-                   help='marker source: {"pin": "D6", "dialect": "heading"} (default: found automatically)')
+                   help='marker source: {"pin": "D6", "dialect": "heading"} or @FILE (default: found automatically)')
     a.add_argument("--split", default=None, help=SPLIT_HELP)
     a.add_argument("--items", type=_out, default=None,
                    help="a capture read in pieces: write the decoded items here as they are read (ndjson)")
@@ -1675,7 +1705,7 @@ def _parser():
                     help="read this analog channel as logic at V (repeatable; those that are digital signals are "
                         "read at a threshold found from their samples unless off)")
     sg.add_argument("--markers", default=None, metavar="JSON",
-                    help='marker source: {"pin": "D6", "dialect": "heading"} (default: found automatically)')
+                    help='marker source: {"pin": "D6", "dialect": "heading"} or @FILE (default: found automatically)')
     sg.add_argument("--results", action="store_true", help="include the decoded items of each segment")
     sg.add_argument("--events", action="store_true", help="include text lines (commands, responses, child markers) as events")
     sg.add_argument("--out", "-o", "--output", type=_out, default=None, help=OUT_HELP)
@@ -1710,7 +1740,8 @@ def _parser():
     cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr / .vcd / .csv, else WireSkein)")
     cv.add_argument("inputs", type=Path, nargs="+", metavar="input",
                     help="a recording; or CSVs saved at one time, a file a channel (an oscilloscope's), made one")
-    cv.add_argument("output", type=Path, help="the file to write: its extension says the format")
+    cv.add_argument("output", type=Path, help="the file to write: its extension says the format (or -o OUT)")
+    cv.add_argument(*OUTS, dest="out_last", metavar="OUT", help=argparse.SUPPRESS)      # (_out_last)
     cv.add_argument("--from", dest="from_s", type=_time, default=None,
                     help="seconds from the capture's start: write from there (an excerpt; meta.excerpt says where)")
     cv.add_argument("--to", dest="to_s", type=_time, default=None, help="seconds from the capture's start: write up to there")
@@ -1837,7 +1868,8 @@ def _parser():
                                       "buses read; in color on white or black, or black and greys for print")
     im.set_defaults(parser=im)
     im.add_argument("file", type=Path)
-    im.add_argument("-o", "--output", "--out", dest="out", type=_out, required=True, metavar="OUT.svg", help="- for stdout")
+    im.add_argument("out", type=_out, metavar="OUT.svg", help="the file to write, - for stdout (or -o OUT.svg)")
+    im.add_argument(*OUTS, dest="out_last", metavar="OUT.svg", help=argparse.SUPPRESS)  # (_out_last)
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
     im.add_argument("--to", dest="end", default=None, metavar="T", help="to this time (default: the end)")
@@ -1847,8 +1879,8 @@ def _parser():
     im.add_argument("--theme", choices=("light", "dark", "mono", "auto"), default="light",
                     help="color on white, color on black, black and greys on white (print), or as the reader's "
                          "system (default: light)")
-    im.add_argument("--width", type=float, default=1000.0, help="px (default: 1000)")
-    im.add_argument("--height", type=float, default=None, help="px (default: as tall as its lanes)")
+    im.add_argument("--width", type=_px, default=1000.0, help="px (default: 1000)")
+    im.add_argument("--height", type=_px, default=None, help="px (default: as tall as its lanes)")
     im.add_argument("--lang", choices=("en", "ja"), default="en", help="the language of the words in it (default: en)")
     sm = sub.add_parser("summary", help="a recording's or a test run's summary (wireskein-summary/1): the recording, "
                                         "the buses found, how well they read, the verdict; exit 1 on lost data or a "
@@ -1900,10 +1932,32 @@ def _parser():
     return ap, sub
 
 
+def _out_last(argv: list[str]) -> list[str]:
+    """convert and image take the file to write last (`convert IN OUT`) or as -o OUT, wherever it stands: the second as
+    the first. An -o without its file is left for the parser to tell."""
+    k = 0
+    while k < len(argv) and argv[k].startswith("--definitions"):
+        k += 1 if "=" in argv[k] else 2
+    if argv[k:k + 1] not in (["convert"], ["image"]):
+        return argv
+    rest, out = [], []
+    it = iter(range(k + 1, len(argv)))
+    for i in it:
+        name, eq, value = argv[i].partition("=")
+        if name in OUTS and eq:
+            out = [value]
+        elif argv[i] in OUTS and i + 1 < len(argv) and (argv[i + 1] == "-" or not argv[i + 1].startswith("-")):
+            out = [argv[next(it)]]
+        else:
+            rest.append(argv[i])
+    return [*argv[:k + 1], *rest, *out]
+
+
 def _main() -> None:
     ap, sub = _parser()
     argv = _with_command(sys.argv[1:], sub.choices)
     _mistyped_option(argv, sub.choices)
+    argv = _out_last(argv)
     args, extra = ap.parse_known_args(argv)
     if extra:
         # said by the subcommand's parser, as every other usage error: "wireskein CMD: error: ..." (interface §3)
@@ -1969,7 +2023,7 @@ def _main() -> None:
         given.devices(hints)
         given.select(args.select or [])
         doc = analyze_file(args.capture, hints, args.mode, args.select, args.alternatives, args.depth, args.window,
-                           args.segment, json.loads(args.markers) if args.markers else None, args.events,
+                           args.segment, parse_markers(args.markers), args.events,
                            _thresholds(getattr(args, "threshold", None)), args.part, args.split, _pins(args.pins),
                            args.items)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:

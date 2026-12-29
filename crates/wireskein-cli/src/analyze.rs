@@ -559,10 +559,9 @@ pub fn analyze(args: &[String]) -> ExitCode {
         Ok(t) => t,
         Err(e) => return fail("analyze", &e),
     };
-    let markers = match a.get("--markers").map(serde_json::from_str::<Value>) {
-        None => None,
-        Some(Ok(v)) => Some(v),
-        Some(Err(e)) => return fail("analyze", &format!("--markers: {e}")),
+    let markers = match crate::markers(a.get("--markers")) {
+        Ok(m) => m,
+        Err(e) => return fail("analyze", &e),
     };
     let split_opts = match split_of("analyze", a.get("--split")) {
         Ok(o) => o,
@@ -645,7 +644,7 @@ pub fn decode(args: &[String]) -> ExitCode {
         _ => return usage_error("decode", "give CAPTURE and --spec JSON|@FILE|FILE"),
     };
     let src = spec.strip_prefix('@').unwrap_or(&spec);
-    let text = if src.trim_start().starts_with('{') {
+    let text = if src.trim_start().starts_with(['{', '[']) {
         src.to_string()
     } else {
         match std::fs::read_to_string(src) {

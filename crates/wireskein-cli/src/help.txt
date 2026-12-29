@@ -53,8 +53,8 @@ options:
   --to T                  see --from
   --segment PATH          only items inside a marker segment, e.g. "session/pwm/1kHz-25[1]" (glob;
                           first match)
-  --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} (default: found
-                          automatically)
+  --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} or @FILE (default:
+                          found automatically)
   --split SPLIT           a capture of more changes than max_edges is read in pieces cut where the
                           lines are quiet: "off" (read whole), or KEY=VALUE,... of max_edges,
                           search_from, gap_min, similar, min_edges, overlap_edges, noise_max,
@@ -110,8 +110,8 @@ options:
   --threshold NAME=V|NAME=LOW,HIGH|NAME=off|off
                           read this analog channel as logic at V (repeatable; those that are digital
                           signals are read at a threshold found from their samples unless off)
-  --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} (default: found
-                          automatically)
+  --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} or @FILE (default:
+                          found automatically)
   --results               include the decoded items of each segment
   --events                include text lines (commands, responses, child markers) as events
   --out, -o, --output OUT
@@ -170,7 +170,7 @@ convert a capture between formats (read by content; written as .sr, VCD or CSV w
 
   input [input ...]       a recording; or CSVs saved at one time, a file a channel (an
                           oscilloscope's), made one
-  OUTPUT                  the file to write: its extension says the format
+  OUTPUT                  the file to write: its extension says the format (or -o OUT)
 
 options:
   --from FROM_S           seconds from the capture's start: write from there (an excerpt;
@@ -312,14 +312,15 @@ options:
                           write it to this file
 
 %% image
-usage: {PROG} image FILE -o OUT.svg [options]
+usage: {PROG} image FILE OUT.svg [options]
 
 a recording's waveform alone as a picture (SVG): the ruler, the lanes, the buses read; in color on
 white or black, or black and greys for print
 
+  FILE
+  OUT.svg                 the file to write, - for stdout (or -o OUT.svg)
+
 options:
-  -o, --output, --out OUT.svg
-                          - for stdout
   --part PART             the part (from 0)
   --from T                from this time (1.5ms; default: the start)
   --to T                  to this time (default: the end)

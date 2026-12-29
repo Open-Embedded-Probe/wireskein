@@ -229,3 +229,60 @@ def test_a_file_alone_is_attached_under_its_own_name(cli, tmp_path):
     assert code == 1 and err.endswith("attach: gone.txt: no such file: give the file to store, or --text TEXT\n"), err
     code, _, err = run(cli, "attach", f, "x", notes, "--text", "y")
     assert code == 1 and err.endswith("attach: give SRC (a file) or --text, not both\n"), err
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_a_channel_not_read_is_named(cli, tmp_path):
+    """A VCD's `real` of values not evenly spaced (samples never taken are not made up): told, not left out in
+    silence, by summary and analyze as by convert; one evenly spaced is read and nothing is told."""
+    head = "$timescale 1us $end\n$var real 64 # v $end\n$var wire 1 ! d $end\n$enddefinitions $end\n#0\n0!\n"
+    f, g = tmp_path / "f.vcd", tmp_path / "g.vcd"
+    f.write_text(head + "r3.3 #\n#1000\nr0.0 #\n#1420\nr3.3 #\n1!\n#1520\nr0.0 #\n#1730\nr3.3 #\n")
+    g.write_text(head + "".join(f"#{100 * k}\nr{k % 7}.5 #\n" for k in range(1, 40)))
+    for command in ("summary", "analyze"):
+        rc, _, err = run(cli, command, f)
+        assert rc == 0 and "note: v not read (vcd real, not evenly spaced)" in err.splitlines(), err
+        rc, _, err = run(cli, command, g)
+        assert rc == 0 and "not read" not in err, err
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_the_file_to_write_is_last_or_an_option(cli, tmp_path):
+    """convert and image take it both ways, wherever the option stands."""
+    f = tmp_path / "f.vcd"
+    f.write_text("$timescale 1us $end\n$var wire 1 ! d $end\n$enddefinitions $end\n"
+                 + "".join(f"#{100 * k}\n{k % 2}!\n" for k in range(40)))
+    for command, end in (("convert", "csv"), ("image", "svg")):
+        a = [tmp_path / f"{k}.{end}" for k in range(4)]
+        for args in ((f, a[0]), (f, "-o", a[1]), (f"--out={a[2]}", f), ("--output", a[3], f, "--from", "0")):
+            rc, _, err = run(cli, command, *args)
+            assert rc == 0, err
+        assert a[0].read_bytes() == a[1].read_bytes() == a[2].read_bytes() and a[3].exists()
+        for args in ((f,), (f, "-o"), ("-o", a[0])):
+            assert run(cli, command, *args)[0] == 2
+    for px in ("0", "-5", "wide"):
+        rc, _, err = run(cli, "image", f, f"--width={px}", a[0])
+        assert rc == 2 and f"argument --width: {px}: a number of px over 0 is needed" in err
+    rc, _, err = run(cli, "decode", f, "--spec", '[{"protocol": "uart", "pins": {"data": "d"}}]')
+    assert rc == 1 and '--spec: not an object: {"buses": [' in err
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_measures_not_there_are_told(cli, tmp_path):
+    f = tmp_path / "f.vcd"
+    f.write_text("$timescale 1us $end\n$var wire 1 ! d $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n#30\n0!\n")
+    assert "--setup FILE.json" in run(cli, "measure", f)[1]
+    rc, _, err = run(cli, "measure", f, "--setup", tmp_path / "none.json")
+    assert rc == 1 and err.rstrip().endswith("none.json: no such file")
+    # so is any other file an option names
+    none = tmp_path / "none.json"
+    for args in (("measure", f, "--measures", none), ("analyze", f, "--hint", f"@{none}"),
+                 ("analyze", f, "--markers", f"@{none}"), ("segments", f, "--markers", f"@{none}"),
+                 ("verify", f, "--checks", f"@{none}"),
+                 ("capture", "--source", "demo:buses", "--preset", none, "-o", tmp_path / "o.wireskein")):
+        rc, _, err = run(cli, *args)
+        assert rc == 1 and err.rstrip().endswith("none.json: no such file") and "Errno" not in err, (args, err)
+    rc, _, err = run(cli, "analyze", f, "--markers", "D6")
+    assert rc == 1 and "--markers: not JSON; give {" in err
+    none.write_text('{"pin": "d", "dialect": "heading"}')
+    assert run(cli, "analyze", f, "--markers", f"@{none}")[0] == 0

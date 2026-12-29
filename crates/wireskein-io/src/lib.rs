@@ -345,7 +345,8 @@ pub fn not_known(path: &Path) -> String {
     }
 }
 
-/// ", did you mean X?" of the choice nearest a word mistyped (two letters apart at most); "" when none is near.
+/// ", did you mean X?" of the choice nearest a word mistyped (two letters apart at most, and half its letters right or
+/// the same ones in another order); "" when none is near.
 pub fn meant(word: &str, choices: &[&str]) -> String {
     let apart = |to: &str| {
         let to: Vec<char> = to.chars().collect();
@@ -359,10 +360,17 @@ pub fn meant(word: &str, choices: &[&str]) -> String {
         }
         row[to.len()]
     };
+    let letters = |w: &str| {
+        let mut all: Vec<char> = w.chars().collect();
+        all.sort_unstable();
+        all
+    };
     choices
         .iter()
         .map(|c| (apart(c), *c))
-        .filter(|(d, _)| *d <= 2)
+        .filter(|(d, c)| {
+            *d <= 2 && (2 * d <= word.chars().count().max(c.chars().count()) || letters(word) == letters(c))
+        })
         .min()
         .map_or(String::new(), |(_, c)| format!(", did you mean {c}?"))
 }

@@ -2,7 +2,6 @@
 //! `align` / `segments`): views of a capture made without a spec.
 
 use crate::{Args, Takes, emit, fail, names, thresholds, usage_error};
-use serde_json::Value;
 use std::path::Path;
 use std::process::ExitCode;
 use wireskein_analysis::{align, split, states};
@@ -778,10 +777,9 @@ pub fn segments(args: &[String]) -> ExitCode {
         Ok(t) => t,
         Err(e) => return fail("segments", &e),
     };
-    let markers = match a.get("--markers").map(serde_json::from_str::<Value>) {
-        None => None,
-        Some(Ok(v)) => Some(v),
-        Some(Err(e)) => return fail("segments", &format!("--markers: {e}")),
+    let markers = match crate::markers(a.get("--markers")) {
+        Ok(m) => m,
+        Err(e) => return fail("segments", &e),
     };
     let dialects = match crate::dialects() {
         Ok(d) => d,

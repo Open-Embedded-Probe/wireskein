@@ -32,9 +32,11 @@ def apart(a: str, b: str) -> int:
 
 
 def meant(word: str, choices) -> str:
-    """", did you mean X?" of the choice nearest a word mistyped; "" when none is near."""
-    near = min(((apart(word, c), c) for c in choices), default=(9, ""))
-    return f", did you mean {near[1]}?" if near[0] <= 2 else ""
+    """", did you mean X?" of the choice nearest a word mistyped (half its letters right at least, or the same letters in
+    another order: `bus` is no i2s, `ic2` is i2c); "" when none is near."""
+    near = min(((d, c) for c in choices if (d := apart(word, c)) <= 2
+                and (2 * d <= max(len(word), len(c)) or sorted(word) == sorted(c))), default=None)
+    return f", did you mean {near[1]}?" if near else ""
 
 
 def not_there(what: str, miss, there) -> str:
@@ -129,8 +131,17 @@ def hints(doc, given: str = "--hint", note: bool = True) -> None:
         _settings(b.get("protocol"), b.get("params"), given)
 
 
+def channels_not_read(doc: dict) -> list[str]:
+    """The channels a recording has that were not read at all, as convert says them: an encoding of a later version, a
+    VCD's real of values not evenly spaced."""
+    return list(dict.fromkeys(
+        f"note: {c['name']} not read ({c['encoding']})"
+        for part in doc.get("parts", []) for c in part.get("skipped_channels", [])
+        if "analog" not in c and "hidden" not in c))
+
+
 def not_read(doc: dict, hints: dict | None, given: str = "--hint") -> list[str]:
-    """The buses the hints name that no part was read as: a line named is read as what the hint says or not at all,
+    """The channels not read, then the buses the hints name that no part was read as: a line named is read as what the hint says or not at all,
     so one that is wrong (SCL for SDA, another baud) leaves its lines in no bus. A bus of roles is one, a line named
     without a role one by itself."""
     asked: dict = {}
@@ -141,7 +152,7 @@ def not_read(doc: dict, hints: dict | None, given: str = "--hint") -> list[str]:
         if b.get("protocol") and isinstance(b.get("pins"), dict):
             baud = (b.get("params") or {}).get("baud")
             asked[(b["protocol"], k)] = [(line, r, baud) for r, line in sorted(b["pins"].items())]
-    out = []
+    out = channels_not_read(doc)
     for (p, _), of in asked.items():
         lines = {x[0] for x in of}
         if any(c.get("protocol") == p and lines & set((c.get("roles") or {}).values())

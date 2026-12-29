@@ -1779,6 +1779,10 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
         cap = only(_with_analog(views[k], thresholds, pins), pins)
         at = analog.found(cap.channels)
         found_th = {"thresholds_found": at} if at else {}
+        meta = views[k].meta                   # (the channels not read at all, those asked for)
+        if skipped := [c for c in [*meta.get("skipped_channels", []), *meta.get("vcd_not_read", [])]
+                       if not pins or c["name"] in pins]:
+            found_th["skipped_channels"] = skipped
         if not (window_s or segment) and opts:
             got = _analyze_split(_split.CaptureSource(cap), hints, opts, depth, heads[k], items)
             if got is not None:                    # long: roles from the first piece, then every piece read with them

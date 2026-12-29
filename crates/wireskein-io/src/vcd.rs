@@ -308,8 +308,9 @@ pub fn read(text: &str) -> Result<Capture, String> {
             } else if let Some(e) = spaced.then(even).flatten() {
                 e
             } else {
-                not_read.push(json!({"name": name, "encoding": "vcd real, not evenly spaced"}));
-                skipped.push(json!({"name": name, "encoding": "vcd real", "analog": true}));
+                let own = json!({"name": name, "encoding": "vcd real, not evenly spaced"});
+                not_read.push(own.clone());
+                skipped.push(own);
                 continue;
             };
             let unit_v = if info.is_object() {

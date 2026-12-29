@@ -286,7 +286,7 @@ const PRESET_NOT_WITH: &[&str] = &[
 /// The form of a preset of the app's presets file (`{"wireskein_presets": 1, "presets": [{"name", "settings"}]}`,
 /// exported from the capture panel): the one named, or the only one.
 pub fn preset_settings(file: &str, name: Option<&str>) -> Result<wireskein_view::capture::Settings, String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("--preset {file}: {e}"))?;
+    let text = crate::text_of_file(file).map_err(|e| format!("--preset {e}"))?;
     let ps = wireskein_view::capture::presets_from_text(&text).map_err(|e| format!("--preset {file}: {e}"))?;
     let names = || ps.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ");
     match name {
