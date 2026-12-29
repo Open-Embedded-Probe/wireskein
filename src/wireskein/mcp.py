@@ -842,7 +842,7 @@ class Server:
         args = []
         if a.get("hints"):
             h = a["hints"]                                       # (names, JSON or `saved` as --hint takes them)
-            args += [f"--hint={h if isinstance(h, str) else json.dumps(h)}"]
+            args += [f"--hint={h if isinstance(h, str) else json.dumps(h, ensure_ascii=False)}"]
         if a.get("part") is not None:
             args += ["--part", str(int(a["part"]))]
         if a.get("window"):
@@ -930,7 +930,7 @@ class Server:
             out = Path(d) / "report.json"
             args = ["verify", _abs(a["path"]), "--json", str(out)]
             if a.get("checks") is not None:          # one capture against a list of checks
-                args += [f"--checks={json.dumps(a['checks'])}"]
+                args += [f"--checks={json.dumps(a['checks'], ensure_ascii=False)}"]
             p = self._cli(args, float(a.get("timeout", 600)))
             if not out.exists():
                 raise ToolError(_why(p))
@@ -1120,7 +1120,8 @@ class Server:
         if missing:
             raise ToolError(f"missing: {', '.join(missing)}")
         return {"description": p["description"],
-                "messages": [{"role": "user", "content": {"type": "text", "text": p["text"](args)}}]}
+                "messages": [{"role": "user", "content": {"type": "text",
+                                                          "text": prompt_text(p["text"], args)}}]}
 
     # ---- JSON-RPC
     def handle(self, msg: Any) -> dict | None:
@@ -1750,61 +1751,68 @@ def _where(a: dict) -> str:
     return "the recording in the desktop app's front tab (gui_tabs shows what is open)"
 
 
-def _p_analyze(a: dict) -> str:
-    focus = f"\nWhat matters most here: {a['focus']}." if a.get("focus") else ""
-    return (
-        f"Analyse {_where(a)} with WireSkein.{focus}\n\n"
-        "1. Find out what was recorded: the lines, the tick rate and length (gui_state, or the file's survey "
-        "resource).\n"
-        "2. See which buses WireSkein found and how sure it is (gui_claims; analyze_file's summary). If an expected "
-        "bus is missing, run it again with hints (gui_analyze / analyze_file: hints such as {\"protocols\": "
-        "[\"i2c\"]}) or decode it with exactly the roles you know (decode_file).\n"
-        "3. Read the decoded traffic where it says something (gui_rows: a claim's layer, page it with first / "
-        "count; rows with status warn / error first). Tell what the devices say to each other, not each byte.\n"
-        "4. Look for what is wrong or odd: errors, gaps, retries, timing out of the usual (gui_measure, "
-        "gui_periods), lost data in the recording itself.\n"
-        "5. Mark each finding in the app (gui_marker with a name and a note) so a person can jump to it, and look "
-        "at it (gui_screenshot of that range) when a picture helps.\n\n"
-        "Report: the buses and their settings, what the traffic does, each finding with its time, and what you are "
-        "not sure of.")
+# the prompts' texts: `{name}` is a slot that `_slots` fills from the arguments (wireskein-rs's server fills the same
+# texts: tools/mcp_data.py)
+P_ANALYZE = """\
+Analyse {where} with WireSkein.{focus}
+
+1. Find out what was recorded: the lines, the tick rate and length (gui_state, or the file's survey resource).
+2. See which buses WireSkein found and how sure it is (gui_claims; analyze_file's summary). If an expected bus is \
+missing, run it again with hints (gui_analyze / analyze_file: hints such as {"protocols": ["i2c"]}) or decode it with \
+exactly the roles you know (decode_file).
+3. Read the decoded traffic where it says something (gui_rows: a claim's layer, page it with first / count; rows with \
+status warn / error first). Tell what the devices say to each other, not each byte.
+4. Look for what is wrong or odd: errors, gaps, retries, timing out of the usual (gui_measure, gui_periods), lost data \
+in the recording itself.
+5. Mark each finding in the app (gui_marker with a name and a note) so a person can jump to it, and look at it \
+(gui_screenshot of that range) when a picture helps.
+
+Report: the buses and their settings, what the traffic does, each finding with its time, and what you are not sure of."""
+
+P_PATTERN = """\
+Find where this happens in {where}: {description}.{lines}
+
+Choose how to look for it:
+- Levels and edges on the lines ("cs low while clk rises", a pulse narrower than 1 us, one thing then another within \
+5 ms): gui_pattern with setup terms, e.g. ["Clear", {"Term": {"line": "cs", "level": "Low", "edge": "None"}}, \
+{"Term": {"line": "clk", "level": "X", "edge": "Rising"}}] and run=true; widths with {"Width": ...}, stages after one \
+another with AddStage / StageTerm / StageWithin (gui_commands query "pattern" shows them).
+- A decoded value (an address, a byte, a frame's id): the claim's rows (gui_rows), searched by their text and fields.
+- Timing (a period, a delay between two lines, a duty out of bounds): gui_periods, gui_delays, or a limit \
+(gui_set_limit) and the measurement's fails (gui_measure).
+
+Check a few hits by eye (gui_screenshot around them). Mark each hit worth seeing (gui_marker, named), and report how \
+many there are, where (times) and what they have in common."""
+
+P_TIMING = """\
+Check the timing in {where}: the {quantity} of {line}{bound}.
+
+1. Measure the whole recording (gui_measure scope=whole, lines=["{line}"]): n, min, mean, max, sd.
+2. {limit}
+3. Mark the worst cases (gui_marker) and look at them (gui_screenshot).
+
+Report pass or fail, the numbers, and where it fails."""
 
 
-def _p_pattern(a: dict) -> str:
-    lines = f" Lines to look at: {a['lines']}." if a.get("lines") else ""
-    return (
-        f"Find where this happens in {_where(a)}: {a['description']}.{lines}\n\n"
-        "Choose how to look for it:\n"
-        "- Levels and edges on the lines (\"cs low while clk rises\", a pulse narrower than 1 us, one thing then "
-        "another within 5 ms): gui_pattern with setup terms, e.g. [\"Clear\", {\"Term\": {\"line\": \"cs\", "
-        "\"level\": \"Low\", \"edge\": \"None\"}}, {\"Term\": {\"line\": \"clk\", \"level\": \"X\", \"edge\": "
-        "\"Rising\"}}] and run=true; widths with {\"Width\": ...}, stages after one another with AddStage / "
-        "StageTerm / StageWithin (gui_commands query \"pattern\" shows them).\n"
-        "- A decoded value (an address, a byte, a frame's id): the claim's rows (gui_rows), searched by their "
-        "text and fields.\n"
-        "- Timing (a period, a delay between two lines, a duty out of bounds): gui_periods, gui_delays, or a "
-        "limit (gui_set_limit) and the measurement's fails (gui_measure).\n\n"
-        "Check a few hits by eye (gui_screenshot around them). Mark each hit worth seeing (gui_marker, named), "
-        "and report how many there are, where (times) and what they have in common.")
+def _slots(a: dict) -> dict:
+    """What a prompt's arguments put in its text's slots."""
+    q = a.get("quantity") or "period"
+    lim = [f"{said} {a[k]}" for k, said in (("min", "at least"), ("max", "at most")) if a.get(k)]
+    limit = "".join([f"Set the limit (gui_set_limit line={a.get('line')}, quantity={q}",
+                     *(f", {k}={a[k]}" for k in ("min", "max") if a.get(k)),
+                     ") and read the fails with their times (gui_measure)."])
+    return {"where": _where(a), "description": a.get("description"), "line": a.get("line"), "quantity": q,
+            "focus": f"\nWhat matters most here: {a['focus']}." if a.get("focus") else "",
+            "lines": f" Lines to look at: {a['lines']}." if a.get("lines") else "",
+            "bound": f" should be {' and '.join(lim)}" if lim else "",
+            "limit": limit if lim else
+            "Say what range the values keep to and what falls outside it (gui_periods for each period)."}
 
 
-def _p_timing(a: dict) -> str:
-    lim = []
-    if a.get("min"):
-        lim.append(f"at least {a['min']}")
-    if a.get("max"):
-        lim.append(f"at most {a['max']}")
-    what = f"the {a.get('quantity') or 'period'} of {a['line']}"
-    bound = f" should be {' and '.join(lim)}" if lim else ""
-    return (
-        f"Check the timing in {_where(a)}: {what}{bound}.\n\n"
-        f"1. Measure the whole recording (gui_measure scope=whole, lines=[\"{a['line']}\"]): n, min, mean, max, "
-        "sd.\n"
-        + (f"2. Set the limit (gui_set_limit line={a['line']}, quantity={a.get('quantity') or 'period'}"
-           + (f", min={a['min']}" if a.get("min") else "") + (f", max={a['max']}" if a.get("max") else "")
-           + ") and read the fails with their times (gui_measure).\n" if lim else
-           "2. Say what range the values keep to and what falls outside it (gui_periods for each period).\n")
-        + "3. Mark the worst cases (gui_marker) and look at them (gui_screenshot).\n\n"
-        "Report pass or fail, the numbers, and where it fails.")
+def prompt_text(text: str, a: dict) -> str:
+    """A prompt's text for its arguments (each slot filled once: what is put in is not looked at again)."""
+    slots = _slots(a)
+    return re.sub(r"\{([a-z]+)\}", lambda m: str(slots[m[1]]) if m[1] in slots else m[0], text)
 
 
 def _arg(name: str, description: str, required: bool = False) -> dict:
@@ -1819,14 +1827,14 @@ PROMPTS: dict[str, dict] = {
         "title": "Analyse a recording",
         "description": "Find the buses on a recording, read what they say and point at what is wrong.",
         "arguments": [PATH_ARG, TAB_ARG, _arg("focus", "What to look at first (a device, an error seen, a time).")],
-        "text": _p_analyze},
+        "text": P_ANALYZE},
     "find_pattern": {
         "title": "Find a pattern",
         "description": "Find where something happens on a recording: levels and edges, a decoded value or a "
                        "timing, and mark the hits.",
         "arguments": [_arg("description", "What to find, in words.", True), _arg("lines", "Lines it is on."),
                       PATH_ARG, TAB_ARG],
-        "text": _p_pattern, "app": True},
+        "text": P_PATTERN, "app": True},
     "check_timing": {
         "title": "Check a timing",
         "description": "Measure a line's period / high / low / duty / frequency over a recording and check it "
@@ -1835,7 +1843,7 @@ PROMPTS: dict[str, dict] = {
                       _arg("quantity", "period (default), high, low, duty or frequency."),
                       _arg("min", "The least allowed (\"9us\", \"0.4\")."), _arg("max", "The most allowed."),
                       PATH_ARG, TAB_ARG],
-        "text": _p_timing, "app": True},
+        "text": P_TIMING, "app": True},
 }
 
 

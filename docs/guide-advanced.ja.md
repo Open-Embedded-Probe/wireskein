@@ -17,7 +17,7 @@ GUI は入口です。取り込みデータに何が入っているかを見せ�
 | 何か | Python パッケージのコマンド（`pip install wireskein`。`python -m wireskein` でも可） | Rust だけで書いた 1 つの実行ファイル。Python は不要（GitHub の各リリースにプラットフォームごとのアーカイブ `wireskein-rs-VERSION-TARGET.tar.gz`、Windows は `.zip`。`wireskein-gui` も同梱） |
 | エンジン | wheel に組み込んだ同じ Rust コア（`WIRESKEIN_ENGINE=python` で Python 版） | Rust コア |
 | 出力 | 両方にあるサブコマンドでは、標準出力・標準エラー出力・終了コードが同じです（tests/test_rust_cli.py で比べています） | |
-| こちらだけ | `gui`（ブラウザで開く Web アプリ）、`mcp`（MCP サーバー、§10）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
+| こちらだけ | `gui`（ブラウザで開く Web アプリ）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
 
 動かす場所で選びます。
 
@@ -637,7 +637,7 @@ exit ${status:-0}
 AI エージェントは、人がコマンドラインでするのと同じように流れを回します。`analyze`、`decode`、`verify` を動かし、JSON を読み、次の手を決めます。渡すものは次のとおりです。
 
 - **コマンドと文書。** `analyze --select` / `--window` / `--segment` / `--depth` で、問いに必要な分だけを渡せます。レポートには測定値と理由が入っています。チャンネル名と、どの取り込みデータにどのスペックやチェックが対応するかを伝えてください。
-- **MCP サーバー。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える、ファイルを読むツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と取り込むツール（`list_devices`、`capture`）、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
+- **MCP サーバー。** `wireskein mcp`（`wireskein-rs mcp` も同じサーバー）は標準入出力で MCP を提供します。アプリなしで使える、ファイルを読むツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と取り込むツール（`list_devices`、`capture`）、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
 
   ```sh
   claude mcp add wireskein -- wireskein mcp
@@ -649,7 +649,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
   {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
   ```
 
-  `wireskein` が仮想環境にあるときは、`command` にフルパスを書きます。
+  `wireskein` が仮想環境にあるときは、`command` にフルパスを書きます。Python がなければ、`wireskein-rs` のパスを書きます（デスクトップアプリの配布物にも入っています）。
 - **デスクトップアプリを横から一緒に見る。** `wireskein-gui --listen`（または「設定」→「連携」）で、アプリのローカル API を 127.0.0.1 で提供します。トークンは本人しか読めないファイルに書かれます（[コマンドラインと Python API](interface.ja.md) §7.1）。エージェントは、あなたが見ているタブ、その主張（検出したバス）や測定値を読み、見つけた所にマーカーを付け、スクリーンショットを撮れます。Python の `wireskein.gui_remote` も同じ API を使います。
 
 取り込みはハードウェアを動かします。MCP サーバーの `capture` は、エージェントが `source` に指定した機材だけを使い、`overwrite` を付けないかぎり新しいファイルにだけ書きます。実行してよいかは、エージェントのクライアントの権限の設定で決めてください（毎回確かめる、許可する、使わせない）。決まった手順の取り込みは、自分のスクリプトにしておき、エージェントにはそのスクリプトを動かさせると、毎回同じ条件で取れます。エージェントが文書を無駄なく読む方法（どの層、どの時間窓を取り、どう掘り下げるか）は [AI エージェント向けのガイド](ai-guide.ja.md) にあります。

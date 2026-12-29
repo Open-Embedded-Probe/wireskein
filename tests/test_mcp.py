@@ -1,9 +1,11 @@
-"""wireskein mcp: the MCP server on stdio, as an agent's client talks to it (initialize, tools/list, tools/call),
-against a stand-in of the desktop app's automation API, and analyze / decode without the app. (The real app behind
-it: crates/wireskein-gui/tests/automation.rs.)"""
+"""wireskein mcp and wireskein-rs mcp: the MCP server on stdio, as an agent's client talks to it (initialize,
+tools/list, tools/call), against a stand-in of the desktop app's automation API, and analyze / decode without the app.
+(The real app behind it: crates/wireskein-gui/tests/automation.rs.)"""
 
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from test_cli_contract import CLIS
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 DATA = Path(__file__).resolve().parent / "data"
@@ -129,14 +132,22 @@ def token_file(tmp_path):
     srv.server_close()
 
 
+@pytest.fixture(autouse=True, params=CLIS)
+def server(request):
+    """Each test with both servers."""
+    Mcp.command = request.param
+
+
 class Mcp:
     """The server as a subprocess, talked to a line each."""
 
-    def __init__(self, *args, env=None):
+    command: list = []
+
+    def __init__(self, *args, env=None, command=None):
         e = dict(os.environ)
         e["PYTHONPATH"] = str(SRC) + os.pathsep + e.get("PYTHONPATH", "")
         e.update(env or {})
-        self.p = subprocess.Popen([sys.executable, "-m", "wireskein", "mcp", *map(str, args)], stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([*(command or Mcp.command), "mcp", *map(str, args)], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=e)
         self.n = 0
 
@@ -671,7 +682,7 @@ def test_a_command_s_usage_error_is_its_last_line():
     try:
         f = DATA / "examples" / "mixed-0.wireskein"
         r = m.call("analyze_file", path=str(f), window=[0.2, 0.1])
-        assert r["isError"] and r["content"][0]["text"] == (
+        assert r["isError"] and r["content"][0]["text"].replace("wireskein-rs", "wireskein") == (
             "wireskein analyze: error: argument --window: its end is not after its start: 0.2 0.1")
     finally:
         m.close()
@@ -743,3 +754,78 @@ def test_an_answer_is_not_saved_over_a_recording(tmp_path):
         assert json.loads(out.read_text())["wireskein"]
     finally:
         m.close()
+
+
+def test_what_the_rust_server_serves_is_up_to_date():
+    f = Path(__file__).resolve().parents[1] / "tools/mcp_data.py"
+    spec = importlib.util.spec_from_file_location("mcp_data", f)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.OUT.read_text(encoding="utf-8") == m.text(), "run: python tools/mcp_data.py"
+
+
+def test_the_two_servers_answer_alike(token_file, tmp_path):
+    """The same messages to both: the same answers, to the letter where they come from the same things."""
+    if CLIS[1].marks and CLIS[1].marks[0].args[0]:
+        pytest.skip("wireskein-rs is not built")
+    if Mcp.command != CLIS[0].values[0]:
+        return                                                             # (once is enough)
+    f = str(DATA / "examples" / "mixed-0.wireskein")
+    fake = tmp_path / "fake.py"
+    fake.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]), file=sys.stderr)\nprint('{}')\n")
+    asks = [("initialize", {"protocolVersion": "2025-11-25"}), ("tools/list", {}), ("prompts/list", {}),
+            ("resources/list", {}), ("resources/templates/list", {}), ("no/such", {}), ("logging/setLevel", {}),
+            ("resources/read", {"uri": "wireskein://app/tab/0/state"}), ("resources/read", {"uri": "x://y"}),
+            ("resources/read", {"uri": "wireskein://file/survey"}), ("tools/call", {}), ("prompts/get", {}),
+            ("completion/complete", {"ref": {"type": "x"}, "argument": {"name": "tab"}}),
+            ("completion/complete", {"ref": {"type": "ref/prompt", "name": "check_timing"},
+                                     "argument": {"name": "nope"}})]
+    for name, args in (("analyze_recording", {"path": "a b.sr", "focus": "the {where}"}),
+                       ("analyze_recording", {}), ("analyze_recording", {"tab": "1"}), ("find_pattern", {}),
+                       ("find_pattern", {"description": "cs {low}", "lines": "cs,clk"}), ("nope", {}),
+                       ("check_timing", {"line": "clk", "min": "1us", "max": "2us", "quantity": "high"}),
+                       ("check_timing", {"line": "clk"}), ("check_timing", {"line": "clk", "max": "0.4"})):
+        asks.append(("prompts/get", {"name": name, "arguments": args}))
+    calls = [("gui_state", {}), ("gui_rows", {}), ("gui_tab", {"action": "rename", "index": 1}),
+             ("gui_tab", {"action": "close"}), ("gui_export", {"what": "png"}), ("gui_delays", {"setup": ["Run"]}),
+             ("gui_export", {"what": "measures", "max_chars": 4}), ("gui_command", {"command": "Fit", "wait": True}),
+             ("gui_marker", {"at": "x"}), ("gui_marker", {"end": "1ms"}), ("gui_wait_event", {"since": 9}),
+             ("gui_analyze", {"hints": "i2cc"}), ("gui_measure", {"lines": "a, b", "tab": "0"}),
+             ("survey_file", {"path": f}), ("survey_file", {"path": f, "part": 7}),
+             ("measure_file", {"path": f, "from": "1ms", "to": "2 ms"}), ("measure_file", {"path": f, "to": "x"}),
+             ("read_items", {"path": f, "claim": 9}), ("read_items", {"path": f, "layer": "byts"}),
+             ("read_items", {"path": f, "fields": ["nope"]}), ("read_items", {"path": f, "first": 2, "count": 3}),
+             ("read_items", {"path": f, "layer": "bits", "count": 3}), ("read_items", {"path": f, "from": "1ms"}),
+             ("summarize_file", {"path": f}), ("summarize_file", {"path": str(tmp_path)}),
+             ("summarize_file", {"path": f, "hints": {"protocols": ["i2c"]}, "window": [0, "2ms"]}),
+             ("decode_file", {"path": f, "spec": {"buses": 1}}), ("decode_file", {"path": f, "spec": "{"}),
+             ("verify_run", {"path": f, "checks": [{"kind": "nope"}]}), ("verify_run", {"path": f}),
+             ("list_devices", {"source": "demo"}), ("capture", {"source": "oep:x", "path": str(tmp_path / "n")}),
+             ("capture", {"source": "demo", "path": str(tmp_path / "no" / "n")}), ("capture", {"source": 1})]
+    asks += [("tools/call", {"name": n, "arguments": a}) for n, a in calls]
+    raw = [("tools/call", {"name": n, "arguments": a}) for n, a in (
+        ("analyze_file", {"path": "~/x", "threshold": {"A": 1.5, "B": [1, 2.0]}, "segment": "a/b", "depth": "frames",
+                          "hints": {"protocols": ["é"]}, "window": [0, 1e-7]}),
+        ("capture", {"source": "demo", "path": str(tmp_path / "q"), "rate": 1000000.0, "samples": 5, "note": "",
+                     "channels": {"A": "D0"}, "soft_trigger": "A=rise", "summary": False}))]
+
+    def answers(command, env=None):
+        m = Mcp("--file", token_file, command=command, env=env)
+        try:
+            return [m.ask(x, p) for x, p in (asks if env is None else raw)]
+        finally:
+            m.close()
+
+    def alike(v):                       # (what each run of the command line has of its own)
+        if isinstance(v, dict):
+            return {k: alike(x) for k, x in v.items() if k not in ("analysis_seconds", "source_label")}
+        if isinstance(v, list):
+            return [alike(x) for x in v]
+        if isinstance(v, str):
+            return re.sub(r'"analysis_seconds": [^,}]+', "", v.replace("wireskein-rs", "wireskein"))
+        return v
+    py, rs = (c.values[0] for c in CLIS)
+    for env in (None, {"WIRESKEIN_MCP_CLI": f"'{sys.executable}' {fake}"}):
+        got = [answers(c, env) for c in (py, rs)]
+        for ask, a, b in zip(asks if env is None else raw, *got):
+            assert alike(a) == alike(b), ask

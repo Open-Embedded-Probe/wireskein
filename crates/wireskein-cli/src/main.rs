@@ -11,7 +11,7 @@
 //!     wireskein-rs verify RUN_DIR [--junit FILE] [--json FILE] [--log] [--allow-unchecked] [-v] [--mark]
 //!     wireskein-rs survey CAPTURE [--part K] [--pins A,B] [--bins N] [--top N] [--plan] [--split S] [--json]
 //!                  [--out FILE]
-//!     wireskein-rs convert IN... OUT [--from S] [--to S] [--pins A,B] [--part K] [--every S]
+//!     wireskein-rs convert IN... [-o] OUT [--from S] [--to S] [--pins A,B] [--part K] [--every S]
 //!     wireskein-rs info FILE.wireskein
 //!     wireskein-rs states FILE|RUN_DIR [--section GLOB] [--pin P ...] [--part K] [--tol X] [--min-periods N]
 //!                  [--max-odd N] [--json]
@@ -26,13 +26,14 @@
 //!                  [--glitch-filter NS] [--note TEXT] -o OUT
 //!     wireskein-rs capture --source KIND:ADDRESS --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
 //!                  (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
+//!     wireskein-rs mcp [--file PATH] [--timeout S]
 //!     wireskein-rs --version
 //!     wireskein-rs --definitions DIR ... SUBCOMMAND ...   (a definitions directory: devices/, protocols/, markers/)
 //!
 //! The analysis is the Rust core's (wireskein-core), the rest wireskein-analysis, wireskein-io and wireskein-verify;
 //! a definitions directory's protocol tables run by the core's `declared` after the engine, its marker dialects read
 //! as the apps read them (`wireskein_view::drafts::dialect_value`), and by verify's checks of a protocol of one's own.
-//! Not here (Python's only, `wireskein`): gui, mcp; capture from a probe the Rust OEP client does not open (a broker,
+//! Not here (Python's only, `wireskein`): gui; capture from a probe the Rust OEP client does not open (a broker,
 //! `tcp://HOST` without a port).
 
 mod analyze;
@@ -41,6 +42,7 @@ mod files;
 mod given;
 mod image;
 mod interrupt;
+mod mcp;
 mod measure;
 mod notes;
 mod summary;
@@ -613,7 +615,7 @@ fn help() {
         "--definitions DIR (repeatable; WIRESKEIN_DEFINITIONS too): a definitions directory's device packs (devices/), \
          protocol tables (protocols/) and marker dialects (markers/)."
     );
-    println!("Only in Python's `wireskein`: gui, mcp, and capture from a probe only oep-client-python reaches.");
+    println!("Only in Python's `wireskein`: gui, and capture from a probe only oep-client-python reaches.");
 }
 
 /// `wireskein verify`: the lines, the summary, the report and JUnit when asked; 1 when the run fails.
@@ -888,10 +890,8 @@ fn run() -> ExitCode {
         "note" => notes::note(rest),
         "attach" => notes::attach(rest),
         "capture" => capture::capture(rest),
-        "gui" | "mcp" => usage_error(
-            cmd,
-            &format!("{cmd} is not in the Rust command line yet: use `wireskein {cmd}`"),
-        ),
+        "mcp" => mcp::mcp(rest),
+        "gui" => usage_error(cmd, "gui is not in the Rust command line yet: use `wireskein gui`"),
         // a file named without a command
         f if !f.starts_with('-') && (f.contains(['.', '/', '\\']) || std::path::Path::new(f).is_file()) => {
             summary::summary(&args)

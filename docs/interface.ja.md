@@ -116,7 +116,6 @@
 | 箇所 | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
 | `gui` | ビューア | 終了コード 2:「gui is not in the Rust command line yet: use `wireskein gui`」 |
-| `mcp` | MCP サーバー（§7.2） | 終了コード 2:「mcp is not in the Rust command line yet: use `wireskein mcp`」 |
 | `--definitions DIR` のプロトコル表（`protocols/*.toml`）とマーカー書式（`markers/*.toml`） | Python の `_declared` と上位段（Rust のエンジンの主張の上で動く） | エンジンの後にコアの `declared` を動かし、マーカー書式はアプリと同じ方法で読む（`wireskein_view::drafts::dialect_value`）: 同じ文書（区画を分割して読む `--split` でも）が得られ、ユーザー定義のプロトコルに対する `verify` のチェックも同じ報告になる（tests/test_rust_cli.py で比較）。マーカー書式のパターンは Rust の `regex`（先読み・後読み・後方参照は使えない）。誤りのあるプロトコル表はコアの文言で報告する（TOML のエラーの文面は異なる）。UART の組の SCPI によって上がる、主張の点数と margin は両方で同じ（Rust のコアの上位段も、Python がコアの点数から始めるのと同じく、書き出して丸めた点数から始める） |
 | `capture` のソース | `oep:`、`sigrok:`、`demo:`。どれも取り込み・書き出し・出力の行まで Rust のコアが `wireskein-rs capture` と同じに行う（同じ行と同じファイル。sigrok のデバイスの `--channels` の中のアナログ（`A0`）は `--analog` と同じくアナログとして取る）: `demo:` は常に、`oep:` は Rust のクライアントが開ける経路（USB bulk、Linux の HID と CDC、TCP、DNS-SD、POSIX のシリアルポート）、`sigrok:` は `WIRESKEIN_RUST` が capture を Rust に任せているとき（既定）。それ以外は Python の sources で取り、Python が書く: oep-client-python を通る `oep:`（ブローカー、`COM3` など）、`WIRESKEIN_RUST` に capture のないときの `sigrok:` | `oep:`（USB bulk、HID、CDC、TCP、DNS-SD、シリアルポート）、`sigrok:`（Python と同じプログラム: PATH 上の sigrok-cli と、ツールのファイルまたは `WIRESKEIN_SIGROK_CLI` で指定するフォーク）、`demo:`。それ以外は `wireskein capture` を案内して受け付けない |
 | 使い方の誤りの 1 行目 | argparse の使い方の全文 | `usage: wireskein-rs CMD ... (see wireskein-rs CMD -h)`（エラーの行は同じ形） |
@@ -211,7 +210,7 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 
 `wireskein mcp` は stdio で動く Model Context Protocol のサーバーです（JSON-RPC 2.0、1 行に 1 メッセージ。標準ライブラリだけで動く）。AI エージェントのクライアント（Claude Code、Claude Desktop、IDE）がこれを起動し、ツールを呼び出します。`gui_` で始まるツールは §7.1 の API でデスクトップアプリとやり取りします。トークンファイル（`--file PATH`。既定は gui.json と同じ場所の `gui-remote.json`、または `WIRESKEIN_GUI_REMOTE`）を使い、そうしたツールが最初に呼ばれたときに接続します。先にアプリを `wireskein-gui --listen`（または「設定」→「連携」）で起動しておいてください。起動していなければ、その旨のエラーを返します。`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`、`list_devices`、`capture` はアプリなしで動きます: コマンドライン（`wireskein summary`、`analyze` など。`WIRESKEIN_MCP_CLI` で別のものを指定できる）を実行し、その文書を、既定では要約して返します。データ欠落のある記録も答えとして返し、`INCOMPLETE` の行を `notes` に入れます。暫定（P）なので、ツールとその入力・応答は変わることがあります。
 
-`wireskein mcp [--file PATH] [--timeout S]`（`--timeout`: アプリへの 1 回の要求にかけてよい秒数。既定 30。待機するコマンドには別の時間がある）。`python -m wireskein.mcp` も同じで、コマンドラインのほかのモジュールを import しません。応答は標準出力だけに、メッセージは標準エラー出力に出します。
+`wireskein mcp [--file PATH] [--timeout S]`（`--timeout`: アプリへの 1 回の要求にかけてよい秒数。既定 30。待機するコマンドには別の時間がある）。`python -m wireskein.mcp` も同じで、コマンドラインのほかのモジュールを import しません。`wireskein-rs mcp` は Python の要らない同じサーバーです。ツール、プロンプト、リソース、応答が一致します（tests/test_mcp.py で比較）。応答は標準出力だけに、メッセージは標準エラー出力に出します。
 
 ツールにない引数や、受け取れない値はエラーになり、使える引数や値を示します。意味がはっきりしているものはそのまま受け取ります: 1 つの文字列に並べた名前（`"SCL,SDA"`）、リストの代わりの 1 項目、JSON の文字列で書いたリストやオブジェクト、引用符で囲んだ数、指定なしとしての `null`。
 
@@ -273,4 +272,4 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
 ```
 
-Claude Code なら `claude mcp add wireskein -- wireskein mcp` です。`wireskein` が仮想環境の中にある場合は、`command` にそのフルパスを書くか、`python` と `["-m", "wireskein", "mcp"]` を指定します。
+Claude Code なら `claude mcp add wireskein -- wireskein mcp` です。`wireskein` が仮想環境の中にある場合は、`command` にそのフルパスを書くか、`python` と `["-m", "wireskein", "mcp"]` を指定します。Python がなければ、`wireskein-rs` のフルパスを書きます。

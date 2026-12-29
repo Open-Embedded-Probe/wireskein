@@ -9,6 +9,8 @@
   convert    convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT
              ends in .sr / .vcd / .csv, else WireSkein)
   capture    capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)
+  mcp        an MCP server on stdio for AI agents: the desktop app's automation API (wireskein-gui
+             --listen) and analyze / decode without it
   states     each logic line as its stretches (levels, waves) and the odd pulses between them
   measure    the measurements set up in the app and kept in a recording (or given by --setup),
              worked out and held to their limits; exit 1 on one outside
@@ -257,6 +259,18 @@ options:
                           1.4 or 1.4V)
   -o, --output, --out OUTPUT
                           OUT.wireskein (or OUT.sr)
+
+%% mcp
+usage: {PROG} mcp [options]
+
+an MCP server on stdio for AI agents: the desktop app's automation API (wireskein-gui --listen) and
+analyze / decode without it
+
+options:
+  --file FILE             the desktop app's token file (default: gui-remote.json beside its
+                          gui.json, or WIRESKEIN_GUI_REMOTE)
+  --timeout TIMEOUT       seconds a request to the app may take (default 30; a command that waits
+                          has its own)
 
 %% states
 usage: {PROG} states FILE [options]

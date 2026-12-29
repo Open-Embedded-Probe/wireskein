@@ -1,0 +1,1575 @@
+{
+ "protocols": [
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05"
+ ],
+ "default_protocol": "2025-06-18",
+ "log_levels": [
+  "debug",
+  "info",
+  "notice",
+  "warning",
+  "error",
+  "critical",
+  "alert",
+  "emergency"
+ ],
+ "instructions": "WireSkein reads logic-analyzer recordings: it finds the buses on its own (UART, I2C, SPI, CAN, ...) and decodes them.\nTools starting with gui_ drive the desktop app (wireskein-gui started with --listen): what it shows (gui_state:\nthe view, cursors, selection, markers), the analysis's claims (gui_claims) and their rows (gui_rows), measurements\nwith pass / fail limits (gui_measure, gui_set_limit), every period, the delay between two lines, pattern searches,\nmarkers and notes, exports, and any core command (gui_command; the catalogue in gui_commands). gui_screenshot gives\na picture of the waveform (PNG) and gui_wait_event waits for what changes (an analysis done, a capture's end, a\nmarker, the view moved). Times: ticks of the part (integers) or times typed like \"1ms\" from the part's start. Each\ngui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). Without the app, on a file: start with\nsummarize_file (the recording, the buses, how well they read, the verdict; a run's directory too), then read_items\n(a bus's items a page at a time), analyze_file / decode_file (narrowed: select, window), survey_file, verify_run,\nmeasure_file. To record: list_devices, then capture (it drives the device and writes a new file; the client may ask\nthe user first), which answers with the recording's summary. Resources: the app's tabs, each tab's state, claims and\npicture, and a file's overview or analysis without the app (wireskein://file/survey?path=...,\nwireskein://file/analysis?path=...); subscribe to one to be told when it changes, and the templates' arguments (tab,\npath, mode) complete. Prompts: analyze_recording, find_pattern, check_timing.\n",
+ "tools": [
+  {
+   "name": "gui_tabs",
+   "title": "Tabs of the app",
+   "description": "The desktop app's tabs (each: index, title, name, recording, file, front, busy, unsaved) and the app (version, API, language). Use first to see what is open.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_open",
+   "title": "Open a recording",
+   "description": "Opens a recording (.wireskein, .sr, .vcd) or a test run's directory in the app, as the app opens one (a tab of its own unless the one in front is empty). With wait (the default), answered once read and analysed.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "The file or run directory (relative to this server's working directory)."
+     },
+     "wait": {
+      "type": "boolean",
+      "default": true
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_tab",
+   "title": "Change the tabs",
+   "description": "A new tab, another brought forward (switch), one closed (something unsaved: the app's question waits in that tab, answer with gui_command {\"Unsaved\": \"Discard\"}), renamed, moved, put in a window of its own (detach) or back into the main window (attach).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "new",
+       "switch",
+       "close",
+       "rename",
+       "move",
+       "detach",
+       "attach"
+      ]
+     },
+     "index": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The tab acted on."
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name (empty: the recording's)."
+     },
+     "to": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "move: where to."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "action"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_state",
+   "title": "What the app shows",
+   "description": "The tab's state: the recording (title, file, part, ticks, tick_hz, lines, analog), the time base, the view (each view's from / to as {t, s, label}, its span as text), the cursors A / B and their delta, the selection, the markers, the item chosen, the search's and pattern's hits, the measurements' setup and failures, the analysis, hints, lists, jobs, busy, unsaved, a question waiting (confirm), the last error. `fields` picks top-level keys (e.g. [\"view\", \"cursors\", \"selection\"]).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_summary",
+   "title": "Summary of the tab's results",
+   "description": "The summary the app's Summary panel shows (wireskein-summary/1, as summarize_file's): the recording, the buses found, how well they read, the verdict (a run open, the measurements' limits, the protocol tables).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_claims",
+   "title": "Claims of the analysis",
+   "description": "What the analysis found: each claim's index, title, protocol, verdict (confirmed / likely / ambiguous / declared), score, roles (role -> line), params, confidence (unread, restored, repaired, errors) and its layers (index, name, rows, columns). Read rows with gui_rows.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_rows",
+   "title": "Rows of a claim's layer",
+   "description": "A claim's layer's rows (decoded items) in a time range: ticks t0..t1, or from / to as times (\"1ms\"), or all; first / count page them (count up to 100000). Each row: row, t0, t1, s0, s1 (seconds), label, status (ok / note / warn / error / unread), text and fields. Or list_id: a results list's rows as it shows them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "claim": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "layer": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "t0": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "t1": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "from": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "to": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "first": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 200
+     },
+     "list_id": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_measure",
+   "title": "Measure a range",
+   "description": "The measurements of a range, worked out at once in SI units (seconds, hertz, shares 0..1, the channel's unit): per line edges, frequency, high_share, period / high / low / duty (n, min, mean, max, sd); analog min, max, mean, rms, pp, rise, fall. The limits set are checked (checks, fails with their ticks). Range: scope view / selection / whole, or t0 / t1 ticks, or from / to times. `lines` narrows.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "scope": {
+      "type": "string",
+      "enum": [
+       "view",
+       "selection",
+       "whole"
+      ]
+     },
+     "t0": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "t1": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "from": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "to": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_set_limit",
+   "title": "Set a pass / fail limit",
+   "description": "A limit on a line's measured quantity, typed in its unit (\"20us\", \"45 %\", \"50 kHz\", \"3.3 V\"); an empty min / max: none (both empty clears the limit). Quantities: edges, frequency, high_share, period, high, low, duty (digital); min, max, mean, rms, pp, frequency, period, rise, fall (analog). Then measures the line over `scope` (whole by default) so the checks and failures come back.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "line": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string",
+      "enum": [
+       "edges",
+       "frequency",
+       "high_share",
+       "period",
+       "high",
+       "low",
+       "duty",
+       "min",
+       "max",
+       "mean",
+       "rms",
+       "pp",
+       "rise",
+       "fall"
+      ]
+     },
+     "min": {
+      "type": "string",
+      "default": ""
+     },
+     "max": {
+      "type": "string",
+      "default": ""
+     },
+     "measure": {
+      "type": "boolean",
+      "default": true
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "view",
+       "selection",
+       "whole"
+      ],
+      "default": "whole"
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "line",
+     "quantity"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_periods",
+   "title": "Every period of a line",
+   "description": "Every period of a digital line: statistics (period, high, low: n, min, mean, max, sd), the histogram and its outliers. `setup`: the core's commands for this panel applied first, in turn (each the inner value: {X: value} is sent as {\"Periods\": {X: value}}), e.g. [{\"Line\": \"clk\"}, {\"Scope\": \"Whole\"}].",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "setup": {
+      "type": "array",
+      "items": {
+       "description": "A core command as JSON: a name (\"ZoomIn\") or {\"Name\": value}."
+      }
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_delays",
+   "title": "Delay between two lines",
+   "description": "The delay from each edge of line A to the next edge of line B (setup / hold): statistics, histogram, a limit and its failures, rows as [from, to] ticks (first / count). `setup`: the core's commands for this panel applied first, in turn (each the inner value: {X: value} is sent as {\"Delays\": {X: value}}), e.g. [{\"From\": {\"line\": \"data\", \"edge\": \"Any\"}}, {\"To\": {\"line\": \"clk\", \"edge\": \"Rising\"}}, {\"LimitText\": {\"min\": \"10ns\", \"max\": \"\"}}].",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "setup": {
+      "type": "array",
+      "items": {
+       "description": "A core command as JSON: a name (\"ZoomIn\") or {\"Name\": value}."
+      }
+     },
+     "first": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 200
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_pattern",
+   "title": "Search a pattern on the waveform",
+   "description": "A pattern of levels and edges on the lines (and widths, stages after one another) searched over the lines' own changes; its hits (t0, t1, at; end for stages). `setup`: the core's commands for this panel applied first, in turn (each the inner value: {X: value} is sent as {\"Pattern\": {X: value}}), e.g. [\"Clear\", {\"Term\": {\"line\": \"cs\", \"level\": \"Low\", \"edge\": \"None\"}}, {\"Term\": {\"line\": \"clk\", \"level\": \"X\", \"edge\": \"Rising\"}}]; run: search (waited for) before answering.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "setup": {
+      "type": "array",
+      "items": {
+       "description": "A core command as JSON: a name (\"ZoomIn\") or {\"Name\": value}."
+      }
+     },
+     "run": {
+      "type": "boolean",
+      "default": false
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_command",
+   "title": "Run a core command",
+   "description": "Any command the app's buttons and keys give, as the core's JSON (a name, or {\"Name\": value}); a list is applied in turn. E.g. {\"ViewTimeText\": \"1ms..2ms\"}, {\"ShowRange\": {\"t0\": 0, \"t1\": 100000}}, \"Fit\", {\"SetCursor\": {\"which\": \"A\", \"t\": 1000}}, {\"SelectRange\": {\"t0\": 0, \"t1\": 5000}}, {\"Search\": \"nack\"}, \"NextError\", {\"SetTimeBase\": \"Start\"}, \"SaveMarkers\", {\"Unsaved\": \"Discard\"}. wait: answered once the jobs it started are done (with what they made); save_to: an export or file it makes written there. gui_commands lists the catalogue.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "description": "A command, or a list of them."
+     },
+     "wait": {
+      "type": "boolean",
+      "default": false
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     },
+     "save_to": {
+      "type": "string"
+     },
+     "max_chars": {
+      "type": "integer",
+      "default": 200000
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "command"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_screenshot",
+   "title": "A picture of the waveform",
+   "description": "A waveform view drawn as PNG (an image content): the focused view as the app shows it, or another view, a range (t0 / t1 ticks, or from / to times) and a size (width / height in points, scale pixels a point); panel draws one of the app's panels instead (persist, xy, spectrum, stats, ...: the names as the web app's). The app draws it on its own, so it works while its window is hidden or minimised. save_to also writes the file.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "view": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "t0": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "t1": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "from": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "to": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "width": {
+      "type": "number",
+      "minimum": 200,
+      "maximum": 8192
+     },
+     "height": {
+      "type": "number",
+      "minimum": 80,
+      "maximum": 8192
+     },
+     "scale": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 4
+     },
+     "panel": {
+      "type": "string",
+      "description": "One of the desktop app's panels, as the web app names them: persist, xy, spectrum, stats (the measurements table), periods, delays, pattern, measure, markers, channels, claims, search, jobs, info, run, decode, keys, capture, perf, compare, analysis, terminal-ID."
+     },
+     "save_to": {
+      "type": "string"
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_wait_event",
+   "title": "Wait for something to change",
+   "description": "Waits (up to timeout seconds) for the app's events and returns them with `next` (pass it as since to get the ones after; left out: from now). Kinds: opened, closed (a recording), analysis (done), jobs (progress), jobs_done, capture (progress), capture_end, marker, marker_removed, view (moved), confirm (a question waits), error, tabs. Each has its tab. A client that sets its log level to info or below (logging/setLevel) gets them as notifications/message too.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kinds": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "opened",
+        "closed",
+        "analysis",
+        "jobs",
+        "jobs_done",
+        "capture",
+        "capture_end",
+        "marker",
+        "marker_removed",
+        "view",
+        "confirm",
+        "error",
+        "tabs"
+       ]
+      }
+     },
+     "since": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "timeout": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 300,
+      "default": 30
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_commands",
+   "title": "The command catalogue",
+   "description": "The commands a user calls by name or key (id, English and Japanese labels, keys); `query` filters.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_analyze",
+   "title": "Analyze again with hints",
+   "description": "The tab's part analysed again, steered by hints (as `wireskein analyze --hint` takes them: protocols, pins {line: {protocol, role, baud}}, buses, exclude_pins, reject [{protocol, lines}], groups [[lines]]), waited for; answers with the claims.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "hints": {
+      "description": "As analyze_file's.",
+      "default": {}
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_marker",
+   "title": "Add a marker",
+   "description": "A marker at a tick (t) or a time (at: \"1.5ms\" from the part's start); with t1 / end, a span. A name, a note on it; line: the channel it is on (framed there alone; else over every one); save: the markers written to the file.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "t": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "at": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "t1": {
+      "type": "integer",
+      "description": "A tick of the part (an integer)."
+     },
+     "end": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "name": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "line": {
+      "type": "string"
+     },
+     "save": {
+      "type": "boolean",
+      "default": false
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_note",
+   "title": "Add a note to the recording",
+   "description": "A note appended to the recording's log (append-only, kept in the file).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "text"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "gui_export",
+   "title": "Export a table or the analysis",
+   "description": "A table as CSV or JSON: measures (the measurements with pass / fail), limit_fails, periods (every period), delays, pattern (its hits), terminal (term: its id), list (list_id: a results list as shown); analysis: the analysis as `wireskein analyze --mode all` writes it. Returns the text (max_chars) or, with save_to, where it was written.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "what": {
+      "type": "string",
+      "enum": [
+       "measures",
+       "limit_fails",
+       "periods",
+       "delays",
+       "pattern",
+       "terminal",
+       "list",
+       "analysis"
+      ]
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "csv",
+       "json"
+      ],
+      "default": "csv"
+     },
+     "list_id": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "term": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "save_to": {
+      "type": "string"
+     },
+     "max_chars": {
+      "type": "integer",
+      "default": 200000
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     },
+     "tab": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The app's tab (an index of gui_tabs); the one in front when left out."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "what"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "analyze_file",
+   "title": "Analyze a file (no app)",
+   "description": "Finds the buses in a recording and decodes them, without the app (`wireskein analyze`). Returns a summary (each part's claims: protocol, verdict, roles, params, layers with their item counts and first max_items items; mode all: every layer), or detail full: the whole wireskein-analysis/1 document (max_chars); out: the document written there. Narrow with select, window, pins, part, segment.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "hints": {
+      "description": "What to try: {\"protocols\": [\"i2c\"], \"pins\": {\"TX\": {\"protocol\": \"uart\", \"baud\": 9600}}}, or \"saved\" (the hints the recording keeps)."
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "final",
+       "all"
+      ],
+      "default": "final"
+     },
+     "part": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "window": {
+      "type": "array",
+      "items": {
+       "type": [
+        "number",
+        "string"
+       ]
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[from, to] from the part's start: seconds, or times as typed (\"1.5ms\")."
+     },
+     "pins": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "depth": {
+      "type": "string",
+      "enum": [
+       "transport",
+       "frames",
+       "protocol",
+       "device"
+      ]
+     },
+     "select": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Only these layers, PROTOCOL.LAYER with wildcards (i2c.transactions, uart.lines, *.final): only the buses they name."
+     },
+     "threshold": {
+      "type": "object",
+      "description": "Analog channels also read as logic: {name: volts} or {name: [low, high]}; {name: \"off\"}: not read. The others that are digital signals are read at a threshold found from their samples (thresholds_found)."
+     },
+     "segment": {
+      "type": "string",
+      "description": "Only a marker segment (its path, a glob)."
+     },
+     "detail": {
+      "type": "string",
+      "enum": [
+       "summary",
+       "full"
+      ],
+      "default": "summary"
+     },
+     "max_items": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 20
+     },
+     "max_chars": {
+      "type": "integer",
+      "default": 200000
+     },
+     "out": {
+      "type": "string"
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "summarize_file",
+   "title": "Summarize a recording or a run (no app)",
+   "description": "Start here. The summary of a recording (wireskein-summary/1, `wireskein summary --json`): the recording (length, rate, parts, channels, complete / lost), each bus found (claim: its index for read_items; protocol, roles, verdict, score, params, items a layer, errors, unread, restored, off_usual: a UART's rate off the usual one, no_answer: the I2C addresses or the CAN frames nobody acknowledged), the reading's quality (undersampled with the rates to capture at, noisy, stopped lines) and, for a test run's directory, the verdict (counts and the results that failed). About 1 KB whatever the recording's length. A recording that lost data is a failed capture (recording.complete false).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "A recording, or a test run's directory."
+     },
+     "part": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "window": {
+      "type": "array",
+      "items": {
+       "type": [
+        "number",
+        "string"
+       ]
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[from, to] from the part's start: seconds, or times as typed (\"1.5ms\")."
+     },
+     "hints": {
+      "description": "As analyze_file's, or \"saved\" (the hints the recording keeps)."
+     },
+     "threshold": {
+      "type": "object",
+      "description": "As analyze_file's."
+     },
+     "allow_unchecked": {
+      "type": "boolean",
+      "default": false
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "verify_run",
+   "title": "Verify a test run (no app)",
+   "description": "Checks a recorded run's captures against what each step should look like (`wireskein verify`): the counts (ok, ng, unchecked, measured, notices), passed, and the results (path, check, capture, status, reason, measured, notices): detail summary (default) only those that are not OK, full every one; fields keeps those keys of each (e.g. [\"path\", \"check\", \"reason\"]). With checks, path is one capture file judged against them (`verify CAPTURE --checks`).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "The run's directory (with run.json), or a capture file with checks."
+     },
+     "checks": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "Checks as the run format's (kind, pins, ...; a key left out: its default): {\"kind\": \"uart\", \"pin\": \"TX\", \"baud\": 115200, \"text\": \"ok\\r\\n\"} (or \"data\" in hex), {\"kind\": \"i2c\", \"scl\": \"SCL\", \"sda\": \"SDA\", \"transactions\": [{\"addr\": 80, \"rw\": \"read\", \"bytes\": [18, 52]}]}, {\"kind\": \"only_moving\", \"pins\": [\"TX\"]}."
+     },
+     "allow_unchecked": {
+      "type": "boolean",
+      "default": false
+     },
+     "detail": {
+      "type": "string",
+      "enum": [
+       "summary",
+       "full"
+      ],
+      "default": "summary"
+     },
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "read_items",
+   "title": "Read a bus's items, a page at a time (no app)",
+   "description": "The items of a claim's layer (claim: summarize_file's bus index; layer: its name, transactions, lines, frames, bits, ...; by default the one the summary's items counts) in a range (from / to: times from the part's start), a page at a time (first, count: 50 by default); fields keeps those keys of each item. Answers {total, first, items}. hints as given to summarize_file, so the claims are the same.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "claim": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "layer": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "to": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "part": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "first": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 50
+     },
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "hints": {
+      "description": "As summarize_file's."
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "survey_file",
+   "title": "How each line moves (no app)",
+   "description": "A recording of any length read once, no decoding (`wireskein survey --json`): each line's changes, its activity over `bins` stretches of time (20 by default), its longest stills (`top`, 5), free-running lines and trembling ones; each analog channel's range (`analog`), those that are digital signals as lines too. A recording of several parts: one `part` at a time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "bins": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 20
+     },
+     "top": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 5
+     },
+     "pins": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "part": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "measure_file",
+   "title": "Measurements and their limits (no app)",
+   "description": "The measurements a recording keeps (its view/measures.json, or setup: a file of the same wireskein-view-measures/1) worked out as the apps do, with their limits (`wireskein measure --json`: wireskein-measures/1): over the part or from / to; by section (sections: the recording's sections, section: those matching a glob; a run's directory too).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "part": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "from": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "to": {
+      "type": "string",
+      "description": "A time from the part's start as typed: \"1ms\", \"250 us\", \"0.002\" (seconds)."
+     },
+     "sections": {
+      "type": "boolean",
+      "default": false
+     },
+     "section": {
+      "type": "string"
+     },
+     "setup": {
+      "type": "string",
+      "description": "A wireskein-view-measures/1 file used instead of the recording's own."
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "decode_file",
+   "title": "Decode a file with a spec (no app)",
+   "description": "Decodes the buses a spec names with exactly those roles (`wireskein decode`): spec {\"buses\": [{\"protocol\", \"pins\": {role: line}, \"params\"}], \"lines\": [...], \"thresholds\": {line: V or [LOW, HIGH]}}. An analog line named is read as logic, at `thresholds` or at one found from its samples. Summary or full as analyze_file.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "spec": {
+      "type": "object",
+      "description": "{\"buses\": [{\"protocol\": \"i2c\", \"pins\": {\"scl\": \"SCL\", \"sda\": \"SDA\"}}]}"
+     },
+     "detail": {
+      "type": "string",
+      "enum": [
+       "summary",
+       "full"
+      ],
+      "default": "summary"
+     },
+     "max_items": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 20
+     },
+     "max_chars": {
+      "type": "integer",
+      "default": 200000
+     },
+     "out": {
+      "type": "string"
+     },
+     "timeout": {
+      "type": "number",
+      "default": 600
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "path",
+     "spec"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "list_devices",
+   "title": "Devices to record with (no app)",
+   "description": "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture takes) and label. source: only a kind's (oep, sigrok, demo). The demo device (demo:...) needs no hardware.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "string",
+      "description": "A kind: oep, sigrok, demo."
+     },
+     "timeout": {
+      "type": "number",
+      "default": 60
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "capture",
+   "title": "Record from a device (no app)",
+   "description": "Takes a recording with a logic analyzer or a probe (`wireskein capture`) into a new file, and answers with its path, complete, what was said and its summary (as summarize_file's). It drives the device: only one the user means to be used. Give the lines (channels; a wrong one's error names the device's lines), the rate (5 samples at least in the fastest clock's shortest high or low; summary's undersampled tells when it was too slow) and how long: samples (into the device's memory) or mode stream with duration. trigger waits for an edge or a level. complete false: data was lost, the capture failed (what was taken is kept): a lower rate or fewer lines.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "string",
+      "description": "As list_devices gives it, e.g. demo:buses (the demo device needs no more: its lines, rate and length are chosen)."
+     },
+     "path": {
+      "type": "string",
+      "description": "The file to write, .wireskein (or .sr)."
+     },
+     "channels": {
+      "type": [
+       "object",
+       "array",
+       "string"
+      ],
+      "description": "Logic lines: {name: the device's line}, e.g. {\"SCL\": \"D0\"}, or the device's lines alone, [\"D0\", \"D1\"]."
+     },
+     "analog": {
+      "type": [
+       "object",
+       "array",
+       "string"
+      ],
+      "description": "Analog lines, as channels ({name: \"LINE@RANGE\"})."
+     },
+     "rate": {
+      "type": [
+       "string",
+       "number"
+      ],
+      "description": "Samples a second: \"20M\", \"500k\"."
+     },
+     "samples": {
+      "type": [
+       "string",
+       "number"
+      ],
+      "description": "How many samples: \"1M\", 200000."
+     },
+     "analog_rate": {
+      "type": [
+       "string",
+       "number"
+      ],
+      "description": "The analog lines' (rate by default)."
+     },
+     "analog_samples": {
+      "type": [
+       "string",
+       "number"
+      ]
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "oneshot",
+       "stream",
+       "repeat"
+      ],
+      "description": "oneshot (the default): samples, in the device's memory; stream: duration, sent as it is taken; repeat: segments acquisitions of samples."
+     },
+     "duration": {
+      "type": "string",
+      "description": "stream: how long, \"2s\", \"500ms\"."
+     },
+     "segments": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "trigger": {
+      "type": "string",
+      "description": "NAME:rise|fall|both|high|low, or an analog line's NAME:rise|fall|high|low:VOLTS."
+     },
+     "pretrigger": {
+      "type": [
+       "string",
+       "number"
+      ],
+      "description": "Samples kept before the trigger."
+     },
+     "soft_trigger": {
+      "type": "string",
+      "description": "A stream's trigger looked for on the host: 'A=rise,B=1', 'A=fall,pulse(A)>10us', 'uart(RX,115200)=0x55', 'i2c(SCL,SDA)=0x50/w'; with pretrigger, post and segments."
+     },
+     "post": {
+      "type": [
+       "string",
+       "number"
+      ],
+      "description": "soft_trigger: samples or a time kept after."
+     },
+     "threshold": {
+      "type": [
+       "string",
+       "number"
+      ],
+      "description": "The logic threshold in volts, for a device that sets one."
+     },
+     "on_loss": {
+      "type": "string",
+      "enum": [
+       "stop",
+       "continue"
+      ]
+     },
+     "note": {
+      "type": "string",
+      "description": "A note kept in the recording."
+     },
+     "overwrite": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace a file that is there."
+     },
+     "summary": {
+      "type": "boolean",
+      "default": true
+     },
+     "timeout": {
+      "type": "number",
+      "default": 10,
+      "description": "Seconds to wait for the trigger and the capture."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "source",
+     "path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+   }
+  }
+ ],
+ "prompts": [
+  {
+   "name": "analyze_recording",
+   "title": "Analyse a recording",
+   "description": "Find the buses on a recording, read what they say and point at what is wrong.",
+   "arguments": [
+    {
+     "name": "path",
+     "description": "A recording's file; left out: what the desktop app shows.",
+     "required": false
+    },
+    {
+     "name": "tab",
+     "description": "A tab of the desktop app (an index); left out: the one in front.",
+     "required": false
+    },
+    {
+     "name": "focus",
+     "description": "What to look at first (a device, an error seen, a time).",
+     "required": false
+    }
+   ],
+   "text": "Analyse {where} with WireSkein.{focus}\n\n1. Find out what was recorded: the lines, the tick rate and length (gui_state, or the file's survey resource).\n2. See which buses WireSkein found and how sure it is (gui_claims; analyze_file's summary). If an expected bus is missing, run it again with hints (gui_analyze / analyze_file: hints such as {\"protocols\": [\"i2c\"]}) or decode it with exactly the roles you know (decode_file).\n3. Read the decoded traffic where it says something (gui_rows: a claim's layer, page it with first / count; rows with status warn / error first). Tell what the devices say to each other, not each byte.\n4. Look for what is wrong or odd: errors, gaps, retries, timing out of the usual (gui_measure, gui_periods), lost data in the recording itself.\n5. Mark each finding in the app (gui_marker with a name and a note) so a person can jump to it, and look at it (gui_screenshot of that range) when a picture helps.\n\nReport: the buses and their settings, what the traffic does, each finding with its time, and what you are not sure of.",
+   "app": false
+  },
+  {
+   "name": "find_pattern",
+   "title": "Find a pattern",
+   "description": "Find where something happens on a recording: levels and edges, a decoded value or a timing, and mark the hits.",
+   "arguments": [
+    {
+     "name": "description",
+     "description": "What to find, in words.",
+     "required": true
+    },
+    {
+     "name": "lines",
+     "description": "Lines it is on.",
+     "required": false
+    },
+    {
+     "name": "path",
+     "description": "A recording's file; left out: what the desktop app shows.",
+     "required": false
+    },
+    {
+     "name": "tab",
+     "description": "A tab of the desktop app (an index); left out: the one in front.",
+     "required": false
+    }
+   ],
+   "text": "Find where this happens in {where}: {description}.{lines}\n\nChoose how to look for it:\n- Levels and edges on the lines (\"cs low while clk rises\", a pulse narrower than 1 us, one thing then another within 5 ms): gui_pattern with setup terms, e.g. [\"Clear\", {\"Term\": {\"line\": \"cs\", \"level\": \"Low\", \"edge\": \"None\"}}, {\"Term\": {\"line\": \"clk\", \"level\": \"X\", \"edge\": \"Rising\"}}] and run=true; widths with {\"Width\": ...}, stages after one another with AddStage / StageTerm / StageWithin (gui_commands query \"pattern\" shows them).\n- A decoded value (an address, a byte, a frame's id): the claim's rows (gui_rows), searched by their text and fields.\n- Timing (a period, a delay between two lines, a duty out of bounds): gui_periods, gui_delays, or a limit (gui_set_limit) and the measurement's fails (gui_measure).\n\nCheck a few hits by eye (gui_screenshot around them). Mark each hit worth seeing (gui_marker, named), and report how many there are, where (times) and what they have in common.",
+   "app": true
+  },
+  {
+   "name": "check_timing",
+   "title": "Check a timing",
+   "description": "Measure a line's period / high / low / duty / frequency over a recording and check it against limits.",
+   "arguments": [
+    {
+     "name": "line",
+     "description": "The line.",
+     "required": true
+    },
+    {
+     "name": "quantity",
+     "description": "period (default), high, low, duty or frequency.",
+     "required": false
+    },
+    {
+     "name": "min",
+     "description": "The least allowed (\"9us\", \"0.4\").",
+     "required": false
+    },
+    {
+     "name": "max",
+     "description": "The most allowed.",
+     "required": false
+    },
+    {
+     "name": "path",
+     "description": "A recording's file; left out: what the desktop app shows.",
+     "required": false
+    },
+    {
+     "name": "tab",
+     "description": "A tab of the desktop app (an index); left out: the one in front.",
+     "required": false
+    }
+   ],
+   "text": "Check the timing in {where}: the {quantity} of {line}{bound}.\n\n1. Measure the whole recording (gui_measure scope=whole, lines=[\"{line}\"]): n, min, mean, max, sd.\n2. {limit}\n3. Mark the worst cases (gui_marker) and look at them (gui_screenshot).\n\nReport pass or fail, the numbers, and where it fails.",
+   "app": true
+  }
+ ],
+ "templates": [
+  {
+   "uriTemplate": "wireskein://app/tab/{tab}/state",
+   "name": "tab-state",
+   "title": "A tab's state",
+   "description": "What a tab of the desktop app shows (gui_state): the recording, view, cursors, selection, markers. tab: an index of wireskein://app/tabs.",
+   "mimeType": "application/json"
+  },
+  {
+   "uriTemplate": "wireskein://app/tab/{tab}/claims",
+   "name": "tab-claims",
+   "title": "A tab's claims",
+   "description": "The analysis's claims of a tab (gui_claims): the buses found, their roles and verdicts.",
+   "mimeType": "application/json"
+  },
+  {
+   "uriTemplate": "wireskein://app/tab/{tab}/screenshot",
+   "name": "tab-screenshot",
+   "title": "A tab's picture",
+   "description": "The waveform of a tab as it shows it (PNG).",
+   "mimeType": "image/png"
+  },
+  {
+   "uriTemplate": "wireskein://file/survey{?path}",
+   "name": "file-survey",
+   "title": "A recording's overview",
+   "description": "A file (.wireskein, .sr, .vcd) read once without the app: an overview read once, no analysis: how each line moves (edges, rates, activity over the time, the longest stills). path: the file (absolute, or relative to the server's working directory).",
+   "mimeType": "application/json"
+  },
+  {
+   "uriTemplate": "wireskein://file/analysis{?path,mode}",
+   "name": "file-analysis",
+   "title": "A recording's analysis",
+   "description": "A file analysed without the app (`wireskein analyze`, as analyze_file's summary): the analysis's summary: each part's buses and claims with their layers' first items. mode: final (default) or all (as analyze_file). Kept while the file is unchanged.",
+   "mimeType": "application/json"
+  }
+ ],
+ "file_resources": {
+  "survey": "an overview read once, no analysis: how each line moves (edges, rates, activity over the time, the longest stills)",
+  "analysis": "the analysis's summary: each part's buses and claims with their layers' first items"
+ },
+ "event_resources": {
+  "opened": [
+   "state",
+   "claims",
+   "screenshot"
+  ],
+  "closed": [
+   "state",
+   "claims",
+   "screenshot"
+  ],
+  "analysis": [
+   "claims",
+   "screenshot"
+  ],
+  "capture_end": [
+   "state",
+   "claims",
+   "screenshot"
+  ],
+  "marker": [
+   "state",
+   "screenshot"
+  ],
+  "marker_removed": [
+   "state",
+   "screenshot"
+  ],
+  "view": [
+   "state",
+   "screenshot"
+  ]
+ },
+ "list_events": [
+  "opened",
+  "closed",
+  "tabs"
+ ],
+ "capture_options": [
+  "channels",
+  "analog",
+  "rate",
+  "samples",
+  "analog_rate",
+  "analog_samples",
+  "mode",
+  "duration",
+  "segments",
+  "trigger",
+  "pretrigger",
+  "soft_trigger",
+  "post",
+  "threshold",
+  "on_loss",
+  "timeout",
+  "note"
+ ],
+ "recordings": [
+  ".wireskein",
+  ".sr",
+  ".vcd"
+ ]
+}

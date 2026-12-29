@@ -17,7 +17,7 @@ The full reference of every option is [the command line and the Python API](inte
 | What it is | The Python package's command (`pip install wireskein`; also `python -m wireskein`) | One binary in Rust, no Python (an archive per platform on each GitHub release: `wireskein-rs-VERSION-TARGET.tar.gz`, `.zip` on Windows, with `wireskein-gui` beside it) |
 | Engine | The same Rust core, built into the wheel (`WIRESKEIN_ENGINE=python` for Python's) | The Rust core |
 | Output | The same stdout, stderr and exit codes for every subcommand both have (compared in tests/test_rust_cli.py) | |
-| Only here | `gui` (the web app in the browser), `mcp` (the MCP server, §10), Python's API, `oep:` through oep-client-python (a broker, ...) | Nothing to install but the file |
+| Only here | `gui` (the web app in the browser), Python's API, `oep:` through oep-client-python (a broker, ...) | Nothing to install but the file |
 
 Choose by where it runs:
 
@@ -637,7 +637,7 @@ The same for recorded runs: `wireskein verify` on the runs kept from earlier rel
 An AI agent works the loop as a person does on the command line: it runs `analyze`, `decode`, `verify`, reads the JSON and decides the next step. Give it:
 
 - **The commands and the documents.** `analyze --select` / `--window` / `--segment` / `--depth` pass only what a question needs; the reports carry measured values and reasons. Tell it the channel names and which spec or checks belong to which capture.
-- **The MCP server.** `wireskein mcp` serves MCP on stdio: `summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run` and `measure_file` for files, `list_devices` and `capture` for recording, all without the app, and the `gui_` tools that read and drive the desktop app ([interface](interface.md) §7.2). Register it once:
+- **The MCP server.** `wireskein mcp` (`wireskein-rs mcp` is the same server) serves MCP on stdio: `summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run` and `measure_file` for files, `list_devices` and `capture` for recording, all without the app, and the `gui_` tools that read and drive the desktop app ([interface](interface.md) §7.2). Register it once:
 
   ```sh
   claude mcp add wireskein -- wireskein mcp
@@ -649,7 +649,7 @@ An AI agent works the loop as a person does on the command line: it runs `analyz
   {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
   ```
 
-  Where `wireskein` is in a virtual environment, give its full path as `command`.
+  Where `wireskein` is in a virtual environment, give its full path as `command`. Without Python, give `wireskein-rs`'s (it is in the desktop app's download too).
 - **The desktop app, to look over its shoulder.** `wireskein-gui --listen` (or Settings → "Automation API") serves the app's local API on 127.0.0.1 with a token written to a file only you can read ([interface](interface.md) §7.1). The agent then sees the tab you see, its claims and measurements, puts markers on what it found, and takes screenshots; Python's `wireskein.gui_remote` speaks the same API.
 
 Capturing drives your hardware. The MCP server's `capture` uses only the device the agent names in `source`, and writes only new files unless `overwrite` is given; whether it may run at all is for the permissions of the agent's client (ask each time, allow, never). A capture that is always done the same way is better kept in a script of yours that the agent runs: the conditions are then the same every time. How an agent should read the documents economically (which layers, which windows, how to follow up) is in the [guide for AI agents](ai-guide.md).

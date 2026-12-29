@@ -19,7 +19,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 
 | 入口 | 使う場面 | コスト |
 | --- | --- | --- |
-| MCP サーバー `wireskein mcp` | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）、取り込むツール（`list_devices`、`capture`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
+| MCP サーバー `wireskein mcp`（Python なしなら `wireskein-rs mcp`） | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）、取り込むツール（`list_devices`、`capture`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
 | コマンドライン `wireskein` / `wireskein-rs` | シェルを使えるエージェント、CI、スクリプト | 出力を絞れば小さい（§2）。`--mode all` の文書を丸ごと読むと大きい。終了コードと stderr の 1 行の要約はほとんどコストがかかりません |
 | デスクトップアプリのローカル API（`wireskein-gui --listen`、[インターフェース](interface.ja.md) §7.1） | 人が同じ記録を見ているとき、またはアプリの機能（測定、パターン検索、人に見せるマーカー）が要るとき | 状態と行はページ単位で取れます。スクリーンショットがいちばん高くつきます |
 
@@ -39,7 +39,7 @@ claude mcp add wireskein -- wireskein mcp
 {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
 ```
 
-`wireskein` が仮想環境にあるときは、`command` にフルパスを書くか、`python` に `["-m", "wireskein", "mcp"]` を渡します。`gui_*` のツールは、デスクトップアプリが API を提供している間だけ現れます（`wireskein-gui --listen` で起動するか、「設定」→「連携」）。ファイルを扱うツールは常にあります。このほか、プロンプト `analyze_recording`（アプリが応答している間は `find_pattern` と `check_timing` も）と、リソース `wireskein://file/survey{?path}`、`wireskein://file/analysis{?path,mode}` があります（[インターフェース](interface.ja.md) §7.2）。
+`wireskein` が仮想環境にあるときは、`command` にフルパスを書くか、`python` に `["-m", "wireskein", "mcp"]` を渡します。Python がなければ、デスクトップアプリに付いてくる `wireskein-rs` のフルパスを書きます（同じサーバーです）。`gui_*` のツールは、デスクトップアプリが API を提供している間だけ現れます（`wireskein-gui --listen` で起動するか、「設定」→「連携」）。ファイルを扱うツールは常にあります。このほか、プロンプト `analyze_recording`（アプリが応答している間は `find_pattern` と `check_timing` も）と、リソース `wireskein://file/survey{?path}`、`wireskein://file/analysis{?path,mode}` があります（[インターフェース](interface.ja.md) §7.2）。
 
 ## 2. トークンの節約
 

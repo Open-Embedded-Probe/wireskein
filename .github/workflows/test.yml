@@ -138,10 +138,11 @@ jobs:
       - name: Compare the Rust command line with Python's
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
+          WIRESKEIN_RS: ${{ github.workspace }}/target/debug/wireskein-rs
         shell: bash
         run: |
           cargo build -p wireskein-cli --bin wireskein-rs --locked
-          uv run --python 3.13 pytest tests/test_rust_cli.py tests/test_cli_contract.py 2>&1 | tee "${{ runner.temp }}/said.log"
+          uv run --python 3.13 pytest tests/test_rust_cli.py tests/test_cli_contract.py tests/test_mcp.py tests/test_reads_as.py tests/test_guide_examples.py 2>&1 | tee "${{ runner.temp }}/said.log"
 
       - name: What failed, beside the run
         if: failure()

@@ -19,7 +19,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 
 | Way | When | What it costs |
 | --- | --- | --- |
-| The MCP server, `wireskein mcp` | An agent with an MCP client. Files without the app (`summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run`, `measure_file`) and recording (`list_devices`, `capture`); the desktop app's tab with it (`gui_*`) | The least: every answer is summarised and capped by default (`max_items`, `max_chars`) |
+| The MCP server, `wireskein mcp` (or `wireskein-rs mcp`, without Python) | An agent with an MCP client. Files without the app (`summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run`, `measure_file`) and recording (`list_devices`, `capture`); the desktop app's tab with it (`gui_*`) | The least: every answer is summarised and capped by default (`max_items`, `max_chars`) |
 | The command line, `wireskein` / `wireskein-rs` | An agent with a shell, CI, scripts | Small when the output is narrowed (§2); a whole `--mode all` document is large. Exit codes and stderr's one-line summaries cost almost nothing |
 | The desktop app's local API (`wireskein-gui --listen`, [interface](interface.md) §7.1) | A person is looking at the same recording, or the agent needs the app's tools (measurements, the pattern search, markers a person sees) | The state and the rows are paged; a screenshot costs the most |
 
@@ -39,7 +39,7 @@ A project's `.mcp.json` (also Claude Desktop's `claude_desktop_config.json`):
 {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
 ```
 
-Where `wireskein` is in a virtual environment, give its full path as `command`, or `python` with `["-m", "wireskein", "mcp"]`. The `gui_*` tools appear while the desktop app serves its API (start it with `wireskein-gui --listen`, or Settings → "Automation API"); the file tools are there always. The server also offers the prompts `analyze_recording`, and while the app answers `find_pattern` and `check_timing`, and the resources `wireskein://file/survey{?path}` and `wireskein://file/analysis{?path,mode}` ([interface](interface.md) §7.2).
+Where `wireskein` is in a virtual environment, give its full path as `command`, or `python` with `["-m", "wireskein", "mcp"]`. Without Python, give the full path of `wireskein-rs`, which comes with the desktop app: the same server. The `gui_*` tools appear while the desktop app serves its API (start it with `wireskein-gui --listen`, or Settings → "Automation API"); the file tools are there always. The server also offers the prompts `analyze_recording`, and while the app answers `find_pattern` and `check_timing`, and the resources `wireskein://file/survey{?path}` and `wireskein://file/analysis{?path,mode}` ([interface](interface.md) §7.2).
 
 ## 2. Saving tokens
 

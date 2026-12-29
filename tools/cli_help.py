@@ -8,7 +8,7 @@ import textwrap
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "crates/wireskein-cli/src/help.txt"
-PYTHONS = ("gui", "mcp")            # not in the Rust command line
+PYTHONS = ("gui",)                   # not in the Rust command line
 WIDTH, LEFT = 100, 26
 
 
