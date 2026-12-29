@@ -76,7 +76,7 @@ pub fn join(files: &[(&str, &[u8])], sure: bool) -> Result<(String, String), Str
     if files.iter().any(|f| waves::kind_of(f.1).is_some()) {
         return of_waves(files, sure);
     }
-    let texts: Vec<_> = files.iter().map(|f| (f.0, String::from_utf8_lossy(f.1))).collect();
+    let texts: Vec<_> = files.iter().map(|f| (f.0, crate::table::text(f.1))).collect();
     let texts: Vec<(&str, &str)> = texts.iter().map(|(n, t)| (*n, t.as_ref())).collect();
     csv(&texts, sure)
 }

@@ -111,5 +111,5 @@ def read_joined(paths: list) -> object:
     texts = []
     for p in paths:
         with fileformat.readable(p):
-            texts.append((str(p), p.read_bytes().decode("utf-8", "replace")))
+            texts.append((str(p), csvtable.text(p.read_bytes())))
     return sound(_read(joined(texts, True)[1]), paths[0])

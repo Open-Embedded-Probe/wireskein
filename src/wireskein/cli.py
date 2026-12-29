@@ -325,8 +325,12 @@ def note_cmd(args) -> None:
 
 
 def attach_cmd(args) -> None:
-    if (args.src is None) == (args.text is None):
-        sys.exit("give SRC (a file) or --text")
+    if args.src is not None and args.text is not None:
+        raise ValueError("give SRC (a file) or --text, not both")
+    if args.src is None and args.text is None:                   # (the file alone: kept under its own name)
+        if not os.path.isfile(args.name):
+            raise ValueError(f"{args.name}: no such file: give the file to store, or --text TEXT")
+        args.src, args.name = Path(args.name), os.path.basename(args.name)
     from . import _fileformat
     try:
         data = args.src.read_bytes() if args.src else args.text
@@ -1871,7 +1875,7 @@ def _parser():
     nt.add_argument("--kind", default=None, help="a label stored with the note (e.g. analysis, setup)")
     at = sub.add_parser("attach", help="store a free-form file in a WireSkein file as attach/NAME")
     at.add_argument("file", type=Path)
-    at.add_argument("name", help="the name it is kept under: attach/NAME")
+    at.add_argument("name", help="the name it is kept under: attach/NAME; or a file alone, kept under its own")
     at.add_argument("src", type=Path, nargs="?", default=None, help="the file to store (or --text)")
     at.add_argument("--text", default=None, help="store this text, in place of a file")
     at.add_argument("--replace", action="store_true", help="in place of what is kept under the name now")

@@ -59,8 +59,18 @@ pub fn attach(args: &[String]) -> ExitCode {
         Err(e) => return usage_error("attach", &e),
     };
     let (file, name, src) = match a.pos.as_slice() {
-        [f, n] => (f, n, None),
-        [f, n, s] => (f, n, Some(s)),
+        // (the file alone: kept under its own name)
+        [f, n] if a.get("--text").is_none() => match Path::new(n).file_name().filter(|_| Path::new(n).is_file()) {
+            Some(own) => (f, own.to_string_lossy().into_owned(), Some(n)),
+            None => {
+                return fail(
+                    "attach",
+                    &format!("{n}: no such file: give the file to store, or --text TEXT"),
+                );
+            }
+        },
+        [f, n] => (f, n.clone(), None),
+        [f, n, s] => (f, n.clone(), Some(s)),
         _ => return usage_error("attach", "give FILE, NAME and SRC or --text"),
     };
     let data = match (src, a.get("--text")) {
@@ -72,11 +82,7 @@ pub fn attach(args: &[String]) -> ExitCode {
             }
         },
         (None, Some(t)) => t.as_bytes().to_vec(),
-        _ => {
-            // (Python's sys.exit with no command named)
-            eprintln!("give SRC (a file) or --text");
-            return ExitCode::FAILURE;
-        }
+        _ => return fail("attach", "give SRC (a file) or --text, not both"),
     };
     if wireskein_io::sniff_path(Path::new(file)).is_none() {
         return fail(
@@ -84,7 +90,7 @@ pub fn attach(args: &[String]) -> ExitCode {
             &format!("{file}: {}", wireskein_io::not_known(Path::new(file))),
         );
     }
-    match attach::attach(Path::new(file), name, &data, a.has("--replace")) {
+    match attach::attach(Path::new(file), &name, &data, a.has("--replace")) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("attach", &py_error(&e, file)),
     }

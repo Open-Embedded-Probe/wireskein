@@ -1035,10 +1035,10 @@ def not_known(path: str | Path) -> str:
         return "a directory, not a file"
     try:
         with open(path, "rb") as f:
-            head = f.read(4)
+            head = f.read(4096)
         if not head:
             return "an empty file"
-        if head == b"PK\x03\x04":
+        if head[:4] == b"PK\x03\x04":
             zipfile.ZipFile(path).close()
     except FileNotFoundError:
         return "no such file"
@@ -1046,6 +1046,10 @@ def not_known(path: str | Path) -> str:
         return "not allowed to read it"
     except (OSError, zipfile.BadZipFile, ValueError, NotImplementedError):
         return "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
+    from ._engine.csvtable import of_other_values
+    if of_other_values(head):
+        return ("a table, but not one of times and values: its first column is the times (in seconds, or with their "
+                "unit in its name, as time_us), going forward, and each column after it a line's values, in numbers")
     return ("not a WireSkein file, a sigrok session (.sr), a VCD, a CSV of times and values, nor a wave as an "
             "oscilloscope or Logic 2 saves it (.isf, .trc, .bin) (another format: convert it to a WireSkein file with "
             "wireskein.capture)")

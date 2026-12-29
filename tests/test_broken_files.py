@@ -146,6 +146,8 @@ def test_a_file_that_is_none_says_which(tmp_path):
     made = _made(tmp_path).read_bytes()
     for name, data, why in (("gone.sr", None, "no such file"), ("empty.csv", b"", "an empty file"),
                             ("cut.wireskein", made[:len(made) // 2], "cut short or damaged"),
+                            ("words.csv", b"time,TX\n0.1,True\n0.2,False\n0.3,True\n", "a table, but not one of times"),
+                            ("clock.csv", b"time,TX\n12:00:01,1\n12:00:02,0\n12:00:03,1\n", "a table, but not one"),
                             ("hello.txt", b"hello\n", "not a WireSkein file, a sigrok session")):
         p = tmp_path / name
         if data is not None:

@@ -56,6 +56,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "ファイルが壊れているか、途中で切れています（ダウンロードやコピーが終わっていないかもしれません）",
     ),
     (
+        "file.table",
+        "it is not a table of times and values: the first column is the times (in seconds, or with their unit in its \
+         name, as time_us), going forward, and each column after it a line's values, in numbers",
+        "時刻と値の表ではありません。最初の列に時刻（秒。ほかの単位なら time_us のように列の名前に付ける）を順に、その後の列に信号の値を数字で入れてください",
+    ),
+    (
         "file.other",
         "it is not a recording WireSkein reads (.wireskein, .sr, .vcd, .csv, .isf, .trc, .bin)",
         "WireSkein で開ける記録（.wireskein、.sr、.vcd、.csv、.isf、.trc、.bin）ではありません",

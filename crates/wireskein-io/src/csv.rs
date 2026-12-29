@@ -695,6 +695,7 @@ pub fn write_csv_every(path: &Path, cap: &Capture, every: Option<f64>) -> Result
 /// (`Foreign`: Logic 2's `Time [s],` or `Trigger [s],Time [s],`, DSView's `Time(s),` after its `;` lines), or a table of
 /// numbers with a column of times (`table`).
 pub fn looks_like(head: &[u8]) -> bool {
+    let head = &*crate::table::head_of(head);
     let mut h = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
     if h.starts_with(b"time_s,tick") && matches!(h.get(11), None | Some(b',' | b'\r' | b'\n')) {
         return true;

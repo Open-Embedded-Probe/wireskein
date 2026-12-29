@@ -205,7 +205,7 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Capture, String> {
         Some(Kind::WireSkein) => wsk::read(bytes),
         Some(Kind::Sr) => sr::read(bytes),
         Some(Kind::Vcd) => vcd::read(&String::from_utf8_lossy(bytes)),
-        Some(Kind::Csv) => csv::read(&String::from_utf8_lossy(bytes)),
+        Some(Kind::Csv) => csv::read(&table::text(bytes)),
         Some(Kind::Isf | Kind::Trc | Kind::Saleae | Kind::Bin) => waves::read(bytes),
         None => Err(not_read(bytes).unwrap_or(NotRead::Other).to_string()),
     }
@@ -221,6 +221,8 @@ pub enum NotRead {
     Empty,
     /// a zip whose list of entries (at its end) is not there: a download that did not finish
     Cut,
+    /// a table (a CSV) not of times and values
+    Table,
     /// another kind of file
     Other,
     /// what the system said
@@ -237,6 +239,10 @@ impl std::fmt::Display for NotRead {
             NotRead::Cut => {
                 "a WireSkein file or a .sr cut short or damaged (a zip whose list of entries cannot be read)"
             }
+            NotRead::Table => {
+                "a table, but not one of times and values: its first column is the times (in seconds, or with their \
+                 unit in its name, as time_us), going forward, and each column after it a line's values, in numbers"
+            }
             NotRead::Other => {
                 "not a WireSkein file, a sigrok session (.sr), a VCD, a CSV of times and values, nor a wave as an \
                  oscilloscope or Logic 2 saves it (.isf, .trc, .bin)"
@@ -252,6 +258,7 @@ pub fn not_read(bytes: &[u8]) -> Option<NotRead> {
         _ if sniff(bytes).is_some() => None,
         _ if bytes.is_empty() => Some(NotRead::Empty),
         _ if bytes.starts_with(b"PK\x03\x04") && wsk::names(bytes).is_err() => Some(NotRead::Cut),
+        _ if table::of_other_values(bytes) => Some(NotRead::Table),
         _ => Some(NotRead::Other),
     }
 }
@@ -263,13 +270,16 @@ pub fn not_read_at(path: &Path) -> Option<NotRead> {
         return Some(NotRead::Directory);
     }
     let mut head = vec![];
-    match std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head)) {
+    match std::fs::File::open(path).and_then(|f| f.take(4096).read_to_end(&mut head)) {
         Ok(_) => match () {
             _ if sniff_path(path).is_some() => None,
             _ if head.is_empty() => Some(NotRead::Empty),
-            _ if head == b"PK\x03\x04" && !std::fs::File::open(path).is_ok_and(|f| zip::ZipArchive::new(f).is_ok()) => {
+            _ if head.starts_with(b"PK\x03\x04")
+                && !std::fs::File::open(path).is_ok_and(|f| zip::ZipArchive::new(f).is_ok()) =>
+            {
                 Some(NotRead::Cut)
             }
+            _ if table::of_other_values(&head) => Some(NotRead::Table),
             _ => Some(NotRead::Other),
         },
         Err(e) if e.kind() == ErrorKind::NotFound => Some(NotRead::Missing),
@@ -314,7 +324,7 @@ pub fn read(path: &Path) -> Result<Capture, String> {
         }
         Some(Kind::Csv) => {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
-            csv::read(&String::from_utf8_lossy(&t)).map_err(at)
+            csv::read(&table::text(&t)).map_err(at)
         }
         Some(Kind::Isf | Kind::Trc | Kind::Saleae | Kind::Bin) => {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;

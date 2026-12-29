@@ -2,11 +2,15 @@
 //! No maker's format in particular; what they have in common, whatever words stand before the numbers:
 //!
 //! - a column of times first, then a column a channel; or the samples' numbers first with `Start` and `Increment` in
-//!   the head; or no times at all with the time between samples in the head (`tInc = 1e-9`, `Sample Interval`, `XInc`);
+//!   the head; or no times at all with the time between samples in the head (`tInc = 1e-9`, `Sample Interval`, `XInc`),
+//!   or their rate (`Samplerate: 1 MHz`, `Sampling Rate: 100KSa/s`), as with the samples' numbers too;
 //! - fields apart by commas, by semicolons or tabs (then a comma may be the decimal point); fields of words beside the
 //!   numbers' own columns (the numbers begin where the last line's first field that is not empty is);
 //! - the line of names and one of units (`Second,Volt`, `(ms),(mV)`) right before the numbers, or units in the names
-//!   (`Time (us)`, `CH1(V)`); without names CH1, CH2, ...; without units seconds and volts; millivolts are made volts.
+//!   (`Time (us)`, `time_us`, `micros`, `CH1(V)`); without names (or with ones of another encoding) CH1, CH2, ...;
+//!   without units seconds and volts; millivolts are made volts.
+//!
+//! The samples' numbers with no time between them are refused: the rate is not in the file.
 //!
 //! Times evenly apart to the last digit they are written with are samples at one rate, the roundest that fits (a tick a
 //! sample); other times are read to the nanosecond, a row where something changes. Python's `_engine.csvtable` reads the
@@ -14,9 +18,23 @@
 
 use crate::csv::{gcd, reduced};
 use crate::pyfmt::repr_f64;
+use std::borrow::Cow;
 
 /// Bytes looked at to tell such a table.
 pub const HEAD: usize = 4096;
+const COUNTS: [&str; 11] = [
+    "sample",
+    "samples",
+    "sample number",
+    "sample no",
+    "sample no.",
+    "sample_number",
+    "index",
+    "#",
+    "no",
+    "no.",
+    "n",
+];
 const INTERVALS: [&str; 5] = ["sample interval", "xinc", "x inc", "x increment", "xincrement"];
 
 /// A decimal number as written, nothing else (`inf`, `1_000`, `0x10`).
@@ -87,13 +105,59 @@ fn unit(s: &str) -> Option<(&'static str, f64)> {
 
 fn seconds(s: &str) -> Option<f64> {
     Some(match s {
-        "s" | "sec" | "second" | "seconds" => 1.0,
-        "ms" | "millisecond" | "milliseconds" => 1e-3,
-        "us" | "\u{b5}s" | "\u{3bc}s" | "microsecond" | "microseconds" => 1e-6,
-        "ns" | "nanosecond" | "nanoseconds" => 1e-9,
+        "s" | "\u{79d2}" | "sec" | "second" | "seconds" => 1.0,
+        "ms" | "millisecond" | "milliseconds" | "msec" | "millis" | "\u{30df}\u{30ea}\u{79d2}" => 1e-3,
+        "us"
+        | "\u{b5}s"
+        | "\u{3bc}s"
+        | "microsecond"
+        | "microseconds"
+        | "usec"
+        | "micros"
+        | "\u{30de}\u{30a4}\u{30af}\u{30ed}\u{79d2}" => 1e-6,
+        "ns" | "nanosecond" | "nanoseconds" | "nsec" | "nanos" | "\u{30ca}\u{30ce}\u{79d2}" => 1e-9,
         "ps" | "picosecond" | "picoseconds" => 1e-12,
         _ => return None,
     })
+}
+
+fn count(f: &str) -> bool {
+    !f.is_empty() && f.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// The last word of a name of several: `us` of `time_us` and `timeUs`.
+fn unit_word(name: &str) -> String {
+    let name = name.trim();
+    let lower = |s: &str| s.ends_with(|c: char| c.is_ascii_lowercase());
+    let camel = ["Sec", "Ms", "Us", "Ns"]
+        .iter()
+        .find(|u| name.strip_suffix(**u).is_some_and(lower));
+    let word = name.rsplit_once([' ', '_', '.', '-']).map(|(_, w)| w);
+    camel.copied().or(word).unwrap_or_default().to_lowercase()
+}
+
+/// A CSV's bytes as text: UTF-8, or UTF-16 by its byte order mark (a spreadsheet's "Unicode text").
+pub fn text(b: &[u8]) -> Cow<'_, str> {
+    let of: fn([u8; 2]) -> u16 = match b {
+        [0xFF, 0xFE, ..] => u16::from_le_bytes,
+        [0xFE, 0xFF, ..] => u16::from_be_bytes,
+        _ => return String::from_utf8_lossy(b),
+    };
+    let units: Vec<u16> = b[2..].as_chunks().0.iter().map(|c| of(*c)).collect();
+    Cow::Owned(String::from_utf16_lossy(&units))
+}
+
+/// A file's first bytes as UTF-8's, whole lines of a UTF-16 one.
+pub fn head_of(b: &[u8]) -> Cow<'_, [u8]> {
+    if !b.starts_with(&[0xFF, 0xFE]) && !b.starts_with(&[0xFE, 0xFF]) {
+        return Cow::Borrowed(b);
+    }
+    let b = &b[..b.len().min(HEAD)];
+    let mut t = text(b).into_owned();
+    if b.len() >= HEAD {
+        t.truncate(t.rfind('\n').map_or(0, |i| i + 1));
+    }
+    Cow::Owned(t.into_bytes())
 }
 
 /// The number after `tInc =`.
@@ -104,6 +168,43 @@ fn t_inc(line: &str) -> Option<&str> {
             .find(|c: char| !(c.is_ascii_digit() || "+-.eE".contains(c)))
             .unwrap_or(v.len());
         (end > 0).then(|| &v[..end])
+    })
+}
+
+/// The samples a second a line of the head says (`Samplerate: 1 MHz`): the line has one, and what it is.
+fn rate_of(line: &str) -> Option<Option<f64>> {
+    let low = line.to_ascii_lowercase();
+    let at = [
+        "samplerate",
+        "sample rate",
+        "sample_rate",
+        "samplingrate",
+        "sampling rate",
+        "sampling_rate",
+    ];
+    let mut at: Vec<usize> = (at.iter())
+        .flat_map(|w| low.match_indices(*w).map(|(i, w)| i + w.len()))
+        .collect();
+    at.sort_unstable();
+    at.iter().find_map(|&i| {
+        let word = |s: &str| {
+            s.trim_start_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+                .len()
+        };
+        let mut v = &line[line.len() - word(&line[i..])..];
+        if let Some(n) = (["hz", "sa/s", "s/s"].iter()).find(|u| v.to_ascii_lowercase().starts_with(**u)) {
+            v = &v[v.len() - word(&v[n.len()..])..];
+        }
+        let end = v
+            .find(|c: char| !(c.is_ascii_digit() || ".eE+-".contains(c)))
+            .unwrap_or(v.len());
+        let by = match v[end..].trim_start().chars().next() {
+            Some('k' | 'K') => 1e3,
+            Some('M') => 1e6,
+            Some('G') => 1e9,
+            _ => 1.0,
+        };
+        (end > 0).then(|| number(&v[..end]).filter(|r| *r != 0.0).map(|r| r * by))
     })
 }
 
@@ -145,7 +246,11 @@ impl Table {
             ..Self::default()
         };
         t.n = t.rows[0].1.len();
-        let mut before: Vec<Vec<String>> = cut.into_iter().map(|(_, r)| r).collect();
+        let rate = lines[..first].iter().find_map(|(_, x)| rate_of(x).flatten());
+        let mut before: Vec<Vec<String>> = (cut.into_iter().zip(lines))
+            .filter(|(_, (_, x))| rate_of(x).is_none())
+            .map(|((_, r), _)| r)
+            .collect();
         // the units' line and the names'
         let values = |r: &[String]| r.iter().take(t.n).skip(1).cloned().collect::<Vec<_>>();
         if before.len() >= 2 {
@@ -155,10 +260,17 @@ impl Table {
             }
         }
         if let Some(r) = before.pop()
-            && r.len() >= t.n.max(2)
+            && (r.len() >= t.n.max(2) || r.len() == t.n && rate.is_some() && !r[0].contains(':'))
             && r.iter().take(t.n).any(|f| number(f).is_none())
         {
             t.names = r;
+        }
+        // (a data frame's own numbers of the rows)
+        if t.names.len() == t.n && t.n > 2 && t.rows_numbered() {
+            t.rows.iter_mut().for_each(|(_, r)| drop(r.remove(0)));
+            t.names.remove(0);
+            t.units.drain(..t.units.len().min(1));
+            t.n -= 1;
         }
         // the time between samples
         for (j, f) in t.names.iter().enumerate().skip(t.n) {
@@ -187,6 +299,17 @@ impl Table {
                 t.timed = t.n > 1;
             }
         }
+        if let (None, Some(rate)) = (t.step, rate) {
+            t.step = Some(1.0 / rate);
+            let at: Vec<f64> = t.rows.iter().filter_map(|(_, r)| number(r.first()?)).collect();
+            let name = t.names.first().map(|n| n.trim().to_lowercase()).unwrap_or_default();
+            t.counted = COUNTS.contains(&name.as_str());
+            let on = at.iter().any(|v| *v != 0.0 && *v != 1.0) || !at.contains(&0.0) || !at.contains(&1.0);
+            t.timed = t.n > 1
+                && (t.counted
+                    || t.unit().is_some()
+                    || on && at.is_sorted() && at.first().zip(at.last()).is_some_and(|(a, b)| a < b));
+        }
         t.step = t.step.filter(|&s| s > 0.0);
         if t.names.is_empty() && skip > 0 && t.n == 2 {
             let of = said
@@ -197,6 +320,17 @@ impl Table {
             }
         }
         t
+    }
+
+    /// Whether the first column numbers the rows, the times in the second.
+    fn rows_numbered(&self) -> bool {
+        let first = self.names[0].trim().to_lowercase();
+        let name = apart(&self.names[1]).0;
+        let times = ["time", "second"].iter().any(|w| name.to_lowercase().starts_with(w));
+        (first.is_empty() || COUNTS.contains(&first.as_str()))
+            && self.units.first().is_none_or(String::is_empty)
+            && (times || seconds(&bare(name)).or(seconds(&unit_word(name))).is_some())
+            && self.rows.iter().all(|(_, r)| r.first().is_some_and(|f| count(f)))
     }
 
     /// The first row's time in seconds, 0 where the file has none.
@@ -217,11 +351,9 @@ impl Table {
     /// samples), and there is no other number among them.
     fn levels_first(&self) -> bool {
         let name = self.names.first().map_or("", String::as_str);
-        let (a, b) = apart(name);
-        let of = self.units.first().map_or("", String::as_str);
         let said = self.step.is_some()
             || (["time", "x", "second"].iter()).any(|w| name.to_lowercase().starts_with(w))
-            || [a, b, of].iter().any(|s| seconds(&bare(s)).is_some());
+            || self.unit().is_some();
         let level = |r: &[String]| (r.first()).is_none_or(|f| matches!(number(f), Some(v) if v == 0.0 || v == 1.0));
         !said && self.rows.iter().all(|(_, r)| level(r))
     }
@@ -242,13 +374,20 @@ impl Table {
         if let Some(u) = self.units.get(j).filter(|u| !u.is_empty()) {
             of = bare(u);
         }
+        let mut name = name;
+        let word = unit_word(name);
+        if of.is_empty() && ["mv", "ma"].contains(&word.as_str()) {
+            name = name.trim();
+            name = &name[..name.len() - 3];
+            of = word;
+        }
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
         let name = match name.strip_suffix('V') {
             Some(n) if n.strip_prefix("CH").is_some_and(digits) => n,
             _ => name,
         };
         let name = match name {
-            "" => format!("CH{}", j + !self.timed as usize),
+            n if n.is_empty() || n.contains('\u{fffd}') => format!("CH{}", j + !self.timed as usize),
             n if digits(n) => format!("CH{n}"),
             n => n.to_string(),
         };
@@ -259,11 +398,26 @@ impl Table {
         }
     }
 
-    /// The unit of the times.
-    fn seconds(&self) -> f64 {
+    /// The unit of the times, where the head says one.
+    fn unit(&self) -> Option<f64> {
         let (name, of) = self.names.first().map_or(("", ""), |n| apart(n));
         let u = self.units.first().map_or("", String::as_str);
-        [u, of, name].iter().find_map(|s| seconds(&bare(s))).unwrap_or(1.0)
+        let said = [bare(u), bare(of), bare(name), unit_word(name)];
+        said.iter().find_map(|s| seconds(s))
+    }
+
+    /// The unit of the times.
+    fn seconds(&self) -> f64 {
+        self.unit().unwrap_or(1.0)
+    }
+
+    /// Whether its first column is the samples' numbers and nothing says the time between them.
+    fn only_counts(&self) -> bool {
+        self.timed
+            && self.step.is_none()
+            && (self.names.first()).is_some_and(|n| COUNTS.contains(&n.trim().to_lowercase().as_str()))
+            && self.unit().is_none()
+            && self.rows.iter().all(|(_, r)| r.first().is_none_or(|f| count(f)))
     }
 }
 
@@ -291,9 +445,30 @@ fn table(text: &str, whole: bool) -> Option<Table> {
     one
 }
 
+/// Whether a file's first bytes are fields apart by commas, semicolons or tabs, though not such a table's.
+pub fn of_other_values(bytes: &[u8]) -> bool {
+    let b = &*head_of(&bytes[..bytes.len().min(HEAD)]);
+    if b.iter().any(|c| *c < 32 && !b"\t\r\n".contains(c)) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(b);
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if b.len() >= HEAD {
+        lines.pop();
+    }
+    lines.retain(|x| !x.trim().is_empty());
+    let Some(last) = lines.last_chunk::<3>() else {
+        return false;
+    };
+    ['\t', ';', ','].iter().any(|&d| {
+        let n = last.map(|x| x.matches(d).count());
+        n[0] > 0 && n[0] == n[1] && n[1] == n[2]
+    })
+}
+
 /// Whether a file's first bytes (`HEAD` of them) are such a table's.
 pub fn looks_like(bytes: &[u8]) -> bool {
-    let b = &bytes[..bytes.len().min(HEAD)];
+    let b = &*head_of(&bytes[..bytes.len().min(HEAD)]);
     if b.iter().any(|c| *c < 32 && !b"\t\r\n".contains(c)) {
         return false;
     }
@@ -378,6 +553,13 @@ pub fn read(text: &str) -> Result<Option<Read>, String> {
         if r[0].is_empty() {
             return Err(format!("line {at}: its first field is empty"));
         }
+    }
+    if t.only_counts() {
+        return Err(format!(
+            "its first column ({}) is the samples' numbers, not times, and nothing says the rate: write times there, \
+             in seconds or with their unit in its name (time_us)",
+            t.names[0]
+        ));
     }
     let n = t.rows.len();
     let each = || (0..n as i64).collect::<Vec<_>>();

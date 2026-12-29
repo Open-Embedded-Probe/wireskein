@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -214,3 +215,17 @@ def test_a_long_spec_is_no_file_name(cli, tmp_path):
     buses = [{"protocol": "uart", "pins": {"data": p}, "params": {"baud": 115200}} for p in ("TX", "RX", "CS", "MOSI")]
     code, _, err = run(cli, "decode", f, "--spec", json.dumps({"buses": buses}), "--out", tmp_path / "o.json")
     assert code == 0 and "Traceback" not in err, err
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_a_file_alone_is_attached_under_its_own_name(cli, tmp_path):
+    f, notes = tmp_path / "x.wireskein", tmp_path / "notes.txt"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "10k", "-o", f)[0] == 0
+    notes.write_text("seen twice\n")
+    assert run(cli, "attach", f, notes)[0] == 0
+    with zipfile.ZipFile(f) as z:
+        assert z.read("attach/notes.txt") == b"seen twice\n"
+    code, _, err = run(cli, "attach", f, "gone.txt")
+    assert code == 1 and err.endswith("attach: gone.txt: no such file: give the file to store, or --text TEXT\n"), err
+    code, _, err = run(cli, "attach", f, "x", notes, "--text", "y")
+    assert code == 1 and err.endswith("attach: give SRC (a file) or --text, not both\n"), err

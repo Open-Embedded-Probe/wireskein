@@ -379,7 +379,8 @@ usage: {PROG} attach FILE NAME [SRC] [options]
 store a free-form file in a WireSkein file as attach/NAME
 
   FILE
-  NAME                    the name it is kept under: attach/NAME
+  NAME                    the name it is kept under: attach/NAME; or a file alone, kept under its
+                          own
   [SRC]                   the file to store (or --text)
 
 options:

@@ -237,6 +237,7 @@ pub fn unread(name: &str, why: Option<wireskein_io::NotRead>, error: &str, lang:
         Some(NotRead::Forbidden) => "file.forbidden",
         Some(NotRead::Empty) => "file.empty",
         Some(NotRead::Cut) => "file.cut",
+        Some(NotRead::Table) => "file.table",
         Some(NotRead::Other) => "file.other",
         Some(NotRead::Directory | NotRead::Disk(_)) | None => "",
     };

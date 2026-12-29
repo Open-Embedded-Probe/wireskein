@@ -47,6 +47,15 @@ SHAPES = {
     "units in the names": "Time (us),CH1 (V)\r\n" + rows(lambda k, v: f"{k * 5},{v}\r"),
     "semicolons and decimal commas": "Zeit (s);CH1 (V)\n" + rows(
         lambda k, v: f"{k * 5e-6:.6f};{v:.2f}".replace(".", ",")),
+    "the unit after the name": "time_us,CH1_mV\n" + rows(lambda k, v: f"{k * 5},{v * 1000:.0f}"),
+    "as Arduino names it": "micros,CH1\n" + rows(lambda k, v: f"{k * 5},{v}"),
+    "a data frame's rows numbered": ",Time,CH1\n" + rows(lambda k, v: f"{k},{k * 5e-6:.6f},{v}"),
+    "the unit in the name": "timeUs,CH1\n" + rows(lambda k, v: f"{k * 5},{v}"),
+    "the unit in Japanese": "時間 (ミリ秒),CH1\n" + rows(lambda k, v: f"{k * 5e-3:.3f},{v}"),
+    "no times, the rate in the head": "; made by x\n; Samplerate: 200 kHz\nCH1\n" + rows(lambda k, v: f"{v}"),
+    "the samples' numbers and the rate": ("index, CH1(mV)\nSampling Rate: 200KSa/s\n"
+                                          + rows(lambda k, v: f"{k},{v * 1000:.0f}")),
+    "times and the rate": "# Sample rate: 2e+05Hz\n\nTime (s),CH1 (V)\n" + rows(lambda k, v: f"{k * 5e-6:.8f},{v}"),
     "tabs and no names": rows(lambda k, v: f"{k * 5e-6:.6f}\t{v}"),
     # (six digits: five samples to each time written)
     "times written coarsely": "TIME,CH1\n" + rows(lambda k, v: f"{k * 5e-6:.5f},{v}"),
@@ -105,6 +114,39 @@ def test_a_line_with_something_wrong_is_named(tmp_path, more, why):
     p.write_text("Time,V\n0,1.5\n0.1,2.5\n0.2,1.5\n" + more)
     with pytest.raises(ValueError, match=why):
         csvio.read_csv(p)
+
+
+def test_levels_a_sample_a_row_with_the_rate_in_the_head(tmp_path):
+    """Lines of 0s and 1s alone, no times: samples at the rate the head says, the first column a line too."""
+    p = tmp_path / "x.csv"
+    bits = [int(v > 1) for v in V]
+    p.write_text("; Channels (2/8): TX, nTX\n; Samplerate: 200 kHz\nTX,nTX\n" + "".join(f"{b},{1 - b}\n" for b in bits))
+    d = decode.analyze_file(p)
+    assert d["capture"]["tick_hz"] == [200_000, 1]
+    c = d["parts"][0]["claims"]
+    assert [(x["protocol"], x["roles"]) for x in c] == [("uart", {"data": "TX"}), ("uart", {"data": "nTX"})]
+
+
+def test_samples_numbers_alone_are_no_times(tmp_path):
+    """No rate in the file: said, not a sample a second."""
+    p = tmp_path / "x.csv"
+    p.write_text("Sample,TX\n" + "".join(f"{k},{k & 1}\n" for k in range(20)))
+    for read in (csvio.read_csv, wireskein.decode.analyze_file):
+        with pytest.raises(ValueError, match=r"its first column \(Sample\) is the samples' numbers, not times"):
+            read(p)
+
+
+@pytest.mark.parametrize("encoding, name", [("utf-16", "TX"), ("utf-16-be", "TX"), ("cp932", "CH1")])
+def test_other_encodings(tmp_path, encoding, name):
+    """A spreadsheet's "Unicode text" (UTF-16) is read; names in a code page not known are CH1 ..., not broken ones."""
+    p = tmp_path / "x.csv"
+    head = "Time\tTX\n" if name == "TX" else "時間\t送信\n"
+    text = ("\ufeff" if encoding == "utf-16-be" else "") + head + rows(lambda k, v: f"{k * 5e-6:.6f}\t{v}")
+    p.write_bytes(text.encode(encoding))
+    assert csvio.looks_like(p.read_bytes()[:4096])
+    assert [a.name for a in csvio.read_csv(p).analog] == [name]
+    (c,) = decode.analyze_file(p)["parts"][0]["claims"]
+    assert c["protocol"] == "uart" and c["roles"] == {"data": name}
 
 
 def _of_i2c(tmp_path, names, heads=("CH1", "CH2")):

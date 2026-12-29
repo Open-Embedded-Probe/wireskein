@@ -2,11 +2,15 @@
 No maker's format in particular; what they have in common, whatever words stand before the numbers:
 
 - a column of times first, then a column a channel; or the samples' numbers first with `Start` and `Increment` in the
-  head; or no times at all with the time between samples in the head (`tInc = 1e-9`, `Sample Interval`, `XInc`);
+  head; or no times at all with the time between samples in the head (`tInc = 1e-9`, `Sample Interval`, `XInc`), or
+  their rate (`Samplerate: 1 MHz`, `Sampling Rate: 100KSa/s`), as with the samples' numbers too;
 - fields apart by commas, by semicolons or tabs (then a comma may be the decimal point); fields of words beside the
   numbers' own columns (the numbers begin where the last line's first field that is not empty is);
 - the line of names and one of units (`Second,Volt`, `(ms),(mV)`) right before the numbers, or units in the names
-  (`Time (us)`, `CH1(V)`); without names CH1, CH2, ...; without units seconds and volts; millivolts are made volts.
+  (`Time (us)`, `time_us`, `micros`, `CH1(V)`); without names (or with ones of another encoding) CH1, CH2, ...;
+  without units seconds and volts; millivolts are made volts.
+
+The samples' numbers with no time between them are refused: the rate is not in the file.
 
 Times evenly apart to the last digit they are written with are samples at one rate, the roundest that fits (a tick a
 sample); other times are read to the nanosecond, a row where something changes. The Rust wireskein-io's `table` reads
@@ -24,9 +28,16 @@ T_INC = re.compile(r"tInc\s*=\s*([-+0-9.eE]+)")
 UNITS = {"v": ("V", 1.0), "volt": ("V", 1.0), "volts": ("V", 1.0), "mv": ("V", 1e-3), "millivolt": ("V", 1e-3),
          "millivolts": ("V", 1e-3), "a": ("A", 1.0), "amp": ("A", 1.0), "amps": ("A", 1.0), "ampere": ("A", 1.0),
          "amperes": ("A", 1.0), "ma": ("A", 1e-3)}
-SECONDS = {"s": 1.0, "sec": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3,
-           "us": 1e-6, "\u00b5s": 1e-6, "\u03bcs": 1e-6, "microsecond": 1e-6, "microseconds": 1e-6, "ns": 1e-9,
-           "nanosecond": 1e-9, "nanoseconds": 1e-9, "ps": 1e-12, "picosecond": 1e-12, "picoseconds": 1e-12}
+SECONDS = {w: by for by, words in (
+    (1.0, "s sec second seconds \u79d2"),
+    (1e-3, "ms msec millis millisecond milliseconds \u30df\u30ea\u79d2"),
+    (1e-6, "us \u00b5s \u03bcs usec micros microsecond microseconds \u30de\u30a4\u30af\u30ed\u79d2"),
+    (1e-9, "ns nsec nanos nanosecond nanoseconds \u30ca\u30ce\u79d2"),
+    (1e-12, "ps picosecond picoseconds")) for w in words.split()}
+COUNTS = ("sample", "samples", "sample number", "sample no", "sample no.", "sample_number", "index", "#", "no", "no.",
+          "n")
+RATE = re.compile(r"(?i:sampl(?:e|ing)[ _]?rate)[^0-9A-Za-z.]*(?:(?i:hz|sa/s|s/s)[^0-9A-Za-z.]*)?"
+                  r"([0-9.eE+-]+)\s*([kKMG]?)")
 INTERVALS = ("sample interval", "xinc", "x inc", "x increment", "xincrement")
 
 
@@ -55,6 +66,27 @@ def _apart(name: str) -> tuple[str, str]:
     return (m[1], m[2].strip()) if m else (name, "")
 
 
+def _unit_word(name: str) -> str:
+    """The last word of a name of several: `us` of `time_us` and `timeUs`."""
+    words = re.split(r"[ _.-]|(?<=[a-z])(?=(?:Sec|Ms|Us|Ns)$)", name.strip())
+    return words[-1].lower() if len(words) > 1 else ""
+
+
+def text(b: bytes) -> str:
+    """A CSV's bytes as text: UTF-8, or UTF-16 by its byte order mark (a spreadsheet's "Unicode text")."""
+    if b.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return b[2:len(b) & ~1].decode("utf-16-le" if b[0] == 0xFF else "utf-16-be", "replace")
+    return b.decode("utf-8", "replace")
+
+
+def head_of(b: bytes) -> bytes:
+    """A file's first bytes as UTF-8's, whole lines of a UTF-16 one."""
+    if not b.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return b
+    t = text(b)
+    return (t if len(b) < HEAD else t[:t.rfind("\n") + 1]).encode("utf-8")
+
+
 class Table:
     """The numbers' rows (`rows`: (line number, fields)) and what the lines before them say."""
 
@@ -74,13 +106,18 @@ class Table:
         self.names, self.units, self.step = [], [], None
         if not n:
             return
-        before = [r for _, r in cut[:first]]
+        rate = next((m for _, x in lines[:first] if (m := RATE.search(x)) and _number(m[1])), None)
+        before = [r for (_, r), (_, x) in zip(cut[:first], lines) if not RATE.search(x)]
         # the units' line and the names'
         k = len(before) - 1
         if k >= 1 and any(before[k][1:n]) and all(not f or _bare(f) in UNITS for f in before[k][1:n]):
             self.units, k = before[k], k - 1
-        if k >= 0 and len(before[k]) >= max(n, 2) and any(_number(f) is None for f in before[k][:n]):
+        if (k >= 0 and (len(before[k]) >= max(n, 2) or n == len(before[k]) and rate and ":" not in before[k][0])
+                and any(_number(f) is None for f in before[k][:n])):
             self.names = before[k]
+        if len(self.names) == n > 2 and self._rows_numbered():       # (a data frame's own numbers of the rows)
+            self.rows, self.n = [(at, r[1:]) for at, r in self.rows], n - 1
+            self.names, self.units, n = self.names[1:], self.units[1:], n - 1
         # the time between samples, where the head has it
         said = [r for _, r in rows[:first + (20 if skip else 0)]]
         for j, f in enumerate(self.names):
@@ -100,11 +137,24 @@ class Table:
                     self.step = next((v for v in of if v is not None), None)
                     self.timed = n > 1
                     break
+        if self.step is None and rate:
+            self.step = 1 / (_number(rate[1]) * {"": 1.0, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}[rate[2]])
+            at = [_number(r[0]) for _, r in self.rows if r and _number(r[0]) is not None]
+            self.counted = bool(self.names) and self.names[0].strip().lower() in COUNTS
+            self.timed = n > 1 and (self.counted or self._unit() is not None or set(at) != {0.0, 1.0} and at[0] < at[-1]
+                                    and all(a <= b for a, b in zip(at, at[1:])))
         if self.step is not None and not self.step > 0:
             self.step = None
         if not self.names and skip and n == 2:
             src = next((r[1] for r in said if len(r) > 1 and r[0].lower() == "source"), "")
             self.names = ["", src] if src else []
+
+    def _rows_numbered(self) -> bool:
+        """Whether the first column numbers the rows, the times in the second."""
+        first, name = self.names[0].strip().lower(), _apart(self.names[1])[0].lower()
+        return ((not first or first in COUNTS) and not any(self.units[:1])
+                and (name.startswith(("time", "second")) or _bare(name) in SECONDS or _unit_word(name) in SECONDS)
+                and all(r and r[0].isdigit() for _, r in self.rows))
 
     def start(self) -> float:
         """The first row's time in seconds, 0 where the file has none."""
@@ -120,7 +170,7 @@ class Table:
         samples), and there is no other number among them."""
         if self.step is not None or self.names and self.names[0].lower().startswith(("time", "x", "second")):
             return False
-        if any(_bare(s) in SECONDS for s in (*self.units[:1], *(_apart(self.names[0]) if self.names else ()))):
+        if self._unit() is not None:
             return False
         return all(_number(r[0]) in (0.0, 1.0) for _, r in self.rows if r)
 
@@ -134,21 +184,31 @@ class Table:
         name, unit = _apart(self.names[j]) if j < len(self.names) else ("", "")
         if j < len(self.units) and self.units[j]:
             unit = _bare(self.units[j])
+        if not unit and (u := _unit_word(name)) in ("mv", "ma"):
+            name, unit = name.strip()[:-3], u
         if re.fullmatch(r"CH[0-9]+V", name):
             name = name[:-1]
-        if not name:
+        if not name or "\ufffd" in name:
             name = f"CH{j + (not self.timed)}"
         elif name.isascii() and name.isdigit():
             name = "CH" + name
         of, by = UNITS.get(unit.lower(), (unit or "V", 1.0))
         return name, of, by
 
+    def _unit(self) -> float | None:
+        """The unit of the times, where the head says one."""
+        name, unit = _apart(self.names[0]) if self.names else ("", "")
+        said = (_bare(self.units[0]) if self.units else "", _bare(unit), _bare(name), _unit_word(name))
+        return next((SECONDS[s] for s in said if s in SECONDS), None)
+
     def seconds(self) -> float:
         """The unit of the times."""
-        for s in (self.units[0] if self.units else "", *reversed(_apart(self.names[0]) if self.names else ())):
-            if _bare(s) in SECONDS:
-                return SECONDS[_bare(s)]
-        return 1.0
+        return self._unit() or 1.0
+
+    def only_counts(self) -> bool:
+        """Whether its first column is the samples' numbers and nothing says the time between them."""
+        return (self.timed and self.step is None and bool(self.names) and self.names[0].strip().lower() in COUNTS
+                and self._unit() is None and all(r[0].isdigit() for _, r in self.rows if r))
 
 
 def _table(text: str, whole: bool) -> Table | None:
@@ -162,12 +222,22 @@ def _table(text: str, whole: bool) -> Table | None:
     return next((t for t in found if t.n >= 2), found[0] if found else None)
 
 
-def looks_like(head: bytes) -> bool:
-    """Whether a file's first bytes (HEAD of them) are such a table's."""
-    b = head[:HEAD]
+def of_other_values(head: bytes) -> bool:
+    """Whether a file's first bytes are fields apart by commas, semicolons or tabs, though not such a table's."""
+    b = head_of(head[:HEAD])
     if any(c < 32 and c not in b"\t\r\n" for c in b):
         return False
-    t = _table(b.decode("utf-8", "replace").removeprefix("\ufeff"), len(b) < HEAD)
+    lines = b.decode("utf-8", "replace").split("\n")
+    last = [x for x in (lines if len(b) < HEAD else lines[:-1]) if x.strip()][-3:]
+    return len(last) == 3 and any(last[0].count(d) == last[1].count(d) == last[2].count(d) > 0 for d in "\t;,")
+
+
+def looks_like(head: bytes) -> bool:
+    """Whether a file's first bytes (HEAD of them) are such a table's."""
+    b = head_of(head[:HEAD])
+    if any(c < 32 and c not in b"\t\r\n" for c in b):
+        return False
+    t = _table(b.decode("utf-8", "replace").removeprefix("\ufeff"), len(b) < HEAD)         # (of UTF-16 whole lines)
     if t is None:
         return False
     if not t.timed:
@@ -217,6 +287,9 @@ def read(text: str):
                 raise ValueError(f"line {at}: {f} is no number")
         if not r[0]:
             raise ValueError(f"line {at}: its first field is empty")
+    if t.only_counts():
+        raise ValueError(f"its first column ({t.names[0]}) is the samples' numbers, not times, and nothing says the "
+                         "rate: write times there, in seconds or with their unit in its name (time_us)")
     n = len(t.rows)
     if not t.timed:
         ticks, hz = list(range(n)), _round_rate(1 / t.step, 1e-9)

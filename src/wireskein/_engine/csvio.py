@@ -312,6 +312,7 @@ def looks_like(head: bytes) -> bool:
     """Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark), or Logic 2's
     (`Time [s],`, `Trigger [s],Time [s],`) or DSView's (`Time(s),` after its `;` lines), or a table of numbers with a
     column of times (`csvtable`)."""
+    head = csvtable.head_of(head)
     h = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
     if h.startswith(b"time_s,tick") and h[11:12] in (b"", b",", b"\r", b"\n"):
         return True
@@ -445,7 +446,7 @@ def read_csv(path: str | Path) -> Capture:
     path = Path(path)
     with fileformat.readable(path):
         try:
-            cap = _read(path.read_bytes().decode("utf-8", "replace"))
+            cap = _read(csvtable.text(path.read_bytes()))
         except ValueError as e:
             raise ValueError(f"{path}: {e}") from None
         return sound(cap, path)
