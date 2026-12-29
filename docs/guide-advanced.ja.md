@@ -242,7 +242,7 @@ wireskein analyze buses.wireskein --hint @hints.json                            
 wireskein analyze buses.wireskein --hint saved                                          # 記録に保存したヒント
 ```
 
-バスの書き方は `decode` と同じです（§4.3）。ヒントで伝えられるほかのことは JSON で書きます（[解析結果の形式](analysis-format.ja.md) §4.1）。`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。GUI で与えたヒント（「この読みではない」「この信号線は 1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
+バスの書き方は `decode` と同じです（§4.3）。ヒントで伝えられるほかのことは JSON で書きます（[解析結果の形式](analysis-format.ja.md) §4.1）。`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。アプリで与えたヒント（「このバスではない」「1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
 
 ヒントで指定した線は、指定のとおりに読むか、まったく読まないかのどちらかです。そのとおりに読めなかったときは、標準エラー出力の `note:` で知らせます（`no uart read on TX (9600 baud)`）。ヒントを外して解析すると、その線に何が流れているかが分かります。
 

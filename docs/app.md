@@ -300,12 +300,30 @@ Hold the pointer over a channel's name for its bus, role, speed and changes, ove
 
 ### 5.7 Measure, find, mark
 
-These are on the ribbon's *Measure* tab. Their tables and pictures open among the lists below.
+These are on the ribbon's *Measure* tab. Their tables and pictures open among the lists below. The pulse under the pointer and what lies between the cursors are measured at the right of the lists below too.
 
-- **Measure**: the table of pulse widths and periods, every period of a line, the delay between lines. The pulse under the pointer and what lies between the cursors are measured at the right of the lists below too.
-- **Find**: words in what was read, errors, edges, short pulses, a pattern over several channels, going to a marker.
-- **Mark**: place a marker, the markers' table.
-- **The analog tools**, and under *More ▾* the comparison with another recording.
+| Button | What it does |
+| --- | --- |
+| *Pulse width and period* | A table with a row a line. A digital line has its edges, frequency, period, duty, high width and low width, as min, mean, max and σ. An analog line has its min, max, mean, RMS and peak-to-peak, and its rise and fall times (10-90 % of its amplitude to begin with). *Over* chooses the view, the selection or the whole part |
+| *Every period* | The cycles of one line, a row each. Press a row to see that cycle with the cursors at its ends. The jitter (σ and peak-to-peak) and a histogram of the periods or widths are there too, and the outliers can be gone through |
+| *Delay between lines* | The time from an edge of one line to the next edge of another, as a table with statistics and a histogram |
+| *Find a value…* | Finds values and words that were read, errors, edges and short pulses |
+| *Find a pattern* | Finds high, low and edges line by line, and the width of a pulse. `F4` and `Shift+F4` go to the hit after and before. *Then another pattern* chains them ("after this one, that one within this time"), and a bus's value can be a condition (`0x50`, `!=5`, `0x10..0x1f`) |
+| *Place a marker*, *Markers' table* | Marks, and the list of them (§7 B) |
+| *See the spectrum*, *See as XY*, *See with persistence* | Tools for analog lines |
+
+- **Pass and fail**: *Quantities and limits…* in *Pulse width and period* chooses what is shown and takes a lower and an upper limit in its unit (`20us`, `45 %`, `50 kHz`, `3.3 V`). A row then shows ✓ or × and how many were outside, and `Alt+L` / `Alt+Shift+L` go through them. The limits are saved in the recording. *Delay between lines* takes limits too, which makes it a check of setup and hold times.
+- **Bands over the waveform**: what is outside a limit, a pattern's hits and the delays out of line are bands under the ruler. Press one to see its place. Which are shown is chosen under the *View* tab's *More ▾*.
+- **Saving a table**: every table can be saved as CSV or JSON.
+- **Typing what to see**: `Ctrl+G` takes a span such as `1ms..2ms`, `1ms+500us` or `10us`.
+
+### 5.8 Comparing with another recording
+
+*With another recording…* under the *Measure* tab's *More ▾* opens a second recording. Its lines are drawn under the ones already open, on the same time axis.
+
+- **Alignment**: where both recordings have something to go by (the probe's clock, the wall clock), they are aligned by it. Otherwise align them by a marker in each, or by a time typed.
+- **Differences**: lines of the same name are compared, and where one is high and the other low is listed. `Alt+D` / `Alt+Shift+D` go to the difference after and before. *Tolerance* is how long they must differ to count, and *Lines compared* pairs lines whose names are not the same.
+- **Measuring and reading**: the cursors measure across the two recordings. The second is analyzed too, and what was read is under its lines.
 
 ## 6. Saving
 
@@ -322,7 +340,7 @@ A long capture taken without a trigger has long quiet stretches around what you 
 
 To select a range, drag over the waveform with Shift held. Its ends snap to a marker nearby.
 
-- **A. Tidy away the quiet before and after.** When the quiet before and after is half of the recording or more, the line of results offers *Narrow to the active part*. Press it: the waveform, the overview, the lists and the analysis are of the active part only, and the same line says "Showing 12.3 s – 12.9 s of 40 s". *Show the whole recording* (`Alt+Shift+R`) brings everything back at any time. To choose it yourself, select a range, then `Alt+R` (the *View* tab → *Range* → *Narrow*). With no range selected it narrows to what the view shows. Times stay as they are; to have the range start at 0, choose *Start of the range* under the *View* tab's *More ▾* → *Time from*. *Save* (Ctrl+S) puts the range into the recording, which then opens narrowed the next time (all of the recording is still there).
+- **A. Tidy away the quiet before and after.** When the quiet before and after is half of the recording or more, the line of results offers *Narrow to the active part*. Press it: the waveform, the overview, the lists and the analysis are of the active part only, and the same line says "Showing 12.3 s – 12.9 s of 40 s". *Show the whole recording* (`Alt+Shift+R`) brings everything back at any time. To choose it yourself, select a range, then `Alt+R` (the *View* tab → *Range* → *Narrow*). With no range selected it narrows to what the view shows. Times stay as they are; to have the range start at 0, choose *From the start of the range* under the *View* tab's *More ▾* → *Time from*. *Save* (Ctrl+S) puts the range into the recording, which then opens narrowed the next time (all of the recording is still there).
 - **B. Mark a place to come back to.** `M` over the waveform puts a marker. `[` and `]` go to the marker before and after. The *Markers* table among the lists below takes a name and a note, and a press on a row goes there. A marker runs through every row at first; choose a channel at *On* in its details, and it is a frame around that channel's row alone. When the marks are in the way, `Alt+H` hides them all, or a row hides its own (nothing is removed; the line of results says how many are hidden).
 - **C. Measure or analyze one stretch only.** Select a range, then *Read the selection only* in the *Analysis* tab. The line of results says "Analyzed 12.3 s – 12.5 s only", and *Read all of it* (*Analyze all* on the line of results) goes back. With a span marker, *Analyze* in its row of the markers' table does the same. Set a measuring tool's scope to *Selection*.
 - **D. Hand over or keep only what matters.** Select a range, then the *View* tab's *Range* → *More ▾* → *Save as…*: a `.wireskein` of that range alone. The recording open does not change.

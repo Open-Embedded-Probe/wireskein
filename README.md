@@ -192,7 +192,8 @@ below the directory given. Served this way, the app does more than it can from a
 - **Two recordings compared.** On the list page, check two recordings and press *Compare*: the second opens beside
   the first as the comparison reference (`?file=…&ref=…`).
 
-Capturing is in the desktop app.
+Capturing works from the demo device and, in Chrome or Edge, from an OEP probe on this computer's USB (below). Other
+devices need the desktop app.
 
 From a source checkout (the built app is not in git), build the web app once and `wireskein gui` serves `web/dist`:
 
@@ -215,111 +216,29 @@ The "GUI bench" workflow runs this bench, the web app's and the GUI core's on Gi
 (started by hand; CPU-side numbers, no GPU there), its reports and a summary.json in the
 artifact `gui-bench-<run id>`; `python bench/gui_compare.py OLD_DIR NEW_DIR` compares two of them unpacked.
 
-The native app (egui on wgpu), in each release's installers and portable archive beside `wireskein-rs` (one app per user: a file opened while it is open goes to it, in a tab). A frontend of the GUI
-core `crates/wireskein-view`, it opens a recording without waiting for it to be read (summaries first, the analysis
-in the background) and shows the buses found with their confidence, the results apart from the waveform (as many
-lists as wanted, in windows of their own), errors, losses, gaps and parts and a test run's NG on the overview, a run's
-sections along the time axis, cursors and their measurements, markers with names, notes and colours kept in the
-file, channel names, colours, order, groups and buses, a decode added by hand from the core's list of protocols, a
-search by words over the decoded items, exports (a table as CSV / JSON, the selected range as a recording, the view
-as PNG, the waveform alone as SVG in color or in black and white for print), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
-A test run's verification runs in the background, its progress moving a section at a time (the sections judged
-counted), its captures open meanwhile. A merge of
-decoded items too narrow to tell apart (and the overview) shows the share of them that are errors, doubtful or
-unread, each in its colour as tall as its share, so a few errors among many stay a thin line. A second recording
-can be compared (the Compare panel): its lines are drawn under the main one's on the same time, aligned by an
-alignment either file holds, the probe's clock or the wall clock where both have it, else by a marker in each or by
-hand, and the cursors measure across both (an edge of one to an edge of the other). Its markers are drawn too (read
-only, in a colour of their own), and it is analysed as the main one is (a job of its own): its annotations under its
-lines, its claims listed under its name in the results, all on the main recording's time. It shows on the
-overview too, with the differences of the two: where a line and the compared recording's line paired with it (by
-default the one of the same name; the Compare panel pairs others) are at other levels for longer than a tolerance
-you set (by default 3 samples of the coarser rate), found from both recordings' edges, listed in the Compare panel
-and stepped through (`Alt+D`, `Alt+Shift+D`). When another tool writes the open file, a bar says so at
-once (the app looks at the file's size and time every second): reload it (what is unsaved is asked about first) or
-keep this one.
-Waveform tools: a measurements table (the Measurements panel: per line chosen, over the view, the selection or the
-whole part, a digital line's edges, frequency, period, duty and high and low widths with min / mean / max / σ, an
-analog line's min, max, mean, RMS, peak-to-peak and its frequency and rise / fall times between two levels you set,
-10-90 % of its range by default; it follows the view as it moves, a long range worked out in the background), every
-period of a line (the Every period panel: each cycle as a row, a click shows it with the cursors on its edges, the
-jitter as σ and peak-to-peak, a histogram of the periods or the high or low widths with the outliers marked and gone
-through), a pattern search on the lines themselves (the Pattern search panel: per line a level 0 / 1 / X and an edge
-rising / falling / either, a width condition on a line's pulse or the gap before; the hits counted, marked on the
-overview and stepped through with `F4` / `Shift+F4`), and the view set by typing a span in its bar (`1ms..2ms`,
-`1ms+500us`, `10us`; on the chosen time base; `Ctrl+G`). Several recordings open as tabs (a recording opened goes to
-a tab of its own; each tab keeps its own views, markers, compared recording and settings, its jobs going on behind;
-the keys, theme and language are shared; closing a tab with something unsaved asks first; `Alt+T`, `Alt+W`,
-`Alt+PageDown` / `Alt+PageUp`; a double click renames a tab, a drag along the bar moves it).
-The measurements table shows the quantities you pick for each line and checks pass / fail limits you type in their
-units (`20us`, `45 %`, `50 kHz`, `3.3 V`): a period, a pulse width, a duty, an analog rise or fall fails at each one
-outside, the others once over the range; each row shows its limit with ✓ or × and how many failed, the failures are
-marked on the overview and gone through (`Alt+L` / `Alt+Shift+L`), and the limits are kept in the recording
-(`view/measures.json`). The Delay between lines panel tables each edge of one line to the next edge of another
-(rising, falling or either) with statistics and a histogram; a limit makes it a setup / hold check. A pattern search
-can be in stages: a pattern, then another within a time of it (or at any time later), and so on. A stage can ask
-for a bus's value (a parallel bus of the channels, or the values of an analysis's layer: `0x50`, `!=5`, `0x10..0x1f`),
-and a bus's value can be a row of the measurements with its own limits. Each tool's table (the measurements with
-their verdicts, the limits' failures, every period, the delays, the pattern's hits, a terminal's lines) is saved as
-CSV or JSON, and the limits' failures, the pattern's hits and the delays out of line are drawn as bands under the
-ruler (a click shows one; each kind turned on or off from the View menu). A tab's name is kept with its recording.
-A tab can be drawn in a window of its own (its menu, or "Open the tab in a new window"; closing the window puts it
-back), its jobs and capture going on there; in the web app the same opens a recording opened by URL in a new browser
-window.
-The desktop app can serve an automation API on 127.0.0.1 (`wireskein-gui --listen`, or Settings → Automation API;
-provisional): another program or an AI agent reads its state (the recording, the view, cursors, markers, claims, a
-list's rows in a range, the measurements of a range) and gives it the core's commands as JSON, with a token from a
-file only you can read ([interface](docs/interface.md) §7.1; from Python, `wireskein.gui_remote`). `wireskein mcp`
-(`wireskein-rs mcp`, without Python) is an MCP server over stdio that gives an AI agent the same as tools (the view and cursors, claims, rows, measurements
-with limits, periods, delays, a pattern, commands, markers and notes, exports), and without the app analyses a file and
-records from a device too ([interface](docs/interface.md) §7.2; register it as `{"command": "wireskein", "args": ["mcp"]}`). Both give a
-picture of the waveform (PNG; the app draws it itself, so its window may be hidden or minimised) and tell what
-changes (an analysis done, a capture's end, a marker, the view moved: `GET /api/events`, `gui_wait_event`).
-The automatic reading can be corrected: on a claim (its details, a results list row's menu, the waveform band's
-menu) "Not this bus" reads the part again without that reading, "Correct it…" fills the decode form with it to say the
-protocol, lines and baud rate as a hint, "One bus" keeps readings from crossing its lines' edge (the Channels panel's
-marked lines too); the hints show as chips (× lets one go) and are kept in the recording (`view/hints.json`, as
-`--hint` takes them). A Terminal panel shows the text read on a bus as lines with their times (a UART's, or an SCPI
-pair's commands and answers in time; bytes not text in hex cut at silences), a click shows a line on the waveform; it
-follows the view or not, filters and copies. The analysis of the part shown is exported as `wireskein analyze --mode
-all` writes it, and its annotation rows kept in the file as `annotate --save` writes them (Tools → What
-is analyzed, or File → Export). The settings' Analysis page sets definitions directories: their device packs (`devices/`) are read by the
-analysis; their protocol tables and marker dialects are run by the Rust core in both apps, as in Python's `wireskein` (docs/extending.md, markers.md §5).
-Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
-(`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
-theme, the recent files, the panels' arrangement, the keys, the channel layout of each recording without one of its
-own) is a small file in the OS's config directory (`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.38).
+It is in each release's installers and portable archive, beside `wireskein-rs`. How to use it is in
+[Using the app](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/app.md), and a first walk through it in [Your first logic analyzer](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/tutorial.md). In short:
 
-The screen has one place for each thing: a bar on the left (Capture, Results, Channels, Find, Measure; Settings at its
-foot) with one side beside it, the waveform with the results list, the text and the tools opened under it, and the
-details of what is chosen; the capture settings changed most (device, channels, rate, length, trigger) and Capture
-on the bar at the top. It is fixed until View → Arrangement → Fixed arrangement is turned off; then every panel is
-dragged, split and put in a window as wanted, and an arrangement is kept by a name.
+- **Capture** from OEP probes, from the devices sigrok-cli supports, or from the demo device with no hardware. The
+  settings are made from what the device opened can do. The waveform is drawn while it captures; a loss of data is
+  shown as a failure, and what came is kept.
+- **Read**: buses are found by themselves, with how sure that is, why something could not be read, and the rate it would
+  need. *Not this bus* and *Correct it…* put a reading right, and that is kept in the recording.
+- **Long recordings**: the waveform is there before the reading of the file and the analysis are done. The strip of the
+  whole recording shows where errors and lost data are.
+- **Measure and find**: pulse widths and periods, every period of a line and the delay between lines, with limits to pass
+  or fail by; a pattern search in several stages.
+- **Compare** a second recording on the same time axis, and go through the differences.
+- **Test runs**: open a recorded run and see each section's OK or NG on the time axis.
+- **Keep and hand over**: markers and notes are in the recording. Tables are exported as CSV or JSON, the waveform as PNG
+  or SVG (in color, or in black and white for print).
+- **From outside**: another program or an AI agent can work it, by the automation API
+  ([interface](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/interface.md) §7.1) or an MCP server (`wireskein mcp`, §7.2).
+- Several recordings open as tabs. Every command is in a palette (Ctrl+Shift+P), and the keys can be changed. The
+  screen is in English or Japanese.
 
-Results says what was found, and comes to the front when a recording is opened or captured
-(filled in once the analysis ends): a line that says what to look at first, then the recording (its length, rate, channels, and any data lost, where and how
-much), the buses found (protocol, channels, confirmed / likely / ambiguous, items, errors, unread), the reading's
-quality (a bus whose clock is too fast for the rate and the rate it needs, a noisy channel, a channel stopped or
-oscillating) and the verdict (a test run's results, the measurements' limits, the protocol tables' checks). A row
-shows its place (a bus: the waveform and the results list on its first item); a rate too low offers "Capture again
-at this rate", which sets it in the capture's settings. The same summary is `GET /api/summary` (`wireskein-summary/1`,
-[ai-guide](docs/ai-guide.md) §2.1). Save (`Ctrl+S`, File → Save) writes the markers, notes, hints and channel
-layout into the recording's file; a capture held in memory asks where at its first save.
-
-Capturing (the Capture side, or the bar at the top; choose the channels and capture: no bus or name has to be given,
-the lines are recorded by the device's own names and the analysis finds the buses; `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
-the drivers see (the demo device and OEP probes; a kind that could not look says why), a device opened for what it
-is and what it can do, and a form built from that (never a screen per device): the lines with their ids and the
-names to record, the rate the device takes with the lines chosen, samples or seconds, one-shot, repeat (segments) or
-stream, a trigger and samples before it where the device has one, the threshold where it sets one, reduced lines,
-stop or go on at a loss, and where to write it; its analog lines and a trigger on one at a voltage where it has
-them, and the settings it declares beyond these (arming, the trigger's timeout, a glitch filter, hysteresis, a UART
-link's speeds, the analog rate: each drawn from its type, range, default and help, `Caps::options`). What the device refuses is said on the field it is about, before
-anything is sent. While it runs: received bytes, the backlog waiting to be written against its budget, and losses,
-as numbers and bars. The result opens as the recording (a loss shows it as a failure, what came kept), in memory
-until saved as `.wireskein` or written as it ends. Forms are kept as named presets. A device is held only while it
-captures (an OEP probe's lease included). The waveform is drawn while it captures. Try it without hardware:
-`demo:counter`, `demo:buses` (UART, I2C and SPI to read), `demo:analog` (UART and I2C as voltages, and a sine), or `demo:counter?drop=3` for a loss.
+It needs Rust 1.95 to build (eframe 0.38). Its core, `crates/wireskein-view`, is the web app's too; the app is one
+screen for it. Why the screen is as it is: [design](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/design.md).
 
 ## The web app (web/, in development)
 
