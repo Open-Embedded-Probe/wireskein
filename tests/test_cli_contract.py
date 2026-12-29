@@ -3,6 +3,7 @@ stdout, a usage error exit 2 on stderr, a failure of the command exit 1 in one l
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -178,3 +179,38 @@ def test_ctrl_c_ends_a_capture_with_what_was_taken(cli, tmp_path):
     p, out, err = stopped(f, "--soft-trigger", "uart(RX,57600)=0x55", "--post", "1ms")
     assert p.returncode == 1 and "waiting for uart(RX,57600)=0x55 until Ctrl-C" in err and "did not come" in err, err
     assert not f.exists()
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_the_channels_and_a_time_range_are_said_alike_in_every_command(cli, tmp_path):
+    """--pins, --pin and --lines are one option; so are --window FROM TO and --from FROM --to TO."""
+    f = tmp_path / "x.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "50k", "-o", f)[0] == 0
+
+    def out(*args):
+        code, text, err = run(cli, *args)
+        assert code == 0, (args, err)
+        return re.sub(r'"analysis_seconds": ?[\d.e-]+', "", text)
+
+    for cmd in (("analyze", f), ("survey", f), ("states", f), ("image", f, "-o", "-", "--plain")):
+        said = [out(*cmd, name, "SCL,SDA") for name in ("--pins", "--pin", "--lines")]
+        assert said[0] == said[1] == said[2] and said[0] != out(*cmd), cmd
+    assert out("states", f, "--pin", "SCL,SDA") == out("states", f, "--pin", "SCL", "--pin", "SDA")
+    for cmd in (("analyze", f), ("summary", f), ("measure", f), ("image", f, "-o", "-")):
+        assert out(*cmd, "--window", "1ms", "2ms") == out(*cmd, "--from", "1ms", "--to", "2ms") != out(*cmd), cmd
+    for k, a in enumerate((("--window", "1ms", "2ms"), ("--from", "1ms", "--to", "2ms"))):
+        assert run(cli, "convert", f, tmp_path / f"{k}.vcd", *a)[0] == 0
+    assert (tmp_path / "0.vcd").read_text() == (tmp_path / "1.vcd").read_text()
+    assert out("summary", f, "--to", "2ms") == out("summary", f, "--window", "0", "2ms")
+    code, _, err = run(cli, "analyze", f, "--from", "1ms")
+    assert code == 2 and "argument --from: needs --to too (or --window FROM TO)" in err, err
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_a_long_spec_is_no_file_name(cli, tmp_path):
+    """A spec written on the command line longer than a file's name can be: read as the JSON it is."""
+    f = tmp_path / "x.wireskein"
+    assert run(cli, "capture", "--source", "demo:buses", "--samples", "20k", "-o", f)[0] == 0
+    buses = [{"protocol": "uart", "pins": {"data": p}, "params": {"baud": 115200}} for p in ("TX", "RX", "CS", "MOSI")]
+    code, _, err = run(cli, "decode", f, "--spec", json.dumps({"buses": buses}), "--out", tmp_path / "o.json")
+    assert code == 0 and "Traceback" not in err, err

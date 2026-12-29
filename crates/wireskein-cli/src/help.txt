@@ -49,6 +49,8 @@ options:
                           signals are read at a threshold found from their samples unless off)
   --window FROM TO        only items inside this time range (e.g. 1ms 5ms; a plain number is
                           seconds)
+  --from T                --from T --to T: as --window
+  --to T                  see --from
   --segment PATH          only items inside a marker segment, e.g. "session/pwm/1kHz-25[1]" (glob;
                           first match)
   --markers JSON          marker source: {"pin": "D6", "dialect": "heading"} (default: found
@@ -59,7 +61,8 @@ options:
                           noise_share, watch=A;B, ignore=A;B, cuts=T1;T2 (wireskein.split)
   --items ITEMS           a capture read in pieces: write the decoded items here as they are read
                           (ndjson)
-  --pins PINS             only these channels, comma-separated (the others are dropped before
+  --pins, --pin, --lines PINS
+                          only these channels, comma-separated (the others are dropped before
                           anything reads them)
   --part PART             only this part (from 0) of a capture in parts; needed for --window /
                           --segment when there are several
@@ -87,7 +90,8 @@ options:
   --items ITEMS           write the decoded items to this file as they are read (one JSON object a
                           line: bus, layer, the item), the document giving their counts: a capture
                           whose items are more than memory
-  --pins PINS             only these channels, comma-separated (the others are dropped before
+  --pins, --pin, --lines PINS
+                          only these channels, comma-separated (the others are dropped before
                           anything reads them)
   --threshold NAME=V|NAME=LOW,HIGH
                           read this analog channel as logic at V (repeatable; the spec's
@@ -143,7 +147,8 @@ lines, trembling ones (wireskein-survey/1)
 
 options:
   --part PART             the part surveyed (a capture of several parts needs it)
-  --pins PINS             only these channels, comma-separated (the others are dropped before
+  --pins, --pin, --lines PINS
+                          only these channels, comma-separated (the others are dropped before
                           anything reads them)
   --bins BINS             activity bins over the time
   --top TOP               longest stills kept
@@ -171,7 +176,9 @@ options:
   --from FROM_S           seconds from the capture's start: write from there (an excerpt;
                           meta.excerpt says where)
   --to TO_S               seconds from the capture's start: write up to there
-  --pins PINS             only these channels, comma-separated (the others are dropped before
+  --window FROM TO        --from and --to at once
+  --pins, --pin, --lines PINS
+                          only these channels, comma-separated (the others are dropped before
                           anything reads them); written without the others
   --part PART             of a capture in parts (wireskein-format §3.4): write this one (from 0) on
                           its own; .sr and VCD hold one gapless run
@@ -261,7 +268,8 @@ each logic line as its stretches (levels, waves) and the odd pulses between them
 options:
   --section SECTION       a run's segments by path (a glob, e.g. 'pwm*/value=*'): each on the
                           capture that holds it
-  --pin PIN               only this channel (repeatable)
+  --pin, --pins, --lines PIN
+                          only these channels, comma-separated (repeatable)
   --part PART             only this part (from 0)
   --tol TOL               pulses alike within this share of the period (default 0.02)
   --min-periods MIN_PERIODS
@@ -291,6 +299,7 @@ options:
   --from START            the window's start, seconds (by section: from each section's start)
   --to END                the window's end, seconds (by section: from each section's start, cut at
                           its end)
+  --window FROM TO        --from and --to at once
   --measures FILE.py      a file of Python's functions for the items of provider python (repeatable;
                           else WIRESKEIN_MEASURES)
   --json                  as JSON (wireskein-measures/1)
@@ -314,7 +323,9 @@ options:
   --part PART             the part (from 0)
   --from T                from this time (1.5ms; default: the start)
   --to T                  to this time (default: the end)
-  --lines D0,D1           only these channels, in this order
+  --window FROM TO        --from and --to at once
+  --lines, --pins, --pin D0,D1
+                          only these channels, in this order
   --plain                 the lines alone, no bus read
   --theme {light,dark,mono,auto}
                           color on white, color on black, black and greys on white (print), or as
@@ -336,6 +347,8 @@ options:
   --json                  the document, one a line for each target (default: lines to read)
   --part PART             the part (from 0) of a recording in parts (default: 0)
   --window FROM TO        only the items inside this time range of the part
+  --from T                --from T --to T: as --window
+  --to T                  see --from
   --hint HINT             protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols":
                           [...], "pins": {pin: {"protocol", "role", "baud"}}, ...}), or @file.json,
                           or saved (the hints the recording keeps, view/hints.json)

@@ -100,7 +100,8 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
 - `roles_unknown`: `{"given": [...], "roles": [...]}` when a clocked protocol (I2C, SPI, RVSWD) is given a role it does
   not have (`swdio` for RVSWD, whose roles are `clk`, `dio`): such a role hints nothing, and the bus is read only where
   its lines alone show it. Buses that name one pin under two protocols are each read (analyzed apart).
-- `reads_as`: for a bus with `decoded: false`, what its lines do read as when nothing is asked of them:
+- `reads_as`: for a bus with `decoded: false`, or one analyze would not have claimed with over half of its lines'
+  changes unread (an SPI's clock and data swapped), what its lines do read as when nothing is asked of them:
   `[{"protocol", "roles", "verdict", "params"}, ...]`, the buses confirmed or likely on those lines alone. SCL and SDA
   the wrong way round, or a UART's baud that is not the line's, are told by it. Absent when nothing is found, and in a
   part read in pieces.

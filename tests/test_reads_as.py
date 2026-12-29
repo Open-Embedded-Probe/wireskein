@@ -58,6 +58,19 @@ def test_the_lines_of_a_bus_not_read_are_told(engine, recording):
     assert c["protocol"] == "uart"
 
 
+def test_a_bus_that_hardly_read_is_told_too(engine, tmp_path):
+    """An SPI's clock and data the wrong way round reads some frames of its own: most of the changes left unread."""
+    clk, mosi, cs, t = gen.Wave(0), gen.Wave(0), gen.Wave(1), 1e-3
+    for i in range(8):
+        t = gen.spi(clk, mosi, None, cs, t, [(bytes([0x9F, i, 0x55, 0xF0]), b"")], 1e6) + 1e-4
+    p = tmp_path / "x.sr"
+    write_sr(p, gen.quantize({"CLK": clk, "MOSI": mosi, "CS": cs}, 2e7, t + 1e-3, np.random.default_rng(1)))
+    b = bus(p, "spi", {"clk": "MOSI", "mosi": "CLK", "cs": "CS"})
+    (c,) = b["reads_as"]
+    assert (c["protocol"], c["roles"]) == ("spi", {"clk": "CLK", "mosi": "MOSI", "cs": "CS"})
+    assert "reads_as" not in bus(p, "spi", {"clk": "CLK", "mosi": "MOSI", "cs": "CS"})
+
+
 def test_nothing_is_told_where_nothing_is_found(engine, recording):
     b = bus(recording, "uart", {"data": "idle"})
     assert not b["decoded"] and "reads_as" not in b
@@ -88,6 +101,8 @@ def test_a_hint_nothing_reads_as_is_told(cli, recording):
         return [x.split(": not as given")[0] for x in err.splitlines() if x.startswith("note: ")]
     swapped = {"SCL": {"protocol": "i2c", "role": "sda"}, "SDA": {"protocol": "i2c", "role": "scl"}}
     assert notes({"pins": swapped}) == ["note: --hint: no i2c read on SCL (sda), SDA (scl)"]
+    assert "note: --hint: no i2c read on SCL (sda), SDA (scl): " in run(
+        cli, "summary", recording, "--hint", json.dumps({"pins": swapped}))[2]
     slow = {"TX": {"protocol": "uart", "baud": 9600}}
     assert notes({"pins": slow}) == ["note: --hint: no uart read on TX (9600 baud)"]
     assert notes({"buses": [{"protocol": "spi", "pins": {"clk": "SCL", "mosi": "TX"}}]}) == [

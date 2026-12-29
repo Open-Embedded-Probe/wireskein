@@ -244,6 +244,8 @@ wireskein analyze buses.wireskein --hint saved                                  
 
 `--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。GUI で与えたヒント（「この読みではない」「この信号線は 1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
 
+ヒントで指定した線は、指定のとおりに読むか、まったく読まないかのどちらかです。そのとおりに読めなかったときは、標準エラー出力の `note:` で知らせます（`no uart read on TX (9600 baud)`）。ヒントを外して解析すると、その線に何が流れているかが分かります。
+
 ### 4.3 decode: 指定したバスを読む
 
 配線が分かっているなら、`decode` はスペックに書いたバスを、短い取り込みデータでもそのとおりにデコードし、どれだけ合っているか、何が読めなかったかを返します（[解析結果の形式](analysis-format.ja.md) §1）。
@@ -264,6 +266,13 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 ```
 
 文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら主張したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いたチャンネルは区画の `undeclared` に並ぶので、信号線の上の何かが黙って抜け落ちることはありません。
+
+指定のとおりに読めないバスには、その線が実際には何として読めるかを添えます（文書では `reads_as`）。2 本の線が逆、ボーレートが違うといった間違いがすぐに分かります。
+
+```text
+i2c(scl=SDA, sda=SCL): not read
+  its lines read as i2c(scl=SCL, sda=SDA) confirmed
+```
 
 アナログチャンネルも、ほかの線と同じように名前で指定できます（`"pins": {"data": "TX V"}`）。サンプルから見つけたしきい値でロジックとして読み、その値を標準エラー出力に知らせます。電圧を自分で決めるときは、スペックに `"thresholds": {"TX V": [0.7, 1.1]}` と書くか、`--threshold "TX V=0.7,1.1"` を付けます。
 

@@ -1052,14 +1052,23 @@ def _python_spec(spec: dict) -> bool:
     return False
 
 
+def _hardly_read(cap: Capture, b: dict) -> bool:
+    """Whether a bus did not read, or not as analyze would find it and most of its lines' changes unread."""
+    if not b["decoded"]:
+        return True
+    n = sum(len(cap.channel(p).edges) for p in set(b["pins"].values()))
+    return not b["fit"]["claimed"] and 2 * sum(u["edges"] for u in b["uninterpreted"]) > n
+
+
 def _reads_as(cap: Capture, b: dict, engine) -> list[dict]:
-    """What the lines of a bus that did not read do read as, asked nothing of them: the buses confirmed or likely on
+    """What the lines of a bus that hardly read do read as, asked nothing of them: the buses confirmed or likely on
     them alone (its roles the other way round, another baud, another protocol)."""
     mine = only(cap, sorted(set(b["pins"].values())))
     if not any(len(c.edges) for c in mine.channels):
         return []
     found = [c for c in _exp.export(SimpleNamespace(claims=engine(mine, None).claims), mine)["claims"]
-             if c.get("verdict") in ("confirmed", "likely") and c["protocol"] != "sync_unknown"]
+             if c.get("verdict") in ("confirmed", "likely") and c["protocol"] != "sync_unknown"
+             and not (b["decoded"] and (c["protocol"], c["roles"]) == (b["protocol"], b["pins"]))]
     return [{k: c[k] for k in ("protocol", "roles", "verdict", "params") if k in c} for c in found]
 
 
@@ -1094,7 +1103,7 @@ def _part(cap: Capture, spec: dict, head: dict, strict: bool = False) -> dict:
     _shared(out["buses"], cap)
     for b in out["buses"]:
         b.pop("_spans", None)
-        if not b["decoded"] and "roles_unknown" not in b and not strict:
+        if _hardly_read(cap, b) and "roles_unknown" not in b and not strict:
             if as_ := _reads_as(cap, b, engine):
                 b["reads_as"] = as_
     named = {p for b in spec["buses"] for p in b["pins"].values()} | set(spec["lines"])

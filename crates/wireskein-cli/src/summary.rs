@@ -128,6 +128,11 @@ pub fn of_file(
         Some(&wireskein_analysis::split::Options::default()),
         &asked,
     )?;
+    if window.is_none() {
+        for m in crate::given::not_read(&doc, &hints, "--hint") {
+            eprintln!("{m}");
+        }
+    }
     let file = path
         .file_name()
         .map(|f| f.to_string_lossy().to_string())

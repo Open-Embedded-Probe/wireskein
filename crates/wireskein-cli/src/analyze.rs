@@ -231,19 +231,17 @@ fn say_findings(part: &J, prefix: &str, tick_hz: &J) {
     }
 }
 
-/// What the lines of a bus not read do read as, a UART with its baud (Python's `cli._reads_as`).
-fn reads_as(c: &J) -> String {
-    let roles: Vec<String> = own_order(c).iter().map(|(r, p)| format!("{r}={}", py_str(p))).collect();
-    let at = match c.get("params").get("baud").f() {
-        Some(b) if b != 0.0 => format!(" at {} baud", (b + 0.5) as i64),
-        _ => String::new(),
-    };
-    format!(
-        "{}({}){at} {}",
-        py_str(c.get("protocol")),
-        roles.join(", "),
-        py_str(c.get("verdict"))
-    )
+/// What the lines of a bus that hardly read do read as, a UART with its baud (Python's `cli._say_reads_as`).
+fn say_reads_as(x: &J) {
+    for c in x.get("reads_as").list() {
+        let roles: Vec<String> = own_order(c).iter().map(|(r, p)| format!("{r}={}", py_str(p))).collect();
+        let at = match c.get("params").get("baud").f() {
+            Some(b) if b != 0.0 => format!(" at {} baud", (b + 0.5) as i64),
+            _ => String::new(),
+        };
+        let (protocol, verdict) = (py_str(c.get("protocol")), py_str(c.get("verdict")));
+        eprintln!("  its lines read as {protocol}({}){at} {verdict}", roles.join(", "));
+    }
 }
 
 fn warn_one(x: &J, prefix: &str, window: bool, split: bool, order: &dyn Fn(&J) -> Vec<(String, J)>) {
@@ -272,9 +270,7 @@ fn warn_one(x: &J, prefix: &str, window: bool, split: bool, order: &dyn Fn(&J) -
             let roles: Vec<String> = pins.iter().map(|(k, _)| k.clone()).collect();
             let why = crate::given::roles(&py_str(x.get("protocol")), &roles).filter(|_| !ru.truthy());
             eprintln!("{name}: not read{}", why.map_or(String::new(), |w| format!(": {w}")));
-            for c in x.get("reads_as").list() {
-                eprintln!("  its lines read as {}", reads_as(c));
-            }
+            say_reads_as(x);
             return;
         }
         if !r.truthy() && !split {
@@ -302,6 +298,7 @@ fn warn_one(x: &J, prefix: &str, window: bool, split: bool, order: &dyn Fn(&J) -
         } else {
             eprintln!("{head}: {b}");
         }
+        say_reads_as(x);
         if !r.has("frames") {
             // (a reading of its framing only tells no more)
             return;
@@ -608,14 +605,16 @@ pub fn analyze(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail("analyze", &e),
     };
+    let unread = match window.is_none() && a.get("--segment").is_none() && select.is_empty() {
+        true => crate::given::not_read(&doc, &hints, "--hint"),
+        false => vec![],
+    };
     let mut doc = wireskein_analysis::order::analysis(&doc, Some(&hints_doc));
     doc.set("analysis_seconds", round_n(t0.elapsed().as_secs_f64(), 3));
     let lost = crate::summary::say_incomplete(Path::new(file), Some(&doc));
     warn(&doc, "claims", &own_order);
-    if window.is_none() && a.get("--segment").is_none() && select.is_empty() {
-        for m in crate::given::not_read(&doc, &hints, "--hint") {
-            eprintln!("{m}");
-        }
+    for m in &unread {
+        eprintln!("{m}");
     }
     let missing = missing(&doc, &required);
     for m in &missing {

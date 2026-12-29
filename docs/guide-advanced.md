@@ -244,6 +244,8 @@ wireskein analyze buses.wireskein --hint saved                                  
 
 `--hint saved` takes the hints the recording keeps (`view/hints.json`): those given in the GUI ("not this reading", "these lines are one bus") are used on the command line as they were there (§11.2).
 
+A line named in a hint is read as the hint says or not at all. When nothing was read that way, a `note:` on stderr says so (`no uart read on TX (9600 baud)`): leave the hint out to see what the line holds.
+
 ### 4.3 decode: the buses you name
 
 When the wiring is known, `decode` decodes exactly the buses a spec names, however little a short capture shows, and says how well they fit and what was not read ([analysis format](analysis-format.md) §1):
@@ -264,6 +266,13 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 ```
 
 Each bus in the document has `decoded`, `fit` (`score`, `claimed`, `verdict`: would analyze have claimed it), `result` and `uninterpreted` (the stretches with activity that did not decode). Lines the spec does not name but that moved are listed in the part's `undeclared`, so nothing on the wire goes unmentioned.
+
+A bus that does not read as named is said with what its lines do read as (`reads_as` in the document): two lines swapped, or another baud, show at once.
+
+```text
+i2c(scl=SDA, sda=SCL): not read
+  its lines read as i2c(scl=SCL, sda=SDA) confirmed
+```
 
 An analog channel can be named like any other line (`"pins": {"data": "TX V"}`): it is read as logic at a threshold found from its samples, told on stderr. `"thresholds": {"TX V": [0.7, 1.1]}` in the spec, or `--threshold "TX V=0.7,1.1"`, sets the volts.
 

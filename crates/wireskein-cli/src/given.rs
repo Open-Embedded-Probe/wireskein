@@ -3,7 +3,6 @@
 //! by without a word and answer something else than was asked.
 
 use serde_json::{Map, Value};
-use wireskein_io::j::J;
 use wireskein_io::meant;
 use wireskein_view::protocols;
 
@@ -188,7 +187,7 @@ pub fn lines(hints: &Value, path: &std::path::Path, given: &str) {
 
 /// The buses the hints name that no part was read as (Python's `given.not_read`): a line named is read as what the
 /// hint says or not at all. A bus of roles is one, a line named without a role one by itself.
-pub fn not_read(doc: &J, hints: &Value, given: &str) -> Vec<String> {
+pub fn not_read(doc: &Value, hints: &Value, given: &str) -> Vec<String> {
     type Of = (String, Option<String>, Option<f64>);
     let mut asked: Vec<((String, String), Vec<Of>)> = vec![];
     let mut pins: Vec<(&String, &Value)> = hints["pins"].as_object().into_iter().flatten().collect();
@@ -213,12 +212,12 @@ pub fn not_read(doc: &J, hints: &Value, given: &str) -> Vec<String> {
             asked.push(((p, format!("bus {k}")), of.collect()));
         }
     }
+    let parts = doc["parts"].as_array().into_iter().flatten();
+    let claims: Vec<&Value> = parts.filter_map(|p| p["claims"].as_array()).flatten().collect();
     let read = |p: &str, of: &[Of]| {
-        doc.get("parts").list().iter().any(|part| {
-            part.get("claims").list().iter().any(|c| {
-                c.get("protocol").s() == Some(p)
-                    && (c.get("roles").items().iter()).any(|(_, l)| of.iter().any(|(x, _, _)| l.s() == Some(x)))
-            })
+        claims.iter().filter(|c| c["protocol"] == p).any(|c| {
+            let mut lines = c["roles"].as_object().into_iter().flat_map(|r| r.values());
+            lines.any(|l| of.iter().any(|(x, _, _)| l == x))
         })
     };
     (asked.iter().filter(|((p, _), of)| !read(p, of)))

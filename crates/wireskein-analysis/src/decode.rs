@@ -1041,7 +1041,22 @@ fn bursts(e: &[i64], idle: i64) -> Vec<Vec<i64>> {
     report::split_at_gaps(e, idle)
 }
 
-/// What the lines of a bus that did not read do read as, asked nothing of them: the buses confirmed or likely on them
+/// Whether a bus did not read, or not as analyze would find it and most of its lines' changes unread (Python's
+/// `decode._hardly_read`).
+fn hardly_read(b: &Map<String, Value>, lines: &[Line], asked: &SpecBus) -> bool {
+    if b.get("decoded") == Some(&json!(false)) {
+        return true;
+    }
+    let n: usize = (asked.pin_set().iter())
+        .filter_map(|p| line(lines, p))
+        .map(|l| l.edges.len())
+        .sum();
+    let unread = b.get("uninterpreted").and_then(Value::as_array).into_iter().flatten();
+    let unread: u64 = unread.filter_map(|u| u["edges"].as_u64()).sum();
+    b.get("fit").is_some_and(|f| f["claimed"] == false) && 2 * unread > n as u64
+}
+
+/// What the lines of a bus that hardly read do read as, asked nothing of them: the buses confirmed or likely on them
 /// alone (its roles the other way round, another baud, another protocol; Python's `decode._reads_as`).
 fn reads_as(
     lines: &[Line],
@@ -1177,8 +1192,10 @@ fn part_found(
     shared(&mut buses, lines);
     for (b, asked) in buses.iter_mut().zip(&spec.buses) {
         b.remove("_spans");
-        if !strict && b.get("decoded") == Some(&json!(false)) && !b.contains_key("roles_unknown") {
-            let found = reads_as(lines, rate, n, asked, &packs, &spec.tables)?;
+        if !strict && hardly_read(b, lines, asked) && !b.contains_key("roles_unknown") {
+            let mut found = reads_as(lines, rate, n, asked, &packs, &spec.tables)?;
+            let same = |f: &Value| f["protocol"] == asked.protocol.as_str() && f["roles"] == asked.pins_doc();
+            found.retain(|f| b.get("decoded") == Some(&json!(false)) || !same(f));
             if !found.is_empty() {
                 b.insert("reads_as".into(), json!(found));
             }

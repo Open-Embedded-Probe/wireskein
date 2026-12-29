@@ -116,7 +116,7 @@ def _over_input(args) -> str | None:
     def files(names) -> list[Path]:
         given = [getattr(args, k) for k in names]
         of = [v for x in given for v in (x if isinstance(x, list) else [x])]
-        return [Path(v) for v in of if isinstance(v, (str, Path)) and len(str(v)) < 1000 and Path(v).is_file()]
+        return [Path(v) for v in of if isinstance(v, (str, Path)) and os.path.isfile(v)]
     read = files(k for k in vars(args) if k not in WRITTEN)
     for to in files(k for k in WRITTEN if hasattr(args, k)):
         if any(to.samefile(r) for r in read):
@@ -144,6 +144,7 @@ def load(path: Path):
 
 def states_cmd(args) -> None:
     from . import states
+    args.pin = [x for t in args.pin or [] for x in _pins(t) or []] or None
     if args.section is not None or (args.file / "run.json").exists():
         doc = states.of_sections(args.file, args.section or "*", args.pin, args.tol, args.min_periods,
                                  args.max_odd or None)
@@ -552,11 +553,12 @@ def _say_findings(part: dict, prefix: str, tick_hz) -> None:
               f"{(f['e'] - f['s']) * us:g} us long", file=sys.stderr)
 
 
-def _reads_as(c: dict) -> str:
-    """What the lines of a bus not read do read as: "i2c(scl=SCL, sda=SDA) confirmed", a UART with its baud."""
-    baud = (c.get("params") or {}).get("baud")
-    at = f" at {int(baud + 0.5)} baud" if baud else ""
-    return f"{c['protocol']}({', '.join(f'{r}={p}' for r, p in c['roles'].items())}){at} {c['verdict']}"
+def _say_reads_as(x: dict) -> None:
+    """What the lines of a bus that hardly read do read as: "i2c(scl=SCL, sda=SDA) confirmed", a UART with its baud."""
+    for c in x.get("reads_as", []):
+        baud = (c.get("params") or {}).get("baud")
+        print(f"  its lines read as {c['protocol']}({', '.join(f'{r}={p}' for r, p in c['roles'].items())})"
+              f"{f' at {int(baud + 0.5)} baud' if baud else ''} {c['verdict']}", file=sys.stderr)
 
 
 def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
@@ -571,8 +573,7 @@ def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
         why = None if ru else given.roles(x["protocol"], x.get("pins") or {})
         # (a bus the spec names: said, never left out)
         print(f"{name}: not read{': ' + why if why else ''}", file=sys.stderr)
-        for c in x.get("reads_as", []):
-            print(f"  its lines read as {_reads_as(c)}", file=sys.stderr)
+        _say_reads_as(x)
         return
     if not r and not split:
         return
@@ -582,6 +583,7 @@ def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
     if window:
         b = f"{_counts(x)} in the window" + (f"; over the part: {b}" if b else "")
     print(f"{head}:{b}" if not b or b.startswith(",") else f"{head}: {b}", file=sys.stderr)
+    _say_reads_as(x)
     if not r or "frames" not in r:          # (a reading of its framing only tells no more)
         return
     us = x.get("undersampled")
@@ -642,6 +644,26 @@ def survey_cmd(args) -> None:
         sys.exit(1)
 
 
+class _Window(argparse.Action):
+    """--window FROM TO where a command has --from and --to: both at once."""
+
+    def __call__(self, parser, args, values, option_string=None):
+        setattr(args, self.const[0], values[0])
+        setattr(args, self.const[1], values[1])
+
+
+def _window_too(p, start: str, end: str, type_=None) -> None:
+    p.add_argument("--window", nargs=2, action=_Window, const=(start, end), type=type_, dest=argparse.SUPPRESS,
+                   metavar=("FROM", "TO"), help="--from and --to at once")
+
+
+def _from_to(p) -> None:
+    """--from and --to where a command has --window: the same said apart (`_main` puts them together)."""
+    for x in ("from", "to"):
+        p.add_argument(f"--{x}", dest=f"window_{x}", type=_time, default=None, metavar="T",
+                       help="--from T --to T: as --window" if x == "from" else "see --from")
+
+
 def _pins(text) -> list[str] | None:
     return [x.strip() for x in text.split(",") if x.strip()] if text else None
 
@@ -649,6 +671,7 @@ def _pins(text) -> list[str] | None:
 SPLIT_HELP = ("a capture of more changes than max_edges is read in pieces cut where the lines are quiet: "
               '"off" (read whole), or KEY=VALUE,... of max_edges, search_from, gap_min, similar, min_edges, '
               "overlap_edges, noise_max, noise_share, watch=A;B, ignore=A;B, cuts=T1;T2 (wireskein.split)")
+LINES = ("--pins", "--pin", "--lines")          # (the channels to read: one option by three names, in every command)
 PINS_HELP = "only these channels, comma-separated (the others are dropped before anything reads them)"
 
 
@@ -1231,6 +1254,9 @@ def _summary_of_file(target: Path, part: int | None, hint: str | None, window, t
     from .decode import analyze_file
     doc = analyze_file(target, hints, "final", [], False, "protocol", window, None, None, False, thresholds or {},
                        k if n > 1 else None, None, None, None)
+    if not window:
+        for m in given.not_read(doc, hints):
+            print(m, file=sys.stderr)
     r = summary.recording(target.name, rec["tick_hz"], rec["ticks"][k] if rec["ticks"] else 0, n, k,
                           rec["channels"][k] if rec["channels"] else [], rec["lost"])
     s = summary.of_document(r, doc)
@@ -1608,6 +1634,7 @@ def _parser():
                         "read at a threshold found from their samples unless off)")
     a.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                    help="only items inside this time range (e.g. 1ms 5ms; a plain number is seconds)")
+    _from_to(a)
     a.add_argument("--segment", default=None, metavar="PATH",
                    help='only items inside a marker segment, e.g. "session/pwm/1kHz-25[1]" (glob; first match)')
     a.add_argument("--markers", default=None, metavar="JSON",
@@ -1615,7 +1642,7 @@ def _parser():
     a.add_argument("--split", default=None, help=SPLIT_HELP)
     a.add_argument("--items", type=_out, default=None,
                    help="a capture read in pieces: write the decoded items here as they are read (ndjson)")
-    a.add_argument("--pins", default=None, help=PINS_HELP)
+    a.add_argument(*LINES, default=None, help=PINS_HELP)
     a.add_argument("--part", type=int, default=None, help="only this part (from 0) of a capture in parts; needed for "
                    "--window / --segment when there are several")
     a.add_argument("--events", action="store_true",
@@ -1633,7 +1660,7 @@ def _parser():
     dc.add_argument("--items", type=_out, default=None,
                     help="write the decoded items to this file as they are read (one JSON object a line: bus, layer, "
                          "the item), the document giving their counts: a capture whose items are more than memory")
-    dc.add_argument("--pins", default=None, help=PINS_HELP)
+    dc.add_argument(*LINES, default=None, help=PINS_HELP)
     dc.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH",
                     help="read this analog channel as logic at V (repeatable; the spec's `thresholds`; one the spec "
                          "names is read at a threshold found from its samples otherwise)")
@@ -1669,7 +1696,7 @@ def _parser():
                                        "its stills, free-running lines, trembling ones (wireskein-survey/1)")
     sv.add_argument("capture", type=Path)
     sv.add_argument("--part", type=int, default=None, help="the part surveyed (a capture of several parts needs it)")
-    sv.add_argument("--pins", default=None, help=PINS_HELP)
+    sv.add_argument(*LINES, default=None, help=PINS_HELP)
     sv.add_argument("--bins", type=_bins, default=1000, help="activity bins over the time")
     sv.add_argument("--top", type=int, default=10, help="longest stills kept")
     sv.add_argument("--plan", action="store_true", help="also the pieces a long capture is cut into")
@@ -1683,7 +1710,8 @@ def _parser():
     cv.add_argument("--from", dest="from_s", type=_time, default=None,
                     help="seconds from the capture's start: write from there (an excerpt; meta.excerpt says where)")
     cv.add_argument("--to", dest="to_s", type=_time, default=None, help="seconds from the capture's start: write up to there")
-    cv.add_argument("--pins", default=None, help=PINS_HELP + "; written without the others")
+    _window_too(cv, "from_s", "to_s", _time)
+    cv.add_argument(*LINES, default=None, help=PINS_HELP + "; written without the others")
     cv.add_argument("--part", type=int, default=None,
                     help="of a capture in parts (wireskein-format §3.4): write this one (from 0) on its own; .sr and "
                          "VCD hold one gapless run")
@@ -1765,7 +1793,8 @@ def _parser():
     st.add_argument("file", type=Path, help="a capture, or a run directory (with --section)")
     st.add_argument("--section", default=None,
                     help="a run's segments by path (a glob, e.g. 'pwm*/value=*'): each on the capture that holds it")
-    st.add_argument("--pin", action="append", default=None, help="only this channel (repeatable)")
+    st.add_argument("--pin", "--pins", "--lines", dest="pin", action="append", default=None,
+                    help="only these channels, comma-separated (repeatable)")
     st.add_argument("--part", type=int, default=None, help="only this part (from 0)")
     st.add_argument("--tol", type=float, default=0.02, help="pulses alike within this share of the period (default 0.02)")
     st.add_argument("--min-periods", type=int, default=3, help="periods that make a wave (default 3)")
@@ -1788,6 +1817,7 @@ def _parser():
                     help="the window's start, seconds (by section: from each section's start)")
     ms.add_argument("--to", dest="end", type=_time, default=None,
                     help="the window's end, seconds (by section: from each section's start, cut at its end)")
+    _window_too(ms, "start", "end", _time)
     ms.add_argument("--measures", action="append", default=None, metavar="FILE.py",
                     help="a file of Python's functions for the items of provider python (repeatable; "
                          "else WIRESKEIN_MEASURES)")
@@ -1807,7 +1837,8 @@ def _parser():
     im.add_argument("--part", type=int, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
     im.add_argument("--to", dest="end", default=None, metavar="T", help="to this time (default: the end)")
-    im.add_argument("--lines", default=None, metavar="D0,D1", help="only these channels, in this order")
+    _window_too(im, "start", "end")
+    im.add_argument("--lines", "--pins", "--pin", default=None, metavar="D0,D1", help="only these channels, in this order")
     im.add_argument("--plain", action="store_true", help="the lines alone, no bus read")
     im.add_argument("--theme", choices=("light", "dark", "mono", "auto"), default="light",
                     help="color on white, color on black, black and greys on white (print), or as the reader's "
@@ -1825,6 +1856,7 @@ def _parser():
     sm.add_argument("--part", type=int, default=None, help="the part (from 0) of a recording in parts (default: 0)")
     sm.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                     help="only the items inside this time range of the part")
+    _from_to(sm)
     sm.add_argument("--hint", default=None, help=HINT_HELP)
     sm.add_argument("--threshold", action="append", metavar="NAME=V|NAME=LOW,HIGH|NAME=off|off",
                     help="read this analog channel as logic at V (repeatable; those that are digital signals are "
@@ -1882,6 +1914,11 @@ def _main() -> None:
             plugins.load_environment()
         except ValueError as e:
             sys.exit(f"wireskein: {e}")
+    a, b = getattr(args, "window_from", None), getattr(args, "window_to", None)
+    if a is not None and b is None:
+        sub.choices[args.cmd].error("argument --from: needs --to too (or --window FROM TO)")
+    if b is not None:
+        args.window = [a or 0.0, b]
     if (w := getattr(args, "window", None)) and w[1] <= w[0]:
         sub.choices[args.cmd].error(f"argument --window: its end is not after its start: {w[0]:g} {w[1]:g}")
     if why := _over_input(args):

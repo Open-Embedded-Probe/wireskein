@@ -327,7 +327,10 @@ pub fn states(args: &[String]) -> ExitCode {
         Some(Ok(k)) => Some(k),
         Some(Err(_)) => return usage_error("states", "argument --part: invalid int value"),
     };
-    let pins: Vec<&str> = a.all("--pin");
+    let pins: Vec<String> = (a.all("--pin").into_iter())
+        .flat_map(|x| names(Some(x)).unwrap_or_default())
+        .collect();
+    let pins: Vec<&str> = pins.iter().map(String::as_str).collect();
     let ths = match thresholds(&a.all("--threshold")) {
         Ok(t) => t,
         Err(e) => return fail("states", &e),

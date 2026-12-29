@@ -225,6 +225,8 @@ pub struct Takes {
 
 /// The option of the file to write: the same whichever name it is given by.
 const OUT: [&str; 3] = ["-o", "--output", "--out"];
+/// The channels to read, by the names a command may have for them.
+const LINES: [&str; 3] = ["--pins", "--pin", "--lines"];
 
 impl Args {
     /// The last value given for an option.
@@ -266,18 +268,34 @@ impl Args {
                 Some((n, v)) if n.starts_with("--") => (n.to_string(), Some(v.to_string())),
                 _ => (a.clone(), None),
             };
-            // (the file to write is one option by three names, in every command)
-            if OUT.contains(&name.as_str())
-                && let Some(own) = takes.values.iter().find(|v| OUT.contains(v))
-            {
-                name = own.to_string();
+            // (the file to write and the channels to read are each one option by three names, in every command)
+            for same in [OUT, LINES] {
+                if same.contains(&name.as_str())
+                    && let Some(own) = takes.values.iter().find(|v| same.contains(v))
+                {
+                    name = own.to_string();
+                }
             }
+            // (so are a time range as --window FROM TO and as --from FROM --to TO)
+            let window = takes.lists.iter().any(|(k, _)| *k == "--window");
+            let from_to = ["--from", "--to"].iter().all(|k| takes.values.contains(k));
+            if name == "--window" && from_to && !window {
+                let two: Vec<String> = inline.into_iter().chain(args[i..].iter().cloned()).take(2).collect();
+                if two.len() < 2 || two.iter().any(|v| is_opt(v)) {
+                    return Err("argument --window: expected 2 arguments".into());
+                }
+                i += 2 - usize::from(a.contains('='));
+                out.vals
+                    .extend(["--from", "--to"].map(String::from).into_iter().zip(two));
+                continue;
+            }
+            let ranged = window && ["--from", "--to"].contains(&name.as_str());
             if takes.flags.contains(&name.as_str()) {
                 if let Some(v) = inline {
                     return Err(format!("argument {name}: ignored explicit argument {v:?}"));
                 }
                 out.flags.push(name);
-            } else if takes.values.contains(&name.as_str()) {
+            } else if takes.values.contains(&name.as_str()) || ranged {
                 let v = match inline {
                     Some(v) => v,
                     None => {
@@ -285,6 +303,9 @@ impl Args {
                             let said = match name.as_str() {
                                 "--out" => "--out/-o/--output",
                                 "-o" => "-o/--output/--out",
+                                "--pins" => "--pins/--pin/--lines",
+                                "--pin" => "--pin/--pins/--lines",
+                                "--lines" => "--lines/--pins/--pin",
                                 _ => &name,
                             };
                             return Err(format!("argument {said}: expected one argument"));
@@ -326,6 +347,16 @@ impl Args {
                     "unrecognized arguments: {}{near}",
                     if near.is_empty() { a } else { &name }
                 ));
+            }
+        }
+        if takes.lists.iter().any(|(k, _)| *k == "--window") {
+            match (out.get("--from"), out.get("--to")) {
+                (Some(_), None) => return Err("argument --from: needs --to too (or --window FROM TO)".into()),
+                (from, Some(to)) => {
+                    let w = vec![from.unwrap_or("0").to_string(), to.to_string()];
+                    out.lists.push(("--window".into(), w));
+                }
+                _ => {}
             }
         }
         let written = |k: &str| OUT.contains(&k) || ["--items", "--junit", "--json"].contains(&k);
