@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 mod croy;
 #[path = "scope/gwinstek_tests.rs"]
 mod gw;
+#[path = "scope/hantek_tests.rs"]
+mod hantek;
 #[path = "scope/more_tests.rs"]
 mod more;
 #[path = "scope/usb_tests.rs"]

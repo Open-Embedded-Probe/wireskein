@@ -14,6 +14,11 @@ use wireskein_capture::{Error, Result};
 pub(super) const ANSWER: Duration = Duration::from_secs(5);
 const MAYBE: Duration = Duration::from_millis(800);
 const BLOCK: Duration = Duration::from_secs(20);
+/// How long nothing more comes once all of a packet has.
+const QUIET: Duration = Duration::from_millis(300);
+/// The environment variable of a file to write what is said to a scope and what it answers (its first bytes) to: for
+/// finding out what one of another model does.
+const LOG: &str = "WIRESKEIN_SCOPE_LOG";
 /// How long a port is tried for: all of them once, as a scope near by answers, then again with patience (a port shut
 /// by a firewall says nothing).
 const DIAL: [Duration; 2] = [Duration::from_millis(700), Duration::from_secs(2)];
@@ -136,6 +141,7 @@ pub(super) struct Link {
     room: Vec<u8>,
     /// a question by message whose answer has not come to its end: nothing else is to be read
     asked: bool,
+    log: Option<std::fs::File>,
 }
 
 impl Drop for Link {
@@ -169,7 +175,14 @@ impl Link {
     /// To the address's port, or to those the makers use (5025 most of them, 5555 RIGOL, 4000 Tektronix, 1861
     /// LeCroy); or to the instrument on USB.
     pub(super) fn to(at: &Address) -> Result<Link> {
-        let link = |port, way, wire| Link {
+        let log = std::env::var_os(LOG).filter(|p| !p.is_empty());
+        let log = log.map(|p| {
+            let to = std::fs::OpenOptions::new().create(true).append(true).open(&p);
+            to.map_err(|e| Error::Io(format!("{LOG}: {}: {e}", p.display())))
+        });
+        let mut log = log.transpose()?;
+        let mut link = |port, way, wire| Link {
+            log: log.take(),
             name: at.host.clone(),
             port,
             way,
@@ -215,6 +228,7 @@ impl Link {
         Error::Connection(format!("the scope at {}: {e}", self.name))
     }
     pub(super) fn say(&mut self, command: &str) -> Result<()> {
+        self.note(&format!("> {command}"));
         let line = format!("{command}\n").into_bytes();
         self.asked = command.contains('?');
         let sent = match &mut self.wire {
@@ -224,12 +238,26 @@ impl Link {
         };
         sent.map_err(|e| self.lost(e))
     }
+    fn note(&mut self, what: &str) {
+        if let Some(to) = &mut self.log {
+            let _ = writeln!(to, "{what}");
+        }
+    }
+    /// What came since there were `before` bytes, noted.
+    fn heard(&mut self, before: usize) {
+        if self.log.is_some() {
+            let new = self.got.get(before..).unwrap_or_default();
+            let what = format!("< {} bytes: {}", new.len(), new[..new.len().min(160)].escape_ascii());
+            self.note(&what);
+        }
+    }
     /// More of what it sends, waited for until `end`: false when nothing came by then.
     fn more(&mut self, end: Instant) -> Result<bool> {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Ok(false);
         }
+        let before = self.got.len();
         let came = match &mut self.wire {
             Wire::Net(s, frames) => {
                 self.room.resize(ROOM[0], 0);
@@ -259,7 +287,10 @@ impl Link {
             }
         };
         match came {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.heard(before);
+                Ok(true)
+            }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(false),
             Err(e) if e.kind() == ErrorKind::Interrupted => Ok(true),
             Err(e) => Err(self.lost(e)),
@@ -332,6 +363,57 @@ impl Link {
     /// A block with words of its own before it, which end with `mark`: the words, and the block.
     pub(super) fn headed(&mut self, query: &str, mark: &str) -> Result<(String, Vec<u8>)> {
         self.after(query, Some(mark), Ok)
+    }
+    /// One packet of an answer in packets, each of which begins with `#9` and nine digits of a length (Hantek's): with
+    /// those. What the length counts its guide does not say: of the first two what comes until it is quiet is taken,
+    /// and `over`, how many bytes came beyond it, holds for the rest.
+    pub(super) fn packet(&mut self, query: &str, over: &mut Vec<usize>) -> Result<Vec<u8>> {
+        self.say(query)?;
+        let net = matches!(self.wire, Wire::Net(..));
+        let mut long = None;
+        loop {
+            while self.got.first().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
+                self.got.remove(0);
+            }
+            if long.is_none() && self.got.len() >= 11 {
+                let n = std::str::from_utf8(&self.got[2..11])
+                    .ok()
+                    .and_then(|n| n.trim().parse::<usize>().ok());
+                let n = n.filter(|_| self.got.starts_with(b"#9"));
+                long =
+                    Some(n.ok_or_else(|| {
+                        Error::Protocol(format!("the scope answers {query} with no packet of samples"))
+                    })?);
+            }
+            let need = long.map(|n| n + if over.len() > 1 { over[1] } else { 0 });
+            let whole = if net {
+                need.is_some_and(|n| self.got.len() >= n)
+            } else {
+                !self.asked
+            };
+            if whole {
+                break;
+            }
+            if !self.more(Instant::now() + BLOCK)? {
+                return Err(Error::Timeout(format!(
+                    "the scope at {} did not answer {query} to its end",
+                    self.name
+                )));
+            }
+        }
+        let long = long.ok_or_else(|| Error::Protocol(format!("the scope answers {query} with no samples")))?;
+        if net && over.len() < 2 {
+            while self.more(Instant::now() + QUIET)? {}
+        }
+        let mut got = std::mem::take(&mut self.got);
+        over.push(got.len().saturating_sub(long));
+        // (a newline that ends a message is no sample: beyond a header's length)
+        let beyond = |n: usize| [0, 11, 29, 128].contains(&n);
+        let more = got.len().saturating_sub(long);
+        if got.last() == Some(&b'\n') && !beyond(more) && more > 0 && beyond(more - 1) {
+            got.pop();
+        }
+        Ok(got)
     }
     fn after(
         &mut self,

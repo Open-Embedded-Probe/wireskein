@@ -1,6 +1,6 @@
 //! `scope:HOST[:PORT][?read=held][&by=vicp]`, `scope:usb[:SERIAL]` - an oscilloscope over the network or on USB
 //! (`message`), by the commands (SCPI) its maker's programming manual gives. Each maker's are a file of `scope/`: RIGOL, Siglent (the later ones and those before), Keysight
-//! InfiniiVision, Rohde & Schwarz RTB / RTM, Tektronix, Teledyne LeCroy.
+//! InfiniiVision, Rohde & Schwarz RTB / RTM, Tektronix, Teledyne LeCroy, GW Instek, Hantek.
 //!
 //! The scope keeps its own settings: which channels are on, their volts a division, the time base, the memory and the
 //! trigger are set on it, and what WireSkein asks for follows (`settled`: its lines, rate and length, for what the
@@ -8,6 +8,7 @@
 //! `?read=held` takes what it holds already, stopping it if it runs.
 
 mod gwinstek;
+mod hantek;
 mod keysight;
 mod lecroy;
 mod link;
@@ -39,7 +40,7 @@ const LOGIC: usize = 16;
 /// Whose scopes can be read, as a message says it.
 const KNOWN: &str = "RIGOL, Siglent, Keysight InfiniiVision, Rohde & Schwarz RTB / RTM, \
                      Tektronix 2 / 3 / 4 / 5 / 6 Series / MDO3000 / MDO4000, \
-                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro, GW Instek GDS-1000B";
+                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro, GW Instek GDS-1000B, Hantek MPO6000 / DPO6000";
 
 /// What the scopes of one kind of commands are told and asked.
 trait Maker: Sync {
@@ -79,6 +80,8 @@ fn maker_of(who: &str, model: &str, l: &mut Link) -> Result<Option<&'static dyn 
         lecroy::is_one(model).then_some(&lecroy::LeCroy as _)
     } else if maker.starts_with("GW") {
         gwinstek::is_one(l)?.then_some(&gwinstek::GwInstek as _)
+    } else if hantek::is_one(&maker, model) {
+        Some(&hantek::Hantek)
     } else {
         None
     })
@@ -268,7 +271,7 @@ impl Driver for Scope {
         "scope"
     }
     fn about(&self) -> &'static str {
-        "an oscilloscope on the network or on USB (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy, GW Instek): scope:HOST, scope:usb, scope:HOST?read=held for what it holds now"
+        "an oscilloscope on the network or on USB (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy, GW Instek, Hantek): scope:HOST, scope:usb, scope:HOST?read=held for what it holds now"
     }
     /// Those on USB: what is on the network is not looked for.
     fn list(&self) -> Result<Vec<Found>> {
@@ -474,9 +477,9 @@ struct Pod {
     of: u64,
 }
 
-/// Those read already.
+/// Those read already; and of a scope that sends all of its lines together, those not made into lines yet.
 #[derive(Default)]
-struct Pods(HashMap<usize, Pod>);
+struct Pods(HashMap<usize, Pod>, HashMap<String, Vec<u8>>);
 
 impl Pods {
     /// Line `d` of its pod, once that is read.
@@ -498,6 +501,8 @@ struct Told<'a> {
     t0: Instant,
     bytes: u64,
     of: u64,
+    /// what the recording is to say of them
+    notes: Vec<String>,
 }
 
 impl Told<'_> {
@@ -606,6 +611,7 @@ impl Device for ScopeDevice {
             t0: Instant::now(),
             bytes: 0,
             of,
+            notes: vec![],
         };
         let mut pods = Pods::default();
         let mut read = |l: &mut Link, id: &str| -> Result<Line> {
@@ -670,6 +676,9 @@ impl Device for ScopeDevice {
             meta.insert("trigger_tick".into(), json!(trigger as i64));
         }
         meta.insert("probe".into(), Value::Object(self.facts()));
+        if !told.notes.is_empty() {
+            meta.insert("capture_notes".into(), json!(told.notes));
+        }
         let lost = if short.is_empty() {
             vec![]
         } else {

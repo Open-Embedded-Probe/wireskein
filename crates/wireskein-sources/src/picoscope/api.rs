@@ -197,6 +197,11 @@ fn status(code: u32) -> String {
         BUSY => "it is busy with a call",
         INVALID_INTERVAL => "a sampling rate it does not stream at with these lines",
         NO_POWER_SUPPLY => "its power supply is not connected",
+        0x11C => "the USB port gives it too little power",
+        0x120 => "bits a value it does not have",
+        0x121 | 0x18C => "more inputs than it takes at so many bits a value (a 5000: 2 at 15, 1 at 16)",
+        0x122 => "an input it has only with its power supply connected (C and D of one with four)",
+        0x129 => "more inputs on than it takes at once",
         _ => "see its number in PicoStatus.h",
     };
     format!("status 0x{code:X}: {what}")

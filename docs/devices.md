@@ -238,12 +238,17 @@ The scopes it knows:
 | Tektronix | 2, 4, 5 and 6 Series MSO, 6 Series LPD, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is. On a 4, 5 or 6 Series a logic probe takes an input: the lines on input 1 are `D0` to `D7`, on input 2 `D8` to `D15`, and so on |
 | Teledyne LeCroy | WaveSurfer, HDO, WaveRunner, WavePro and WaveMaster with the MAUI screen | set its remote control to *TCP/IP (VICP)*, real time sampling, and no sequence mode. Its logic lines cannot be read: save those to a file. It must have triggered once as it is set now. The T3DSO, WaveJet and WaveAce series are not known |
 | GW Instek | GDS-1000B, and others that answer the same commands | turn on *Socket Server* in its interface settings and use the port set there (`scope:192.168.1.50:3000`). No command tells its rate: the one said beforehand is worked out from the time base and the memory's length, the recording has the true one |
+| Hantek | MPO6000, DPO6000 | Its time base is to be in YT mode, its acquisition anything but peak detection. The logic lines `D0` to `D3` are D10 to D13 on the scope, `D4` to `D7` D20 to D23, `D8` to `D11` D30 to D33, `D12` to `D15` D40 to D43. USB is the way to connect it. Where it cannot be reached on the network, install a VISA library and write `scope:TCPIP0::192.168.1.127::INSTR` |
 
 Any other is refused with what it says it is: save its recording to a file and open that ([formats](app.md)).
 
 A bus on analog channels is read as from any recording of voltages: the threshold is found from the samples.
 
 **How far it is checked**: against stand-ins made from the programming manuals of these series, not yet on a real scope. If what it sends is not what the manual says, the capture fails with a message rather than giving a wrong waveform where that can be told. Please compare the first recording with the scope's screen.
+
+Hantek's manual does not say clearly how its samples become volts. WireSkein takes the reading that gives the highest and lowest voltages the scope measures itself (VMAX, VMIN). Where none does, it fails, and shows both. There is no such check for the logic lines: compare their order with the scope's screen the first time.
+
+If a scope cannot be read, name a file in the environment variable `WIRESKEIN_SCOPE_LOG` and capture again. What is said to the scope and the beginning of each answer are written to it, to find out why. The scope's serial number is among them.
 
 ## 9. PicoScope, through PicoSDK
 
@@ -269,14 +274,16 @@ wireskein capture --source picoscope: --analog TX=A --rate 1M --mode stream --du
 | Models | By their numbers: 2104 to 2208, 3204 to 3206, 3224, 3424, 3425 and every later 3000, 4223 to 4227, 4262, 4423, 4424 and the 4000A but the 4444, the 5000 of letters (5242A and on), 6402 to 6407 and the 6000E. PicoSDK has a library for each generation, and `picoscope:` finds the right one itself |
 | Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, and 100 and 200 on some; not every model has every one). A 6407 has ±0.1 V alone. A voltage past the range is cut there, and the command line says so after the capture |
 | Coupling | DC. `?coupling=ac` takes out the steady part. On a 3000E, a 6000 and a 6000E `?coupling=dc50` is DC into 50 Ω (up to ±5 V on a 6000; a 6407 has nothing else) |
-| Bits a value | What the model has (8, or 12 to 16 on the high-resolution ones). On some, more with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 and 16, a 6000E 10 and 12, a 3000E 10 |
+| Bits a value | What the model has (8, or 12 to 16 on the high-resolution ones). On some, more with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 (on two inputs) and 16 (on one), a 6000E 10 and 12, a 3000E 10 |
 | Threshold (logic lines) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
 | Rate | The nearest of the scope's own clock settings, said after the capture. The more lines are on, the lower the limit |
 | Length of a one-shot | What the scope's memory holds; more is refused with how many it does. A 2204A or 2205A holds only thousands of samples, the others millions |
-| Stream | `--mode stream` sends the samples to the computer as they are taken. Logic lines go on as long as the disk has room; voltages up to 512 MB a recording (of one input, some 500 million samples of 8 bits or 260 million of a finer model). The highest rate is its generation's, shared by the inputs that are on. For one input: 31.25 MS/s on a 2000A, 125 MS/s on a 3000 or 5000, 160 MS/s on a 4000A, 1 MS/s on a 2204A or 2205A. What gets through may be less, by the model, USB and the computer. It takes no `--trigger` and starts at once |
+| Stream | `--mode stream` sends the samples to the computer as they are taken. Logic lines go on as long as the disk has room; voltages up to 512 MB a recording (of one input, some 500 million samples of 8 bits or 260 million of a finer model). The highest rate is its generation's, shared by the inputs that are on. For one input: 31.25 MS/s on a 2000A, 125 MS/s on a 3000 or 5000, 160 MS/s on a 4000A, 1 MS/s on a 2204A or 2205A. What gets through may be less, by the model, USB and the computer: on USB 2.0, which is all a 5242A to 5444B has, about 31.25 MS/s for one input. It takes no `--trigger` and starts at once |
 | Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line. The 2104 to 2205A, 3204 to 3206, 3224, 3424 and 3425 trigger on edges only |
 
 Samples a stream lost are reported. PicoSDK tells little of them, so WireSkein compares how many came with the time that went by: a small loss (up to a quarter of a second and 0.1 % of the length) may go unseen, and where one was cannot always be said. If samples are lost, lower the rate or use fewer inputs.
+
+One with four inputs (a 3405D) may have no `C` and `D` on USB power alone: connect the power supply that came with it to use all four.
 
 In the app the scope is in the list of devices, and the range, the coupling and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
 
