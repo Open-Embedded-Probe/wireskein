@@ -215,6 +215,10 @@ options:
                           (ScanaStudio 6 running), ppk2:[SERIAL][?source_v=3.3] (a board's current:
                           --analog I; 3.3: it feeds the board) or demo:<options> (the demo device,
                           no hardware)
+  --and                   another device at the same time: after it that one's --source and options
+                          (repeatable), into its own file (-o, else the first's name with its kind),
+                          laid onto the first's time by this computer's clock (align shifts it
+                          after); a stream without --duration runs until the others are done
   --fast FAST             oep: the rates a UART probe's link is raised to for reading back (default:
                           1.5M / 921600 / 500000 as the client's record of this port and probe says;
                           0 keeps the boot speed; RATE,RATE tries those)
@@ -446,7 +450,7 @@ options:
                           signals are read at a threshold found from their samples unless off)
 
 %% align
-usage: {PROG} align FILE --reference REFERENCE --via VIA [options]
+usage: {PROG} align FILE [options]
 
 align analog tracks to the logic ticks by a signal on both (attach/alignment.json)
 
@@ -454,6 +458,10 @@ options:
   --to TO                 another WireSkein file to align this one onto (its --reference)
   --reference REFERENCE   the logic channel (of --to, when given)
   --via VIA               this file's channel with the same signal
+  --clock                 with --to: by this computer's clock, when both were taken
+  --offset TIME           with --to: by hand, this file's start at this time of the other's (1.25ms,
+                          -300us)
+  --move TIME             with --to: by hand, so much later than it is now (-300us: earlier)
   --threshold THRESHOLD   volts for an analog --via: V, or LOW,HIGH for hysteresis
   --max-ppm MAX_PPM       with --to: how far the two clocks may differ
   --max-offset MAX_OFFSET

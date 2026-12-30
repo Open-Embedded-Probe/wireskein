@@ -1277,6 +1277,7 @@ impl Session {
             "reference.open" => Command::Ui(UiAction::OpenReference),
             "reference.close" => Command::CloseReference,
             "reference.align" => Command::AlignReference(crate::compare::AlignBy::Auto),
+            "reference.save" => Command::SaveReferenceAlignment,
             "file.reload" => Command::Reload,
             "reference.next_diff" => Command::NextDifference,
             "reference.prev_diff" => Command::PrevDifference,
@@ -4052,9 +4053,43 @@ impl Session {
                     .reference
                     .as_mut()
                     .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                // (moved by hand: how fast its clock runs against the main's stays as it was found)
+                let scale = r.scale;
                 r.align(main, &by)?;
+                if matches!(by, crate::compare::AlignBy::Offset { .. }) {
+                    r.scale = scale;
+                }
                 self.tiles.clear();
                 self.compare_again();
+            }
+            C::ShiftReference { seconds } => {
+                let hz = self.doc.as_ref().ok_or("no recording open")?.tick_hz;
+                let r = self.reference.as_ref();
+                let r = r.ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                let seconds = r.offset_s(hz) + seconds;
+                return self.apply(C::AlignReference(crate::compare::AlignBy::Offset { seconds }));
+            }
+            C::SaveReferenceAlignment => {
+                let main = self.doc.as_ref().ok_or("no recording open")?;
+                let r = self.reference.as_mut();
+                let r = r.ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                let Some(id) = main.capture_id.clone() else {
+                    return Err(crate::text::tr("ref.save_no_id", self.lang).into());
+                };
+                if r.by == crate::compare::AlignBy::File {
+                    return Ok(Outcome::None); // as its file has it already
+                }
+                let given = r.doc.save_alignment(&main.title, &id, &r.entry(main.tick_hz))?;
+                r.by = crate::compare::AlignBy::File;
+                if let Some((name, bytes)) = given {
+                    return Ok(Outcome::File {
+                        name,
+                        mime: "application/zip",
+                        bytes,
+                        origin: r.doc.origin.clone(),
+                        overwrite: false,
+                    });
+                }
             }
             C::SetDiffTolerance { seconds } => {
                 if seconds.is_some_and(|t| !t.is_finite() || t < 0.0) {

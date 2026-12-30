@@ -255,6 +255,12 @@ pub enum Command {
     },
     /// the reference aligned again, another way (a pair of markers, an offset by hand)
     AlignReference(crate::compare::AlignBy),
+    /// the reference moved by hand, so much later than it is now (seconds; below 0: earlier)
+    ShiftReference {
+        seconds: f64,
+    },
+    /// how the reference is aligned kept in its file (`attach/alignment.json`), for when both are opened again
+    SaveReferenceAlignment,
     /// how long the main recording and the reference may disagree on a line before it is a difference, in seconds
     /// (None: `compare::DIFF_TOLERANCE_SAMPLES` of the coarser rate); the differences found again
     SetDiffTolerance {
@@ -1070,6 +1076,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "reference.align",
         "Align the compared recording again",
         "比較対象の位置を合わせ直す",
+        None,
+    ),
+    c(
+        "reference.save",
+        "Keep how the compared recording is aligned in its file",
+        "比較対象の位置合わせをファイルに保存",
         None,
     ),
     c(

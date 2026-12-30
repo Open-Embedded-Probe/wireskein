@@ -711,6 +711,7 @@ impl Discovery {
             order.reverse();
         }
         let seconds = n as f64 / tick;
+        ctl.starting();
         let t0 = Instant::now();
         let halt = || order.iter().for_each(|a| drop(run(*a, false)));
         let wait = |analog: bool, until: &dyn Fn(u8) -> bool| -> Result<()> {
@@ -916,6 +917,7 @@ impl Discovery {
             stage: Stage::Taking,
             on_loss_stop: req.on_loss_stop,
         };
+        ctl.starting();
         u.logic_run(true)?;
         let (got, failed) = std::thread::scope(|s| {
             let reader = s.spawn(|| {

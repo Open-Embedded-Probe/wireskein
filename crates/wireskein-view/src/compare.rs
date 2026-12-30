@@ -137,6 +137,17 @@ impl Reference {
             width: vp.width,
         }
     }
+    /// How its ticks map onto the main one's, as its file keeps it (`attach/alignment.json`'s `files`,
+    /// wireskein-format §5.1.1; `main_hz`: the main's ticks a second).
+    pub fn entry(&self, main_hz: f64) -> wireskein_io::j::J {
+        let mut e = wireskein_io::j::J::dict();
+        e.set("offset_ticks", self.offset);
+        e.set("scale", self.scale);
+        let clock = matches!(self.by, AlignBy::Clock | AlignBy::Wall);
+        e.set("method", if clock { "clock" } else { "manual" });
+        e.set("offset_us", self.offset / main_hz * 1e6);
+        e
+    }
     /// The reference's tick 0 on the main one's time, seconds (`main_hz`: the main's ticks a second).
     pub fn offset_s(&self, main_hz: f64) -> f64 {
         self.offset / main_hz

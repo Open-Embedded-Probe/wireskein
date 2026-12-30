@@ -328,6 +328,7 @@ impl LiveBuild {
                 ticks: expected.max(1),
                 tick0: Some(0),
                 start_ns: None,
+                start_unix_ns: None,
                 trigger_tick: None,
             }],
             part: 0,

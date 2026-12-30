@@ -174,12 +174,14 @@ A channel of any `encoding` may have the optional key `acquisition` (an object).
 
 ### 3.3 `meta` keys
 
-There is the capture's `meta` (the whole) and each part's `meta`. Any keys may be included. The keys whose meaning WireSkein defines are below. `start_ns`, `start_uncertainty_ns`, `trigger_tick` and `time_base_slipped` go in the **part's** `meta` (that part's tick 0, in that part's ticks); `probe` goes in the capture's `meta` (what differs per part, such as `generation`, may also go in the part's `meta.probe`).
+There is the capture's `meta` (the whole) and each part's `meta`. Any keys may be included. The keys whose meaning WireSkein defines are below. `start_ns`, `start_uncertainty_ns`, `trigger_tick` and `time_base_slipped` go in the **part's** `meta`, as do `start_unix_ns` and `start_unix_uncertainty_ns` (that part's tick 0, in that part's ticks); `probe` goes in the capture's `meta` (what differs per part, such as `generation`, may also go in the part's `meta.probe`).
 
 | Key | Meaning |
 | --- | --- |
 | `start_ns` | Time of tick 0 on the probe's clock (ns since boot, integer) (OEP section's `start_ns`; an estimate) |
 | `start_uncertainty_ns` | Uncertainty of `start_ns` (±ns; OEP section's `start_uncertainty_ns`; a guide, not a guarantee) |
+| `start_unix_ns` | Time of tick 0 on the computer's clock (ns since the Unix epoch, integer), of a device that has no clock of its own to tell it by (`start_ns` is not there then). Worked out from what the computer saw of the capture: when it told the device to start, when its samples came |
+| `start_unix_uncertainty_ns` | Uncertainty of `start_unix_ns` (±ns): half the time the start can lie in by what was seen. Up to a few milliseconds for a device that streams, more for one that waits for a trigger |
 | `trigger_tick` | Trigger position, in ticks (integer). In OEP, the logic section's `trigger_index` (tick 0 is the section's sample 0, so it is the tick as is). When there is no trigger, the key itself is omitted. The trigger position of an analog track is that channel's `acquisition.trigger_index` (a sample number of that channel) |
 | `time_base_slipped` | `true`: the probe knows that sample times were delayed (OEP section flags bit 2). When there is no delay, the key itself is omitted |
 | `boot_id` | The boot of `start_ns`'s clock (OEP core §7.7), to match lines on the probe's clock ([Run format](run-format.md) §2.4) when there is no `probe.clock` |
@@ -344,7 +346,7 @@ Correction:
 
 #### 5.1.1 Alignment to another file (`files`)
 
-For viewing captures taken at the same time by different probes on one time axis. Neither original file is rewritten; a correspondence to the reference file is added to the `alignment.json` of the file being aligned.
+For viewing captures taken at the same time by different devices on one time axis. Each device's recording stays a file of its own. Neither original file is rewritten; a correspondence to the reference file is added to the `alignment.json` of the file being aligned.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -357,9 +359,11 @@ Correspondence:
 | `capture_id` | string | The `id` (§3) in the reference file's `capture.json`. To avoid confusing it with a different file of the same name |
 | `offset_ticks` | number | a (ticks of the reference file) |
 | `scale` | number | b (reference tick ÷ this file's tick; includes the drift between the two clocks) |
-| `reference` | string | The matched logic channel in the reference file |
-| `via` | string | The channel in this file that captured the same signal |
-| `method`, `matched`, `residual_ticks`, etc. | — | Same as §5.1 |
+| `method` | string | How it was found: `"edges"` (the edges of a signal in both), `"clock"` (the computer's clock when each was taken: `start_unix_ns`, or `start_ns` with `probe.clock`, §3.3), `"manual"` (set by hand) |
+| `reference` | string | The matched logic channel in the reference file (`edges`) |
+| `via` | string | The channel in this file that captured the same signal (`edges`) |
+| `uncertainty_us` | number (optional) | How far off the start may be (±µs, `clock`) |
+| `matched`, `residual_ticks`, etc. | — | Same as §5.1 |
 
 - Logic tick t of this file corresponds to tick `a + b × t` of the reference file.
 - Analog channels of this file are first aligned to this file's logic tick with the `channels` correction (if any), and then this correspondence is applied.

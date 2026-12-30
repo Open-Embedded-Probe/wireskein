@@ -498,6 +498,7 @@ impl Kit {
             on_loss_stop: req.on_loss_stop,
         };
         // measuring first, then the board's supply: its start is in the recording
+        ctl.starting();
         self.send(&[MEASURE])?;
         self.send(&[POWER, 1])?;
         let link = &mut self.link.rx;

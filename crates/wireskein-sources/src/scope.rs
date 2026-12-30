@@ -298,11 +298,14 @@ impl ScopeDevice {
     fn acquire(&self, l: &mut Link, seconds: f64, req: &Request, ctl: &Ctl) -> Result<()> {
         let t0 = Instant::now();
         if self.at.held {
+            // (what it holds was taken before now: when, it does not say)
+            ctl.taken_before();
             if !self.maker.stopped(l)? {
                 self.stop(l)?;
             }
             return Ok(());
         }
+        ctl.starting();
         self.maker.single(l)?;
         // it was stopped before, perhaps: a stop counts once it has been seen to run, or has had the time to
         let settle = 0.5 + seconds;

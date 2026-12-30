@@ -10,7 +10,7 @@ use wireskein_view::document::{Document, Source};
 use wireskein_view::layout::LaneKind;
 use wireskein_view::scene::LaneContent;
 use wireskein_view::shapes::Seg;
-use wireskein_view::{Session, Tick};
+use wireskein_view::{Outcome, Session, Tick};
 
 const V: ViewId = ViewId(1);
 
@@ -297,6 +297,31 @@ fn aligned_by_the_wall_clock_markers_the_files_and_by_hand() {
     }))
     .unwrap();
     assert!((s.reference.as_ref().unwrap().offset - 4000.0).abs() < 1e-9);
+    // moved by hand from there, and kept in its own file: aligned so when both are opened again
+    s.apply(Command::ShiftReference { seconds: 0.001 }).unwrap();
+    let at = s.reference.as_ref().unwrap().offset;
+    assert!((at - 5000.0).abs() < 1e-6, "{at}");
+    let Outcome::File { bytes, .. } = s.apply(Command::SaveReferenceAlignment).unwrap() else {
+        panic!("one held in memory is given to keep");
+    };
+    s.apply(Command::OpenReferenceBytes {
+        name: "c.wireskein".into(),
+        bytes: bytes.to_vec(),
+    })
+    .unwrap();
+    let r = s.reference.as_ref().unwrap();
+    assert_eq!((r.by.clone(), r.offset), (AlignBy::File, at));
+    // (one on a disk: into its file)
+    let there = || Command::OpenReference {
+        path: path.to_string_lossy().into(),
+    };
+    s.apply(there()).unwrap();
+    s.apply(Command::ShiftReference { seconds: -0.0005 }).unwrap();
+    let at = s.reference.as_ref().unwrap().offset;
+    s.apply(Command::SaveReferenceAlignment).unwrap();
+    s.apply(there()).unwrap();
+    let r = s.reference.as_ref().unwrap();
+    assert_eq!((r.by.clone(), r.offset), (AlignBy::File, at));
     // the files' alignment: the reference says its tick t is the main's 123 + 0.5 t
     let mut aligned = ref_cap(json!({}));
     aligned.id = Some("cd".repeat(16));

@@ -1720,8 +1720,7 @@ export function ComparePanel() {
   const [mainM, setMainM] = createSignal<number | null>(null);
   const [refM, setRefM] = createSignal<number | null>(null);
   const nudge = (k: number) => {
-    const x = r();
-    if (x) cmd({ AlignReference: { Offset: { seconds: x.offset_s + k * 1e-6 } } });
+    if (r()) cmd({ ShiftReference: { seconds: k * 1e-6 } });
   };
   return (
     <Show when={st()?.doc} fallback={<None />}>
@@ -1777,7 +1776,10 @@ export function ComparePanel() {
             </div>
             <div class="row">
               {t('ref.nudge')}{' '}
-              <For each={[-1000, -1, 1, 1000]}>{(k) => <button onClick={() => nudge(k)}>{k > 0 ? '+' : ''}{k} µs</button>}</For>
+              <For each={[-1000, -1, 1, 1000]}>{(k) => <button onClick={() => nudge(k)}>{k > 0 ? '+' : ''}{k} µs</button>}</For>{' '}
+              <button data-ref-save disabled={x().by === 'file'} title={t('ref.save_hint')} onClick={() => cmd('SaveReferenceAlignment')}>
+                {t('ref.save')}
+              </button>
             </div>
             <div class="row">
               {t('ref.main_marker')}{' '}

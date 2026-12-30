@@ -517,6 +517,7 @@ fn start(id: &str, req: &Request) -> Result<Message> {
 impl SaleaeDevice {
     async fn take(&self, req: &Request, ctl: &Ctl, dir: &Path) -> Result<Acquired> {
         let s = Server::connect(self.port, Duration::from_secs(2)).await?;
+        ctl.starting();
         let started = s
             .soon("StartCapture", start(&self.seen.id, req)?, Duration::from_secs(60))
             .await?;

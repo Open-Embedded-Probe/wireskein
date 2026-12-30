@@ -473,6 +473,7 @@ impl IkaDevice {
 
     /// The capture started, and waited for until it is over.
     fn run(&self, s: &mut Server, req: &Request, ctl: &Ctl) -> Result<Took> {
+        ctl.starting();
         s.say("start_capture", self.order(req)?)?;
         let mine = s.id;
         let t0 = Instant::now();

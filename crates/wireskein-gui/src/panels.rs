@@ -635,10 +635,19 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         ui.label(t("ref.nudge"));
         for (k, d) in [("◀◀", -10.0), ("◀", -1.0), ("▶", 1.0), ("▶▶", 10.0)] {
             if ui.small_button(k).clicked() {
-                cmds.push(Command::AlignReference(AlignBy::Offset {
-                    seconds: r.offset / hz + d * step / 10.0,
-                }));
+                cmds.push(Command::ShiftReference {
+                    seconds: d * step / 10.0,
+                });
             }
+        }
+        // what was found or set kept in its file
+        let new = r.by != AlignBy::File;
+        if ui
+            .add_enabled(new, egui::Button::new(t("ref.save")))
+            .on_hover_text(t("ref.save_hint"))
+            .clicked()
+        {
+            cmds.push(Command::SaveReferenceAlignment);
         }
     });
     // by a marker in each on the same event

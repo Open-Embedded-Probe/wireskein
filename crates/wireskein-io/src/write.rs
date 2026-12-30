@@ -19,7 +19,14 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// A part's own facts (wireskein-format §3.3): in a part's meta, not the capture's.
-pub const PART_META: [&str; 4] = ["start_ns", "start_uncertainty_ns", "trigger_tick", "time_base_slipped"];
+pub const PART_META: [&str; 6] = [
+    "start_ns",
+    "start_uncertainty_ns",
+    "start_unix_ns",
+    "start_unix_uncertainty_ns",
+    "trigger_tick",
+    "time_base_slipped",
+];
 /// a fraction's numerator and denominator stay exact as JavaScript numbers (§3)
 const MAX_TERM: i128 = (1 << 53) - 1;
 /// a channel's data is deflated unless its first MiB does not shrink by a tenth

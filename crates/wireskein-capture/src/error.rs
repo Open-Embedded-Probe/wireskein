@@ -35,6 +35,22 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// The same, said of `what` (one of several devices: its source).
+    pub fn of(self, what: &str) -> Error {
+        let at = |s: String| format!("{what}: {s}");
+        match self {
+            Error::Value(s) => Error::Value(at(s)),
+            Error::NotFound(s) => Error::NotFound(at(s)),
+            Error::Timeout(s) => Error::Timeout(at(s)),
+            Error::Io(s) => Error::Io(at(s)),
+            Error::Connection(s) => Error::Connection(at(s)),
+            Error::Protocol(s) => Error::Protocol(at(s)),
+            Error::Runtime(s) => Error::Runtime(at(s)),
+        }
+    }
+}
+
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Error {
         Error::Io(e.to_string())

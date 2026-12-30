@@ -293,6 +293,83 @@ def save_between(path: str | Path, reference_path: str | Path, entry: dict) -> d
     return doc
 
 
+def start_unix(meta: dict, part: dict) -> tuple[int, int | None] | None:
+    """When tick 0 of a part was on this computer's clock: (ns since 1970, how far off that may be or None). By the
+    time written for a device without a clock (`start_unix_ns`), or a probe's own (`start_ns`) and the readings of both
+    clocks beside it (`probe.clock`, the nearer of the two). None: not known."""
+    def own(key):
+        v = part.get(key, meta.get(key))
+        return int(v) if isinstance(v, (int, float)) else None
+    if (ns := own("start_unix_ns")) is not None:
+        return ns, own("start_unix_uncertainty_ns")
+    start, clock = own("start_ns"), (meta.get("probe") or {}).get("clock") or {}
+    seen = [r for r in (clock.get("before"), clock.get("after")) if r and "unix_ns" in r and "uptime_ns" in r]
+    if start is None or not seen:
+        return None
+    r = min(seen, key=lambda r: abs(start - r["uptime_ns"]))
+    ns = r["unix_ns"] + round((start - r["uptime_ns"]) / (1 + (clock.get("rate_ppm") or 0.0) * 1e-6))
+    off = [x for x in (r.get("uncertainty_ns"), own("start_uncertainty_ns")) if x is not None]
+    return ns, sum(off) if off else None
+
+
+def _head(path: str | Path) -> tuple[float, tuple[int, int | None] | None]:
+    """A recording's ticks a second, and its start on the computer's clock."""
+    from . import _fileformat as fileformat
+    h = fileformat.read_header(path)
+    if len(h["parts"]) > 1:
+        raise ValueError(f"{path}: in {len(h['parts'])} parts: one in a single part is laid onto another")
+    n, d = h["tick_hz"]
+    return n / d, start_unix(h.get("meta") or {}, h["parts"][0].get("meta") or {})
+
+
+def _entry(main: float, own: float, offset_s: float, scale: float | None, method: str) -> dict:
+    return {"offset_ticks": offset_s * main, "scale": main / own if scale is None else scale, "method": method,
+            "offset_us": offset_s * 1e6}
+
+
+def by_clock(path: str | Path, reference_path: str | Path) -> dict:
+    """How `path`'s ticks map onto `reference_path`'s by this computer's clock (wireskein-format §5.1.1), both taken by
+    it, or by computers whose clocks agree: the entry for save_between. ValueError: when one of them was taken is not
+    in it."""
+    (own, b), (main, a) = _head(path), _head(reference_path)
+    for p, at in ((reference_path, a), (path, b)):
+        if at is None:
+            raise ValueError(f"{p}: when it was taken is not in it")
+    e = _entry(main, own, (b[0] - a[0]) * 1e-9, None, "clock")
+    if a[1] is not None and b[1] is not None:
+        e["uncertainty_us"] = (a[1] + b[1]) * 1e-3
+    return e
+
+
+def by_hand(path: str | Path, reference_path: str | Path, at: float | None = None, by: float | None = None) -> dict:
+    """The entry for save_between of `path` put on `reference_path`'s time by hand: its tick 0 `at` this time of the
+    other's (seconds), or moved `by` so much later than it is now (below 0: earlier) - from the alignment it holds, else
+    the clock's, else both starts together. The ratio of the two clocks stays as it was."""
+    (own, _), (main, _) = _head(path), _head(reference_path)
+    now = ((load(path) or {}).get("files") or {}).get(Path(reference_path).name)
+    if now and now.get("capture_id") != capture_id(reference_path):
+        now = None
+    if at is None:
+        if now:
+            at = now["offset_ticks"] / main
+        else:
+            try:
+                at = by_clock(path, reference_path)["offset_us"] * 1e-6
+            except ValueError:
+                at = 0.0
+        at += by or 0.0
+    return _entry(main, own, at, now and now.get("scale"), "manual")
+
+
+def said(path: str | Path, reference_path: str | Path, entry: dict) -> str:
+    """What an alignment by the clock or by hand comes to, as `wireskein align` prints it."""
+    how = "by hand"
+    if entry["method"] == "clock":
+        u = entry.get("uncertainty_us")
+        how = "by this computer's clock" + (f", to +-{u:.3f} us" if u is not None else "")
+    return f"{path} onto {Path(reference_path).name}: tick 0 at {entry['offset_us']:+.3f} us, {how}"
+
+
 def apply(cap: Capture, alignment: dict) -> Capture:
     """The capture with its analog channels on the aligned time (a new Capture;
     the logic channels and `cap` are not changed)."""

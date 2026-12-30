@@ -796,6 +796,8 @@ pub struct Ctl {
     room: Option<Arc<crate::room::Room>>,
     /// what ran out, when that ended it: shared by every copy
     ended: Arc<std::sync::OnceLock<crate::room::Full>>,
+    /// what was seen of it as it went, for when it began (`when`): shared by every copy
+    seen: Arc<std::sync::Mutex<crate::when::Seen>>,
 }
 
 impl Ctl {
@@ -877,7 +879,26 @@ impl Ctl {
         }
         self
     }
+    fn see(&self, f: impl FnOnce(&mut crate::when::Seen)) {
+        if let Ok(mut s) = self.seen.lock() {
+            f(&mut s)
+        }
+    }
+    /// The device is told to start now: a driver says so just before it tells it, so that the time of its first
+    /// sample is known the nearer (`when`; without it, from when the capture was asked for).
+    pub fn starting(&self) {
+        self.see(|s| s.starting())
+    }
+    /// What it gives was taken before it was asked for (a trace an oscilloscope holds): when is not known.
+    pub fn taken_before(&self) {
+        self.see(|s| *s = Default::default())
+    }
+    /// Its first samples are here.
+    pub(crate) fn heard(&self) {
+        self.see(|s| s.heard())
+    }
     pub fn tell(&self, p: &Progress) {
+        self.see(|s| s.looked(p.stage));
         if !self.stopped()
             && let Some(why) = self.room.as_ref().and_then(|r| r.full())
         {
@@ -991,6 +1012,11 @@ pub fn find_firmware(kind: &str, need: &FirmwareNeed) -> Result<PathBuf> {
 /// no duration made one until stopped, and its record put in the result (`soft::finish`).
 pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Open, ctl: &Ctl) -> Result<Acquired> {
     req.check()?;
+    capture_open(driver.open(address, how)?, req, ctl)
+}
+
+/// One capture from a device already open, which is closed whatever it ended in (`capture_with`; `req` checked).
+pub fn capture_open(mut dev: Box<dyn Device>, req: &Request, ctl: &Ctl) -> Result<Acquired> {
     let (req, ctl, soft) = match &req.soft_trigger {
         Some(t) => {
             let mut r = req.clone();
@@ -1014,8 +1040,12 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
         }
         _ => ctl,
     };
-    let mut dev = driver.open(address, how)?;
-    let got = dev.capture(&req, &ctl);
+    ctl.starting();
+    let mut got = dev.capture(&req, &ctl);
+    if let Ok(g) = &mut got {
+        let seen = ctl.seen.lock().map(|s| s.clone()).unwrap_or_default();
+        crate::when::stamp(g, &seen, req.mode == crate::request::Mode::Stream);
+    }
     let closed = dev.close();
     let got = match &soft {
         Some(run) => crate::soft::finish(got, run, req.rate_hz as f64),

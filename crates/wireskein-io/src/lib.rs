@@ -14,6 +14,7 @@
 //! it. JSON as Python holds it (`j`: dicts in their keys' order) and numbers as Python writes them (`pyfmt`), shared
 //! by the crates that answer as Python does.
 
+pub mod alignment;
 pub mod attach;
 pub mod csv;
 pub mod j;

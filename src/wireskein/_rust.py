@@ -800,6 +800,14 @@ def capture_file(source: str, request: dict, out, note: str | None = None,
     return [(bool(e), t) for e, t in json.loads(text)], bool(failed), bool(stopped)
 
 
+def capture_files(jobs: list[dict]) -> tuple[list[tuple[list, bool]], bool]:
+    """Several captures at the same time ([{source, request: as _request_doc gives it, out, note}]), each written to
+    its file, the later ones laid onto the first by this computer's clock: ([(its lines, [(on stderr, text)], whether
+    it failed)], whether Ctrl-C stopped them)."""
+    text, stopped = core().capture_files(json.dumps(jobs), "wireskein capture")
+    return [([(bool(e), t) for e, t in lines], bool(failed)) for lines, failed in json.loads(text)], bool(stopped)
+
+
 def oep_capture(target: str, req) -> tuple[dict, list]:
     """One capture from an OEP probe by wireskein-oep (as oep-client-python's acquire.capture_at), the oep kind's
     driver: (the document, the channels' data)."""

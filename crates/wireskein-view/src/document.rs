@@ -41,6 +41,9 @@ impl DLine {
     }
 }
 
+/// A file given to the user to keep: its name and its bytes.
+pub type Given = (String, Arc<Vec<u8>>);
+
 /// Where a recording came from (to open another of its parts).
 #[derive(Clone)]
 pub enum Source {
@@ -74,6 +77,8 @@ pub struct PartInfo {
     pub tick0: Option<Tick>,
     /// the probe's clock at its tick 0, ns since its boot
     pub start_ns: Option<i64>,
+    /// this computer's clock at its tick 0, ns since 1970, of a device that has none of its own
+    pub start_unix_ns: Option<i64>,
     pub trigger_tick: Option<Tick>,
 }
 
@@ -270,6 +275,7 @@ impl Document {
                 ticks: p.ticks,
                 tick0: p.tick0,
                 start_ns: p.meta.get("start_ns").and_then(|v| v.as_i64()),
+                start_unix_ns: p.meta.get("start_unix_ns").and_then(|v| v.as_i64()),
                 trigger_tick: p.meta.get("trigger_tick").and_then(|v| v.as_i64()),
             })
             .collect();
@@ -572,6 +578,7 @@ impl Document {
                 ticks: n,
                 tick0: Some(0),
                 start_ns: None,
+                start_unix_ns: None,
                 trigger_tick: None,
             }],
             part: 0,
@@ -732,8 +739,12 @@ impl Document {
     /// The wall clock at the part's tick 0, ns since 1970-01-01 UTC: from a reading of `meta.probe.clock` (`before`
     /// or `after`, the nearer to the part's start) that has the host's `unix_ns` beside the probe's `uptime_ns`,
     /// as unix_ns + (start_ns − uptime_ns), the probe's ns turned into the host's by `rate_ppm` when given
-    /// (wireskein-format §3.3). None without `unix_ns` or `start_ns`.
+    /// (wireskein-format §3.3); of a device without a clock, the time written for it (`start_unix_ns`). None without
+    /// either.
     pub fn wall_ns(&self) -> Option<i64> {
+        if let Some(ns) = self.part_info().start_unix_ns {
+            return Some(ns);
+        }
         let start = self.part_info().start_ns?;
         let clock = self.meta.get("probe")?.get("clock")?;
         let reading = ["before", "after"]
@@ -1490,6 +1501,43 @@ impl Document {
             unreachable!()
         };
         Ok((wireskein_file(name), new))
+    }
+
+    /// How this recording's ticks map onto another's (`main`: its name, `id`: its capture's) kept in its file
+    /// (`attach/alignment.json`, wireskein-format §5.1.1), the alignments to others as they were. Some: the new file
+    /// of one held in memory, to be kept by the user (`save_markers_bytes`).
+    pub fn save_alignment(&mut self, main: &str, id: &str, entry: &J) -> Result<Option<Given>, String> {
+        use wireskein_io::alignment;
+        let was = self.alignment.as_ref().map(|v| J::parse(&v.to_string())).transpose()?;
+        let doc = alignment::with(was, main, id, entry);
+        let text = alignment::text(&doc);
+        let given = match &mut self.source {
+            #[cfg(feature = "native")]
+            Source::Path(path) => {
+                if self.kind != Some(wireskein_io::Kind::WireSkein) {
+                    return Err("an alignment is kept in a WireSkein file only (convert it to one)".into());
+                }
+                // (what else its file has by now stays: only this entry is written)
+                let same = self.disk.is_none() || self.disk == DiskStamp::of(path);
+                wireskein_io::markers::put(path, wireskein_io::markers::ALIGNMENT, text.as_bytes())?;
+                if same {
+                    self.disk = DiskStamp::of(path);
+                }
+                None
+            }
+            Source::Bytes { name, bytes } => {
+                if self.kind != Some(wireskein_io::Kind::WireSkein) {
+                    return Err("an alignment is kept in a WireSkein file only (convert it to one)".into());
+                }
+                let entry = wireskein_io::markers::ALIGNMENT;
+                let new = Arc::new(wireskein_io::markers::put_bytes(bytes, name, entry, text.as_bytes())?);
+                *bytes = new.clone();
+                Some((wireskein_file(name), new))
+            }
+            _ => return Err("an alignment is kept in a file (save the recording first)".into()),
+        };
+        self.alignment = serde_json::from_str(&text).ok();
+        Ok(given)
     }
 
     /// A note appended to the file's log (feature `native`, a WireSkein file on a disk; notes are never rewritten).

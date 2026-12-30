@@ -5,9 +5,10 @@ use crate::{Args, Takes, emit, fail, names, thresholds, usage_error};
 use std::path::Path;
 use std::process::ExitCode;
 use wireskein_analysis::{align, split, states};
+use wireskein_io::alignment;
 use wireskein_io::j::{J, py_str};
 use wireskein_io::jd;
-use wireskein_io::markers::{dumps_indent, put, read_header};
+use wireskein_io::markers::{dumps_indent, put};
 use wireskein_io::pyfmt::g;
 
 /// A share as Python's `{x:W.P%}`.
@@ -499,61 +500,6 @@ pub fn annotate(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-const ALIGN_FORMAT: &str = "wireskein-alignment/1";
-const ALIGN_NAME: &str = "alignment.json";
-
-/// The alignment stored in a WireSkein file, or None (Python's `align.load`).
-fn align_load(path: &Path) -> Result<Option<J>, String> {
-    let got = wireskein_io::markers::entries(path, &format!("attach/{ALIGN_NAME}"))?;
-    let Some((_, d)) = got.into_iter().find(|(n, _)| *n == format!("attach/{ALIGN_NAME}")) else {
-        return Ok(None);
-    };
-    if d.is_empty() {
-        return Ok(None);
-    }
-    let doc = J::parse(&String::from_utf8_lossy(&d))?;
-    if doc.get("format").s() != Some(ALIGN_FORMAT) {
-        return Err(format!(
-            "{}: alignment format {}, this version reads {}",
-            path.display(),
-            doc.get("format").repr(),
-            J::from(ALIGN_FORMAT).repr()
-        ));
-    }
-    Ok(Some(doc))
-}
-
-/// Store it as attach/alignment.json (Python's `align.save`: the alignments to other files kept).
-fn align_save(path: &Path, mut doc: J) -> Result<(), String> {
-    if let Some(old) = align_load(path)?
-        && old.get("files").truthy()
-        && !doc.has("files")
-    {
-        doc.set("files", old.get("files").clone());
-    }
-    put(
-        path,
-        &format!("attach/{ALIGN_NAME}"),
-        ascii(&dumps_indent(&doc)).as_bytes(),
-    )
-}
-
-/// JSON text as Python's json.dumps writes it by default (ensure_ascii).
-fn ascii(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            let mut b = [0u16; 2];
-            for u in c.encode_utf16(&mut b) {
-                out += &format!("\\u{u:04x}");
-            }
-        }
-    }
-    out
-}
-
 fn one_part(path: &Path) -> Result<(wireskein_io::Capture, usize), String> {
     let cap = wireskein_io::read(path)?;
     if cap.parts.len() != 1 {
@@ -578,14 +524,34 @@ pub fn align(args: &[String]) -> ExitCode {
             "--max-ppm",
             "--max-offset",
             "--apply-to",
+            "--offset",
+            "--move",
         ],
-        flags: &["--save"],
+        flags: &["--save", "--clock"],
         lists: &[],
     };
-    let a = match Args::parse(args, &takes) {
+    // (`--move -300us`: the time before 0 is its value, not an option)
+    let mut joined: Vec<String> = vec![];
+    for a in args {
+        let below = a.starts_with('-') && a[1..].starts_with(|c: char| c.is_ascii_digit() || c == '.');
+        match joined.last_mut() {
+            Some(o) if below && ["--move", "--offset"].contains(&o.as_str()) => *o += &format!("={a}"),
+            _ => joined.push(a.clone()),
+        }
+    }
+    let a = match Args::parse(&joined, &takes) {
         Ok(a) => a,
         Err(e) => return usage_error("align", &e),
     };
+    let by: Vec<&str> = (["--clock", "--offset", "--move"].into_iter())
+        .filter(|o| a.has(o) || a.get(o).is_some())
+        .collect();
+    if let Some(o) = by.first() {
+        return match laid(o, &by, &a) {
+            Ok(code) => code,
+            Err(e) => fail("align", &e),
+        };
+    }
     let ([file], Some(reference), Some(via)) = (a.pos.as_slice(), a.get("--reference"), a.get("--via")) else {
         return usage_error("align", "give FILE, --reference and --via");
     };
@@ -598,6 +564,51 @@ pub fn align(args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("align", &e),
     }
+}
+
+/// `align FILE --to A` by the clock (--clock) or by hand (--offset, --move): `o` the way given, `by` all of them.
+fn laid(o: &str, by: &[&str], a: &Args) -> Result<ExitCode, String> {
+    let given = ["--reference", "--via", "--threshold"]
+        .into_iter()
+        .find(|k| a.get(k).is_some());
+    if let Some(not) = given.or(by.get(1..).and_then(|b| b.last().copied())) {
+        return Ok(usage_error("align", &format!("argument {o}: not with {not}")));
+    }
+    let [file] = a.pos.as_slice() else {
+        return Ok(usage_error("align", "give one FILE"));
+    };
+    let Some(to) = a.get("--to") else {
+        return Ok(usage_error("align", &format!("argument {o}: with --to")));
+    };
+    let (path, to) = (Path::new(file), Path::new(to));
+    let e = if o == "--clock" {
+        alignment::by_clock(path, to)?
+    } else {
+        let t = a.get(o).unwrap_or_default().trim();
+        let (sign, size) = match t.strip_prefix('-') {
+            Some(r) => (-1.0, r),
+            None => (1.0, t.strip_prefix('+').unwrap_or(t)),
+        };
+        let Some(s) = crate::time_of(size).map(|s| s * sign) else {
+            return Ok(usage_error("align", &format!("argument {o}: not a time: {size}")));
+        };
+        let hand = if o == "--offset" {
+            alignment::Hand::At(s)
+        } else {
+            alignment::Hand::By(s)
+        };
+        alignment::by_hand(path, to, hand)?
+    };
+    println!("{}", alignment::said(path, to, &e));
+    if a.has("--save") {
+        alignment::save_between(path, to, &e)?;
+        println!(
+            "saved in attach/{} (files: {})",
+            alignment::NAME,
+            alignment::name_of(to)
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn align_file(path: &Path, reference: &str, via: &str, a: &Args, max_ppm: f64) -> Result<(), String> {
@@ -654,10 +665,7 @@ fn align_file(path: &Path, reference: &str, via: &str, a: &Args, max_ppm: f64) -
         )?;
         let e = wireskein_analysis::align::entry_of(&e, true);
         let f = |k: &str| e.get(k).f().unwrap_or(f64::NAN);
-        let to_name = to
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let to_name = alignment::name_of(to);
         println!(
             "{} onto {to_name}: tick 0 at {:+.3} us, clock {:+.2} +- {:.2} ppm, {}/{} edges matched, residual {:.3} us",
             path.display(),
@@ -669,21 +677,8 @@ fn align_file(path: &Path, reference: &str, via: &str, a: &Args, max_ppm: f64) -
             f("residual_ticks") / rcap.rate() * 1e6
         );
         if a.has("--save") {
-            let id = read_header(to)?.get("id").clone();
-            if !id.truthy() {
-                return Err(format!("{}: its capture has no id", to.display()));
-            }
-            let mut doc = align_load(path)?.unwrap_or_else(|| jd! {"format" => ALIGN_FORMAT, "channels" => J::dict()});
-            let mut x = jd! {"capture_id" => id};
-            for (k, v) in e.items() {
-                x.set(k, v.clone());
-            }
-            if !doc.has("files") {
-                doc.set("files", J::dict());
-            }
-            doc.get_mut("files").unwrap().set(&to_name, x);
-            align_save(path, doc)?;
-            println!("saved in attach/{ALIGN_NAME} (files: {to_name})");
+            alignment::save_between(path, to, &e)?;
+            println!("saved in attach/{} (files: {to_name})", alignment::NAME);
         }
         return Ok(());
     }
@@ -749,8 +744,8 @@ fn align_file(path: &Path, reference: &str, via: &str, a: &Args, max_ppm: f64) -
         for n in &names {
             chans.set(n, c.clone());
         }
-        align_save(path, jd! {"format" => ALIGN_FORMAT, "channels" => chans})?;
-        println!("saved as attach/{ALIGN_NAME}");
+        alignment::save(path, jd! {"format" => alignment::FORMAT, "channels" => chans})?;
+        println!("saved as attach/{}", alignment::NAME);
     }
     Ok(())
 }

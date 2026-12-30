@@ -273,6 +273,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ref.main_marker", "Marker here", "この記録のマーカー"),
     ("ref.ref_marker", "Its marker", "比較対象のマーカー"),
     ("ref.nudge", "Move by", "ずらす量"),
+    ("ref.save", "Keep in its file", "ファイルに保存"),
+    (
+        "ref.save_hint",
+        "Its place on this time kept in the compared recording's file: opened together again, they are aligned so. \
+         No sample is changed.",
+        "この位置合わせを比較対象のファイルに保存します。次に一緒に開いたときも同じ位置になります。サンプルは変わりません。",
+    ),
+    (
+        "ref.save_no_id",
+        "The main recording has no id to be named by (save it as a WireSkein file first)",
+        "メインの記録に ID がないので保存できません（先に WireSkein ファイルとして保存してください）",
+    ),
     (
         "ref.between",
         "Its lines between the cursors",

@@ -174,12 +174,14 @@ UTF-8 の JSON オブジェクトです。
 
 ### 3.3 `meta` のキー
 
-取り込みデータの `meta`（全体）と、区画ごとの `meta` があります。どんなキーでも入れられます。WireSkein が意味を定めているキーは次のとおりです。`start_ns`、`start_uncertainty_ns`、`trigger_tick`、`time_base_slipped` は**区画の** `meta` に入れ（その区画の tick 0 について、その区画の tick で）、`probe` は取り込みデータの `meta` に入れます（`generation` のように区画ごとに異なるものは、区画の `meta.probe` に入れてもかまいません）。
+取り込みデータの `meta`（全体）と、区画ごとの `meta` があります。どんなキーでも入れられます。WireSkein が意味を定めているキーは次のとおりです。`start_ns`、`start_uncertainty_ns`、`trigger_tick`、`time_base_slipped`、`start_unix_ns`、`start_unix_uncertainty_ns` は**区画の** `meta` に入れ（その区画の tick 0 について、その区画の tick で）、`probe` は取り込みデータの `meta` に入れます（`generation` のように区画ごとに異なるものは、区画の `meta.probe` に入れてもかまいません）。
 
 | キー | 意味 |
 | --- | --- |
 | `start_ns` | tick 0 の時刻をプローブ時刻（起動からの ns、整数）で表したもの（OEP のセクションの `start_ns`。推定値） |
 | `start_uncertainty_ns` | `start_ns` の不確かさ（±ns。OEP のセクションの `start_uncertainty_ns`。保証ではなく目安） |
+| `start_unix_ns` | tick 0 の時刻をコンピューターの時計（Unix エポックからの ns、整数）で表したもの。自分の時計を持たないデバイスの記録に入れる（このとき `start_ns` はない）。デバイスに開始を伝えた時刻や、サンプルが届いた時刻など、取り込み中にコンピューターから見えたことから求める |
+| `start_unix_uncertainty_ns` | `start_unix_ns` の不確かさ（±ns）。開始がありうる範囲の幅の半分。ストリームで送るデバイスなら数 ms まで、トリガーを待つデバイスではそれより大きい |
 | `trigger_tick` | トリガー位置を tick で表したもの（整数）。OEP では、ロジックのセクションの `trigger_index`（tick 0 がセクションのサンプル 0 なので、そのまま tick になる）。トリガーがない場合はキー自体を省く。アナログのトラックのトリガー位置は、そのチャンネルの `acquisition.trigger_index`（そのチャンネルのサンプル番号） |
 | `time_base_slipped` | `true`: サンプルの時刻が遅れたことをプローブが把握している（OEP のセクションの flags の bit 2）。遅れがない場合はキー自体を省く |
 | `boot_id` | `start_ns` の時刻のもとになったプローブの起動（OEP core §7.7）。`probe.clock` がないときに、プローブ時刻の行（[テスト実行の形式](run-format.ja.md) §2.4）と照合するため |
@@ -343,7 +345,7 @@ UTF-8 の JSON オブジェクトです。
 
 #### 5.1.1 別のファイルへの位置合わせ（`files`）
 
-別々のプローブで同時に取った取り込みデータを、1 つの時間軸で見るためのものです。元のファイルはどちらも書き換えず、位置を合わせる側のファイルの `alignment.json` に、基準ファイルとの対応を追加します。
+別々のデバイスで同時に取った取り込みデータを、1 つの時間軸で見るためのものです。記録はデバイスごとに別のファイルのままです。元のファイルはどちらも書き換えず、位置を合わせる側のファイルの `alignment.json` に、基準ファイルとの対応を追加します。
 
 | キー | 型 | 意味 |
 | --- | --- | --- |
@@ -356,9 +358,11 @@ UTF-8 の JSON オブジェクトです。
 | `capture_id` | 文字列 | 基準ファイルの `capture.json` の `id`（§3）。同じ名前の別のファイルと取り違えないため |
 | `offset_ticks` | 数値 | a（基準ファイルの tick） |
 | `scale` | 数値 | b（基準ファイルの tick ÷ このファイルの tick。2 つのクロックのずれを含む） |
-| `reference` | 文字列 | 基準ファイルの、照合したロジックチャンネル |
-| `via` | 文字列 | このファイルの、同じ信号を取り込んだチャンネル |
-| `method`、`matched`、`residual_ticks` など | — | §5.1 と同じ |
+| `method` | 文字列 | 求め方: `"edges"`（両方にある信号のエッジ）、`"clock"`（それぞれを取り込んだときのコンピューターの時計。`start_unix_ns`、または `start_ns` と `probe.clock`、§3.3）、`"manual"`（手で指定） |
+| `reference` | 文字列 | 基準ファイルの、照合したロジックチャンネル（`edges`） |
+| `via` | 文字列 | このファイルの、同じ信号を取り込んだチャンネル（`edges`） |
+| `uncertainty_us` | 数値（省略可） | 開始時刻のずれの範囲（±µs。`clock`） |
+| `matched`、`residual_ticks` など | — | §5.1 と同じ |
 
 - このファイルのロジックの tick t は、基準ファイルの tick `a + b × t` に対応します。
 - このファイルのアナログチャンネルは、まず `channels` の補正（あれば）でこのファイルのロジックの tick に合わせ、そのうえでこの対応を適用します。

@@ -18,6 +18,8 @@
 //! - `parts`, `save`: the capture put together, and written out (wireskein-io)
 //! - `room`: a stream ended before the disk or the memory runs out
 //! - `source`: `<kind>:<address>` and the registry of kinds
+//! - `when`: when a capture began, on this computer's clock
+//! - `together`: several devices at the same time, each into its own recording
 //! - `clock`: the clock, the wait and whether there are threads (the web: the page's, in place of threads)
 //! - `demo`: the demo device (`demo:`), a counter as packed samples, streaming or kept in memory
 
@@ -42,6 +44,8 @@ pub mod source;
 pub mod spool;
 pub mod stream;
 pub mod tally;
+pub mod together;
+pub mod when;
 
 pub use driver::{Caps, Ctl, Device, Driver, Found, Hold, Open, OptionCap, OptionKind, Progress};
 pub use error::{Error, Result};

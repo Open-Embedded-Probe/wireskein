@@ -169,6 +169,9 @@ pub fn collect(
         }
         match outlet.recv_timeout(Duration::from_millis(20)) {
             Ok(c) => {
+                if chunks == 0 {
+                    ctl.heard();
+                }
                 chunks += 1;
                 bytes += c.data.len() as u64;
                 end = Some(c.at + c.data.len() as u64);

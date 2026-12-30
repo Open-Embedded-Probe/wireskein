@@ -119,11 +119,21 @@ fn taken(
     owner: &str,
 ) -> PyResult<(wireskein_capture::Acquired, Option<PyErr>)> {
     let ctl = wireskein_capture::Ctl::new();
-    let stop = ctl.stop_flag();
-    let (tell, told) = std::sync::mpsc::channel();
     let (source, req, owner) = (source.to_string(), req.clone(), owner.to_string());
+    heeding(py, ctl.stop_flag(), move || {
+        wireskein_sources::capture(&source, &req, &owner, &ctl)
+    })
+}
+
+/// `work` on a thread of its own while this one listens for Ctrl-C, which sets `stop` (`taken`).
+fn heeding<T: Send + 'static>(
+    py: Python<'_>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    work: impl FnOnce() -> wireskein_capture::Result<T> + Send + 'static,
+) -> PyResult<(T, Option<PyErr>)> {
+    let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tell.send(wireskein_sources::capture(&source, &req, &owner, &ctl));
+        let _ = tell.send(work());
     });
     // (a receiver is one thread's: lent to the closure through a lock)
     let told = std::sync::Mutex::new(told);
@@ -275,6 +285,31 @@ pub fn capture_file(
     }
     let s = wireskein_capture::said::said(&out, &req, &got, wsk);
     Ok((serde_json::json!(s.lines).to_string(), s.failed, stopped))
+}
+
+/// capture_files(jobs_json, owner) -> (told_json, stopped): the captures of `jobs` ([{source, request, out, note}]) at
+/// the same time, each written to its file and laid onto the first by the clock (`Registry::capture_files`); how each
+/// went: [[[[on stderr, text], ...], failed], ...].
+#[pyfunction]
+pub fn capture_files(py: Python<'_>, jobs_json: &str, owner: &str) -> PyResult<(String, bool)> {
+    let v: Value = serde_json::from_str(jobs_json).map_err(|e| bad(&e.to_string()))?;
+    let mut jobs = vec![];
+    for j in v.as_array().ok_or_else(|| bad("jobs: a list"))? {
+        let text = |k: &str| j.get(k).and_then(Value::as_str);
+        jobs.push(wireskein_capture::together::Job {
+            source: text("source").ok_or_else(|| bad("jobs: source"))?.into(),
+            req: request(j.get("request").unwrap_or(&Value::Null))?,
+            out: text("out").ok_or_else(|| bad("jobs: out"))?.into(),
+            note: text("note").map(String::from),
+        });
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (flag, how) = (stop.clone(), wireskein_capture::Open::new(owner));
+    let (told, stopped) = heeding(py, stop, move || {
+        wireskein_sources::builtin().capture_files(&jobs, &how, &flag)
+    })?;
+    let told: Vec<Value> = told.iter().map(|t| serde_json::json!([t.lines, t.failed])).collect();
+    Ok((serde_json::json!(told).to_string(), stopped.is_some()))
 }
 
 /// source_kinds() -> [kind]: the kinds of device known (each a driver).

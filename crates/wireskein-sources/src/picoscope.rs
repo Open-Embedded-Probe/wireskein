@@ -680,6 +680,7 @@ impl Device for Scope {
             _ => req.pretrigger.unwrap_or(0).min(n - 1),
         };
         self.unit.trigger(trigger, !self.ports.is_empty(), (before, n))?;
+        ctl.starting();
         self.unit.run(before, n - before, clock.n)?;
         self.taken(n as f64 / hz, req, ctl)?;
 

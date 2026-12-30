@@ -227,3 +227,35 @@ seconds before whatever made you stop. `wireskein-rs capture ... --soft-trigger 
 `--duration`: until stopped). The ring holds that much in memory (half of a 64 MiB ring from the CLI, so many samples of so many lines;
 Python's `ring_bytes` for more; the desktop app sizes it from the length). The desktop app's *Capture* has it as the mode *Ring (the last kept)*: a stream until
 stopped of which the length asked is kept. While it runs the stream is drawn as it comes, as a stream's (a watcher, `Ctl::watching`, is told the stream, not the window); when it stops the recording is the window kept. Over the stream a line marks where the window would start if stopped now (its last length's worth), and what would go before it is shaded, on the waveform and on the overview above it (`Session::ring_kept`, `Scene::ring_kept`, `Overview::ring_kept`).
+
+## 6. Several devices at the same time
+
+One recording holds what one device took. To see a board's current beside its buses, take both at once: give each device its own options, with `--and` between them.
+
+```sh
+wireskein capture --source oep:oep://30eda0123456 --channels SCL=GPIO1,SDA=GPIO2,BUSY=GPIO3 --rate 10M --samples 20M -o run.wireskein \
+  --and --source "ppk2:?source_v=3.3" --analog Current=I --channels BUSY=D0 --rate 100k --mode stream
+```
+
+- **All are opened first, then started together.** One that does not open stops the command before anything is taken.
+- **Each device has its own file.** The second one here is `run.ppk2.wireskein`; `-o` after its `--and` names it otherwise.
+- **A stream without `--duration` runs until the others are done.** At least one device must end by itself.
+- **One that fails does not take the others with it.** Their recordings are written, and the command exits with 1.
+
+The later files are lined up onto the first by the computer's clock, and the result is kept in them (`attach/alignment.json`). The command says how far off it may be:
+
+```
+run.ppk2.wireskein onto run.wireskein: tick 0 at -1874.210 us, by this computer's clock, to +-2310.500 us
+```
+
+A computer's clock is good to a few milliseconds here on a quiet computer, tens of them on a busy one: it sees when a device was told to start and when its samples came, not when it started. That is enough to see which transfer a rise in current belongs to when they are far apart, not when they are microseconds apart. To put it right afterwards, from the nearest to the roughest:
+
+| How | Command | Good to |
+| --- | --- | --- |
+| **A signal wired to both** (a pin the board raises: `BUSY` above) | `align run.ppk2.wireskein --to run.wireskein --reference BUSY --via BUSY --save` | a sample of the slower device |
+| **A signal on one, its effect on the other** (the current rises as `BUSY` does) | the same with `--via Current --threshold 0.02` (amperes) | as sharp as the rise is |
+| **By eye** (a peak in both) | `align run.ppk2.wireskein --to run.wireskein --move -1.2ms --save` | what you can see |
+
+`--move` shifts the whole recording from where it is now, `--offset` puts its start at a time of the other's, and `--clock` goes back to the clock. No sample is changed: only the alignment is written again.
+
+In the app, open the first file and then the other as the compared recording (**Compared**): it is drawn under the first on the same time axis.

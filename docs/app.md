@@ -323,7 +323,8 @@ These are on the ribbon's *Measure* tab. Their tables and pictures open among th
 
 *With another recording…* under the *Measure* tab's *More ▾* opens a second recording. Its lines are drawn under the ones already open, on the same time axis.
 
-- **Alignment**: where both recordings have something to go by (the probe's clock, the wall clock), they are aligned by it. Otherwise align them by a marker in each, or by a time typed.
+- **Alignment**: where both recordings have something to go by (the probe's clock, the wall clock), they are aligned by it. Otherwise align them by a marker in each, or by a time typed. The buttons beside it move the second one a little at a time.
+- **Keeping it**: *Keep in its file* writes the alignment into the second recording's own file. Opened together again, the two are aligned the same way. No sample is changed.
 - **Differences**: lines of the same name are compared, and where one is high and the other low is listed. `Alt+D` / `Alt+Shift+D` go to the difference after and before. *Tolerance* is how long they must differ to count, and *Lines compared* pairs lines whose names are not the same.
 - **Measuring and reading**: the cursors measure across the two recordings. The second is analyzed too, and what was read is under its lines.
 

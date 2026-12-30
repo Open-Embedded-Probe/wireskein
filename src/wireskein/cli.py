@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import math
 import os
@@ -737,6 +738,12 @@ def _time(text: str) -> float:
     return x
 
 
+def _shift(text: str) -> float:
+    """A time that may be before 0 ("-300us"), in seconds."""
+    t = text.strip()
+    return -_time(t[1:]) if t[:1] == "-" else _time(t.removeprefix("+"))
+
+
 def annotate_cmd(args) -> None:
     from . import annotate
     hints = hint_or_saved(args.hint, args.file)
@@ -760,6 +767,26 @@ def annotate_cmd(args) -> None:
 
 def align_cmd(args) -> None:
     from . import align
+    by = [n for n in ("clock", "offset", "move") if getattr(args, n) not in (None, False)]
+    if by:                                                    # by the clock or by hand: no signal looked at
+        n, given = f"--{by[0]}", [f"--{k}" for k in ("reference", "via", "threshold") if getattr(args, k)]
+        if len(by) > 1 or given:
+            raise SystemExit(_usage_error("align", f"argument {n}: not with {(given or [f'--{by[-1]}'])[0]}"))
+        if not args.to:
+            raise SystemExit(_usage_error("align", f"argument {n}: with --to"))
+        if args.clock:
+            e = align.by_clock(args.file, args.to)
+        elif args.offset is not None:
+            e = align.by_hand(args.file, args.to, at=args.offset)
+        else:
+            e = align.by_hand(args.file, args.to, by=args.move)
+        print(align.said(args.file, args.to, e))
+        if args.save:
+            align.save_between(args.file, args.to, e)
+            print(f"saved in attach/{align.NAME} (files: {Path(args.to).name})")
+        return
+    if not (args.reference and args.via):
+        raise SystemExit(_usage_error("align", "give FILE, --reference and --via"))
     from .decode import _load as load
     cap = load(args.file)
     th = [float(v) for v in args.threshold.split(",")] if args.threshold else None
@@ -979,11 +1006,50 @@ def preset_entries(st: dict) -> dict:
     return out
 
 
+UNTIL_STOPPED_S = 1e9            # a stream's duration that is none (wireskein-capture's soft::UNTIL_STOPPED_S)
+
+
+def _capture_several(each: list) -> None:
+    """`capture --source A ... -o a.wireskein --and --source B ...`: each part's device at the same time, each into a
+    recording of its own, the later ones laid onto the first by this computer's clock."""
+    from . import _rust
+    if not _rust.built():
+        raise RuntimeError("--and: devices taken together are the Rust core's, and this install has none")
+    jobs: list[dict] = []
+    for args in each:
+        for o in ("list", "preset"):
+            if getattr(args, o):
+                raise SystemExit(_usage_error("capture", f"argument --{o}: not with --and"))
+        if args.source and not args.output and jobs:           # beside the first, named by its kind
+            first, kind = Path(jobs[0]["out"]), args.source.split(":", 1)[0]
+            names = (first.with_name(f"{first.stem}.{kind}{'' if n == 1 else f'-{n}'}.wireskein")
+                     for n in itertools.count(1))
+            args.output = next(p for p in names if str(p) not in [j["out"] for j in jobs])
+        args.together = jobs
+        n = len(jobs)
+        try:
+            capture_cmd(args)
+        except ValueError as e:
+            raise ValueError(f"{args.source}: {e}") from None
+        if len(jobs) == n:
+            raise ValueError(f"{args.source}: taken by Python's sources, one device at a time (no --and)")
+    told, stopped = _rust.capture_files(jobs)
+    if stopped:
+        print("note: stopped by Ctrl-C: the capture ends where it was stopped", file=sys.stderr, flush=True)
+    for err, text in (line for lines, _ in told for line in lines):
+        print(text, file=sys.stderr if err else sys.stdout, flush=True)
+    if any(failed for _, failed in told):
+        raise SystemExit(1)
+
+
 def _capture_by_rust(args, request: dict, preset: dict | None) -> None:
     """The capture taken, written and said by the Rust core as `wireskein-rs capture` does (_rust.capture_file): its
     lines as it gives them; then a preset's pass conditions judged on the recording; exit 1 on lost data or a verdict
     that fails."""
     from . import _rust, _fileformat as fileformat
+    if args.together is not None:                             # one of several: taken with the others (_capture_several)
+        args.together.append({"source": args.source, "request": request, "out": str(args.output), "note": args.note})
+        return
     lines, failed, stopped = _rust.capture_file(args.source, request, args.output, args.note, preset)
     if stopped:
         print("note: stopped by Ctrl-C: the capture ends where it was stopped", file=sys.stderr, flush=True)
@@ -1029,7 +1095,7 @@ def _demo_filled(args) -> None:
     once = args.mode in (None, "oneshot") and args.soft_trigger is None
     if once and not (args.samples or args.analog_samples or args.duration):
         filled["samples"] = str(max(sources.parse_count(given_rate or rate) // 10, 1))
-    if args.mode == "stream" and args.soft_trigger is None and not args.duration:
+    if args.mode == "stream" and args.soft_trigger is None and not args.duration and args.together is None:
         filled["duration"] = "0.1"
     _fill(args, filled)
 
@@ -1059,6 +1125,9 @@ def _fill(args, filled: dict) -> None:
 
 def capture_cmd(args) -> None:
     from . import _rust, sources
+    if args.beside:
+        each, args.beside = [args, *args.beside], None
+        return _capture_several(each)
     if args.source == "demo" and not args.list:
         args.source = "demo:"
     preset = None
@@ -1122,7 +1191,8 @@ def capture_cmd(args) -> None:
                          + ", such as --channels TX=D0,RX=D1" + ("" if stream else " --rate 1M --samples 100k"))
     if stream and soft is not None and not rate:
         raise ValueError("--soft-trigger: give --rate")
-    if stream and soft is None and not (rate and args.duration):
+    along = stream and soft is None and args.together is not None and not args.duration    # until the others are done
+    if stream and soft is None and not (rate and (args.duration or along)):
         raise ValueError("--mode stream: give --rate and --duration")
     if not stream and (not rate or not samples):
         need = "--rate and --samples" if logic else "--analog-rate (or --rate) and --analog-samples (or --samples)"
@@ -1132,7 +1202,7 @@ def capture_cmd(args) -> None:
     req = sources.Request(
         channels=logic, rate_hz=sources.parse_count(rate),
         samples=sources.parse_count(samples) if samples and soft is None else 0,
-        mode=mode, duration_s=_seconds(args.duration) if args.duration else None, on_loss=args.on_loss,
+        mode=mode, duration_s=_seconds(args.duration) if args.duration else UNTIL_STOPPED_S if along else None, on_loss=args.on_loss,
         segments=args.segments if soft is None else None, soft_trigger=soft,
         trigger=sources.parse_trigger(args.trigger) if args.trigger else None,
         pretrigger=sources.parse_count(args.pretrigger) if args.pretrigger and soft is None else None,
@@ -1148,6 +1218,8 @@ def capture_cmd(args) -> None:
                          f"Rust client opens, sigrok-cli's devices): {args.source} is taken by Python's sources")
     if _rust.captures_file(args.source):         # (a stream spooled beside the output, as wireskein-rs does)
         return _capture_by_rust(args, _rust._request_doc(req), preset)
+    if args.together is not None:
+        return
     out = sources.capture(args.source, req, args.output)
     from . import _fileformat as fileformat
     wsk = fileformat.sniff(out) == "wireskein"
@@ -1805,6 +1877,10 @@ def _parser():
                          "digilent:[SERIAL][?CH1=2.5] (WaveForms installed; input CH1 takes +-2.5 V), "
                          "ikalogic:[SERIAL][?at=HOST:PORT] (ScanaStudio 6 running), ppk2:[SERIAL][?source_v=3.3] "
                          "(a board's current: --analog I; 3.3: it feeds the board) or demo:<options> (the demo device, no hardware)")
+    cp.add_argument("--and", action="store_true", dest="and_", help="another device at the same time: after it that "
+                         "one's --source and options (repeatable), into its own file (-o, else the first's name with its "
+                         "kind), laid onto the first's time by this computer's clock (align shifts it after); a stream "
+                         "without --duration runs until the others are done")
     cp.add_argument("--fast", default=None, help="oep: the rates a UART probe's link is raised to for reading back "
                          "(default: 1.5M / 921600 / 500000 as the client's record of this port and probe says; 0 keeps "
                          "the boot speed; RATE,RATE tries those)")
@@ -1968,8 +2044,13 @@ def _parser():
     al = sub.add_parser("align", help="align analog tracks to the logic ticks by a signal on both (attach/alignment.json)")
     al.add_argument("file", type=Path)
     al.add_argument("--to", default=None, help="another WireSkein file to align this one onto (its --reference)")
-    al.add_argument("--reference", required=True, help="the logic channel (of --to, when given)")
-    al.add_argument("--via", required=True, help="this file's channel with the same signal")
+    al.add_argument("--reference", default=None, help="the logic channel (of --to, when given)")
+    al.add_argument("--via", default=None, help="this file's channel with the same signal")
+    al.add_argument("--clock", action="store_true", help="with --to: by this computer's clock, when both were taken")
+    al.add_argument("--offset", type=_shift, default=None, metavar="TIME",
+                    help="with --to: by hand, this file's start at this time of the other's (1.25ms, -300us)")
+    al.add_argument("--move", type=_shift, default=None, metavar="TIME",
+                    help="with --to: by hand, so much later than it is now (-300us: earlier)")
     al.add_argument("--threshold", default=None, help="volts for an analog --via: V, or LOW,HIGH for hysteresis")
     al.add_argument("--max-ppm", type=float, default=200, help="with --to: how far the two clocks may differ")
     al.add_argument("--max-offset", default=None,
@@ -1977,6 +2058,33 @@ def _parser():
     al.add_argument("--apply-to", default=None, help="analog channels that get the result (default: all)")
     al.add_argument("--save", action="store_true", help="store it in the file as attach/alignment.json")
     return ap, sub
+
+
+def _beside(argv: list[str]) -> list[list[str]]:
+    """`capture A ... --and B ...` as the command lines of its devices, each `capture` with its own options."""
+    k = argv.index("capture") + 1 if "capture" in argv else len(argv)
+    if "--and" not in argv[k:]:
+        return [argv]
+    out: list[list[str]] = [[]]
+    for a in argv[k:]:
+        if a == "--and":
+            out.append([])
+        else:
+            out[-1].append(a)
+    return [[*argv[:k], *one] for one in out]
+
+
+def _shifts_joined(argv: list[str]) -> list[str]:
+    """`align --move -300us` as `--move=-300us`: argparse takes a value that starts with - for an option."""
+    if "align" not in argv:
+        return argv
+    out: list[str] = []
+    for a in argv:
+        if out and out[-1] in ("--move", "--offset") and re.match(r"-[\d.]", a):
+            out[-1] += "=" + a
+        else:
+            out.append(a)
+    return out
 
 
 def _out_last(argv: list[str]) -> list[str]:
@@ -2004,8 +2112,16 @@ def _main() -> None:
     ap, sub = _parser()
     argv = _with_command(sys.argv[1:], sub.choices)
     _mistyped_option(argv, sub.choices)
-    argv = _out_last(argv)
-    args, extra = ap.parse_known_args(argv)
+    argv = _shifts_joined(_out_last(argv))
+    first, *others = _beside(argv)
+    args, extra = ap.parse_known_args(first)
+    if args.cmd == "capture":
+        args.together, args.beside = None, []
+        for a in others:
+            other, more = ap.parse_known_args(a)
+            other.together, other.beside = None, []
+            args.beside.append(other)
+            extra += more
     if extra:
         # said by the subcommand's parser, as every other usage error: "wireskein CMD: error: ..." (interface §3)
         sub.choices[args.cmd].error(f"unrecognized arguments: {' '.join(extra)}")

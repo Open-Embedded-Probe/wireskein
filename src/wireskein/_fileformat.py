@@ -472,7 +472,8 @@ def from_interleaved(data: bytes | bytearray | memoryview, names: list[str], wid
 
 # ---------------- files ----------------
 
-PART_META = ("start_ns", "start_uncertainty_ns", "trigger_tick", "time_base_slipped")   # a part's own facts (§3.3)
+PART_META = ("start_ns", "start_uncertainty_ns", "start_unix_ns", "start_unix_uncertainty_ns", "trigger_tick",
+             "time_base_slipped")                       # a part's own facts (§3.3)
 LAYOUTS = ("timeline", "segments")
 
 

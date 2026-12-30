@@ -11,6 +11,7 @@ use crate::{Args, Takes, usage_error};
 use serde_json::{Map, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use wireskein_capture::together::Job;
 use wireskein_capture::{Acquired, Error, Keep, Mode, Request};
 use wireskein_io::j::J;
 
@@ -131,6 +132,79 @@ fn fail(msg: &str) -> ExitCode {
 
 /// `wireskein-rs capture --source oep:ADDRESS --channels ... --rate R (--samples N | --mode stream --duration T) -o OUT`
 pub fn capture(args: &[String]) -> ExitCode {
+    let registry = wireskein_sources::builtin();
+    if args.iter().any(|a| a == "--and") {
+        return several(args, &registry);
+    }
+    let q = match asked(args, &registry, None) {
+        Ok(q) => q,
+        Err(code) => return code,
+    };
+    match run(&q.a, &q.source, &registry, Path::new(&q.output), q.preset.as_ref()) {
+        Ok(code) => code,
+        Err(e) => fail(&e),
+    }
+}
+
+/// `capture --source A ... -o a.wireskein --and --source B ...`: each part's device at the same time
+/// (`Registry::capture_files`), each into a recording of its own.
+fn several(args: &[String], registry: &wireskein_capture::Registry) -> ExitCode {
+    let mut jobs: Vec<Job> = vec![];
+    for one in args.split(|a| a == "--and") {
+        let q = match asked(one, registry, Some(&jobs)) {
+            Ok(q) => q,
+            Err(code) => return code,
+        };
+        let mut req = match args_request(&q.a) {
+            Ok(r) => r,
+            Err(e) => return fail(&format!("{}: {e}", q.source)),
+        };
+        match q.a.get("--keep").map(Keep::parse) {
+            Some(Ok(k)) => req.keep = k,
+            Some(Err(e)) => return fail(&err_text(&e)),
+            None => {}
+        }
+        jobs.push(Job {
+            source: q.source,
+            req,
+            out: q.output.into(),
+            note: q.a.get("--note").map(String::from),
+        });
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::interrupt::stop_on_ctrl_c(stop.clone());
+    let told = match registry.capture_files(&jobs, &wireskein_capture::Open::new("wireskein capture"), &stop) {
+        Ok(t) => t,
+        Err(e) => return fail(&err_text(&e)),
+    };
+    if crate::interrupt::was_heard() {
+        eprintln!("note: stopped by Ctrl-C: the capture ends where it was stopped");
+    }
+    for (err, l) in told.iter().flat_map(|t| &t.lines) {
+        if *err {
+            eprintln!("{l}");
+        } else {
+            println!("{l}");
+        }
+    }
+    if told.iter().any(|t| t.failed) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// What a command line of `capture` asks for: its options, and from them the source and the file to write.
+struct Asked {
+    a: Args,
+    source: String,
+    output: String,
+    preset: Option<wireskein_view::capture::Settings>,
+}
+
+/// `args` read and checked as far as they can be without the device (an error: said, its exit code). `beside`: one of
+/// several taken at the same time, those before it.
+fn asked(args: &[String], registry: &wireskein_capture::Registry, beside: Option<&[Job]>) -> Result<Asked, ExitCode> {
     let takes = Takes {
         values: &[
             "--source",
@@ -165,35 +239,44 @@ pub fn capture(args: &[String]) -> ExitCode {
     };
     let mut a = match Args::parse(args, &takes) {
         Ok(a) => a,
-        Err(e) => return usage_error("capture", &e),
+        Err(e) => return Err(usage_error("capture", &e)),
     };
     if !a.pos.is_empty() {
-        return usage_error("capture", &format!("unrecognized arguments: {}", a.pos.join(" ")));
+        return Err(usage_error(
+            "capture",
+            &format!("unrecognized arguments: {}", a.pos.join(" ")),
+        ));
+    }
+    if beside.is_some() {
+        if let Some(o) = ["--list", "--preset"].iter().find(|o| a.has(o) || a.get(o).is_some()) {
+            return Err(usage_error("capture", &format!("argument {o}: not with --and")));
+        }
+        a.flags.push("--and".into());
     }
     if a.has("--list") {
-        return list(a.get("--source"));
+        return Err(list(a.get("--source")));
     }
     for (_, v) in a.vals.iter_mut().filter(|(k, v)| k == "--source" && v == "demo") {
         v.push(':');
     }
     if a.get("--preset-name").is_some() && a.get("--preset").is_none() {
-        return usage_error("capture", "argument --preset-name: with --preset");
+        return Err(usage_error("capture", "argument --preset-name: with --preset"));
     }
     // --preset: the app's form (its device unless --source names another)
     let preset = match a.get("--preset").map(|f| preset_settings(f, a.get("--preset-name"))) {
         None => None,
         Some(Ok(s)) => Some(s),
-        Some(Err(e)) => return fail(&e),
+        Some(Err(e)) => return Err(fail(&e)),
     };
     if preset.is_some()
         && let Some(o) = PRESET_NOT_WITH.iter().find(|o| a.get(o).is_some())
     {
-        return usage_error(
+        return Err(usage_error(
             "capture",
             &format!(
                 "argument {o}: not with --preset (the preset's form is used; give --source, -o, --note, --fast, --timeout)"
             ),
-        );
+        ));
     }
     let Some(source) = a
         .get("--source")
@@ -201,22 +284,29 @@ pub fn capture(args: &[String]) -> ExitCode {
         .filter(|s| !s.is_empty())
     else {
         let both = a.get("--output").or(a.get("-o")).is_none();
-        return usage_error(
+        return Err(usage_error(
             "capture",
             &format!(
                 "the following arguments are required: --source{}",
                 if both { ", -o/--output" } else { "" }
             ),
-        );
+        ));
     };
     let source = source.to_string();
-    let source = source.as_str();
-    let Some(output) = a.get("--output").or(a.get("-o")) else {
-        return usage_error("capture", "the following arguments are required: -o/--output");
+    // (the later of several: beside the first, named by its kind)
+    let output = match (a.get("--output").or(a.get("-o")), beside) {
+        (Some(o), _) => o.to_string(),
+        (None, Some(jobs)) if !jobs.is_empty() => beside_the_first(jobs, &source),
+        _ => {
+            return Err(usage_error(
+                "capture",
+                "the following arguments are required: -o/--output",
+            ));
+        }
     };
     // told before the probe is opened, not after the capture
-    if let Some(why) = crate::no_place_for_recording(output) {
-        return fail(&why);
+    if let Some(why) = crate::no_place_for_recording(&output) {
+        return Err(fail(&why));
     }
     for (opt, choices) in [
         ("--mode", &["oneshot", "stream", "repeat"][..]),
@@ -228,37 +318,46 @@ pub fn capture(args: &[String]) -> ExitCode {
             && !choices.contains(&v)
         {
             let quoted: Vec<String> = choices.iter().map(|c| format!("'{c}'")).collect();
-            return usage_error(
+            return Err(usage_error(
                 "capture",
                 &format!(
                     "argument {opt}: invalid choice: '{v}' (choose from {})",
                     quoted.join(", ")
                 ),
-            );
+            ));
         }
     }
-    let registry = wireskein_sources::builtin();
-    let (kind, address) = match wireskein_capture::source::split(source).and_then(|(k, a)| {
-        registry.driver(k)?;
-        Ok((k, a))
-    }) {
-        Ok(x) => x,
-        Err(e) => {
-            return fail(&err_text(&e));
-        }
-    };
-    let _ = (kind, address);
+    let known = wireskein_capture::source::split(&source).and_then(|(k, _)| registry.driver(k));
+    if let Err(e) = known {
+        return Err(fail(&err_text(&e)));
+    }
     for o in ["--rate", "--samples", "--analog-rate", "--analog-samples"] {
         if let Some(v) = a.get(o)
             && parse_count(v) == Ok(0)
         {
-            return fail(&format!("{o} {v}: more than 0 is needed"));
+            return Err(fail(&format!("{o} {v}: more than 0 is needed")));
         }
     }
-    match run(&a, source, &registry, Path::new(output), preset.as_ref()) {
-        Ok(code) => code,
-        Err(e) => fail(&e),
-    }
+    Ok(Asked {
+        a,
+        source,
+        output,
+        preset,
+    })
+}
+
+/// The file of one of several devices that was given none: the first's name with this one's kind
+/// (`run.wireskein`: `run.ppk2.wireskein`).
+fn beside_the_first(jobs: &[Job], source: &str) -> String {
+    let first = &jobs[0].out;
+    let stem = first.file_stem().unwrap_or_default().to_string_lossy();
+    let kind = source.split(':').next().unwrap_or_default();
+    let named = |n: usize| match n {
+        1 => first.with_file_name(format!("{stem}.{kind}.wireskein")),
+        n => first.with_file_name(format!("{stem}.{kind}-{n}.wireskein")),
+    };
+    let free = (1..).map(named).find(|p| jobs.iter().all(|j| j.out != *p));
+    free.unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// The options a preset's form gives (refused beside --preset).
@@ -369,7 +468,10 @@ fn demo_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
             (parse_count(given.unwrap_or(rate))? / 10).max(1).to_string(),
         ));
     }
-    if a.get("--mode") == Some("stream") && a.get("--soft-trigger").is_none() && a.get("--duration").is_none() {
+    // (one of several: until the others are done)
+    let along = a.has("--and");
+    if a.get("--mode") == Some("stream") && a.get("--soft-trigger").is_none() && a.get("--duration").is_none() && !along
+    {
         filled.push(("--duration", "0.1".into()));
     }
     Ok(with(a, filled))
@@ -464,7 +566,9 @@ fn args_request(a: &Args) -> Result<Request, String> {
     if stream && soft.is_some() && rate.is_none() {
         return Err("--soft-trigger: give --rate".into());
     }
-    if stream && soft.is_none() && (rate.is_none() || a.get("--duration").is_none()) {
+    // (one of several devices: until the others are done)
+    let along = stream && soft.is_none() && a.has("--and") && a.get("--duration").is_none();
+    if stream && soft.is_none() && (rate.is_none() || a.get("--duration").is_none() && !along) {
         return Err("--mode stream: give --rate and --duration".into());
     }
     if !stream && (rate.is_none() || samples.is_none()) {
@@ -484,6 +588,9 @@ fn args_request(a: &Args) -> Result<Request, String> {
     req.mode = Mode::parse(mode).map_err(|e| err_text(&e))?;
     req.fast = parse_fast(a.get("--fast"))?;
     req.duration_s = a.get("--duration").map(seconds).transpose()?;
+    if along {
+        req.duration_s = Some(wireskein_capture::soft::UNTIL_STOPPED_S);
+    }
     req.on_loss_stop = a.get("--on-loss").unwrap_or("stop") == "stop";
     let segments = a
         .get("--segments")

@@ -340,6 +340,8 @@ wireskein align B.wireskein --to A.wireskein --reference SYNC --via SYNC --save
 
 The result goes into B's `alignment.json` (with A's identity); neither file's samples change. The viewer's compared recording (Compared: Open…) then draws B's channels under A's on A's time axis, aligned by the files' alignment (`align.between()` in Python).
 
+One command can also take several devices at once, each into its own file, already lined up by the computer's clock; `align --move` shifts one afterwards ([Capturing well](docs/capturing.md) §6).
+
 A WireSkein file can also carry anything else about the capture: acquisition settings, a wiring note, analysis results. Attachments are named files (text, JSON or bytes) and can be replaced. Notes form an append-only log, one entry per call, with its time. Both can be added to an existing file without rewriting the channels:
 
 ```python
