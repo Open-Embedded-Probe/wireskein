@@ -326,7 +326,8 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
       const tip = o?.tip ?? '';
       if (box.title !== tip) box.title = tip;
       // a channel's name under the pointer: a press opens its settings (the card at the label)
-      const cur = o?.press ? 'pointer' : '';
+      // (over the compared recording's header: it is dragged along the time)
+      const cur = o?.press ? 'pointer' : o?.across ? 'ew-resize' : '';
       if (box.style.cursor !== cur) box.style.cursor = cur;
     });
   };

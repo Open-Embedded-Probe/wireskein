@@ -533,6 +533,29 @@ fn a_recording_compared_from_its_bytes() {
     let st = state(&c);
     assert_eq!(st["reference"]["by"], json!("offset"));
     assert!((st["reference"]["offset_s"].as_f64().unwrap() - 0.001).abs() < 1e-12);
+    // and dragged by its header: as far as the pointer went, the view where it was
+    let (_, j) = frame(&mut c);
+    let a = &j["areas"];
+    let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
+    let lanes = c.s.lanes();
+    let k = lanes
+        .iter()
+        .position(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefHeader))
+        .expect("the reference's header");
+    let top: f32 = lanes.iter().take(k).map(|l| l.height).sum();
+    let y = lt + (top + lanes[k].height / 2.0) as f64;
+    let at = |k: &str, x: f64| json!({"k": k, "x": pl + x, "y": y, "b": 0, "t": 0.0}).to_string();
+    let over = c.pointer(1, &at("move", 200.0));
+    assert!(over["tip"].is_string() && over["across"] == json!(true), "{over}");
+    let vp = c.s.view().vp;
+    c.pointer(1, &at("down", 200.0));
+    assert_eq!(c.pointer(1, &at("move", 230.0))["across"], json!(true));
+    c.pointer(1, &at("move", 250.0));
+    c.pointer(1, &at("up", 250.0));
+    assert_eq!(c.s.view().vp, vp);
+    let moved = state(&c)["reference"]["offset_s"].as_f64().unwrap() - 0.001;
+    let want = 50.0 * vp.tpp / c.s.doc.as_ref().unwrap().tick_hz;
+    assert!((moved - want).abs() < want * 1e-3, "{moved} {want}");
     // cursors measure its lines too
     c.apply_json(&json!({"SetCursor": {"which": "A", "t": 0}}).to_string());
     let n = c.s.doc.as_ref().unwrap().n_ticks;

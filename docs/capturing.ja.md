@@ -173,4 +173,16 @@ run.ppk2.wireskein onto run.wireskein: tick 0 at -1874.210 us, by this computer'
 
 `--move` は今の位置から記録全体をずらし、`--offset` は記録の先頭を相手の指定した時刻に置き、`--clock` は時計での位置に戻します。サンプルは変わりません。書き直されるのは位置合わせの情報だけです。
 
-アプリでは、1 台目のファイルを開いてから、もう 1 つを比較対象（**比較対象**）として開きます。1 台目の下に、同じ時間軸で描かれます。
+Python からは `capture_together` を使います。デバイスごとに、ソース、取り込みの指定、ファイル名を並べます。
+
+```python
+from wireskein import sources
+
+buses = sources.Request([("SCL", "GPIO1"), ("SDA", "GPIO2")], rate_hz=10_000_000, samples=20_000_000)
+current = sources.Request([("BUSY", "D0")], 100_000, 0, mode="stream", duration_s=sources.UNTIL_THE_OTHERS,
+                          analog=[("Current", "I", None)])
+sources.capture_together([("oep:oep://30eda0123456", buses, "run.wireskein"),
+                          ("ppk2:?source_v=3.3", current, "run.ppk2.wireskein")])
+```
+
+アプリでは、1 台目のファイルを開いてから、もう 1 つを比較対象（**比較対象**）として開きます。1 台目の下に、同じ時間軸で描かれます。名前が出ている帯を左右にドラッグすれば、位置を合わせられます。

@@ -51,6 +51,8 @@ pub struct WaveUi {
     row_drag: Option<(RowKey, f32)>,
     /// an analog line's vertical scale dragged (Alt): its name and its scale's height in pixels
     analog_drag: Option<(String, f32)>,
+    /// the compared recording dragged along the time by its header
+    ref_drag: bool,
     on_minimap: bool,
     /// the callouts as last drawn (what the pointer takes), and the one dragged: its box, or its arrow's tip
     callouts: Vec<CalloutShape>,
@@ -2120,6 +2122,12 @@ fn band_at(bands: &[BandShape], strip: Rect, x: f32, y: f32) -> Option<&BandShap
         .find(|b| b.kind.row() as f32 == row && x >= b.x0 - 2.0 && x <= b.x1 + 2.0)
 }
 
+/// Whether the pointer is on the compared recording's header, which moves it when dragged.
+fn on_ref_header(cx: &Ctx, p: Pos2, a: &Areas, scroll_y: f32) -> bool {
+    let at = cx.s.lane_at(p.y - a.lanes_top + scroll_y);
+    p.x >= a.plot_l && p.y >= a.lanes_top && at.is_some_and(|(l, _)| matches!(l.kind, LaneKind::RefHeader))
+}
+
 /// The pointer, the wheel and drags as commands (before the scene is asked for, so it shows them at once).
 fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &mut WaveUi, a: Areas) {
     let Some(vp) = cx.s.view_by(view).map(|v| v.vp) else {
@@ -2227,6 +2235,13 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
     // the lanes' scroll as the core keeps it (`Command::ScrollLanes`), within them as drawn
     st.scroll_y = cx.s.lanes_scroll(view, a.plot.height());
 
+    if st.ref_drag || (!resp.dragged() && hover.is_some_and(|p| on_ref_header(cx, p, &a, st.scroll_y))) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        if !st.ref_drag {
+            resp.clone().on_hover_text(cx.s.tr("ref.drag"));
+        }
+    }
+
     // drags
     let press = ui.input(|i| i.pointer.press_origin());
     let secondary = resp.drag_started_by(egui::PointerButton::Secondary);
@@ -2259,6 +2274,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         st.grab = None;
         st.row_drag = None;
         st.analog_drag = None;
+        st.ref_drag = false;
         st.callout_drag = None;
         // a callout under the pointer: its box moved, or its arrow pointed elsewhere
         let on_callout = press.filter(|p| in_plot(*p)).and_then(|p| {
@@ -2282,6 +2298,8 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 }
             } else if (a.ruler.top()..a.ruler.bottom()).contains(&p.y) {
                 st.grab = grab_at(cx, &vp, p.x - a.plot_l);
+            } else if !secondary && !shift && in_plot(p) && on_ref_header(cx, p, &a, st.scroll_y) {
+                st.ref_drag = true;
             } else if !st.on_minimap && in_plot(p) && (secondary || shift || st.touch_hold) {
                 st.select_from = Some((p.x - a.plot_l, secondary));
             }
@@ -2346,6 +2364,12 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                     pan: (-d / h) as f64,
                 });
             }
+        } else if st.ref_drag {
+            let d = resp.drag_delta().x;
+            if let (true, Some(doc)) = (d != 0.0, &cx.s.doc) {
+                let seconds = (vp.t_of(d) - vp.t_of(0.0)) / doc.tick_hz;
+                cx.run(Command::ShiftReference { seconds });
+            }
         } else if let Some(g) = st.grab {
             let t = vp.t_of(p.x - a.plot_l).round() as Tick;
             match g {
@@ -2406,6 +2430,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         }
         st.drag_hist.clear();
         st.grab = None;
+        st.ref_drag = false;
         st.on_minimap = false;
         st.touch_hold = false;
     }

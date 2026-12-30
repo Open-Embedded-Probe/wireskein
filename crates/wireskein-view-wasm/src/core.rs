@@ -716,7 +716,8 @@ impl Core {
                 json!({"ok": true, "menu": [x, y], "claim": claim, "at": menu.at, "items": menu.items})
             }
             None => match asked.tip {
-                Some(tip) => json!({"ok": true, "tip": tip}),
+                Some(tip) => json!({"ok": true, "tip": tip, "across": asked.across}),
+                None if asked.across => json!({"ok": true, "across": true}),
                 None if asked.press => json!({"ok": true, "press": true}),
                 None => json!({"ok": true}),
             },

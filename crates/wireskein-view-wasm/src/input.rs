@@ -72,6 +72,8 @@ enum Drag {
     Analog(String, f32),
     /// a callout's box moved, or its arrow pointed elsewhere
     Callout(CalloutId, CalloutPart),
+    /// the compared recording moved in time, by its header
+    Compared,
     Nothing,
 }
 
@@ -118,6 +120,8 @@ pub struct Asked {
     pub tip: Option<String>,
     /// the pointer is over a channel's name: a press chooses it and opens its card (the pointer shows it)
     pub press: bool,
+    /// the pointer is over the compared recording's header, or drags it: it moves left and right
+    pub across: bool,
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
@@ -161,6 +165,7 @@ impl WaveInput {
         let (x, y) = (ev.x, ev.y);
         let mut cmds: Vec<Command> = vec![];
         let lane_y = |y: f32| y - a.lanes_top + self.ptr.scroll_y;
+        let on_header = |y: f32| s.lane_at(y).is_some_and(|(l, _)| matches!(l.kind, LaneKind::RefHeader));
         let mm_t = |x: f32| s.overview_fit(a.plot_w()).t_of(x - a.plot_l).clamp(0.0, n as f64);
         match ev.k.as_str() {
             "leave" => {
@@ -218,6 +223,11 @@ impl WaveInput {
                             && crate::paint::label_part(x, a.plot_l, l.height) == crate::paint::LabelPart::Name
                     });
                 }
+                // the compared recording's header: dragged, it lines the two up
+                if ev.k == "move" && self.drag.is_none() && on_header(lane_y(y)) && a.in_plot(x, y) {
+                    (asked.tip, asked.across) = (Some(wireskein_view::text::tr("ref.drag", s.lang).to_string()), true);
+                }
+                asked.across |= self.drag == Some(Drag::Compared);
                 // the overview under the pointer: what it shows, said
                 if ev.k == "move" && a.on_overview(x, y) && y < a.mm_b && self.drag.is_none() {
                     asked.tip = Some(s.overview_tip());
@@ -259,6 +269,8 @@ impl WaveInput {
                             Drag::Overview
                         } else if a.in_plot(px, py) && (b == 2 || shift) {
                             Drag::Select(px - a.plot_l, b == 2)
+                        } else if a.in_plot(px, py) && b == 0 && on_header(lane_y(py)) {
+                            Drag::Compared
                         } else if a.in_plot(px, py) && b == 0 {
                             Drag::Pan
                         } else {
@@ -318,6 +330,13 @@ impl WaveInput {
                                     at: 0.5,
                                     pan: (-d / h) as f64,
                                 });
+                            }
+                        }
+                        Some(Drag::Compared) => {
+                            let d = x - self.last.0;
+                            if let (true, Some(doc)) = (d != 0.0, &s.doc) {
+                                let seconds = (vp.t_of(d) - vp.t_of(0.0)) / doc.tick_hz;
+                                cmds.push(Command::ShiftReference { seconds });
                             }
                         }
                         Some(Drag::Pan) => {

@@ -95,6 +95,21 @@ def test_laid_by_the_clock_and_by_hand(which, tmp_path):
     assert _run(which, "align", b, "--clock").returncode == 2
 
 
+@needs_core
+def test_from_python(tmp_path):
+    from wireskein import sources
+    a, b = tmp_path / "a.wireskein", tmp_path / "b.wireskein"
+    one = sources.Request([("A", "D3")], rate_hz=100_000, samples=20_000)
+    rest = sources.Request([("B", "D3")], 50_000, 0, mode="stream", duration_s=sources.UNTIL_THE_OTHERS)
+    assert sources.capture_together([("demo:counter?type=memory", one, a), ("demo:counter", rest, b)]) == [a, b]
+    assert align.load(b)["files"]["a.wireskein"]["method"] == "clock"
+    assert fileformat.read_header(a)["parts"][0]["ticks"] == 20_000
+    a.unlink()
+    with pytest.raises(ValueError):                      # one that does not open: nothing is taken
+        sources.capture_together([("demo:counter", one, a), ("demo:nothing", one, b)])
+    assert not a.exists()
+
+
 def test_a_probes_start_on_the_computers_clock():
     clock = {"rate_ppm": 1000, "before": {"unix_ns": 1_700_000_000_000_000_000, "uptime_ns": 5_000_000, "uncertainty_ns": 70},
              "after": {"unix_ns": 1_700_000_009_000_000_000, "uptime_ns": 9_005_000_000}}

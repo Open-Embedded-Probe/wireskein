@@ -258,4 +258,16 @@ A computer's clock is good to a few milliseconds here on a quiet computer, tens 
 
 `--move` shifts the whole recording from where it is now, `--offset` puts its start at a time of the other's, and `--clock` goes back to the clock. No sample is changed: only the alignment is written again.
 
-In the app, open the first file and then the other as the compared recording (**Compared**): it is drawn under the first on the same time axis.
+From Python, the same with `capture_together`: a device's source, its request and its file each.
+
+```python
+from wireskein import sources
+
+buses = sources.Request([("SCL", "GPIO1"), ("SDA", "GPIO2")], rate_hz=10_000_000, samples=20_000_000)
+current = sources.Request([("BUSY", "D0")], 100_000, 0, mode="stream", duration_s=sources.UNTIL_THE_OTHERS,
+                          analog=[("Current", "I", None)])
+sources.capture_together([("oep:oep://30eda0123456", buses, "run.wireskein"),
+                          ("ppk2:?source_v=3.3", current, "run.ppk2.wireskein")])
+```
+
+In the app, open the first file and then the other as the compared recording (**Compared**): it is drawn under the first on the same time axis, and the band with its name can be dragged to line it up.

@@ -124,6 +124,8 @@ export interface Outcome {
   tip?: string;
   /** the pointer is over a channel's name: a press chooses it and opens its card */
   press?: boolean;
+  /** the pointer is over the compared recording's header, or drags it: it moves along the time */
+  across?: boolean;
 }
 
 /** A wave panel's frame: its areas and texts (paint.rs). */

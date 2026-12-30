@@ -273,6 +273,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ref.main_marker", "Marker here", "この記録のマーカー"),
     ("ref.ref_marker", "Its marker", "比較対象のマーカー"),
     ("ref.nudge", "Move by", "ずらす量"),
+    (
+        "ref.drag",
+        "Drag left or right to line it up in time",
+        "左右にドラッグして時刻を合わせる",
+    ),
     ("ref.save", "Keep in its file", "ファイルに保存"),
     (
         "ref.save_hint",

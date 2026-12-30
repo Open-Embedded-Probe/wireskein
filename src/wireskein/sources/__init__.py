@@ -32,6 +32,8 @@ The source's kind (before the first ":") chooses its module; with WIRESKEIN_RUST
     from wireskein import sources
     req = sources.Request([("SDA", "GPIO47"), ("SCL", "x035.scl")], rate_hz=20_000_000, samples=200_000)
     sources.capture("oep:/dev/ttyACM0", req, "i2c.wireskein")
+
+Several devices at the same time: `capture_together`.
 """
 
 from __future__ import annotations
@@ -56,6 +58,9 @@ ANALOG_TRIGGERS = ("rise", "fall", "high", "low")   # crossing up / down, stayin
 
 
 REDUCTIONS = ("sample", "any_high", "any_low", "change_latch")   # a logic line over intervals of D samples
+
+UNTIL_THE_OTHERS = 1e9       # capture_together: a stream's duration_s that ends when the other devices are done
+
 
 @dataclass
 class Request:
@@ -207,6 +212,30 @@ def capture(source: str, request: Request, out: str | Path, attachments: dict | 
     finally:
         if res.temp_dir:
             shutil.rmtree(res.temp_dir, ignore_errors=True)
+
+
+def capture_together(jobs: list[tuple[str, Request, str | Path]]) -> list[Path]:
+    """Several devices at the same time, each (source, request, out) into a recording of its own, the later ones laid
+    onto the first by this computer's clock (docs/capturing.md §6): all are opened first, then started together. A
+    stream whose duration_s is UNTIL_THE_OTHERS runs until the rest are done. What a device lost is in its recording,
+    as capture's; one that gave no recording is a RuntimeError, raised once the others are written."""
+    from .. import _rust
+    if not _rust.built():
+        raise RuntimeError("devices taken together are the Rust core's, and this install has none")
+    alone = next((source for source, _, _ in jobs if not _rust.captures_file(source)), None)
+    if alone is not None:
+        raise ValueError(f"{alone}: taken by Python's sources, one device at a time")
+    outs = [Path(out) for _, _, out in jobs]
+    told, stopped = _rust.capture_files([
+        {"source": source, "request": _rust._request_doc(request), "out": str(out), "note": None}
+        for (source, request, _), out in zip(jobs, outs)])
+    if stopped:
+        raise KeyboardInterrupt                      # (what was taken till then is written)
+    bad = [f"{source}: {'; '.join(text for err, text in lines if err)}"
+           for (source, _, _), (lines, failed), out in zip(jobs, told, outs) if failed and not out.exists()]
+    if bad:
+        raise RuntimeError("; ".join(bad))
+    return outs
 
 
 def _save(res: "Result", out: Path, attachments, meta) -> Path:
