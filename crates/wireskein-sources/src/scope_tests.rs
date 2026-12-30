@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 
 #[path = "scope/lecroy_tests.rs"]
 mod croy;
+#[path = "scope/gwinstek_tests.rs"]
+mod gw;
 #[path = "scope/more_tests.rs"]
 mod more;
 

@@ -61,6 +61,23 @@ fn export(dir: &Path, set: &[u8], seconds: f64, rates: (f64, f64)) {
     }
 }
 
+/// An MSO's line as the stand-in writes it: its kind of `export`'s lines, with a name nobody told.
+fn export_mso(dir: &Path, channels: &[u8], seconds: f64, rate: f64) {
+    let all = fields(channels);
+    assert_eq!(all.len(), 1, "a line at a time");
+    let c = all[0].1.bytes();
+    let of = |b: &[u8], k| field(b, k).map_or(0, |f| f.int() as u32);
+    let (kind, k) = match (field(c, 1), field(c, 2)) {
+        (Some(s), _) if of(s.bytes(), 2) == 1 => (2, of(s.bytes(), 1)),
+        (Some(s), _) => (1, of(s.bytes(), 1)),
+        (_, Some(p)) => (1, of(p.bytes(), 2)),
+        _ => panic!("no line"),
+    };
+    export(dir, &Message::default().ints(kind, &[k]).0, seconds, (1e9, rate));
+    let one = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+    std::fs::rename(one, dir.join("Some name.bin")).unwrap();
+}
+
 async fn answer(st: &Stand, method: &str, m: &[u8]) -> std::result::Result<Message, String> {
     let device = |id: &str, kind, sim| Message::default().text(1, id).int(2, kind).int(3, sim);
     let ok = Message::default();
@@ -68,14 +85,19 @@ async fn answer(st: &Stand, method: &str, m: &[u8]) -> std::result::Result<Messa
     Ok(match method {
         "GetAppInfo" => ok.bytes(1, &Message::default().text(2, "2.4.51").0),
         "GetDevices" => {
-            let mut got = ok.bytes(1, &device("ABC123", 5, 0).0).bytes(1, &device("MSO1", 7, 0).0);
+            // (a probe of one wire a line on port 1, one of two on port 3)
+            let probe = |port, kind| Message::default().int(1, port).int(2, kind).0;
+            let has = Message::default().bytes(1, &probe(1, 1)).bytes(1, &probe(3, 2));
+            let mut got = ok
+                .bytes(1, &device("ABC123", 5, 0).0)
+                .bytes(1, &device("MSO1", 7, 0).bytes(4, &has.0).0);
             if field(m, 1).is_some() {
                 got = got.bytes(1, &device("F4241", 6, 1).0);
             }
             got
         }
         "StartCapture" => {
-            let set = field(m, 2).unwrap().bytes();
+            let set = field(m, 2).or(field(m, 4)).unwrap().bytes();
             if field(set, 2).is_some_and(|r| r.int() == 1234) {
                 return Err("10: 1234 S/s is not supported: use 1000000 or 10000000".into());
             }
@@ -95,8 +117,18 @@ async fn answer(st: &Stand, method: &str, m: &[u8]) -> std::result::Result<Messa
                 return Err("21: nothing to export".into());
             }
             let start = st.messages("StartCapture").pop().unwrap();
-            let set = field(&start, 2).unwrap().bytes();
             let how = field(&start, 3).unwrap().bytes();
+            if let Some(set) = field(&start, 4) {
+                let scope = field(set.bytes(), 1);
+                let rate = scope.and_then(|s| field(s.bytes(), 3)).map_or(0.0, |r| r.int() as f64);
+                let timed = field(how, 3).and_then(|t| field(t.bytes(), 1)).map(|d| d.double());
+                let both = |t: &[u8]| (1..3).map(|k| field(t, k).map_or(0.0, |d| d.double())).sum::<f64>();
+                let s = timed.or(field(how, 5).map(|t| both(t.bytes()))).unwrap();
+                let to = PathBuf::from(field(m, 2).unwrap().text());
+                export_mso(&to, field(m, 5).unwrap().bytes(), s, rate);
+                return Ok(ok);
+            }
+            let set = field(&start, 2).unwrap().bytes();
             let asked = field(how, 3).and_then(|t| field(t.bytes(), 1)).map(|d| d.double());
             let trim = field(how, 4).and_then(|t| field(t.bytes(), 3)).map(|d| d.double());
             let rate = |n| field(set, n).map_or(0.0, |r| r.int() as f64);
@@ -207,13 +239,25 @@ fn a_stand_in_to_try() {
 
 #[test]
 fn an_address_is_a_serial_and_a_port() {
-    assert_eq!(parse_address("").unwrap(), (None, None));
-    assert_eq!(
-        parse_address("ABC?port=10500").unwrap(),
-        (Some("ABC".into()), Some(10500))
-    );
-    assert!(parse_address("ABC?host=there").is_err());
+    assert_eq!(parse_address("").unwrap(), (None, None, Map::new()));
+    let (id, port, set) = parse_address("ABC?port=10500&buffer_mb=64").unwrap();
+    assert_eq!((id.as_deref(), port), (Some("ABC"), Some(10500)));
+    assert_eq!(set["buffer_mb"], 64);
     assert!(parse_address("ABC?port=x").is_err());
+    // a setting is the device's to know, and to take
+    let (st, d) = stand(Stand::default());
+    let open = |a: &str| d.open(a, &Open::new("test"));
+    for (bad, why) in [
+        ("ABC123?range_v=5", "range_v: not a setting of this device (port, "),
+        ("ABC123?buffer_mb=no", "buffer_mb: "),
+    ] {
+        let e = open(bad).err().unwrap().to_string();
+        assert!(e.contains(why), "{e}");
+    }
+    let r = req(&["D0"], 1_000_000, 100);
+    open("ABC123?buffer_mb=64").unwrap().capture(&r, &Ctl::new()).unwrap();
+    let m = st.messages("StartCapture").pop().unwrap();
+    assert_eq!(field(field(&m, 3).unwrap().bytes(), 1).unwrap().int(), 64);
 }
 
 #[test]
@@ -235,11 +279,14 @@ fn no_server_is_no_device_in_a_list_and_words_when_opened() {
 fn the_real_devices_it_knows_are_listed() {
     let (_, d) = stand(Stand::default());
     let got = d.list().unwrap();
-    // (not the one only simulated, nor the oscilloscope)
-    assert_eq!(got.len(), 1);
+    // (not the one only simulated)
+    assert_eq!(got.len(), 2);
     assert_eq!(got[0].label, "Saleae Logic Pro 8 [ABC123]");
     assert!(got[0].source.starts_with("saleae:ABC123"));
     assert_eq!(got[0].facts["channels"], 8);
+    // its inputs as logic lines, and two probes of four
+    assert_eq!(got[1].label, "Saleae Logic MSO [MSO1]");
+    assert_eq!(got[1].facts["channels"], 12);
 }
 
 #[test]
@@ -428,4 +475,97 @@ fn a_long_lines_bits_are_written_a_piece_at_a_time() {
     let got = std::fs::read(&p).unwrap();
     let _ = std::fs::remove_file(&p);
     assert!(got == bits_of(0, &edges, n));
+}
+
+#[test]
+fn an_msos_lines_are_its_inputs_and_its_probes() {
+    let (st, d) = stand(Stand::default());
+    let mut dev = d.open("MSO1?range_v=20&probe=1", &Open::new("test")).unwrap();
+    let caps = dev.caps().unwrap();
+    let ids: Vec<&str> = caps.lines.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(
+        ids.join(" "),
+        "S0 S1 S2 S3 P1.0 P1.1 P1.2 P1.3 P3.0 P3.1 P3.2 P3.3 A0 A1 A2 A3"
+    );
+    let own = |k: &str| caps.options.iter().find(|o| o.key == k).unwrap().default.clone();
+    assert_eq!((own("range_v"), own("offset_v")), (json!(20), json!(2.5)));
+    let mut r = req(&["S0", "P1.1", "P3.0"], 1_000_000, 10_000);
+    r.analog = vec![("V".into(), "A1".into(), None)];
+    r.analog_rate_hz = Some(125_000);
+    r.threshold_v = Some(0.9);
+    r.glitch_filter_ns = Some(100);
+    let a = dev.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!((a.samples, a.lost.len(), a.channels.len()), (Some(10_000), 0, 4));
+    let b = bits(&a, 0);
+    assert_eq!((b[499], b[500], b[999], b[1000]), (0, 1, 1, 0));
+    assert!(bits(&a, 1).iter().all(|x| *x == 1));
+    let pins: Vec<u16> = a
+        .channels
+        .iter()
+        .filter_map(|c| match c {
+            Chan::Bits { pin, .. } => Some(*pin),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pins, [0, 9, 16]);
+    let Chan::Analog(v) = &a.channels[3] else {
+        panic!("no analog line")
+    };
+    assert_eq!((v.n, v.rate), (1_250, Ratio::int(125_000)));
+    // what it was told, by the published numbers
+    let m = st.messages("StartCapture").pop().unwrap();
+    assert_eq!((field(&m, 1).unwrap().text(), field(&m, 2)), ("MSO1".into(), None));
+    let set = field(&m, 4).unwrap().bytes();
+    let scope = field(set, 1).unwrap().bytes();
+    let input = field(scope, 1).unwrap().bytes();
+    let volts: Vec<f64> = (2..5).map(|k| field(input, k).unwrap().double()).collect();
+    assert_eq!((field(input, 1).unwrap().int(), volts), (1, vec![20.0, 2.5, 1.0]));
+    assert_eq!((field(input, 5).unwrap().int(), field(input, 6).unwrap().int()), (1, 1));
+    let level = field(scope, 2).unwrap().bytes();
+    let at = |k| field(level, k).unwrap().double();
+    assert!((at(2) - 1.0).abs() < 1e-12 && (at(3) - 0.8).abs() < 1e-12 && at(5) == 100.0 * 1e-9);
+    assert_eq!(field(scope, 3).unwrap().int(), 125_000);
+    let ports: Vec<&[u8]> = fields(set).iter().filter(|f| f.0 == 2).map(|f| f.1.bytes()).collect();
+    let single = field(ports[0], 2).unwrap().bytes();
+    assert_eq!(
+        (field(ports[0], 1).unwrap().int(), field(single, 1).unwrap().double()),
+        (1, 0.9)
+    );
+    let pair = field(field(ports[1], 3).unwrap().bytes(), 1).unwrap().bytes();
+    assert_eq!((field(pair, 4).unwrap().int(), field(pair, 5).unwrap().int()), (1, 1));
+}
+
+#[test]
+fn an_msos_trigger_is_on_a_logic_line_or_a_voltage() {
+    let (st, d) = stand(Stand::default());
+    let mut dev = d.open("mso1", &Open::new("test")).unwrap();
+    let mut r = req(&["P1.0"], 1_000_000, 4_000);
+    r.trigger = Some(("LP1.0".into(), "fall".into()));
+    r.pretrigger = Some(1_000);
+    let a = dev.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!((a.samples, a.lost.len()), (Some(4_000), 0));
+    assert_eq!(a.meta["trigger_tick"], 1_000);
+    let how = |m: &[u8]| field(field(m, 3).unwrap().bytes(), 5).unwrap().bytes().to_vec();
+    let t = how(&st.messages("StartCapture").pop().unwrap());
+    assert!((field(&t, 1).unwrap().double() - 0.001).abs() < 1e-12);
+    assert!((field(&t, 2).unwrap().double() - 0.003).abs() < 1e-12);
+    let on = field(&t, 3).unwrap().bytes();
+    assert_eq!(field(on, 1).unwrap().int(), 2);
+    let probe = field(field(on, 2).unwrap().bytes(), 2).unwrap().bytes();
+    assert_eq!((field(probe, 1).unwrap().int(), field(probe, 2)), (1, None));
+    // a voltage through a level
+    let mut r = req(&[], 1_000_000, 4_000);
+    r.analog = vec![("V".into(), "A1".into(), None)];
+    r.trigger = Some(("V".into(), "rise".into()));
+    r.trigger_volts = Some(1.2);
+    r.pretrigger = Some(1_000);
+    let a = dev.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!((a.samples, a.meta["trigger_tick"].as_i64()), (Some(4_000), Some(1_000)));
+    let t = how(&st.messages("StartCapture").pop().unwrap());
+    let on = field(&t, 4).unwrap().bytes();
+    assert_eq!(field(on, 2).unwrap().double(), 1.2);
+    assert_eq!(field(field(on, 4).unwrap().bytes(), 1).unwrap().int(), 1);
+    // (the analyzers have none on a voltage)
+    let e = d.open("ABC123", &Open::new("test")).unwrap().capture(&r, &Ctl::new());
+    assert!(e.unwrap_err().to_string().contains("on a logic line"));
 }

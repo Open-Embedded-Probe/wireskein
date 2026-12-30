@@ -107,7 +107,7 @@ The line says where it differs and how, and the exit code is 1: that is all a sc
 | --- | --- | --- |
 | `oep:oep://UNIT_ID` (or `?via=usb`, `cdc`, `net`, `tcp:HOST:PORT`, `tty:PATH`; or a serial port, `tcp://HOST:PORT`) | An OEP probe | The probe's channel names (`GPIO47`) or its ports' line labels (`x035.scl`) |
 | `sigrok:DRIVER` (`fx2lafw`, `dreamsourcelab-dslogic`, ...) | A device sigrok-cli supports | sigrok's names (`D0`, `A0`; an analog line in `--channels` or by `--analog`) |
-| `saleae:` or `saleae:SERIAL` | A Saleae Logic 8, Pro 8 or Pro 16, through Logic 2 with its automation server on ([how](devices.md#7-saleae-through-its-automation-server)) | `D0` ..., and `A0` ... by `--analog` |
+| `saleae:` or `saleae:SERIAL` | A Saleae Logic 8, Pro 8 or Pro 16 through Logic 2 with its automation server on, or a Logic MSO through the server alone ([how](devices.md#7-saleae-through-its-automation-server)) | `D0` ..., and `A0` ... by `--analog` |
 | `scope:HOST`, `scope:HOST?read=held` | An oscilloscope on the network, of five makers ([how](devices.md#8-oscilloscopes-on-the-network)) | `CH1` ... by `--analog`, and `D0` ... |
 | `picoscope:`, `picoscope:SERIAL?A=2` | A PicoScope, through PicoSDK ([how](devices.md#9-picoscope-through-picosdk)) | `A` ... by `--analog`, and `D0` ... on an MSO |
 | `digilent:`, `digilent:SERIAL?CH1=2.5` | An Analog Discovery, Digital Discovery or ADP of Digilent, through WaveForms ([how](devices.md#10-digilent-through-waveforms)) | `D0` ..., and `CH1` ... by `--analog` |

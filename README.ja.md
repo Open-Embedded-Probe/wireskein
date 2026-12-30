@@ -164,8 +164,8 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | --- | --- | --- |
 | `oep:<address>` | oep-client-python（その `acquire`）経由の OEP のプローブ。`<address>` は OEP のアドレス `oep://<unit_id>` で、経路を指定することもできる（`?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH`）。または短い形式: シリアルポート、`tcp://HOST:PORT` | プローブのチャンネル名（`GPIO47`）か、そのポートの信号線のラベル（`x035.scl`）。番号はその起動の間だけ有効 |
 | `sigrok:<driver>[?cli=NAME]` | sigrok が対応する任意のデバイス。`sigrok-cli`（`fx2lafw`、`dreamsourcelab-dslogic`、`demo` など）か、フルパスで追加したそのフォーク（アプリの設定、`WIRESKEIN_SIGROK_CLI`: [デバイス](docs/devices.ja.md) §5）を使う | sigrok のチャンネル名（`D0` など） |
-| `saleae:[シリアル番号]` | Saleae の Logic 8、Pro 8、Pro 16。自動化サーバーを有効にした Logic 2 を通す（[デバイス](docs/devices.ja.md) §7） | `D0` など。`--analog` で `A0` など |
-| `scope:ホスト[?read=held]` | LAN につないだオシロスコープ（RIGOL、Siglent、Keysight、R&S、Tektronix、LeCroy）。設定とトリガーはオシロスコープ側のもの（[デバイス](docs/devices.ja.md) §8） | `--analog` で `CH1` など。`D0` など |
+| `saleae:[シリアル番号]` | Saleae の Logic 8、Pro 8、Pro 16（自動化サーバーを有効にした Logic 2 を通す）と Logic MSO（画面のない公式サーバーを通す）。[デバイス](docs/devices.ja.md) §7 | `D0` など。`--analog` で `A0` など |
+| `scope:ホスト[?read=held]` | LAN につないだオシロスコープ（RIGOL、Siglent、Keysight、R&S、Tektronix、LeCroy、GW Instek）。設定とトリガーはオシロスコープ側のもの（[デバイス](docs/devices.ja.md) §8） | `--analog` で `CH1` など。`D0` など |
 | `picoscope:[シリアル番号]` | PicoScope 2000 / 3000 / 4000A / 5000 / 6000E シリーズ。メーカーの PicoSDK を入れておく（[デバイス](docs/devices.ja.md) §9） | `--analog` で `A` など。MSO では `D0` なども |
 | `digilent:[シリアル番号]` | Digilent の Analog Discovery、Digital Discovery、ADP。WaveForms を入れておく（[デバイス](docs/devices.ja.md) §10） | `D0` など。`--analog` で `CH1` など |
 | `ikalogic:[シリアル番号]` | Ikalogic の SP209、SP259、SP1000G、SQ。ScanaStudio 6 を起動しておく（[デバイス](docs/devices.ja.md) §11） | `CH1` など |

@@ -248,7 +248,21 @@ impl Link {
     /// A block (`#9000001000` and its bytes): how many there are is `bytes` of the number in its header, which some
     /// give in points.
     pub(super) fn block(&mut self, query: &str, bytes: impl Fn(u64) -> Result<u64>) -> Result<Vec<u8>> {
+        self.after(query, None, bytes).map(|got| got.1)
+    }
+    /// A block with words of its own before it, which end with `mark`: the words, and the block.
+    pub(super) fn headed(&mut self, query: &str, mark: &str) -> Result<(String, Vec<u8>)> {
+        self.after(query, Some(mark), Ok)
+    }
+    fn after(
+        &mut self,
+        query: &str,
+        mark: Option<&str>,
+        bytes: impl Fn(u64) -> Result<u64>,
+    ) -> Result<(String, Vec<u8>)> {
         self.say(query)?;
+        // (its beginning is looked for only until it is found: of what came, from here on)
+        let mut words = mark.is_none().then_some(0);
         let silent = |l: &Link| {
             Error::Timeout(format!(
                 "the scope at {} did not answer {query}: a model of other commands than this reads?",
@@ -257,8 +271,13 @@ impl Link {
         };
         let mut head = None;
         loop {
+            if let (None, Some(m)) = (words, mark) {
+                let at = self.got.windows(m.len()).position(|w| w == m.as_bytes());
+                words = at.map(|k| k + m.len());
+            }
             if head.is_none()
-                && let Some(k) = self.got.iter().position(|b| *b == b'#')
+                && let Some(from) = words
+                && let Some(k) = self.got[from..].iter().position(|b| *b == b'#').map(|k| from + k)
                 && let Some(digits) = self.got.get(k + 1).map(|d| d.wrapping_sub(b'0') as usize)
             {
                 if !(1..=9).contains(&digits) {
@@ -276,6 +295,7 @@ impl Link {
                 && self.got.len() > from + n
             {
                 let data = self.got[from..from + n].to_vec();
+                let said = String::from_utf8_lossy(&self.got[..words.unwrap_or(0)]).into_owned();
                 self.got.drain(..from + n);
                 // what ends it is a newline or two: anything else, and what was read is not what was thought
                 let end = Instant::now() + Duration::from_millis(10);
@@ -286,7 +306,7 @@ impl Link {
                     )));
                 }
                 self.got.clear();
-                return Ok(data);
+                return Ok((said, data));
             }
             if !self.more(Instant::now() + BLOCK)? {
                 return Err(silent(self));

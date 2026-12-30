@@ -7,6 +7,7 @@
 //! user leaves out). A capture is one acquisition (`SINGLE`), read out of its memory once it has stopped;
 //! `?read=held` takes what it holds already, stopping it if it runs.
 
+mod gwinstek;
 mod keysight;
 mod lecroy;
 mod link;
@@ -37,7 +38,7 @@ const LOGIC: usize = 16;
 /// Whose scopes can be read, as a message says it.
 const KNOWN: &str = "RIGOL, Siglent, Keysight InfiniiVision, Rohde & Schwarz RTB / RTM, \
                      Tektronix 2 Series / 3 Series MDO / MDO3000 / MDO4000, \
-                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro";
+                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro, GW Instek GDS-1000B";
 
 /// What the scopes of one kind of commands are told and asked.
 trait Maker: Sync {
@@ -75,6 +76,8 @@ fn maker_of(who: &str, model: &str, l: &mut Link) -> Result<Option<&'static dyn 
         tektronix::of(model).map(|t| t as _)
     } else if maker.contains("LECROY") {
         lecroy::is_one(model).then_some(&lecroy::LeCroy as _)
+    } else if maker.starts_with("GW") {
+        gwinstek::is_one(l)?.then_some(&gwinstek::GwInstek as _)
     } else {
         None
     })
@@ -203,7 +206,7 @@ impl Driver for Scope {
         "scope"
     }
     fn about(&self) -> &'static str {
-        "an oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy): scope:HOST, scope:HOST?read=held for what it holds now"
+        "an oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy, GW Instek): scope:HOST, scope:HOST?read=held for what it holds now"
     }
     fn list(&self) -> Result<Vec<Found>> {
         Ok(vec![])
@@ -548,7 +551,9 @@ impl Device for ScopeDevice {
             }
             let have = line.levels.len().max(line.volts.len()) as u64;
             let (first, tick, n) = *clock.get_or_insert_with(|| {
-                let want = req.samples as f64 / req.rate_hz.max(1) as f64 * line.rate;
+                // (by the rate the scope was said to have: a GW Instek's is known only from its samples)
+                let said = if k < logic.len() { s.logic } else { s.analog };
+                let want = req.samples as f64 / req.rate_hz.max(1) as f64 * said.map_or(line.rate, |o| o.0);
                 (line.first, line.rate, have.min(want.round().max(1.0) as u64))
             });
             if have < line.of {

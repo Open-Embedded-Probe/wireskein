@@ -1,12 +1,14 @@
-//! `saleae:[ID][?port=N]` - a Saleae logic analyzer through the vendor's own automation server, by its published
+//! `saleae:[ID][?port=N&SETTING=VALUE]` - a Saleae logic analyzer or Logic MSO through the vendor's own automation server, by its published
 //! gRPC interface: the one Logic 2 runs when its automation is turned on, or `logic_automation_server` (the user
 //! installs either; nothing of the vendor's is shipped, started or read here). ID is the device's serial (without it,
 //! the first real device); the server is looked for on this computer, port 10430 or `port` (or
-//! `WIRESKEIN_SALEAE_PORT`).
+//! `WIRESKEIN_SALEAE_PORT`); a SETTING is one of the device's own (`buffer_mb`, an MSO's `range_v`, ...).
 //!
 //! The server takes a capture into its own memory and writes it out as Logic 2's binary export (a file a line), which
 //! `wireskein_io::waves` reads: so the server must run where this does. A stream is a capture of a set time, or one
 //! that runs until it is stopped, of which the server drops the oldest when its buffer is full.
+
+mod mso;
 
 use crate::grpc::{Client, Fault, Message, field, fields};
 use crate::sigrok::{ANALOG_ZERO, bits_of};
@@ -50,7 +52,7 @@ struct Model {
 
 /// The models, from the published interface's list. The rates are the vendor's published ones; where it says none
 /// for so many lines the next one up stands, and the server refuses what it does not take, naming what it does.
-const MODELS: [Model; 6] = [
+const MODELS: [Model; 7] = [
     model(1, "Logic", 8, 0, &[(8, 24_000_000)], false),
     model(2, "Logic 4", 4, 1, &[(4, 12_000_000)], false),
     model(
@@ -78,7 +80,11 @@ const MODELS: [Model; 6] = [
         &[(4, 500_000_000), (12, 250_000_000), (16, 125_000_000)],
         true,
     ),
+    model(MSO, "Logic MSO", 4, 4, &[(24, 1_600_000_000)], true),
 ];
+
+/// The server's number of the one that is an oscilloscope, whose captures are set another way (`mso`).
+const MSO: u64 = 7;
 
 const fn model(
     kind: u64,
@@ -108,25 +114,33 @@ pub struct Saleae {
     pub port: Option<u16>,
 }
 
-/// An address's parts: the device's serial (None: the first real one) and the server's port.
-pub fn parse_address(address: &str) -> Result<(Option<String>, Option<u16>)> {
+/// An address's parts: the device's serial (None: the first real one), the server's port and the settings after it,
+/// which the device itself is to know.
+type Address = (Option<String>, Option<u16>, Map<String, Value>);
+
+fn parse_address(address: &str) -> Result<Address> {
     let (id, how) = address.split_once('?').unwrap_or((address, ""));
-    let mut port = None;
+    let (mut port, mut set) = (None, Map::new());
     for (k, v) in how
         .split('&')
         .filter(|x| !x.is_empty())
         .map(|x| x.split_once('=').unwrap_or((x, "")))
     {
-        match (k, v.parse()) {
-            ("port", Ok(p)) => port = Some(p),
-            _ => {
-                return Err(Error::Value(format!(
-                    "saleae:{address}: {k}={v} is not known (saleae:SERIAL?port=N)"
-                )));
-            }
+        if k == "port" {
+            let n = v
+                .parse()
+                .map_err(|_| Error::Value(format!("saleae:{address}: {k}={v} is no port")))?;
+            port = Some(n);
+        } else {
+            set.insert(k.into(), serde_json::from_str(v).unwrap_or_else(|_| json!(v)));
         }
     }
-    Ok((Some(id.trim().to_string()).filter(|s| !s.is_empty()), port))
+    Ok((Some(id.trim().to_string()).filter(|s| !s.is_empty()), port, set))
+}
+
+/// How long a capture of `s` seconds is asked for.
+fn longer(s: f64) -> f64 {
+    s * (1.0 + MORE.0) + MORE.1
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -210,17 +224,33 @@ struct Seen {
     id: String,
     model: &'static Model,
     simulated: bool,
+    /// the logic probes on an MSO's ports: (port, the server's number of its kind)
+    probes: Vec<(u32, u64)>,
 }
 
 impl Seen {
-    /// (None: a model of a kind this does not know, an oscilloscope: its captures are set another way)
+    /// (None: a model of a kind this does not know)
     fn of(b: &[u8]) -> Option<Seen> {
         let kind = field(b, 2).map_or(0, |f| f.int());
         Some(Seen {
             id: field(b, 1)?.text(),
             model: MODELS.iter().find(|m| m.kind == kind)?,
             simulated: field(b, 3).is_some_and(|f| f.int() != 0),
+            probes: if kind == MSO { mso::probes(b) } else { vec![] },
         })
+    }
+    fn mso(&self) -> bool {
+        self.model.kind == MSO
+    }
+    fn lines(&self) -> Vec<LineCap> {
+        if self.mso() {
+            return mso::lines(&self.probes);
+        }
+        let line = |analog| move |id| LineCap { id, analog };
+        ids("D", self.model.logic)
+            .map(line(false))
+            .chain(ids("A", self.model.analog).map(line(true)))
+            .collect()
     }
     fn facts(&self) -> Map<String, Value> {
         let mut m = Map::new();
@@ -246,7 +276,7 @@ impl Driver for Saleae {
         "saleae"
     }
     fn about(&self) -> &'static str {
-        "a Saleae Logic 8 / Pro 8 / Pro 16 through Logic 2's automation server: saleae:, saleae:SERIAL, saleae:SERIAL?port=N"
+        "a Saleae Logic 8 / Pro 8 / Pro 16 / Logic MSO through its automation server: saleae:, saleae:SERIAL, saleae:SERIAL?port=N"
     }
     fn list(&self) -> Result<Vec<Found>> {
         let port = self.port();
@@ -261,7 +291,7 @@ impl Driver for Saleae {
                 .into_iter()
                 .map(|d| {
                     let mut facts = d.facts();
-                    facts.insert("channels".into(), json!(d.model.logic));
+                    facts.insert("channels".into(), json!(d.lines().iter().filter(|l| !l.analog).count()));
                     facts.insert("max_rate_hz".into(), json!(d.model.limits[0].1));
                     Found {
                         source: match self.port {
@@ -276,7 +306,7 @@ impl Driver for Saleae {
         })
     }
     fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
-        let (id, port) = parse_address(address)?;
+        let (id, port, set) = parse_address(address)?;
         let port = port.unwrap_or_else(|| self.port());
         runtime()?.block_on(async {
             let s = Server::connect(port, Duration::from_secs(2)).await?;
@@ -296,11 +326,24 @@ impl Driver for Saleae {
                     }
                 )));
             };
-            Ok(Box::new(SaleaeDevice {
+            let mut d = SaleaeDevice {
                 port,
                 seen: seen.swap_remove(at),
                 version: s.version().await,
-            }) as Box<dyn Device>)
+                set: Map::new(),
+            };
+            let known = d.caps()?.options;
+            for (k, v) in &set {
+                let bad = |why| Error::Value(format!("saleae:{address}: {k}: {why}"));
+                let of = known.iter().find(|o| &o.key == k);
+                let of = of.ok_or_else(|| {
+                    let all: Vec<&str> = known.iter().map(|o| o.key.as_str()).collect();
+                    bad(format!("not a setting of this device (port, {})", all.join(", ")))
+                })?;
+                of.check(v).map_err(bad)?;
+            }
+            d.set = set;
+            Ok(Box::new(d) as Box<dyn Device>)
         })
     }
 }
@@ -309,6 +352,8 @@ struct SaleaeDevice {
     port: u16,
     seen: Seen,
     version: Option<String>,
+    /// the settings its address gives
+    set: Map<String, Value>,
 }
 
 fn ids(prefix: &str, n: usize) -> impl Iterator<Item = String> + '_ {
@@ -336,7 +381,6 @@ impl Device for SaleaeDevice {
     }
     fn caps(&mut self) -> Result<Caps> {
         let m = self.seen.model;
-        let line = |analog| move |id| LineCap { id, analog };
         let mut options = vec![
             OptionCap::new(
                 "timeout_s",
@@ -376,18 +420,23 @@ impl Device for SaleaeDevice {
                 "Analog rate",
                 OptionKind::Int {
                     min: 1,
-                    max: 50_000_000,
+                    max: if self.seen.mso() { 1_600_000_000 } else { 50_000_000 },
                 },
                 Value::Null,
                 "Hz",
                 "Samples a second of the analog lines (none: the logic rate).",
             ));
         }
+        if self.seen.mso() {
+            options.extend(mso::options());
+        }
+        for o in &mut options {
+            if let Some(v) = self.set.get(&o.key) {
+                o.default = v.clone();
+            }
+        }
         Ok(Caps {
-            lines: ids("D", m.logic)
-                .map(line(false))
-                .chain(ids("A", m.analog).map(line(true)))
-                .collect(),
+            lines: self.seen.lines(),
             stream: Some(StreamCaps {
                 limits: m
                     .limits
@@ -399,7 +448,9 @@ impl Device for SaleaeDevice {
             }),
             modes: vec![Mode::OneShot, Mode::Stream],
             triggers: vec!["rise".into(), "fall".into()],
-            thresholds: if m.threshold {
+            thresholds: if self.seen.mso() {
+                mso::THRESHOLDS
+            } else if m.threshold {
                 Thresholds::Steps(THRESHOLDS.iter().map(|t| t.0).collect())
             } else {
                 Thresholds::Fixed
@@ -409,18 +460,23 @@ impl Device for SaleaeDevice {
         })
     }
     fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
+        // (what the request sets itself goes before what the address does)
+        let mut own = req.clone();
+        for (k, v) in &self.set {
+            if req.option_value(k).is_none() {
+                own.set_option(k, v)?;
+            }
+        }
+        let req = &own;
         self.caps()?.check(req)?;
         if req.soft_trigger.is_some() || req.keep != Keep::All {
             return Err(Error::Value(
                 "saleae: its samples come once it has ended, so no software trigger and no tally of losses".into(),
             ));
         }
-        if req
-            .trigger
-            .as_ref()
-            .is_some_and(|t| req.analog.iter().any(|a| a.0 == t.0))
-        {
-            return Err(Error::Value("saleae: its trigger is on a logic line".into()));
+        let volts = |t: &(String, String)| req.analog.iter().any(|a| a.0 == t.0);
+        if !self.seen.mso() && req.trigger.as_ref().is_some_and(volts) {
+            return Err(Error::Value("saleae: this device's trigger is on a logic line".into()));
         }
         if req.trigger.is_some() && req.mode == Mode::Stream {
             return Err(Error::Value("saleae: a trigger is for a one-shot".into()));
@@ -477,7 +533,10 @@ fn analog_rate(req: &Request) -> u64 {
 }
 
 /// The published `StartCaptureRequest` of a request.
-fn start(id: &str, req: &Request) -> Result<Message> {
+fn start(seen: &Seen, req: &Request) -> Result<Message> {
+    if seen.mso() {
+        return mso::start(seen, req);
+    }
     let mut set = Message::default().bytes(1, &lines(req)?.0);
     if !req.channels.is_empty() {
         set = set.int(2, req.rate_hz);
@@ -508,10 +567,10 @@ fn start(id: &str, req: &Request) -> Result<Message> {
                 .int(4, index(id.unwrap_or_default())? as u64);
             how.bytes(4, &t.0)
         }
-        (None, Some(s)) => how.bytes(3, &Message::default().double(1, s * (1.0 + MORE.0) + MORE.1).0),
+        (None, Some(s)) => how.bytes(3, &Message::default().double(1, longer(s)).0),
         (_, None) => how.bytes(2, &[]),
     };
-    Ok(Message::default().text(1, id).bytes(2, &set.0).bytes(3, &how.0))
+    Ok(Message::default().text(1, &seen.id).bytes(2, &set.0).bytes(3, &how.0))
 }
 
 impl SaleaeDevice {
@@ -519,7 +578,7 @@ impl SaleaeDevice {
         let s = Server::connect(self.port, Duration::from_secs(2)).await?;
         ctl.starting();
         let started = s
-            .soon("StartCapture", start(&self.seen.id, req)?, Duration::from_secs(60))
+            .soon("StartCapture", start(&self.seen, req)?, Duration::from_secs(60))
             .await?;
         let id = field(&started, 1)
             .and_then(|i| field(i.bytes(), 1))
@@ -594,10 +653,39 @@ impl SaleaeDevice {
 
     /// The capture written out by the server, a file a line, into `dir`.
     async fn export(&self, s: &Server, id: Message, req: &Request, ctl: &Ctl, dir: &Path, end: &End) -> Result<()> {
-        let to = dir
-            .to_str()
-            .ok_or_else(|| Error::Value(format!("{}: a directory's name that is no text", dir.display())))?;
-        let m = id.text(2, to).bytes(3, &lines(req)?.0).int(4, 1);
+        if !self.seen.mso() {
+            let m = id.text(2, text(dir)?).bytes(3, &lines(req)?.0).int(4, 1);
+            return self.written(s, m, ctl, end).await;
+        }
+        // how an MSO's files are named is not published: a line at a time, each into a directory of its own
+        let logic = req.channels.iter().map(|c| ("digital", &c.1));
+        for (k, (kind, line)) in logic.chain(req.analog.iter().map(|a| ("analog", &a.1))).enumerate() {
+            let own = dir.join(format!("line{k}"));
+            let io = |e: std::io::Error| Error::Io(format!("{}: {e}", own.display()));
+            std::fs::create_dir(&own).map_err(io)?;
+            let m = id
+                .clone()
+                .text(2, text(&own)?)
+                .bytes(5, &mso::channels(line)?.0)
+                .int(4, 1);
+            self.written(s, m, ctl, end).await?;
+            let all = std::fs::read_dir(&own).map_err(io)?;
+            let mut got: Vec<PathBuf> = all.filter_map(|f| f.ok().map(|f| f.path())).collect();
+            got.retain(|p| p.extension().is_some_and(|e| e == "bin"));
+            let [one] = &got[..] else {
+                let n = got.len();
+                return Err(Error::Protocol(format!(
+                    "Saleae: {n} files written for line {line}, one expected"
+                )));
+            };
+            std::fs::rename(one, path(dir, kind, line)).map_err(io)?;
+            let _ = std::fs::remove_dir_all(&own);
+        }
+        Ok(())
+    }
+
+    /// An export asked of the server, until it is done.
+    async fn written(&self, s: &Server, m: Message, ctl: &Ctl, end: &End) -> Result<()> {
         let mut writing = std::pin::pin!(s.ask("ExportRawDataBinary", m));
         let t0 = Instant::now();
         let limit = 120.0 + 10.0 * end.ran;
@@ -632,8 +720,8 @@ impl SaleaeDevice {
         let spans = req
             .channels
             .iter()
-            .map(|(_, id)| span(&path(dir, "digital", id)?))
-            .chain(req.analog.iter().map(|(_, id, _)| span(&path(dir, "analog", id)?)))
+            .map(|(_, id)| span(&path(dir, "digital", id)))
+            .chain(req.analog.iter().map(|(_, id, _)| span(&path(dir, "analog", id))))
             .collect::<Result<Vec<_>>>()?;
         let logic = &spans[..req.channels.len()];
         let ends = if logic.is_empty() { &spans[..] } else { logic };
@@ -653,7 +741,7 @@ impl SaleaeDevice {
         let mut chans = vec![];
         let mut trigger = None;
         for (name, id) in &req.channels {
-            let w = wave(&path(dir, "digital", id)?)?;
+            let w = wave(&path(dir, "digital", id))?;
             let Of::Logic { initial, times, .. } = w.of else {
                 return Err(broken(id));
             };
@@ -685,9 +773,13 @@ impl SaleaeDevice {
                 data,
                 n,
                 step: 1,
-                pin: index(id)? as u16,
+                pin: if self.seen.mso() {
+                    mso::pin(id)?
+                } else {
+                    index(id)? as u16
+                },
             });
-            let _ = std::fs::remove_file(path(dir, "digital", id)?);
+            let _ = std::fs::remove_file(path(dir, "digital", id));
             ctl.tell(&Progress {
                 stage: Stage::Reading,
                 elapsed_s: end.ran,
@@ -701,12 +793,19 @@ impl SaleaeDevice {
             chans.push(volts(
                 name,
                 id,
-                wave(&path(dir, "analog", id)?)?,
+                wave(&path(dir, "analog", id))?,
                 |t| (t - first) * rate as f64,
                 from,
                 n,
             )?);
-            let _ = std::fs::remove_file(path(dir, "analog", id)?);
+            let _ = std::fs::remove_file(path(dir, "analog", id));
+        }
+        if let Some((line, _)) = &req.trigger
+            && req.analog.iter().any(|a| &a.0 == line)
+        {
+            // (by what was set, what comes after it is all there: from the end)
+            let after = want - req.pretrigger.unwrap_or(0).min(want);
+            trigger = n.checked_sub(after).map(|t| t as i64);
         }
         let mut lost = vec![];
         let took = |n: u64| n as f64 / rate as f64;
@@ -779,9 +878,14 @@ impl SaleaeDevice {
     }
 }
 
-/// The file the server writes a line into (`digital_3.bin`).
-fn path(dir: &Path, kind: &str, id: &str) -> Result<PathBuf> {
-    Ok(dir.join(format!("{kind}_{}.bin", index(id)?)))
+/// The file the server writes a line into (`digital_3.bin`; an MSO's put there by `export`).
+fn path(dir: &Path, kind: &str, id: &str) -> PathBuf {
+    dir.join(format!("{kind}_{}.bin", id.strip_prefix(['D', 'A']).unwrap_or(id)))
+}
+
+fn text(dir: &Path) -> Result<&str> {
+    dir.to_str()
+        .ok_or_else(|| Error::Value(format!("{}: a directory's name that is no text", dir.display())))
 }
 
 fn broken(id: &str) -> Error {

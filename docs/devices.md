@@ -110,6 +110,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | --- | --- | --- |
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
 | Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Tried with the server's simulated devices, not yet on a real one |
+| Saleae Logic MSO | `saleae:` | the vendor's server without a window (§7); Logic 2 does not take it. Tried against a stand-in only |
 | Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz, Tektronix and Teledyne LeCroy (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
 | PicoScope 2000 (the 2204A and 2205A too), 3000, 3000E, 4000A, 5000 and 6000E series; not the 4444 | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides and Pico's open Python wrappers. Not yet tried on a scope |
 | Digilent Analog Discovery 1 / 2 / 3, Digital Discovery, Analog Discovery Pro (ADP3000 series and others) | `digilent:` | WaveForms installed (§10). Written from its library's header and Digilent's published examples. Not yet tried on a device |
@@ -133,11 +134,10 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 
 | Device | What is published | For a driver |
 | --- | --- | --- |
-| Saleae Logic MSO | the same server as §7, its captures set another way | the server alone, not Logic 2 |
 | PicoScope 4444, and the older 3000, 4000, 5200 and 6400 (before the A API) | PicoSDK | an API for each series, added to `picoscope:` one by one |
-| ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
+| ADALM2000 | libm2k (LGPL) | it is for C++ and Python only, with nothing to call from C; what libiio alone would need (names of its devices and settings, how samples become volts) is not documented |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
-| Other oscilloscopes (GW Instek, the larger series of the makers in §8), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
+| Other oscilloscopes (the larger series of the makers in §8), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
 
 ### 6.3 No direct way found
 
@@ -146,7 +146,7 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | The newer DSLogic Plus (from about 2023: USB ID `2a0e:0030` or `2a0e:0034`) | the released sigrok-cli does not work with it; for `0034` a change is proposed to sigrok, not merged |
 | DSLogic U2Basic / U2Pro16 | open a file saved by DSView |
 | The digital lines of LeCroy scopes | its analog channels are read (§8); for the digital ones open a file saved on it |
-| The digital lines of GW Instek scopes | their analog channels can be read by SCPI |
+| The digital lines of GW Instek scopes | their analog channels can be read by SCPI (§8) |
 
 A file saved by any of them opens if it is in one of [the forms the app reads](app.md#4-opening-a-recording).
 
@@ -171,10 +171,25 @@ wireskein capture --source saleae: --channels SCL=D0,SDA=D1 --rate 10M --samples
 | Trigger | `rise` or `fall` on a logic line, with samples kept before it. It is looked for at once, so one that comes early has fewer before it |
 | Threshold (Pro) | `--threshold` 0.6, 0.9 or 1.65: Saleae's 1.2 V, 1.8 V and 3.3 V settings |
 | Stream | `--mode stream --duration 10s`. The samples come once it has ended, so there is no live view and no software trigger |
-| Memory | The samples are kept in Saleae's software while it captures. When its buffer fills, a capture of a set length ends there, and one that runs until stopped loses its beginning. Either way the capture counts as a failure and says so. The app sets the buffer's size (*Buffer*, in the device's settings) |
+| Memory | The samples are kept in Saleae's software while it captures. When its buffer fills, a capture of a set length ends there, and one that runs until stopped loses its beginning. Either way the capture counts as a failure and says so. The buffer's size is set by `buffer_mb` (*Buffer* in the app, in the device's settings) |
 | Port | 10430, or `saleae:SERIAL?port=N`, or `WIRESKEIN_SALEAE_PORT` |
+| Settings | After the serial, joined by `&`: `saleae:SERIAL?buffer_mb=4000` |
 
-**How far it is checked**: against Saleae's own server without a window (2.4.51), with the devices it simulates: a Logic 8, a Pro 8 and a Pro 16, one-shots, triggers with samples before them, streams, voltages, thresholds and the refusal of a rate. Not yet with Logic 2 or a real device. If something goes wrong, please report the message it shows.
+**Logic MSO** (only through the server without a window). Its inputs are taken as voltages, as logic lines, or both, beside the lines of the logic probes on its ports:
+
+```bash
+wireskein capture --source "saleae:SERIAL?range_v=5&offset_v=1.65" --channels SCL=P0.0,SDA=P0.1 --analog V=A0 --rate 100M --analog-rate 12.5M --samples 1M --trigger SDA:fall -o both.wireskein
+```
+
+| | |
+| --- | --- |
+| Lines | `A0` to `A3`: the inputs as voltages. `S0` to `S3`: the same inputs as logic lines. `P0.0`, `P0.1`, ...: line 0, 1, ... of the logic probe on port 0. The list shows the probes that are connected |
+| Rate | `--rate` is how finely the changes of the logic lines are kept; the device takes them by its own clock. `--analog-rate` must be the device's fastest divided by a whole number. Up to 25 MS/s it streams (2.5 on USB 2); faster fits only as long as its memory holds, and it says how long |
+| Threshold | `--threshold`, 1.65 V unless set, for the `S` lines and the probes of one wire a line. A probe of two wires a line compares them with each other |
+| Trigger | `rise` or `fall` on a logic line, or a voltage: `--trigger V:rise:1.2` |
+| Settings | `range_v` (10, the full height taken in), `offset_v` (2.5, the voltage at its middle), `probe` (10, how many times the probe divides), `ac`, `bandwidth_limit` |
+
+**How far it is checked**: the MSO against a stand-in made from the published interface only. The others against Saleae's own server without a window (2.4.51), with the devices it simulates: a Logic 8, a Pro 8 and a Pro 16, one-shots, triggers with samples before them, streams, voltages, thresholds and the refusal of a rate. Not yet with Logic 2 or a real device. If something goes wrong, please report the message it shows.
 
 ## 8. Oscilloscopes on the network
 
@@ -194,8 +209,8 @@ The address is the one the scope's own network menu shows. In the app, type the 
 | Rate and length | The scope's. Leave `--rate` and `--samples` out and its own are used, and said. `--samples` keeps only so many from the start |
 | Trigger | The one set on the scope; `--timeout` says how long to wait for it. Its place is kept in the recording |
 | Afterwards | The scope is left stopped, with the recording still in it |
-| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, of an R&S and of a LeCroy |
-| Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix), then 1861 (LeCroy); another as `scope:HOST:PORT`. A LeCroy on a port other than its own (through a tunnel) needs `?by=vicp` |
+| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, of an R&S and of a LeCroy; what a GW Instek gives (25 steps to a division) |
+| Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix), then 1861 (LeCroy); another as `scope:HOST:PORT`. A LeCroy on a port other than its own (through a tunnel) needs `?by=vicp`; a GW Instek's is the one set on it, and is always written |
 
 The scopes it knows:
 
@@ -207,6 +222,7 @@ The scopes it knows:
 | Rohde & Schwarz | RTB2000, RTM3000 | an acquisition without an envelope. What its screen shows is read, every sample of it |
 | Tektronix | 2 Series MSO, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is |
 | Teledyne LeCroy | WaveSurfer, HDO, WaveRunner, WavePro and WaveMaster with the MAUI screen | set its remote control to *TCP/IP (VICP)*, real time sampling, and no sequence mode. Its logic lines cannot be read: save those to a file. It must have triggered once as it is set now. The T3DSO, WaveJet and WaveAce series are not known |
+| GW Instek | GDS-1000B, and others that answer the same commands | turn on *Socket Server* in its interface settings and use the port set there (`scope:192.168.1.50:3000`). No command tells its rate: the one said beforehand is worked out from the time base and the memory's length, the recording has the true one |
 
 Any other is refused with what it says it is: save its recording to a file and open that ([formats](app.md)).
 

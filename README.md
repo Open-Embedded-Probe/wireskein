@@ -164,8 +164,8 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | --- | --- | --- |
 | `oep:<address>` | An OEP probe through oep-client-python (its `acquire`). `<address>` is its OEP address, `oep://<unit_id>` with an optional route (`?via=usb`, `cdc`, `net`, `tcp:HOST:PORT`, `tty:PATH`), or a short form: a serial port, `tcp://HOST:PORT` | The probe's channel names (`GPIO47`) or its ports' line labels (`x035.scl`); a number holds for one boot only |
 | `sigrok:<driver>[?cli=NAME]` | Any device sigrok supports, through `sigrok-cli` (`fx2lafw`, `dreamsourcelab-dslogic`, `demo`, ...) or a fork of it added by its full path (the app's settings, `WIRESKEIN_SIGROK_CLI`: [devices](docs/devices.md) §5) | sigrok's channel names (`D0`, ...) |
-| `saleae:[SERIAL]` | A Saleae Logic 8, Pro 8 or Pro 16, through Logic 2 with its automation server on ([devices](docs/devices.md) §7) | `D0`, ..., and `A0`, ... by `--analog` |
-| `scope:HOST[?read=held]` | An oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy), with the settings and trigger it has ([devices](docs/devices.md) §8) | `CH1`, ... by `--analog`, and `D0`, ... |
+| `saleae:[SERIAL]` | A Saleae Logic 8, Pro 8 or Pro 16 through Logic 2 with its automation server on, or a Logic MSO through the server alone ([devices](docs/devices.md) §7) | `D0`, ..., and `A0`, ... by `--analog` |
+| `scope:HOST[?read=held]` | An oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy, GW Instek), with the settings and trigger it has ([devices](docs/devices.md) §8) | `CH1`, ... by `--analog`, and `D0`, ... |
 | `picoscope:[SERIAL]` | A PicoScope 2000 / 3000 / 4000A / 5000 / 6000E, with the maker's PicoSDK installed ([devices](docs/devices.md) §9) | `A`, ... by `--analog`, and `D0`, ... on an MSO |
 | `digilent:[SERIAL]` | A Digilent Analog Discovery, Digital Discovery or ADP, with WaveForms installed ([devices](docs/devices.md) §10) | `D0`, ..., and `CH1`, ... by `--analog` |
 | `ikalogic:[SERIAL]` | An Ikalogic SP209, SP259, SP1000G or SQ analyzer, with ScanaStudio 6 running ([devices](docs/devices.md) §11) | `CH1`, ... |
