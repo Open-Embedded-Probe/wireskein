@@ -745,6 +745,11 @@ pub enum CaptureCmd {
     Save {
         path: String,
     },
+    /// what was said to the device in the last capture, and its answers, written to a file to send where it did not
+    /// work (feature `native`; docs/device-report.md)
+    Report {
+        path: String,
+    },
     SavePreset(String),
     LoadPreset(String),
     RemovePreset(String),
@@ -2297,6 +2302,18 @@ impl CaptureModel {
                 }
             }
             C::Save { .. } => unreachable!("the session saves the recording"),
+            C::Report { path } => {
+                if !self.reports() {
+                    return Err(tr("cap.no_report", lang).into());
+                }
+                #[cfg(feature = "native")]
+                wireskein_capture::report::keep("app", std::path::Path::new(&path))?;
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = path;
+                    return Err(tr("msg.native_only", lang).into());
+                }
+            }
             C::SavePreset(name) => {
                 let name = name.trim().to_string();
                 if name.is_empty() {
@@ -2635,6 +2652,15 @@ impl CaptureModel {
         if known.lost != before && self.settings.source == d.source {
             self.auto_rate(&d);
         }
+    }
+
+    /// Whether there is something to report (`CaptureCmd::Report`): a capture from a device that is one, over.
+    pub fn reports(&self) -> bool {
+        cfg!(feature = "native")
+            && self.run.as_ref().is_some_and(|r| {
+                matches!(r.state, RunState::Done { .. } | RunState::Failed(_))
+                    && !r.settings.source.starts_with("demo:")
+            })
     }
 
     /// The capture's progress as numbers (None: no capture started).

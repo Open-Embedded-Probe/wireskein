@@ -45,7 +45,7 @@ type Conf = [i32; 4];
 const AD2: [Conf; 3] = [[2, 16, 8192, 4096], [2, 16, 16384, 1024], [2, 16, 512, 16384]];
 const DD: [Conf; 1] = [[0, 40, 0, 1 << 20]];
 /// (serial, kind, name, its configurations, open elsewhere)
-const THERE: [(&str, i32, &str, &[Conf], bool); 9] = [
+const THERE: [(&str, i32, &str, &[Conf], bool); 10] = [
     ("USED", 10, "Analog Discovery 3", &AD2, true),
     ("MIXED", 3, "Analog Discovery 2", &AD2, false),
     ("LONG", 3, "Analog Discovery 2", &AD2, false),
@@ -55,6 +55,7 @@ const THERE: [(&str, i32, &str, &[Conf], bool); 9] = [
     ("WHOLE", 3, "Analog Discovery 2", &AD2, false),
     ("LATE", 3, "Analog Discovery 2", &AD2, false),
     ("BROKEN", 3, "Analog Discovery 2", &AD2, false),
+    ("PROBE", 3, "Analog Discovery 2", &AD2, false),
 ];
 
 fn with<T>(h: i32, f: impl FnOnce(&mut Stand) -> T) -> T {
@@ -459,6 +460,39 @@ fn an_inputs_range_is_the_addresss_or_the_requests() {
     assert!(why(&r).contains("digilent:?CH1=2.5"));
     drop(d);
     for bad in ["RANGE?CH1=3", "RANGE?CH3=25", "RANGE?coupling=ac"] {
+        assert!(digilent().open(bad, &Open::new("test")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_probe_that_divides_is_undone() {
+    let mut d = device("PROBE?range=2.5&probe=10&probe_CH2=1");
+    let c = d.caps().unwrap();
+    let of = |k: &str| c.options.iter().find(|o| o.key == k).unwrap().default.clone();
+    assert_eq!([of("probe_ch1"), of("probe_ch2")], [json!("10"), json!("1")]);
+    // the volts are those at the tip, in the recording and in the trigger; the input's range is as asked
+    let mut r = request(&[], &["CH1", "CH2"], 1_000_000, 500);
+    trigger(&mut r, "CH1", "rise", Some(5.0));
+    r.pretrigger = Some(100);
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    let s = last("PROBE");
+    assert_eq!((s.ranges, s.edge.1), ([Some(5.0), Some(5.0)], 0.5));
+    assert_eq!([volt(&got.channels[0], 99), volt(&got.channels[0], 100)], [-10.0, 20.0]);
+    assert_eq!(got.meta["probe"]["range_v"], json!({"CH1": 25.0, "CH2": 2.5}));
+    assert_eq!(got.meta["probe"]["divided_by"], json!({"CH1": 10.0, "CH2": 1.0}));
+    let mut why = |r: &Request| d.capture(r, &Ctl::new()).err().unwrap().to_string();
+    trigger(&mut r, "CH1", "rise", Some(26.0));
+    assert!(why(&r).contains("past the input's range (±25 V)"));
+    // on the input that is cut
+    let mut r = request(&[], &["CH2"], 1_000_000, 500);
+    r.set_option("probe_ch2", &json!("100")).unwrap();
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!(
+        got.meta["capture_notes"],
+        json!(["CH2: reached ±250 V, the range of CH2 with its 100x probe: past it, it is cut there"])
+    );
+    drop(d);
+    for bad in ["PROBE?probe=3", "PROBE?probe_CH3=10", "PROBE?probe_=10"] {
         assert!(digilent().open(bad, &Open::new("test")).is_err(), "{bad}");
     }
 }

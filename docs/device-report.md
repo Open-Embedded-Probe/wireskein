@@ -23,7 +23,7 @@ Most devices WireSkein supports are tested against stand-ins made from their mak
 
 Without `--report`, WireSkein still keeps a report by itself when talking to a device fails. Where it is, is said below the error, in the app too. If the failure does not happen again, send that one.
 
-**If it captures but the values are wrong** (volts ten times off, lines in another order, times that do not match), capture again with `--report` and send that. Say too what the right values are, as the device's own screen or the maker's application shows them.
+**If it captures but the values are wrong** (volts ten times off, lines in another order, times that do not match), capture again with `--report` and send that. In the app, press *Save what the device said…* below the result of the capture. Say too what the right values are, as the device's own screen or the maker's application shows them.
 
 **If it works**, that is worth telling as well: the model, and what you compared (volts, times, the order of the lines).
 
@@ -56,7 +56,7 @@ What was said is: the commands sent to the device and its answers, the functions
 
 **Replaced by other characters**: the device's serial number, the place of your home folder, your user name, your computer's name.
 
-**Left as it is**: the device's model and firmware version, the names you gave to lines and files, an oscilloscope's IP address. With `--report`, **the captured signal itself** is in it too. If the lines carry something others must not see, capture another signal. A report kept by itself holds only the first 1024 bytes of each answer.
+**Left as it is**: the device's model and firmware version, the names you gave to lines and files, an oscilloscope's IP address. With `--report`, **the captured signal itself** is in it too. If the lines carry something others must not see, capture another signal. A report kept by itself, or saved from the app, holds only the first 1024 bytes of each answer: the beginning of the signal.
 
 Only names and numbers WireSkein recognised are replaced. Read `report.txt` once before you send it.
 

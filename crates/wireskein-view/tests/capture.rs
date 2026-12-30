@@ -1299,3 +1299,60 @@ fn another_device_at_the_same_time() {
     assert!(!again.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The demo under the kind of a device that is one.
+struct Stand;
+
+impl wireskein_capture::Driver for Stand {
+    fn kind(&self) -> &'static str {
+        "stand"
+    }
+    fn about(&self) -> &'static str {
+        "a stand-in"
+    }
+    fn list(&self) -> wireskein_capture::Result<Vec<wireskein_capture::Found>> {
+        Ok(vec![])
+    }
+    fn open(
+        &self,
+        address: &str,
+        how: &wireskein_capture::Open,
+    ) -> wireskein_capture::Result<Box<dyn wireskein_capture::Device>> {
+        wireskein_capture::demo::Demo.open(address, how)
+    }
+}
+
+/// After a capture that went well too, what was said to the device is there to be written and sent
+/// (`CaptureCmd::Report`): not before one, nor for the demo.
+#[test]
+fn what_was_said_to_the_device_is_saved_after_a_capture() {
+    let dir = std::env::temp_dir().join(format!("wsk-report-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("device-report.zip");
+    let report = || K::Report {
+        path: to.to_string_lossy().into(),
+    };
+    let mut s = session();
+    let reg = || {
+        wireskein_capture::Registry::new()
+            .with(Box::new(wireskein_capture::demo::Demo))
+            .with(Box::new(Stand))
+    };
+    s.set_capture_registry(reg());
+    for (source, there) in [("demo:counter", false), ("stand:counter", true)] {
+        open(&mut s, source);
+        lines_a_b(&mut s);
+        cap(&mut s, K::SetMode(CaptureMode::OneShot)).unwrap();
+        cap(&mut s, K::SetRate(1_000_000)).unwrap();
+        cap(&mut s, K::SetLength(Length::Samples(5000))).unwrap();
+        cap(&mut s, K::Start).unwrap();
+        s.step_capture_tasks();
+        assert!(matches!(s.capture.run.as_ref().unwrap().state, RunState::Done { .. }));
+        assert_eq!(s.capture.reports(), there, "{source}");
+        assert_eq!(cap(&mut s, report()).is_ok(), there, "{source}");
+        assert_eq!(to.exists(), there, "{source}");
+    }
+    let zip = std::fs::read(&to).unwrap();
+    assert!(zip.starts_with(b"PK") && zip.windows(10).any(|w| w == b"report.txt"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

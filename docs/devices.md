@@ -307,13 +307,14 @@ wireskein capture --source digilent: --channels TX=D0,RX=D1 --rate 1M --mode str
 | --- | --- |
 | Lines | `D0` to `D15` as logic (`--channels`): DIO0 to DIO15 on the device. On a Digital Discovery, `D0` to `D23` are DIN0 to DIN23 and `D24` to `D31` are DIO24 to DIO31. `CH1`, `CH2`, ... as voltages (`--analog`) |
 | Range | The widest the device has: ±25 V on an Analog Discovery 2. `?range=2.5` changes every input's, `?CH1=2.5` one input's (volts to either side of 0). ±2.5 V is finer, but cuts a 3.3 V signal; the command line says so after the capture |
+| Probe | 1x. `?probe=10` for a 10x probe on every input (on the BNC Adapter), `?probe_CH1=10` for one on that input (1, 10, 20, 100, 1000). The voltages are recorded, and a trigger's volts given, as they are at the probe's tip. The range stays the input's own: ±2.5 V is ±25 V at the tip of a 10x probe |
 | Threshold | The device's own: there is none to set |
 | Rate | A whole division of the device's clock (100 MHz on an Analog Discovery 2), the nearest to the rate asked for. A Digital Discovery takes 800 MS/s with `D0` to `D7`, 400 MS/s up to `D15`, 200 MS/s up to `D31` |
 | Length of a one-shot | What the device's memory holds. It can share its memory out in several ways, and WireSkein picks one that holds the capture. More is refused with how many it holds |
 | Stream | `--mode stream`, logic lines only: as long as the disk has room. What gets through depends on the computer and USB, some MS/s. Samples the computer was too late for are reported as lost |
 | Trigger | One line's edge or level, or an edge of a voltage with its volts: `--trigger TX_V:rise:1.5`. Lines and voltages of one capture have the same trigger. `--pretrigger` keeps samples before it. A stream starts at once |
 
-In the app the device is in the list of devices, and the ranges are among *The device's settings*. Where the library is in a place of its own, give its directory or its file in the environment variable `WIRESKEIN_DWF`.
+In the app the device is in the list of devices, and the ranges and probes are among *The device's settings*. Where the library is in a place of its own, give its directory or its file in the environment variable `WIRESKEIN_DWF`.
 
 **How far it is checked**: against a stand-in library made from the library's header and Digilent's published examples, not yet with a real device or WaveForms itself. Please compare the first recording with what WaveForms shows.
 

@@ -119,6 +119,20 @@ pub fn end() -> Vec<String> {
     ]
 }
 
+/// What was said to a device last, written to `to` after it: for a capture that gave a recording that looks wrong, where
+/// nobody asked for a report before it. As much as is kept of itself, so the beginning of a long answer only.
+pub fn keep(by: &str, to: &Path) -> Result<(), String> {
+    let said = talk::said();
+    if said.first.is_empty() && said.before.is_empty() {
+        return Err("nothing was said to a device".into());
+    }
+    let asked = Asked {
+        by: by.into(),
+        ..Asked::default()
+    };
+    write(to, &asked)
+}
+
 /// The folder of the reports kept by themselves (None: none are).
 fn folder() -> Option<PathBuf> {
     if cfg!(target_arch = "wasm32") {

@@ -1787,13 +1787,32 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             }
         });
     }
+    if m.reports()
+        && ui
+            .link(t(cx, "cap.report"))
+            .on_hover_text(t(cx, "cap.report_tip"))
+            .clicked()
+    {
+        cx.t.prompt = Some(crate::app::save_report_prompt());
+    }
     // those taken beside it, whether it was taken itself or not
     if !r.beside.is_empty() {
         ui.label(t(cx, "cap.also_got"));
     }
+    // (another of them compared in place of the first: while the recording open is this capture's)
+    let shown = crate::app::recording_path_of(cx.s).is_some_and(|p| r.saved.as_ref() == Some(&p));
+    let compared = cx.s.reference.as_ref().and_then(|c| match &c.doc.source {
+        wireskein_view::document::Source::Path(p) => Some(p.to_string_lossy().to_string()),
+        _ => None,
+    });
     for b in &r.beside {
         let at = b.path.as_deref().unwrap_or(t(cx, "cap.state_failed"));
         ui.add(egui::Label::new(format!("{}: {at}", b.name)).wrap());
+        if let Some(p) = b.path.as_ref().filter(|p| shown && compared.as_ref() != Some(*p))
+            && ui.small_button(t(cx, "cap.also_compare")).clicked()
+        {
+            cx.run(Command::OpenReference { path: p.clone() });
+        }
         if let Some(why) = &b.why {
             look::said(ui, pal.alert, why, false);
         }

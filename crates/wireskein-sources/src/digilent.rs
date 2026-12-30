@@ -1,4 +1,4 @@
-//! `digilent:[SERIAL][?CH1=2.5]` - an Analog Discovery, a Digital Discovery or an Analog Discovery Pro of Digilent,
+//! `digilent:[SERIAL][?CH1=2.5&probe=10]` - an Analog Discovery, a Digital Discovery or an Analog Discovery Pro of Digilent,
 //! through `dwf`, the library that comes with its WaveForms, which the user installs: its digital lines `D0`... (a
 //! Digital Discovery's DIN0 to DIN23, then its DIO), its analog inputs `CH1`...
 //!
@@ -7,6 +7,7 @@
 //! late for said by the library.
 
 use crate::library::{Args, Of, load, samples, wrote};
+use crate::picoscope::PROBES;
 use crate::saleae::volts;
 use crate::sigrok::LINK_LOST;
 use serde_json::{Map, Value, json};
@@ -403,7 +404,7 @@ struct Discovery {
     version: String,
     clock: f64,
     ranges: Vec<f64>,
-    /// the ranges the address gives, by the key of their option
+    /// the ranges and probes the address gives, by the key of their option
     set: Map<String, Value>,
 }
 
@@ -420,6 +421,10 @@ fn digital(id: &str) -> Result<usize> {
 
 fn range_key(ch: usize) -> String {
     format!("range_ch{}", ch + 1)
+}
+
+fn probe_key(ch: usize) -> String {
+    format!("probe_ch{}", ch + 1)
 }
 
 /// The volts to either side of 0, as a choice is written.
@@ -454,32 +459,41 @@ impl Discovery {
             set: Map::new(),
         };
         let choices: Vec<String> = d.ranges.iter().map(|r| half(*r)).collect();
-        let mut every = None;
+        let (mut every, mut probes) = (None, None);
         for o in how.split('&').filter(|o| !o.is_empty()) {
             let (key, v) = o.split_once('=').unwrap_or((o, ""));
-            let ch = input(key).filter(|c| *c < analog);
-            if ch.is_none() && key != "range" {
+            let probe = key.strip_prefix("probe_");
+            let ch = input(probe.unwrap_or(key)).filter(|c| *c < analog);
+            if ch.is_none() && !["range", "probe"].contains(&key) {
                 return Err(Error::Value(format!(
                     "digilent:{address}: {o} is not known (range=25: every input's volts to either side of 0, \
-                     CH1=2.5: one's)"
+                     CH1=2.5: one's; probe=10: a 10x probe on every input, probe_CH1=10: on one)"
                 )));
             }
-            if !choices.iter().any(|c| c == v) {
+            let of_probe = key == "probe" || probe.is_some();
+            let of: Vec<&str> = if of_probe {
+                PROBES.to_vec()
+            } else {
+                choices.iter().map(String::as_str).collect()
+            };
+            if !of.contains(&v) {
                 return Err(Error::Value(format!(
                     "digilent:{address}: {o}: one of {}",
-                    choices.join(", ")
+                    of.join(", ")
                 )));
             }
-            match ch {
-                Some(ch) => {
-                    d.set.insert(range_key(ch), json!(v));
-                }
-                None => every = Some(v),
+            match (ch, of_probe) {
+                (Some(ch), true) => drop(d.set.insert(probe_key(ch), json!(v))),
+                (Some(ch), false) => drop(d.set.insert(range_key(ch), json!(v))),
+                (None, true) => probes = Some(v),
+                (None, false) => every = Some(v),
             }
         }
-        for ch in 0..analog {
-            if let Some(v) = every {
-                d.set.entry(range_key(ch)).or_insert(json!(v));
+        for (key, v) in [(range_key as fn(usize) -> String, every), (probe_key, probes)] {
+            for ch in 0..analog {
+                if let Some(v) = v {
+                    d.set.entry(key(ch)).or_insert(json!(v));
+                }
             }
         }
         Ok(d)
@@ -533,6 +547,17 @@ impl Discovery {
         let v = v.and_then(|v| v.as_str()).unwrap_or_default();
         let widest = self.ranges.last().copied().unwrap_or(50.0);
         self.ranges.iter().copied().find(|r| half(*r) == v).unwrap_or(widest)
+    }
+    /// What the probe on an input divides by, as it is written.
+    fn probe(&self, req: Option<&Request>, ch: usize) -> String {
+        let key = probe_key(ch);
+        let v = req.and_then(|r| r.options.get(&key)).or(self.set.get(&key));
+        v.and_then(|v| v.as_str()).unwrap_or("1").to_string()
+    }
+    /// ... as a number, and the volts to either side of 0 it can take at the probe's tip.
+    fn tip(&self, req: &Request, ch: usize) -> (f64, f64) {
+        let by = self.probe(Some(req), ch).parse().unwrap_or(1.0);
+        (by, self.range(Some(req), ch) / 2.0 * by)
     }
 
     fn allows(&self, req: &Request) -> Result<()> {
@@ -689,7 +714,7 @@ impl Discovery {
             }
             if let Some((ch, kind)) = on_input {
                 let v = req.trigger_volts.unwrap_or(0.0);
-                let most = self.range(Some(req), ch) / 2.0;
+                let (by, most) = self.tip(req, ch);
                 if v.abs() > most {
                     return Err(Error::Value(format!(
                         "digilent: a trigger at {v} V: past the input's range (±{most} V)"
@@ -697,7 +722,7 @@ impl Discovery {
                 }
                 call!(self.api, "FDwfAnalogInTriggerTypeSet", h => i32, EDGE => i32)?;
                 call!(self.api, "FDwfAnalogInTriggerChannelSet", h => i32, ch as i32 => i32)?;
-                call!(self.api, "FDwfAnalogInTriggerLevelSet", h => i32, v => f64)?;
+                call!(self.api, "FDwfAnalogInTriggerLevelSet", h => i32, v / by => f64)?;
                 call!(self.api, "FDwfAnalogInTriggerConditionSet", h => i32, (kind == "fall") as i32 => i32)?;
             }
             if rate.is_none() {
@@ -810,10 +835,18 @@ impl Discovery {
                 call!(self.api, "FDwfAnalogInStatusData", h => i32, *ch as i32 => i32, v.as_mut_ptr() => *mut f64,
                     n as i32 => i32)?;
                 samples("digilent", id, &v);
-                let most = self.range(Some(req), *ch) / 2.0;
+                let (by, most) = self.tip(req, *ch);
+                if by != 1.0 {
+                    v.iter_mut().for_each(|x| *x *= by);
+                }
                 if v.iter().any(|x| x.abs() >= most * 0.999) {
+                    let probe = if by == 1.0 {
+                        String::new()
+                    } else {
+                        format!(" with its {by}x probe")
+                    };
                     notes.push(format!(
-                        "{name}: reached ±{most} V, the range of {id}: past it, it is cut there"
+                        "{name}: reached ±{most} V, the range of {id}{probe}: past it, it is cut there"
                     ));
                 }
                 let w = Wave {
@@ -856,11 +889,18 @@ impl Discovery {
         meta.insert("probe_channels".into(), Value::Object(pc));
         let mut probe = self.facts();
         if !req.analog.is_empty() {
-            let of = |a: &(String, String, Option<u8>)| {
-                let v = input(&a.1).map(|ch| self.range(Some(req), ch) / 2.0);
-                (a.1.clone(), json!(v))
+            let tips = req
+                .analog
+                .iter()
+                .filter_map(|a| Some((a.1.clone(), self.tip(req, input(&a.1)?))));
+            let tips: Vec<(String, (f64, f64))> = tips.collect();
+            let each = |of: fn(&(f64, f64)) -> f64| {
+                Value::Object(tips.iter().map(|(id, t)| (id.clone(), json!(of(t)))).collect())
             };
-            probe.insert("range_v".into(), Value::Object(req.analog.iter().map(of).collect()));
+            probe.insert("range_v".into(), each(|t| t.1));
+            if tips.iter().any(|(_, t)| t.0 != 1.0) {
+                probe.insert("divided_by".into(), each(|t| t.0));
+            }
         }
         meta.insert("probe".into(), Value::Object(probe));
         meta
@@ -1101,7 +1141,19 @@ impl Device for Discovery {
                 OptionKind::Choice(choices.clone()),
                 json!(half(self.range(None, ch))),
                 "V",
-                "The volts the input takes to either side of 0; past them it is cut.",
+                "The volts the input takes to either side of 0; past them it is cut. With a 10x probe it is ten times \
+                 as much at the probe's tip.",
+            ));
+        }
+        for ch in 0..analog {
+            options.push(OptionCap::new(
+                &probe_key(ch),
+                &format!("CH{} probe", ch + 1),
+                OptionKind::Choice(PROBES.map(String::from).to_vec()),
+                json!(self.probe(None, ch)),
+                "x",
+                "What the probe on the input divides by, as its switch says (1x, 10x): the voltages are recorded as they \
+                 are at its tip.",
             ));
         }
         let line = |id: String, analog| LineCap { id, analog };

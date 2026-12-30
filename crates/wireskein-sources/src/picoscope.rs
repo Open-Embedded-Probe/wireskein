@@ -47,7 +47,7 @@ const RANGES: [(&str, f64); 14] = [
 const INPUTS: usize = 8;
 const RANGE: &str = "5";
 /// What a probe on an input divides by.
-const PROBES: [&str; 5] = ["1", "10", "20", "100", "1000"];
+pub(crate) const PROBES: [&str; 5] = ["1", "10", "20", "100", "1000"];
 /// The bits a value has, where they are a setting: which of them, by the series (`Series::bits`).
 const BITS: [&str; 6] = ["8", "10", "12", "14", "15", "16"];
 /// (dc50: into 50 ohms, on those that can: `Series::fifty`)

@@ -242,6 +242,8 @@ pub enum SaveWhat {
     },
     /// the recording a capture gave (in memory)
     Recording,
+    /// what was said to the device in the last capture (`CaptureCmd::Report`)
+    Report,
     /// a file the core made (`Outcome::File`)
     Bytes {
         bytes: Arc<Vec<u8>>,
@@ -2012,6 +2014,10 @@ pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) -> bool {
             cx.s.apply(Command::Capture(CaptureCmd::Save { path: path.into() }))
                 .map(|_| ())
         }
+        SaveWhat::Report => {
+            cx.s.apply(Command::Capture(CaptureCmd::Report { path: path.into() }))
+                .map(|_| ())
+        }
         SaveWhat::Png { rgba, w, h } => {
             std::fs::write(path, crate::png::encode(w, h, &rgba)).map_err(|e| e.to_string())
         }
@@ -2507,6 +2513,14 @@ pub(crate) fn save_recording_prompt(s: &Session) -> Prompt {
     Prompt::Save {
         what: SaveWhat::Recording,
         path: recording_path(s),
+    }
+}
+
+/// The prompt that asks where what was said to the device is written.
+pub(crate) fn save_report_prompt() -> Prompt {
+    Prompt::Save {
+        what: SaveWhat::Report,
+        path: free_path(default_dir().join("device-report.zip")),
     }
 }
 
