@@ -20,6 +20,8 @@ if [ "$got" != "$want" ]; then
 fi
 cd "$root"
 # the workspace's release profile, with the wasm a little smaller (fat LTO, abort on panic: the panic hook logs it);
+# (-C target-feature=+simd128 tried on 2026-12-30: analysis within 5 % either way, 1 % smaller: not worth a browser it
+# would leave out)
 # not stripped by cargo (wasm-bindgen reads its target_features section) but by wasm-bindgen (the names)
 CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_PANIC=abort CARGO_PROFILE_RELEASE_STRIP=false \
   cargo build --release -p wireskein-view-wasm --target wasm32-unknown-unknown ${JOBS:+-j$JOBS}
