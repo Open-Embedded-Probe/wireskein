@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wireskein_capture::driver::{
-    Caps, Ctl, Device, Driver, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
+    Caps, Ctl, Device, Driver, External, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
     RateLimit, Stage, StreamCaps,
 };
 use wireskein_capture::flow::{Flow, Shape};
@@ -42,6 +42,10 @@ const TRIGGER_NONE: u8 = 0;
 const TRIGGER_PC: u8 = 1;
 const TRIGGER_ANALOG_IN: u8 = 2;
 const TRIGGER_DIGITAL_IN: u8 = 3;
+/// (the first of the device's trigger pins)
+const TRIGGER_EXTERNAL: u8 = 11;
+/// How often both instruments are started again for a trigger pin whose edges come while they are.
+const AGAIN: usize = 20;
 const ARMED: u8 = 1;
 const DONE: u8 = 2;
 const SINGLE: i32 = 0;
@@ -637,14 +641,16 @@ impl Discovery {
             let (_, id, _) = req.analog.iter().find(|a| a.0 == t.0)?;
             Some((input(id)?, t.1.as_str()))
         });
+        let falls = req.trigger.as_ref().is_some_and(|t| t.1 == "fall") as i32;
         let source = match (on_line, on_input) {
+            _ if req.external() => TRIGGER_EXTERNAL,
             (Some(_), _) => TRIGGER_DIGITAL_IN,
             (_, Some(_)) => TRIGGER_ANALOG_IN,
             // (two started by one trigger of ours, one at once)
             _ if !lines.is_empty() && !inputs.is_empty() => TRIGGER_PC,
             _ => TRIGGER_NONE,
         };
-        let waits = matches!(source, TRIGGER_DIGITAL_IN | TRIGGER_ANALOG_IN);
+        let waits = matches!(source, TRIGGER_DIGITAL_IN | TRIGGER_ANALOG_IN | TRIGGER_EXTERNAL);
         let before = if waits {
             req.pretrigger.unwrap_or(0).min(n - 1)
         } else {
@@ -666,6 +672,9 @@ impl Discovery {
                 call!(self.api, "FDwfDigitalInTriggerPositionSet", h => i32, (n - before) as u32 => u32)?;
                 call!(self.api, "FDwfDigitalInTriggerPrefillSet", h => i32, before as u32 => u32)?;
                 call!(self.api, "FDwfDigitalInTriggerAutoTimeoutSet", h => i32, 0.0 => f64)?;
+            }
+            if source == TRIGGER_EXTERNAL {
+                call!(self.api, "FDwfDigitalInTriggerSlopeSet", h => i32, falls => i32)?;
             }
             if let Some((d, kind)) = on_line {
                 let m = |of: &[&str]| if of.contains(&kind) { 1u32 << d } else { 0 };
@@ -712,7 +721,10 @@ impl Discovery {
                 call!(self.api, "FDwfAnalogInTriggerPositionSet", h => i32, middle => f64)?;
                 call!(self.api, "FDwfAnalogInTriggerAutoTimeoutSet", h => i32, 0.0 => f64)?;
             }
-            if let Some((ch, kind)) = on_input {
+            if source == TRIGGER_EXTERNAL {
+                call!(self.api, "FDwfAnalogInTriggerConditionSet", h => i32, falls => i32)?;
+            }
+            if let Some((ch, _)) = on_input {
                 let v = req.trigger_volts.unwrap_or(0.0);
                 let (by, most) = self.tip(req, ch);
                 if v.abs() > most {
@@ -723,7 +735,7 @@ impl Discovery {
                 call!(self.api, "FDwfAnalogInTriggerTypeSet", h => i32, EDGE => i32)?;
                 call!(self.api, "FDwfAnalogInTriggerChannelSet", h => i32, ch as i32 => i32)?;
                 call!(self.api, "FDwfAnalogInTriggerLevelSet", h => i32, v / by => f64)?;
-                call!(self.api, "FDwfAnalogInTriggerConditionSet", h => i32, (kind == "fall") as i32 => i32)?;
+                call!(self.api, "FDwfAnalogInTriggerConditionSet", h => i32, falls => i32)?;
             }
             if rate.is_none() {
                 rate = Some((((hz * 1000.0).round() as u64, 1000), hz));
@@ -786,10 +798,25 @@ impl Discovery {
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
-        for (k, analog) in order.iter().enumerate() {
-            run(*analog, true)?;
-            if k + 1 < order.len() || source == TRIGGER_PC {
-                wait(*analog, &|s| s == ARMED || s == DONE)?;
+        let both = order.len() > 1;
+        for again in 0.. {
+            for (k, analog) in order.iter().enumerate() {
+                run(*analog, true)?;
+                if k + 1 < order.len() || source == TRIGGER_PC || both && source == TRIGGER_EXTERNAL {
+                    wait(*analog, &|s| s == ARMED || s == DONE)?;
+                }
+            }
+            // (the pin starts each of the two: an edge that came before the second was ready started the first alone)
+            if !(both && source == TRIGGER_EXTERNAL) || follow(order[0])? == ARMED {
+                break;
+            }
+            halt();
+            if again == AGAIN {
+                return Err(Error::Runtime(
+                    "digilent: the edges on its trigger pin come too often to start digital lines and voltages at the \
+                     same one: take one of the two sorts, or trigger on a line"
+                        .into(),
+                ));
             }
         }
         if source == TRIGGER_PC {
@@ -1157,6 +1184,9 @@ impl Device for Discovery {
             ));
         }
         let line = |id: String, analog| LineCap { id, analog };
+        let mut sources = 0;
+        let pins = call!(self.api, "FDwfDeviceTriggerInfo", u.h => i32, &mut sources => *mut i32);
+        let pins = pins.is_ok() && sources >> TRIGGER_EXTERNAL & 1 == 1;
         Ok(Caps {
             lines: (0..logic)
                 .map(|d| line(format!("D{d}"), false))
@@ -1177,6 +1207,7 @@ impl Device for Discovery {
             },
             stream: (logic > 0).then_some(stream),
             triggers: ["rise", "fall", "both", "high", "low"].map(String::from).to_vec(),
+            external: pins.then_some(External { volts: None }),
             options,
             ..Caps::default()
         })

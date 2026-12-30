@@ -316,6 +316,7 @@ wireskein capture --source digilent: --channels TX=D0,RX=D1 --rate 1M --mode str
 | Length of a one-shot | What the device's memory holds. It can share its memory out in several ways, and WireSkein picks one that holds the capture. More is refused with how many it holds |
 | Stream | `--mode stream`, logic lines only: as long as the disk has room. What gets through depends on the computer and USB, some MS/s. Samples the computer was too late for are reported as lost |
 | Trigger | One line's edge or level, or an edge of a voltage with its volts: `--trigger TX_V:rise:1.5`. Lines and voltages of one capture have the same trigger. `--pretrigger` keeps samples before it. A stream starts at once |
+| Trigger from another device | An edge on the first trigger pin (Trigger 1, *T1*) starts the capture: `--trigger EXT:rise` or `EXT:fall`. It takes no channel and is not recorded. The pin has a level of its own, so no volts are given. With digital lines and voltages together, edges must leave a few milliseconds for both to be started; when they come too often, the capture fails and says so |
 
 In the app the device is in the list of devices, and the ranges and probes are among *The device's settings*. Where the library is in a place of its own, give its directory or its file in the environment variable `WIRESKEIN_DWF`.
 

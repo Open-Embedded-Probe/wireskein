@@ -14,6 +14,8 @@ struct One {
     mode: i32,
     on: bool,
     polls: u32,
+    /// started by an edge on the trigger pin before the other was ready
+    alone: bool,
 }
 
 #[derive(Default, Clone)]
@@ -33,6 +35,9 @@ struct Stand {
     fired: bool,
     /// how often it was asked since the one that finds the trigger was started
     looked: u32,
+    /// edges that came too early so far
+    early: u32,
+    slope: i32,
     /// a record: what was given, what is to be read now
     given: u64,
     ready: (u64, u64),
@@ -45,7 +50,7 @@ type Conf = [i32; 4];
 const AD2: [Conf; 3] = [[2, 16, 8192, 4096], [2, 16, 16384, 1024], [2, 16, 512, 16384]];
 const DD: [Conf; 1] = [[0, 40, 0, 1 << 20]];
 /// (serial, kind, name, its configurations, open elsewhere)
-const THERE: [(&str, i32, &str, &[Conf], bool); 10] = [
+const THERE: [(&str, i32, &str, &[Conf], bool); 14] = [
     ("USED", 10, "Analog Discovery 3", &AD2, true),
     ("MIXED", 3, "Analog Discovery 2", &AD2, false),
     ("LONG", 3, "Analog Discovery 2", &AD2, false),
@@ -56,6 +61,10 @@ const THERE: [(&str, i32, &str, &[Conf], bool); 10] = [
     ("LATE", 3, "Analog Discovery 2", &AD2, false),
     ("BROKEN", 3, "Analog Discovery 2", &AD2, false),
     ("PROBE", 3, "Analog Discovery 2", &AD2, false),
+    ("PIN", 3, "Analog Discovery 2", &AD2, false),
+    ("EARLY", 3, "Analog Discovery 2", &AD2, false),
+    ("OFTEN", 3, "Analog Discovery 2", &AD2, false),
+    ("NOPIN", 3, "Analog Discovery 2", &AD2, false),
 ];
 
 fn with<T>(h: i32, f: impl FnOnce(&mut Stand) -> T) -> T {
@@ -104,7 +113,19 @@ impl Stand {
         let i = if analog { &mut self.analog } else { &mut self.logic };
         i.polls += 1;
         let (on, early, source) = (i.on, i.polls < 2, i.source);
-        if self.logic.on && source == 3 || self.analog.on && source == 2 {
+        // an edge on the pin while the other is not ready yet: once, or whenever it can
+        let most = [("EARLY", 1), ("OFTEN", u32::MAX)];
+        let most = most.iter().find(|m| m.0 == THERE[self.index].0).map_or(0, |m| m.1);
+        if source == 11 && i.polls == 2 && self.logic.on != self.analog.on && self.early < most {
+            self.early += 1;
+            if analog {
+                self.analog.alone = true
+            } else {
+                self.logic.alone = true
+            }
+        }
+        let alone = if analog { self.analog.alone } else { self.logic.alone };
+        if self.logic.on && source == 3 || self.analog.on && source == 2 || on && source == 11 {
             self.looked += 1;
             if self.looked > 3 && THERE[self.index].0 != "NEVER" && !self.fired {
                 self.fire(source);
@@ -112,7 +133,7 @@ impl Stand {
         }
         match on && !early {
             false => 4,
-            true if self.fired || source == 0 => 2,
+            true if self.fired || alone || source == 0 => 2,
             true => 1,
         }
     }
@@ -161,6 +182,9 @@ fake! {
     }
     fn DeviceClose(h: i32) { with(h, |s| s.closed = true); 1 }
     fn DeviceAutoConfigureSet(h: i32, on: i32) { assert_eq!(on, 0); with(h, |_| 1) }
+    fn DeviceTriggerInfo(h: i32, to: *mut i32) {
+        with(h, |s| to!(to => if THERE[s.index].0 == "NOPIN" { 0xF } else { 0x180F }))
+    }
     fn DeviceTriggerPC(h: i32) {
         with(h, |s| { assert_eq!((s.logic.source, s.analog.source), (1, 1)); s.fire(1); 1 })
     }
@@ -178,6 +202,7 @@ fake! {
     fn DigitalInAcquisitionModeSet(h: i32, mode: i32) { with(h, |s| { s.logic.mode = mode; 1 }) }
     fn DigitalInTriggerSourceSet(h: i32, source: u8) { with(h, |s| { s.logic.source = source; 1 }) }
     fn DigitalInTriggerPositionSet(h: i32, n: u32) { with(h, |s| { s.logic.position = n as f64; 1 }) }
+    fn DigitalInTriggerSlopeSet(h: i32, how: i32) { with(h, |s| { s.slope = how; 1 }) }
     fn DigitalInTriggerPrefillSet(h: i32, n: u32) { with(h, |s| { s.prefill = n; 1 }) }
     fn DigitalInTriggerAutoTimeoutSet(h: i32, s: f64) { assert_eq!(s, 0.0); with(h, |_| 1) }
     fn DigitalInTriggerSet(h: i32, low: u32, high: u32, rise: u32, fall: u32) {
@@ -186,7 +211,7 @@ fake! {
     fn DigitalInConfigure(h: i32, again: i32, start: i32) {
         assert_eq!(again, start);
         with(h, |s| {
-            (s.logic.on, s.logic.polls) = (start != 0, 0);
+            (s.logic.on, s.logic.polls, s.logic.alone) = (start != 0, 0, false);
             if start != 0 { (s.fired, s.looked, s.given, s.reads) = (false, 0, 0, 0) }
             1
         })
@@ -270,7 +295,7 @@ fake! {
     fn AnalogInConfigure(h: i32, again: i32, start: i32) {
         assert_eq!(again, start);
         with(h, |s| {
-            (s.analog.on, s.analog.polls) = (start != 0, 0);
+            (s.analog.on, s.analog.polls, s.analog.alone) = (start != 0, 0, false);
             if start != 0 { (s.fired, s.looked) = (false, 0) }
             1
         })
@@ -411,6 +436,51 @@ fn lines_and_voltages_have_one_trigger_whichever_of_them_finds_it() {
     assert_eq!([volt(&got.channels[0], 99), volt(&got.channels[0], 100)], [2.0, -1.0]);
     drop(d);
     assert!(last("MIXED").closed);
+}
+
+#[test]
+fn its_trigger_pin_starts_the_lines_and_the_voltages_at_one_edge() {
+    let both = |how: &str| {
+        let mut r = request(&["D0"], &["CH1"], 1_000_000, 1000);
+        trigger(&mut r, "EXT", how, None);
+        r.pretrigger = Some(100);
+        r
+    };
+    let mut d = device("PIN");
+    assert_eq!(d.caps().unwrap().external, Some(External { volts: None }));
+    let got = d.capture(&both("fall"), &Ctl::new()).unwrap();
+    assert_eq!(
+        (got.samples, got.meta["trigger_tick"].as_i64()),
+        (Some(1000), Some(100))
+    );
+    assert_eq!([bit(&got.channels[0], 99), bit(&got.channels[0], 100)], [0, 1]);
+    assert_eq!([volt(&got.channels[1], 99), volt(&got.channels[1], 100)], [-1.0, 2.0]);
+    let s = last("PIN");
+    assert_eq!(
+        (s.logic.source, s.analog.source, s.slope, s.edge.2, s.masks),
+        (11, 11, 1, 1, None)
+    );
+    // digital lines alone; its level is its own
+    let mut r = request(&["D0"], &[], 1_000_000, 1000);
+    trigger(&mut r, "EXT", "rise", None);
+    d.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!(last("PIN").slope, 0);
+    r.trigger_volts = Some(1.5);
+    let why = d.capture(&r, &Ctl::new()).err().unwrap().to_string();
+    assert!(why.contains("a level of its own"), "{why}");
+
+    // an edge that came between the two starts: both again, for the next one
+    device("EARLY").capture(&both("rise"), &Ctl::new()).unwrap();
+    assert_eq!(last("EARLY").early, 1);
+    let why = device("OFTEN").capture(&both("rise"), &Ctl::new()).err().unwrap();
+    assert!(why.to_string().contains("come too often"), "{why}");
+    let s = last("OFTEN");
+    assert!(!s.logic.on && !s.analog.on);
+
+    let mut d = device("NOPIN");
+    assert_eq!(d.caps().unwrap().external, None);
+    let why = d.capture(&both("rise"), &Ctl::new()).err().unwrap().to_string();
+    assert!(why.contains("no external trigger input"), "{why}");
 }
 
 #[test]
