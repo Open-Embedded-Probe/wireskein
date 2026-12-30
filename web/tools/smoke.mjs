@@ -3607,6 +3607,39 @@ else if (python) await section('5', async () => {
     check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.derived_own === false)), "served-compare: the main one's threshold lines again");
     await page.close();
   }
+
+  // files opened together of which one holds its alignment to the other, whatever its name: one tab, all of them under
+  // that one, each analysed on its own bytes and put away on its own
+  {
+    const [main, ...others] = ['main.wireskein', 'current.wireskein', 'third.wireskein'].map((n, i) => {
+      const f = path.join(tmp, n);
+      fs.copyFileSync(path.join(data, 'examples', `mixed-${i ? 0 : 1}.wireskein`), f);
+      return f;
+    });
+    for (const f of others) {
+      const r = spawnSync(python, ['-m', 'wireskein', 'align', f, '--to', main, '--offset', '5us', '--save'], { encoding: 'utf8' });
+      check(r.status === 0, `served-beside: aligned (${r.stderr})`);
+    }
+    // (nothing is open yet)
+    const page = await open('', 'served-beside', at('/'), false);
+    await page.evaluate(async () => {
+      const files = [];
+      for (const n of ['current.wireskein', 'main.wireskein', 'third.wireskein']) files.push(new File([await (await fetch(`/files/${n}`)).arrayBuffer()], n));
+      await window.__wsk.openFiles(files);
+    });
+    const under = () => page.evaluate(() => (window.__wsk.state()?.beside ?? []).map((b) => b.title).join(','));
+    const got = await until(async () => (await under()) === 'current.wireskein,third.wireskein');
+    const title = await page.evaluate(() => window.__wsk.state()?.doc?.title);
+    check(got && title === 'main.wireskein', `served-beside: all under the one they are aligned to (${title}: ${await under()})`);
+    check(await page.evaluate(() => window.__wsk.tabs().length === 1 && !window.__wsk.state()?.reference), 'served-beside: in one tab, none of them compared');
+    check(!!(await until(() => page.evaluate(() => window.__wsk.state()?.beside?.every((b) => Array.isArray(b.claims?.claims))), 60000)), 'served-beside: each analysed');
+    await page.evaluate(() => window.__wsk.showPanel('claims'));
+    check(await until(() => page.evaluate(() => document.querySelectorAll('h4.beside-claims').length === 2)), 'served-beside: their buses listed under their names');
+    if (shots) await page.screenshot({ path: path.join(shots, 'smoke-beside.png') });
+    await page.evaluate(() => document.querySelector('h4.beside-claims + button')?.click());
+    check(await until(async () => (await under()) === 'third.wireskein'), `served-beside: one put away (${await under()})`);
+    await page.close();
+  }
   gui.kill();
   fs.rmSync(tmp, { recursive: true, force: true });
 });

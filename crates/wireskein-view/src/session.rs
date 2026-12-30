@@ -4068,6 +4068,22 @@ impl Session {
                 let d = self.recording(&name, bytes, 0)?;
                 self.open_reference(d)?;
             }
+            C::OpenBeside { path } => {
+                #[cfg(feature = "native")]
+                {
+                    let d = self.recording_at(std::path::Path::new(&path), 0)?;
+                    self.open_beside(d)?;
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = path;
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+            C::OpenBesideBytes { name, bytes } => {
+                let d = self.recording(&name, bytes, 0)?;
+                self.open_beside(d)?;
+            }
             C::CloseReference => {
                 if self.reference.is_none() {
                     return Err(crate::text::tr("ref.none", self.lang).into());

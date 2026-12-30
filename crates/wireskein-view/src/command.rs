@@ -242,6 +242,16 @@ pub enum Command {
         name: String,
         bytes: Vec<u8>,
     },
+    /// a recording captured at the same time as the main one (its file holds its alignment to it) shown under it, as
+    /// those found beside its file are (`beside`; feature `native`). One there already stays as it is
+    OpenBeside {
+        path: String,
+    },
+    /// the same from its bytes (the web)
+    OpenBesideBytes {
+        name: String,
+        bytes: Vec<u8>,
+    },
     CloseReference,
     /// the reference's math lines: its own file's (`view/layout.json`'s `math`), else the main recording's (the
     /// default: the same expressions on its lines); on the values as shown (the main one's probe and offset)

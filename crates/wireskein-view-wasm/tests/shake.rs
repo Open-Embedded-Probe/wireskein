@@ -704,14 +704,14 @@ impl Run {
         }
         let j = self.out.remove(k % self.out.len());
         let (part, req) = (j["part"].as_u64().unwrap() as usize, j["request"].to_string());
-        let doc = match (j["ref"].is_null(), self.core.reference_bytes()) {
-            (true, _) => self.engine.run(part, &req),
-            (false, Some((name, b))) => {
+        let doc = match j["ref"].as_u64().map(|g| self.core.other_bytes(g)) {
+            None => self.engine.run(part, &req),
+            Some(Some((name, b))) => {
                 let mut e = Engine::new();
                 e.set_bytes(&name, b.to_vec());
                 e.run(part, &req)
             }
-            (false, None) => json!({"error": "gone"}).to_string(),
+            Some(None) => json!({"error": "gone"}).to_string(),
         };
         let was = Buses::of(&self.core);
         self.core.finish_remote(j["id"].as_u64().unwrap(), &doc);

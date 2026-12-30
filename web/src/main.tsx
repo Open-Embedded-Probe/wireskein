@@ -18,7 +18,7 @@ import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTer
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openRangeTab, openReferenceUrl, openUrl, originOf, pickFile, pickReference, reloadFront, setAutoReload, watchFile } from './files';
+import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openFiles, openRangeTab, openReferenceUrl, openUrl, originOf, pickFile, pickReference, reloadFront, setAutoReload, watchFile } from './files';
 import { openRun, openRunCapture, pickRun, runProgressLast } from './runs';
 import { placeOf } from './places';
 import { loadRecent } from './recent';
@@ -540,6 +540,7 @@ onFrame((r) => {
   callouts: (view: number) => lastCallouts.get(view) ?? [],
   frames: () => framesSeen,
   openUrl,
+  openFiles,
   tabs: () => tabsShown().map((x) => x.key),
   activeTab: activeKey,
   switchTab,

@@ -272,4 +272,4 @@ sources.capture_together([("oep:oep://30eda0123456", buses, "run.wireskein"),
                           ("ppk2:?source_v=3.3", current, "run.ppk2.wireskein")])
 ```
 
-Open the first file in the desktop app, and the recordings of the other devices beside it come with it, all of them under the first on the same time axis. The band with a recording's name can be dragged to line it up, and Ctrl+S keeps that in its file. Those shown are the files whose name begins with the first one's (`run.ppk2.wireskein` for `run.wireskein`). One given another name with `-o`, or in the web app, is opened as the compared recording (**Compared**).
+Open the first file in the desktop app, and the recordings of the other devices beside it come with it, all of them under the first on the same time axis. The band with a recording's name can be dragged to line it up, and Ctrl+S keeps that in its file. Those shown are the files whose name begins with the first one's (`run.ppk2.wireskein` for `run.wireskein`). Where one was given another name with `-o`, and in the web app, open or drop all the files together, and they are shown the same way.

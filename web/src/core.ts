@@ -575,6 +575,12 @@ export const beepsPlayed = () => beeps;
 /** A recording opened as the reference beside the one open (compared, aligned in time). */
 export const openReference = (name: string, bytes: ArrayBuffer) =>
   request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);
+/** A recording captured with the one open shown under it (a file holds the alignment of the two). */
+export const openBeside = (name: string, bytes: ArrayBuffer) => request<Outcome>({ t: 'beside', name, bytes }, [bytes]).then(took);
+/** What tells which files opened together were captured together (null: no WireSkein file), and those files by it: each
+ * list's first is the recording the others are shown under. */
+export const laidOf = (name: string, bytes: ArrayBuffer) => request<unknown>({ t: 'laid', name, bytes }, [bytes]);
+export const setsOf = (laid: unknown[]) => request<number[][]>({ t: 'sets', laid });
 export const pointer = (view: number, ev: PointerEv) => {
   requestDraw();
   return request<Outcome>({ t: 'ptr', view, ev });

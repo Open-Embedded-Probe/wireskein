@@ -947,6 +947,7 @@ impl App {
         for f in joined(files) {
             match f {
                 Opened::Path(p) => self.open_path(&p),
+                Opened::Set(all) => self.open_set(&all),
                 // (what a shot's files make is no file: it has no place to be saved back to)
                 Opened::Made { name, text } => {
                     let bytes = text.into_bytes();
@@ -960,6 +961,26 @@ impl App {
         }
         self.u.message(why.join("  "), true);
         if self.s.doc.is_none() && self.s.run.is_none() {
+            self.t.not_opened = Some(why.join("\n"));
+        }
+    }
+
+    /// Recordings captured together, in one tab: the others of them under the first (`Command::OpenBeside`).
+    fn open_set(&mut self, all: &[String]) {
+        let Some((first, others)) = all.split_first() else {
+            return;
+        };
+        self.open_path(first);
+        if self.t.not_opened.is_some() || self.s.confirm().is_some() {
+            return;
+        }
+        let mut why = vec![];
+        for p in others {
+            if let Err(e) = self.s.apply(Command::OpenBeside { path: p.clone() }) {
+                why.push(e);
+            }
+        }
+        if !why.is_empty() {
             self.t.not_opened = Some(why.join("\n"));
         }
     }
@@ -2213,7 +2234,12 @@ pub(crate) fn keys(ui: &egui::Ui, cx: &mut Ctx) -> bool {
 /// What is opened in a tab: a file, or the CSV made of a shot's files.
 enum Opened {
     Path(String),
-    Made { name: String, text: String },
+    /// those captured together, the one the others are aligned to first (`wireskein_io::alignment::sets`)
+    Set(Vec<String>),
+    Made {
+        name: String,
+        text: String,
+    },
 }
 
 /// The files to open, those of one shot that are a channel each (an oscilloscope's CSVs) made one: a bus on two of
@@ -2224,7 +2250,7 @@ fn joined(files: Vec<String>) -> Vec<Opened> {
         [".csv", ".isf", ".trc", ".bin"].iter().any(|x| f.ends_with(x))
     };
     if files.iter().filter(|f| is_csv(f)).count() < 2 {
-        return files.into_iter().map(Opened::Path).collect();
+        return captured_together(files);
     }
     // (one that cannot be read is said so as it is opened)
     let bytes: Vec<Vec<u8>> = (files.iter())
@@ -2241,14 +2267,31 @@ fn joined(files: Vec<String>) -> Vec<Opened> {
         .zip(&bytes)
         .map(|(f, b)| (f.as_str(), b.as_slice()))
         .collect();
-    let mut out = vec![];
+    let (mut out, mut rest) = (vec![], vec![]);
     for (of, made) in wireskein_io::joined::together(&all) {
         match made {
             Some((name, text)) => out.push(Opened::Made { name, text }),
-            None => out.extend(of.into_iter().map(|i| Opened::Path(files[i].clone()))),
+            None => rest.extend(of.into_iter().map(|i| files[i].clone())),
         }
     }
+    out.extend(captured_together(rest));
     out
+}
+
+/// The same, those captured at the same time (each holds its alignment to the first of them) made one.
+fn captured_together(files: Vec<String>) -> Vec<Opened> {
+    if files.len() < 2 {
+        return files.into_iter().map(Opened::Path).collect();
+    }
+    let laid: Vec<_> = (files.iter())
+        .map(|f| wireskein_io::alignment::laid(std::path::Path::new(f)))
+        .collect();
+    let sets = wireskein_io::alignment::sets(&laid).into_iter();
+    sets.map(|of| match of[..] {
+        [one] => Opened::Path(files[one].clone()),
+        _ => Opened::Set(of.iter().map(|&i| files[i].clone()).collect()),
+    })
+    .collect()
 }
 
 /// The recordings a folder may hold to be opened all at once, each in a tab (the web's runs.ts).

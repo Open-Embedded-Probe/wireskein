@@ -178,7 +178,7 @@ Two devices or more can be captured together, for example to see a board's curre
 Each device gets a file of its own: with `run.wireskein`, a PPK2's is `run.ppk2.wireskein` beside it. At the end the main device's recording opens, and under it, on the same time axis, every recording captured with it, however many. Each has a band with its name (its header), and zooming and the cursors work across all of them.
 
 - **To put one right**: the computer's clock has lined them up, which may be off by a few milliseconds to some tens of them. Drag the header of the one that is off to the left or right, by a peak both have for example. Each moves on its own. Ctrl+S keeps the place in that recording's file.
-- **To open them later**: open the main device's file (`run.wireskein`), and the others beside it come with it. Leave the files in the same folder.
+- **To open them later**: open the main device's file (`run.wireskein`), and the others beside it come with it. Leave the files in the same folder. Where they were renamed or moved apart, and in the web app, choose them all at once or drop them together: the alignment kept in the files tells that they were captured together. (In the web app a place put right by dragging is not kept in the file.)
 - **To put one away**: *Stop showing it*, under its name in the *Results* panel. Its file stays.
 
 No differences are looked for, since each device took lines of its own. To compare two recordings of the same signals, see §5.8.
@@ -214,7 +214,7 @@ Choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the 
 | A folder | A test run (with its `run.json`) is verified as it opens; else the recordings in it open |
 
 - An oscilloscope's voltages are read as digital lines by themselves.
-- Several files dropped or chosen at once open each in a tab of its own, except those of one shot saved a file a channel (`F0001CH1.CSV` and `F0001CH2.CSV`, `digital_0.bin` and `digital_1.bin`). Those open as one recording, so a bus on two of them is read.
+- Several files dropped or chosen at once open each in a tab of its own, except those of one shot saved a file a channel (`F0001CH1.CSV` and `F0001CH2.CSV`, `digital_0.bin` and `digital_1.bin`). Those open as one recording, so a bus on two of them is read. Recordings captured at the same time (§3.3), opened together, are in one tab too.
 - A file that does not open is named with why.
 
 A recording opened is analyzed by itself, as a capture is.

@@ -127,6 +127,26 @@ impl WebCore {
     pub fn open_reference_bytes(&mut self, name: &str, bytes: Vec<u8>) -> String {
         self.core.open_reference_bytes(name, bytes).to_string()
     }
+    pub fn open_beside_bytes(&mut self, name: &str, bytes: Vec<u8>) -> String {
+        self.core.open_beside_bytes(name, bytes).to_string()
+    }
+    /// What tells which files opened together were captured together (`wireskein_io::alignment::laid_bytes`): a JSON
+    /// object for `sets`, "null" for a file that is no WireSkein one.
+    pub fn laid(&self, name: &str, bytes: &[u8]) -> String {
+        let l = wireskein_io::alignment::laid_bytes(name, bytes);
+        serde_json::json!(l.map(|l| (l.name, l.id, l.to))).to_string()
+    }
+    /// Those files (a JSON list of what `laid` gave for each) by the captures they are: a list of their places, each
+    /// one's first the recording the others are shown under.
+    pub fn sets(&self, laid: &str) -> String {
+        type Laid = Option<(String, String, Vec<(String, String)>)>;
+        let files: Vec<Laid> = serde_json::from_str(laid).unwrap_or_default();
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|f| f.map(|(name, id, to)| wireskein_io::alignment::Laid { name, id, to }))
+            .collect();
+        serde_json::json!(wireskein_io::alignment::sets(&files)).to_string()
+    }
     pub fn run_id(&mut self, id: &str) -> String {
         self.core.run_id(id).to_string()
     }
@@ -382,13 +402,21 @@ impl WebCore {
             .map(|e| e.1.to_vec())
             .unwrap_or_default()
     }
-    /// The reference recording's name, for the engine that runs its analysis ("" without one).
-    pub fn reference_name(&self) -> String {
-        self.core.reference_bytes().map(|r| r.0).unwrap_or_default()
+    /// The recordings shown under the one open, each by the number its jobs carry (`ref`): an engine of its own for
+    /// each, let go with it.
+    pub fn other_generations(&self) -> Vec<f64> {
+        self.core.other_generations().into_iter().map(|g| g as f64).collect()
     }
-    /// The reference recording's bytes (a copy), for the engine that runs its analysis; empty without one.
-    pub fn reference_bytes(&self) -> Vec<u8> {
-        self.core.reference_bytes().map(|r| r.1.to_vec()).unwrap_or_default()
+    /// One's name, for the engine that runs its analysis ("" without one).
+    pub fn other_name(&self, g: f64) -> String {
+        self.core.other_bytes(g as u64).map(|r| r.0).unwrap_or_default()
+    }
+    /// One's bytes (a copy), for the engine that runs its analysis; empty without one.
+    pub fn other_bytes(&self, g: f64) -> Vec<u8> {
+        self.core
+            .other_bytes(g as u64)
+            .map(|r| r.1.to_vec())
+            .unwrap_or_default()
     }
     /// A question about the recording open waits for its answer.
     pub fn asking(&self) -> bool {

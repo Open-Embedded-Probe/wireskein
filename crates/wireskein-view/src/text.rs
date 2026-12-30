@@ -255,6 +255,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "同時に取り込んだ記録が見つかりません",
     ),
     (
+        "beside.not_with",
+        "{name} holds no alignment to the recording open: compare it with that one instead",
+        "{name} には、開いている記録との位置合わせがありません。「別の記録と比べる」で開いてください",
+    ),
+    (
         "beside.close",
         "Stop showing it (its file stays)",
         "表示をやめる（ファイルは残ります）",

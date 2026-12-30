@@ -32,10 +32,10 @@ const out = new Map<number, unknown>();
 let engineUp = false; // it has its wasm (it says so once)
 let running: number | null = null; // the job it runs
 
-// the compared recording's analysis: an engine of its own, opened on its bytes (the reference's generation it holds)
-let refEngine: Worker | null = null;
-let refGen = -1;
-const refOut = new Set<number>();
+// the analyses of the recordings shown under the one open (the compared one, those captured with it): an engine each,
+// opened on its bytes, by the generation it holds; and the jobs out, each with its recording's generation
+const refEngines = new Map<number, Worker>();
+const refOut = new Map<number, number>();
 
 /** The next job waiting sent to the engine, once it is up and has none. */
 function feed() {
@@ -77,24 +77,36 @@ function startEngine() {
   };
 }
 
-/** The reference's engine for its recording of generation `gen` (a new one when the reference changed). */
+/** The engine of the recording of generation `gen` let go, with its bytes and the jobs it has. */
+function dropRef(gen: number) {
+  refEngines.get(gen)?.terminate();
+  refEngines.delete(gen);
+  for (const [id, g] of [...refOut]) if (g === gen) refOut.delete(id);
+}
+
+/** The engines of the recordings no longer shown let go. */
+function dropGone() {
+  if (!refEngines.size) return;
+  const there = new Set(core.other_generations());
+  for (const g of [...refEngines.keys()]) if (!there.has(g)) dropRef(g);
+}
+
+/** The engine for the recording of generation `gen` shown under the one open. */
 function refEngineFor(gen: number): Worker {
-  if (refEngine && refGen === gen) return refEngine;
-  refEngine?.terminate();
-  refOut.clear();
-  refGen = gen;
+  const has = refEngines.get(gen);
+  if (has) return has;
+  dropGone();
   const w = sendWasm(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' }), wasmMod);
   w.onmessage = (e: MessageEvent) => {
     const m = e.data as { id: number; result: string };
-    if (!refOut.has(m.id)) return;
-    refOut.delete(m.id);
+    if (!refOut.delete(m.id)) return;
     core.finish_remote(m.id, m.result);
     stateDirty = true;
     schedule();
   };
-  const bytes = core.reference_bytes();
-  w.postMessage({ t: 'bytes', name: core.reference_name(), bytes: bytes.buffer }, [bytes.buffer]);
-  refEngine = w;
+  const bytes = core.other_bytes(gen);
+  w.postMessage({ t: 'bytes', name: core.other_name(gen), bytes: bytes.buffer }, [bytes.buffer]);
+  refEngines.set(gen, w);
   return w;
 }
 
@@ -318,9 +330,9 @@ function pump() {
     }
     const run = { t: 'run', id: j.id, part: j.part, request: JSON.stringify(j.request) };
     if (j.ref !== null && j.ref !== undefined) {
-      // the compared recording's: on its own bytes
+      // one of the recordings under the one open: on its own bytes
       const w = refEngineFor(j.ref);
-      refOut.add(j.id);
+      refOut.set(j.id, j.ref);
       w.postMessage(run);
       continue;
     }
@@ -399,13 +411,12 @@ function cancelled() {
     if (out.delete(id) && id === running) newEngine();
   }
   feed();
-  // (and once the reference is closed, its engine with its bytes let go)
-  if (ids.some((id) => refOut.has(id)) || (refEngine && !core.reference_name())) {
-    refEngine?.terminate();
-    refEngine = null;
-    refGen = -1;
-    refOut.clear();
+  // (and once a recording under it is closed, its engine with its bytes let go)
+  for (const id of ids) {
+    const g = refOut.get(id);
+    if (g !== undefined) dropRef(g);
   }
+  dropGone();
 }
 
 // the frame requests' times (epoch ms) and their period (the screen's, or longer when frames come slower)
@@ -480,7 +491,7 @@ function frame(req: FrameRequest) {
 
 function handle(m: ToCore) {
   // (a frame and a question of what fits change nothing of the state)
-  if (m.t !== 'frame' && m.t !== 'fit' && m.t !== 'together') stateDirty = true;
+  if (!['frame', 'fit', 'together', 'laid', 'sets'].includes(m.t)) stateDirty = true;
   const reply = (v: unknown, t: Transferable[] = []) => {
     if (m.id !== undefined) post({ t: 'res', id: m.id, v }, t);
   };
@@ -541,6 +552,15 @@ function handle(m: ToCore) {
     case 'reference':
       // a second recording beside the one open, aligned in time (its summaries are the core's jobs)
       replyOutcome(core.open_reference_bytes(m.name, new Uint8Array(m.bytes)));
+      break;
+    case 'beside':
+      replyOutcome(core.open_beside_bytes(m.name, new Uint8Array(m.bytes)));
+      break;
+    case 'laid':
+      reply(JSON.parse(core.laid(m.name, new Uint8Array(m.bytes))));
+      break;
+    case 'sets':
+      reply(JSON.parse(core.sets(JSON.stringify(m.laid))));
       break;
     case 'ptr':
       reply(JSON.parse(core.pointer(m.view, JSON.stringify(m.ev))));

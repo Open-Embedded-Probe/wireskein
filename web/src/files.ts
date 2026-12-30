@@ -4,7 +4,7 @@
 // back to its file. A test run: runs.ts.
 
 import { createSignal } from 'solid-js';
-import { cmd, frontStateNow, markerFile, newTab, openBytes, openReference, rangeBytes, sayNotOpened, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn, together } from './core';
+import { cmd, frontStateNow, markerFile, laidOf, newTab, openBeside, openBytes, openReference, rangeBytes, sayNotOpened, setsOf, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn, together } from './core';
 import { askPlace, asFile, droppedOf, type Folder, folderAt, type Found, isFolder, keepHandle, pickHandles, placeOf, stampOf } from './places';
 import { lately, recentPlace } from './recent';
 import { openFolder } from './runs';
@@ -72,6 +72,44 @@ async function joined(files: (Found | Folder)[]): Promise<(Found | Folder | { na
   }
 }
 
+/** One of the files to open: as it is, made of several, or with those captured with it (`under`). */
+type ToOpen = Found | Folder | { name: string; made: string } | { first: Found; under: Found[] };
+
+/** Those captured at the same time (each holds its alignment to the first of them) made one. */
+async function capturedTogether(files: ToOpen[]): Promise<ToOpen[]> {
+  const ours = files.filter((f): f is Found => !('made' in f) && !('first' in f) && !isFolder(f) && /\.wireskein$/i.test(f.name));
+  if (ours.length < 2) return files;
+  try {
+    const laid: unknown[] = [];
+    // (one after another: each one's bytes are let go before the next's are read)
+    for (const f of ours) laid.push(await laidOf(f.name, await (await asFile(f)).arrayBuffer()));
+    const sets = (await setsOf(laid)).filter((s) => s.length > 1).map((s) => s.map((i) => ours[i]));
+    return files.flatMap((f): ToOpen[] => {
+      const set = sets.find((s) => s.some((x) => x === f));
+      if (!set) return [f];
+      return files.find((x) => set.some((y) => y === x)) === f ? [{ first: set[0], under: set.slice(1) }] : [];
+    });
+  } catch {
+    return files; // (one that cannot be read is said so as it is opened)
+  }
+}
+
+/** Recordings captured together opened in one tab, the others of them under the first; why one of them did not. */
+async function openSet(first: Found, under: Found[]): Promise<string | null> {
+  const w = await openFile(first);
+  if (w) return w;
+  const why: string[] = [];
+  for (const f of under) {
+    try {
+      const o = await openBeside(f.name, await (await asFile(f)).arrayBuffer());
+      if (!o.ok) why.push(o.error ?? f.name);
+    } catch {
+      why.push(t('file.unread').replace('{name}', f.name).replace('{why}', t('file.no_bytes')));
+    }
+  }
+  return why.length ? why.join('\n') : null;
+}
+
 /** Files opened one after another, each in a tab of its own (a folder: `openFolder`). Those that did not open are
  * said together at the end: one that opens after them, in the tab they left empty, would hide why. */
 export async function openFiles(files: Iterable<Found | Folder>) {
@@ -83,8 +121,14 @@ export async function openFiles(files: Iterable<Found | Folder>) {
 /** The same, telling why those that did not open did not. */
 export async function openEach(files: (Found | Folder)[]): Promise<string[]> {
   const why: string[] = [];
-  for (const f of await joined(files)) {
-    const w = await ('made' in f ? openText(f.name, f.made) : isFolder(f) ? openFolder(f) : openFile(f));
+  for (const f of await capturedTogether(await joined(files))) {
+    const w = await ('first' in f
+      ? openSet(f.first, f.under)
+      : 'made' in f
+        ? openText(f.name, f.made)
+        : isFolder(f)
+          ? openFolder(f)
+          : openFile(f));
     if (w) why.push(w);
   }
   return why;

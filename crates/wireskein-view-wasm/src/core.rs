@@ -336,6 +336,14 @@ impl Core {
         })
     }
 
+    /// A recording's bytes shown under the one open, which it was captured with (`Command::OpenBesideBytes`).
+    pub fn open_beside_bytes(&mut self, name: &str, bytes: Vec<u8>) -> Value {
+        self.apply(Command::OpenBesideBytes {
+            name: name.into(),
+            bytes,
+        })
+    }
+
     /// The command of a catalogue id (a palette entry, a menu), in the session's context, applied.
     pub fn run_id(&mut self, id: &str) -> Value {
         match self.s.command_for(id) {
@@ -436,7 +444,7 @@ impl Core {
 
     /// The next job to run apart: `{"id", "part", "request", "ref"}` (the part an index of the recording's parts as
     /// opened, the request `Document::job_document`'s; `ref`: null for the main recording's, else the reference's
-    /// generation: its analysis runs on the reference's bytes, `reference_bytes`, in an engine of its own).
+    /// generation: its analysis runs on its own bytes, `other_bytes`, in an engine of its own).
     pub fn take_remote(&mut self) -> Option<Value> {
         self.s.doc.as_ref()?;
         let (apart, there) = (self.summaries_apart, self.engine_can());
@@ -446,9 +454,9 @@ impl Core {
             JobKind::Summary => apart,
             _ => there || Some(j.generation) != main,
         })?;
-        let rf = self.s.reference.as_ref().filter(|r| r.doc.generation == job.generation);
+        let rf = self.s.others().find(|(_, r)| r.doc.generation == job.generation);
         let (part, ref_gen) = match rf {
-            Some(r) => (r.doc.part, Some(r.doc.generation)),
+            Some((_, r)) => (r.doc.part, Some(r.doc.generation)),
             None => (self.s.doc.as_ref().map(|d| d.part).unwrap_or(0), None),
         };
         let v = json!({"id": job.id.0, "part": part, "request": request, "ref": ref_gen});
@@ -456,9 +464,15 @@ impl Core {
         Some(v)
     }
 
-    /// The reference recording's name and bytes (the engine that runs its analysis opens them), when it has bytes.
-    pub fn reference_bytes(&self) -> Option<(String, Arc<Vec<u8>>)> {
-        match &self.s.reference.as_ref()?.doc.source {
+    /// The recordings shown under the one open (the compared one, those captured with it), by their generations.
+    pub fn other_generations(&self) -> Vec<u64> {
+        self.s.others().map(|(_, r)| r.doc.generation).collect()
+    }
+
+    /// The name and bytes of the one of generation `g` (the engine that runs its analysis opens them), when it has
+    /// bytes.
+    pub fn other_bytes(&self, g: u64) -> Option<(String, Arc<Vec<u8>>)> {
+        match &self.s.others().find(|(_, r)| r.doc.generation == g)?.1.doc.source {
             Source::Bytes { name, bytes } => Some((name.clone(), bytes.clone())),
             _ => None,
         }

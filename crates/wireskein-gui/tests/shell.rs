@@ -662,6 +662,43 @@ fn the_waveform_s_menu_puts_a_cursor_where_it_was_opened() {
     );
 }
 
+/// Files opened at once that were captured together (one holds its alignment to the other, whatever its name): one
+/// tab, the one under the other; another beside them in a tab of its own.
+#[test]
+fn files_captured_together_open_in_one_tab() {
+    let dir = std::env::temp_dir().join(format!("wsk-with-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/examples");
+    let file = |from_: &str, name: &str| {
+        std::fs::copy(from.join(from_), dir.join(name)).unwrap();
+        dir.join(name)
+    };
+    let main = file("mixed-1.wireskein", "main.wireskein");
+    let other = file("mixed-0.wireskein", "current.wireskein");
+    let alone = file("mixed-0.wireskein", "alone.wireskein");
+    let mut entry = wireskein_io::j::J::dict();
+    entry.set("offset_ticks", 5.0);
+    entry.set("scale", 1.0);
+    wireskein_io::alignment::save_between(&other, &main, &entry).unwrap();
+    let mut h = harness(App::headless(args()), 1366.0, 768.0);
+    h.run_steps(3);
+    let all = [&other, &alone, &main].map(|p| p.to_string_lossy().to_string());
+    h.state_mut().open_paths(&all);
+    settle(&mut h);
+    assert_eq!(h.state().tabs.len(), 2);
+    assert_eq!(h.state().t.not_opened, None);
+    // (the set stands where its first file did)
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "alone.wireskein");
+    h.state_mut().open_paths(&all[..1]);
+    h.state_mut().open_paths(&[all[2].clone(), all[0].clone()]);
+    settle(&mut h);
+    let d = h.state().s.doc.as_ref().unwrap();
+    let under: Vec<&str> = d.beside.iter().map(|r| r.doc.title.as_str()).collect();
+    assert_eq!((d.title.as_str(), under), ("main.wireskein", vec!["current.wireskein"]));
+    assert_eq!(h.state().tabs.len(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Several files opened at once: each in a tab of its own, and those that do not open are all named with why, on the
 /// start screen when the tab in front is empty and on the status line; one that opens after them hides nothing. A
 /// recent file pressed on the start screen opens at once.

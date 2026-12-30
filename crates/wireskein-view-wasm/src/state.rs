@@ -138,12 +138,15 @@ fn measure(s: &Session) -> Value {
             }).collect::<Vec<_>>(),
         })
     });
-    // the compared recording's lines between the same cursors (its own ticks)
-    let ref_pair = s.reference_measure().zip(s.reference.as_ref()).map(|(m, r)| {
-        let span = (m.b - m.a).abs().max(1);
-        m.lines
-            .iter()
-            .map(|l| {
+    // the other recordings' lines between the same cursors (each in its own ticks): the compared one's, and, titled,
+    // those captured with it
+    let others: Vec<(usize, Value)> = s
+        .other_measures()
+        .into_iter()
+        .filter_map(|(of, m)| {
+            let r = s.other(of)?;
+            let span = (m.b - m.a).abs().max(1);
+            let line = |l: &wireskein_view::measure::LineSpan| {
                 let more = if l.exact { "" } else { "≥" };
                 json!({
                     "name": r.doc.lines.get(l.line).map(|x| x.name.clone()),
@@ -152,9 +155,16 @@ fn measure(s: &Session) -> Value {
                     "falling": format!("{more}{}", l.falling),
                     "duty": format!("{:.1} %", l.duty(span) * 100.0),
                 })
-            })
-            .collect::<Vec<_>>()
-    });
+            };
+            let lines: Vec<Value> = m.lines.iter().map(line).collect();
+            Some((of, json!({"title": r.doc.title, "lines": lines})))
+        })
+        .collect();
+    let ref_pair = others.iter().find(|x| x.0 == 0).map(|x| x.1["lines"].clone());
+    let beside_pairs: Vec<&Value> = (others.iter())
+        .filter(|(of, v)| *of > 0 && v["lines"].as_array().is_some_and(|l| !l.is_empty()))
+        .map(|x| &x.1)
+        .collect();
     json!({
         "pointer": pointer,
         "cursors": s.cursors.iter().map(|c| c.map(|t| axis.label(t as f64))).collect::<Vec<_>>(),
@@ -162,6 +172,7 @@ fn measure(s: &Session) -> Value {
         "cursor_ticks": s.cursors,
         "pair": pair,
         "ref_pair": ref_pair,
+        "beside_pairs": beside_pairs,
         "selection": s.selection.map(|(a, b)| json!({
             "t0": a, "t1": b,
             "from": axis.label(a as f64), "to": axis.label(b as f64), "length": axis.duration((b - a) as f64),
@@ -287,6 +298,20 @@ fn lists(s: &Session) -> Value {
             })
         })
         .collect()
+}
+
+/// The recordings captured with the one open: what `Session::other` calls each, its title, what was read of it (null
+/// until it is done).
+fn beside(s: &Session) -> Value {
+    let one = |(of, r): (usize, &wireskein_view::compare::Reference)| {
+        let claims = r.doc.analysis.as_ref();
+        json!({
+            "of": of,
+            "title": r.doc.title,
+            "claims": claims.map(|a| claims_of(s, a, &r.layout.hidden_claims)),
+        })
+    };
+    s.others().filter(|(of, _)| *of > 0).map(one).collect()
 }
 
 /// The compared recording: its title, how it is aligned, where its tick 0 falls, its markers and the main one's
@@ -656,6 +681,7 @@ pub fn state(s: &Session) -> Value {
         }),
         "verdicts": verdicts(s),
         "reference": reference(s),
+        "beside": beside(s),
         "edits": edits(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),
         "confirm": s.confirm().map(|c| {

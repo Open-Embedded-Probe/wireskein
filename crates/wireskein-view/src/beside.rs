@@ -4,7 +4,8 @@
 //!
 //! They are the open recording's: they go with it when another is opened, are cut with it and come back with it. One
 //! opened from a disk brings those its capture wrote beside it (`run.wireskein`: `run.ppk2.wireskein`), told by the
-//! alignment to it that they hold.
+//! alignment to it that they hold. Files opened together are told by it too, whatever their names
+//! (`wireskein_io::alignment::sets`, `Command::OpenBeside`).
 
 use crate::Session;
 use crate::compare::{AlignBy, Reference};
@@ -127,6 +128,20 @@ impl Session {
                 let _ = self.put_beside(r);
             }
         }
+    }
+
+    /// One given by hand (`Command::OpenBeside`): only where a file holds the alignment of the two; one there already
+    /// stays as it is.
+    pub(crate) fn open_beside(&mut self, doc: Document) -> Result<(), String> {
+        let main = self.doc()?;
+        let there = |r: &Reference| r.doc.title == doc.title && r.doc.capture_id == doc.capture_id;
+        if main.beside.iter().any(there) {
+            return Ok(());
+        }
+        if crate::compare::alignment(main, &doc, &AlignBy::File).is_err() {
+            return Err(crate::text::tr("beside.not_with", self.lang).replace("{name}", &doc.title));
+        }
+        self.put_beside(doc)
     }
 
     /// A recording captured with the open one put under it, its summaries and its analysis queued.

@@ -85,6 +85,74 @@ pub fn text(doc: &J) -> String {
     ascii(&dumps_indent(doc))
 }
 
+/// What tells the recordings captured together among files: a WireSkein file's name, its capture's id, and the
+/// recordings it is aligned to (their names and ids).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Laid {
+    pub name: String,
+    pub id: String,
+    pub to: Vec<(String, String)>,
+}
+
+/// A file's (None: not a WireSkein file, or one that cannot be read).
+pub fn laid(path: &Path) -> Option<Laid> {
+    let head = read_header(path).ok()?;
+    let files = load(path).ok().flatten().unwrap_or_default();
+    Some(laid_as(name_of(path), &head, &files))
+}
+
+/// The same of a file's bytes.
+pub fn laid_bytes(name: &str, bytes: &[u8]) -> Option<Laid> {
+    if crate::sniff(bytes) != Some(crate::Kind::WireSkein) {
+        return None;
+    }
+    let parse = |entry: &str| {
+        let d = crate::wsk::entry(bytes, entry).ok()?;
+        J::parse(&String::from_utf8_lossy(&d)).ok()
+    };
+    let head = parse(crate::wsk::CAPTURE)?;
+    let files = parse(crate::markers::ALIGNMENT).unwrap_or_default();
+    Some(laid_as(name.into(), &head, &files))
+}
+
+fn laid_as(name: String, head: &J, files: &J) -> Laid {
+    let ours = files.get("format").s() == Some(FORMAT);
+    let to = files.get("files").items().iter().filter(|_| ours);
+    Laid {
+        name,
+        id: head.get("id").s().unwrap_or_default().into(),
+        to: to
+            .filter_map(|(n, e)| Some((n.clone(), e.get("capture_id").s()?.into())))
+            .collect(),
+    }
+}
+
+/// Files opened together, by the captures they are: each group's first is the recording the others of it are aligned
+/// to. In the order of their first files; one aligned to none of them is on its own.
+pub fn sets(files: &[Option<Laid>]) -> Vec<Vec<usize>> {
+    let mut under: Vec<Option<usize>> = vec![None; files.len()];
+    for (i, f) in files.iter().enumerate() {
+        let Some(f) = f else { continue };
+        // (one that has others under it stays the first of them)
+        if under.contains(&Some(i)) {
+            continue;
+        }
+        under[i] = files.iter().enumerate().position(|(j, m)| {
+            let named = |m: &Laid| !m.id.is_empty() && f.to.iter().any(|(n, id)| *n == m.name && *id == m.id);
+            i != j && under[j].is_none() && m.as_ref().is_some_and(named)
+        });
+    }
+    let mut out: Vec<(usize, Vec<usize>)> = vec![];
+    for m in (0..files.len()).filter(|&i| under[i].is_none()) {
+        let mut all: Vec<usize> = (0..files.len()).filter(|&i| under[i] == Some(m)).collect();
+        let first = all.first().copied().unwrap_or(m).min(m);
+        all.insert(0, m);
+        out.push((first, all));
+    }
+    out.sort();
+    out.into_iter().map(|g| g.1).collect()
+}
+
 /// The alignment of `path` to `to` it holds; None: none, or to another recording of that name.
 pub fn between(path: &Path, to: &Path) -> Result<Option<J>, String> {
     let Some(doc) = load(path)? else { return Ok(None) };
@@ -245,6 +313,37 @@ mod tests {
 
     fn j(text: &str) -> J {
         J::parse(text).unwrap()
+    }
+
+    #[test]
+    fn files_opened_together_by_the_captures_they_are() {
+        let of = |name: &str, id: &str, to: &[(&str, &str)]| {
+            let to = to.iter().map(|(n, i)| (n.to_string(), i.to_string())).collect();
+            Some(Laid {
+                name: name.into(),
+                id: id.into(),
+                to,
+            })
+        };
+        let run = &[("run.wireskein", "1")];
+        // (its name does not tell; not one of another capture of that name, nor one that is no WireSkein file)
+        let files = [
+            of("current.wireskein", "2", run),
+            None,
+            of("run.wireskein", "1", &[]),
+            of("old.wireskein", "3", &[("run.wireskein", "0")]),
+            of("run.demo.wireskein", "4", run),
+        ];
+        assert_eq!(sets(&files), [vec![2, 0, 4], vec![1], vec![3]]);
+        // two that name each other: once each; without the one they are aligned to: each on its own
+        let two = [
+            of("a", "1", &[("b", "2")]),
+            of("b", "2", &[("a", "1")]),
+            of("c", "3", &[("a", "1")]),
+        ];
+        assert_eq!(sets(&two), [vec![1, 0], vec![2]]);
+        assert_eq!(sets(&[files[0].clone(), files[4].clone()]), [vec![0], vec![1]]);
+        assert!(sets(&[]).is_empty());
     }
 
     #[test]

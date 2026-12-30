@@ -1370,6 +1370,28 @@ fn another_device_at_the_same_time() {
         .unwrap();
     assert!(shown(&later).is_empty());
 
+    // whatever its name and wherever it is, by hand: its file tells what it was captured with; once
+    let away = dir.join("away");
+    std::fs::create_dir_all(&away).unwrap();
+    let at = |n: &str| away.join(n).to_string_lossy().into_owned();
+    std::fs::copy(&run, at("run.wireskein")).unwrap();
+    std::fs::copy(dir.join("run.demo.wireskein"), at("current.wireskein")).unwrap();
+    let path = at("run.wireskein");
+    later.apply(Command::OpenPath { path, part: 0 }).unwrap();
+    assert!(shown(&later).is_empty());
+    for _ in 0..2 {
+        let path = at("current.wireskein");
+        later.apply(Command::OpenBeside { path }).unwrap();
+        assert_eq!(shown(&later).len(), 1);
+    }
+    assert_eq!(shown(&later)[0].2, by_name(&there, "run.demo.wireskein"));
+    let path = dir.join("solo.wireskein").to_string_lossy().into_owned();
+    std::fs::copy(&run, &path).unwrap();
+    let e = later.apply(Command::OpenBeside { path }).unwrap_err();
+    assert!(e.contains("solo.wireskein"), "{e}");
+    let laid = ["current.wireskein", "run.wireskein"].map(|n| wireskein_io::alignment::laid(&away.join(n)));
+    assert_eq!(wireskein_io::alignment::sets(&laid), [[1, 0]]);
+
     // one that does not open: none is taken, and why is said
     cap(&mut s, K::RemovePreset("loses".into())).unwrap();
     assert_eq!(s.capture.settings.also, ["other"]);

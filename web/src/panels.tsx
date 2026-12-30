@@ -93,6 +93,22 @@ export function MeasurePanel() {
           </>
         )}
       </Show>
+      <For each={m()?.beside_pairs ?? []}>
+        {(b: { title: string; lines: Record<string, string>[] }) => (
+          <>
+            <h4>{b.title}</h4>
+            <table class="grid">
+              <tbody>
+                <For each={b.lines}>
+                  {(l) => (
+                    <tr><td>{l.name}</td><td>{l.edges}</td><td>{l.rising}</td><td>{l.falling}</td><td>{l.duty}</td></tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </>
+        )}
+      </For>
       <Show when={m()?.selection}>
         {(s) => (
           <>
@@ -498,37 +514,60 @@ interface ClaimRow {
   hidden: boolean;
 }
 
-/** The compared recording's claims (its analysis, run apart on its bytes): read only, shown on the waveform or not. */
+/** The claims of the recordings under the one open (each one's analysis, run apart on its bytes): those captured with
+ * it, then the compared one; read only, shown on the waveform or not. */
 export function RefClaims() {
   const r = () => st()?.reference;
   return (
-    <Show when={r()}>
-      <h4 class="ref-claims">{t('ref.claims')} · {r().title}</h4>
-      <Show when={r().claims} fallback={<p class="dim">{r().analysing ? t('ref.analysing') : t('msg.no_analysis')}</p>}>
-        <Show when={r().claims.error}><p class="err">{r().claims.error}</p></Show>
-        <Show when={!r().claims.claims.length}><p>{t('msg.no_claims')}</p></Show>
-        <For each={r().claims.claims}>
-          {(c: ClaimRow, i) => (
-            <div class="claim ref-claim">
-              <div class="row">
-                <span class={`dot v-${VERDICT[c.status] ?? 'doubt'}`} />
-                <b>{c.title}</b>
-                <span class="dim">{c.verdict} · {c.score.toFixed(2)}</span>
-              </div>
-              <Show when={c.flags.length}><div class="warn small">{c.flags.join(' · ')}</div></Show>
-              <div class="small">{c.layers.map((l) => `${l.name} ${l.len}`).join(' · ')}</div>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={!c.hidden}
-                  onChange={(e) => cmd({ HideReferenceClaim: { claim: i(), hidden: !e.currentTarget.checked } })}
-                />
-                {t('ui.on_wave')}
-              </label>
-            </div>
-          )}
-        </For>
+    <>
+      <For each={st()?.beside ?? []}>
+        {(b: { of: number; title: string; claims: OtherClaims | null }) => (
+          <>
+            <h4 class="beside-claims">{b.title}</h4>
+            <button onClick={() => cmd({ CloseBeside: { of: b.of } })}>{t('beside.close')}</button>
+            <OtherClaimList claims={b.claims} analysing hide={(claim, hidden) => cmd({ HideBesideClaim: { of: b.of, claim, hidden } })} />
+          </>
+        )}
+      </For>
+      <Show when={r()}>
+        <h4 class="ref-claims">{t('ref.claims')} · {r().title}</h4>
+        <OtherClaimList claims={r().claims} analysing={r().analysing} hide={(claim, hidden) => cmd({ HideReferenceClaim: { claim, hidden } })} />
       </Show>
+    </>
+  );
+}
+
+interface OtherClaims {
+  error?: string | null;
+  claims: ClaimRow[];
+}
+
+function OtherClaimList(p: { claims: OtherClaims | null; analysing: boolean; hide: (claim: number, hidden: boolean) => void }) {
+  return (
+    <Show when={p.claims} fallback={<p class="dim">{p.analysing ? t('ref.analysing') : t('msg.no_analysis')}</p>}>
+      {(a) => (
+        <>
+          <Show when={a().error}><p class="err">{a().error}</p></Show>
+          <Show when={!a().claims.length}><p>{t('msg.no_claims')}</p></Show>
+          <For each={a().claims}>
+            {(c, i) => (
+              <div class="claim ref-claim">
+                <div class="row">
+                  <span class={`dot v-${VERDICT[c.status] ?? 'doubt'}`} />
+                  <b>{c.title}</b>
+                  <span class="dim">{c.verdict} · {c.score.toFixed(2)}</span>
+                </div>
+                <Show when={c.flags.length}><div class="warn small">{c.flags.join(' · ')}</div></Show>
+                <div class="small">{c.layers.map((l) => `${l.name} ${l.len}`).join(' · ')}</div>
+                <label>
+                  <input type="checkbox" checked={!c.hidden} onChange={(e) => p.hide(i(), !e.currentTarget.checked)} />
+                  {t('ui.on_wave')}
+                </label>
+              </div>
+            )}
+          </For>
+        </>
+      )}
     </Show>
   );
 }

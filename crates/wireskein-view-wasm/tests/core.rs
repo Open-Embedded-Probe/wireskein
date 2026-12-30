@@ -29,7 +29,7 @@ fn settle(c: &mut Core, bytes: Option<(&str, &[u8])>) {
             let r = match j["ref"].as_u64() {
                 Some(g) => {
                     if ref_engine.as_ref().map(|e| e.0) != Some(g) {
-                        let (name, b) = c.reference_bytes().expect("the reference's bytes");
+                        let (name, b) = c.other_bytes(g).expect("the reference's bytes");
                         let mut e = Engine::new();
                         e.set_bytes(&name, b.to_vec());
                         ref_engine = Some((g, e));
@@ -609,7 +609,7 @@ fn the_reference_analysed_apart_and_its_lines_paired() {
     let j = c.take_remote().expect("its analysis runs apart");
     assert_eq!(j["ref"], json!(g));
     assert!(j["request"]["analyze"].is_object());
-    let (name, bytes) = c.reference_bytes().unwrap();
+    let (name, bytes) = c.other_bytes(g).unwrap();
     assert_eq!((name.as_str(), bytes.len()), ("ref.wireskein", main.len()));
     let mut e = Engine::new();
     e.set_bytes(&name, bytes.to_vec());
@@ -1862,4 +1862,65 @@ fn a_runs_folder_is_opened_and_verified_from_its_files() {
             .unwrap()
             .contains("notes/run.json")
     );
+}
+
+/// Recordings captured together opened from their bytes: told by what their files hold, one under the other, each
+/// analyzed on its own bytes, its buses hidden one by one, put away.
+#[test]
+fn recordings_captured_together() {
+    use wireskein_io::alignment as al;
+    let main = data("examples/mixed-1.wireskein");
+    let other = data("examples/mixed-0.wireskein");
+    let id = al::laid_bytes("run.wireskein", &main).unwrap().id;
+    let mut entry = wireskein_io::j::J::dict();
+    entry.set("offset_ticks", 5.0);
+    entry.set("scale", 1.0);
+    let doc = al::text(&al::with(None, "run.wireskein", &id, &entry));
+    let put = |b: &[u8], name: &str| {
+        wireskein_io::markers::put_bytes(b, name, wireskein_io::markers::ALIGNMENT, doc.as_bytes()).unwrap()
+    };
+    let laid = put(&other, "current.wireskein");
+    let files = [
+        al::laid_bytes("current.wireskein", &laid),
+        al::laid_bytes("x.csv", b"Time,A\n0,1\n"),
+        al::laid_bytes("run.wireskein", &main),
+    ];
+    assert_eq!(al::sets(&files), [vec![2, 0], vec![1]]);
+
+    let mut c = Core::new();
+    c.open_bytes("run.wireskein", main.clone(), 0);
+    settle(&mut c, Some(("run.wireskein", &main)));
+    let mine = state(&c)["claims"]["claims"].clone();
+    // (one that is not aligned to it is not one of them)
+    assert_eq!(
+        c.open_beside_bytes("alone.wireskein", other.clone())["ok"],
+        json!(false)
+    );
+    assert_eq!(
+        c.open_beside_bytes("current.wireskein", laid.clone())["ok"],
+        json!(true)
+    );
+    let st = state(&c);
+    assert_eq!(
+        (&st["beside"][0]["of"], &st["beside"][0]["claims"]),
+        (&json!(1), &Value::Null)
+    );
+    assert_eq!(st["reference"], Value::Null);
+    let g = c.other_generations();
+    assert_eq!((g.len(), c.other_bytes(g[0]).unwrap().1.len()), (1, laid.len()));
+    settle(&mut c, None);
+    let st = state(&c);
+    assert_eq!(st["claims"]["claims"], mine);
+    let mut alone = Core::new();
+    alone.open_bytes("current.wireskein", laid.clone(), 0);
+    settle(&mut alone, Some(("current.wireskein", &laid)));
+    let titles = |v: &Value| -> Vec<Value> { v.as_array().unwrap().iter().map(|c| c["title"].clone()).collect() };
+    let theirs = &st["beside"][0]["claims"]["claims"];
+    assert_eq!(titles(theirs), titles(&state(&alone)["claims"]["claims"]));
+    let r = c.apply_json("{\"HideBesideClaim\": {\"of\": 1, \"claim\": 0, \"hidden\": true}}");
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(state(&c)["beside"][0]["claims"]["claims"][0]["hidden"], json!(true));
+    assert_eq!(c.apply_json("{\"CloseBeside\": {\"of\": 1}}")["ok"], json!(true));
+    assert_eq!(state(&c)["beside"], json!([]));
+    assert!(c.other_generations().is_empty());
 }
