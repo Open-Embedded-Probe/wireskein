@@ -102,14 +102,14 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (Saleae's and oscilloscopes: §7 and §8). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's and oscilloscopes are checked: §7 and §8). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
 | Device | Through | Notes |
 | --- | --- | --- |
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
-| Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Not yet tried on a device |
+| Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Tried with the server's simulated devices, not yet on a real one |
 | Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz and Tektronix (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
@@ -170,7 +170,7 @@ wireskein capture --source saleae: --channels SCL=D0,SDA=D1 --rate 10M --samples
 | Memory | The samples are kept in Saleae's software while it captures. When its buffer fills, a capture of a set length ends there, and one that runs until stopped loses its beginning. Either way the capture counts as a failure and says so. The app sets the buffer's size (*Buffer*, in the device's settings) |
 | Port | 10430, or `saleae:SERIAL?port=N`, or `WIRESKEIN_SALEAE_PORT` |
 
-**How far it is checked**: against a stand-in server made from the published definition, not yet against Saleae's own server or a device. If something goes wrong, please report the message it shows.
+**How far it is checked**: against Saleae's own server without a window (2.4.51), with the devices it simulates: a Logic 8, a Pro 8 and a Pro 16, one-shots, triggers with samples before them, streams, voltages, thresholds and the refusal of a rate. Not yet with Logic 2 or a real device. If something goes wrong, please report the message it shows.
 
 ## 8. Oscilloscopes on the network
 

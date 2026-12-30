@@ -14,6 +14,15 @@ pub struct Said {
     pub failed: bool,
 }
 
+/// How many of the samples asked for before the trigger are not there, as it came before they were taken.
+fn early_by(req: &Request, p: &crate::Part) -> u64 {
+    let at = p.meta.get("trigger_tick").and_then(|v| v.as_u64());
+    match (&req.trigger, req.pretrigger, at) {
+        (Some(_), Some(want), Some(at)) => want.saturating_sub(at),
+        _ => 0,
+    }
+}
+
 /// What `capture` says of a capture written to `out` (wsk: as a WireSkein file): what was taken, how the link went,
 /// the soft trigger's windows, the losses (Python's `capture_cmd` lines), each line for stdout or stderr in order;
 /// `failed` when data was lost (exit 1). `wireskein-rs capture` and Python's `wireskein capture` (through the
@@ -77,9 +86,18 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
             g(total as f64 / rate)
         );
         if let Some(p) = parts.first() {
+            let early = early_by(req, p);
+            if early > 0 {
+                println!(
+                    "note: the trigger came early: {} samples before it of the {} asked",
+                    req.pretrigger.unwrap_or(0) - early,
+                    req.pretrigger.unwrap_or(0)
+                );
+            }
             for c in &p.channels {
                 if let crate::Chan::Analog(x) = c {
-                    if let Some(want) = req.analog_samples.filter(|&w| x.n < w) {
+                    let less = |w: u64| (early as u128 * w as u128).div_ceil(req.samples.max(1) as u128) as u64;
+                    if let Some(want) = req.analog_samples.filter(|&w| x.n + less(w) < w) {
                         println!(
                             "note: {}: {} samples of the {want} asked (the probe's limit)",
                             x.name, x.n
@@ -88,13 +106,14 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
                     continue;
                 }
                 let end = c.end();
-                if c.step() == 1 && req.samples > 0 && end < req.samples {
+                let short = req.samples > 0 && end + early < req.samples;
+                if c.step() == 1 && short {
                     println!(
                         "note: {}: {end} samples of the {} asked (the probe's limit)",
                         c.name(),
                         req.samples
                     );
-                } else if c.step() > 1 && req.samples > 0 && end < req.samples {
+                } else if c.step() > 1 && short {
                     println!(
                         "note: {}: covers {end} of the {} samples asked (the probe's limit)",
                         c.name(),
@@ -103,6 +122,16 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
                 }
             }
         }
+    }
+    // one until stopped that ended by itself (of a set length it is among the losses)
+    if got.lost.is_empty()
+        && let Some(what) = match got.meta.get("ended_by").and_then(|v| v.as_str()) {
+            Some("disk") => Some("the disk filled up"),
+            Some("memory") => Some("the memory ran out"),
+            _ => None,
+        }
+    {
+        eprintln!("note: ended by itself before {what}; what was taken is kept");
     }
     let probe = got.meta.get("probe").cloned().unwrap_or(Value::Null);
     if let Some(link) = probe.get("link") {
@@ -423,6 +452,42 @@ mod tests {
             "raised": true, "step_downs": [{"from": 1500000, "to": null, "probation": false, "why": "CRC"}]}),
         );
         assert!(line.contains(", 1500000 -> the boot speed in use (CRC)"), "{line}");
+    }
+
+    /// Fewer before an early trigger is not the device's limit; fewer after it is.
+    #[test]
+    fn an_early_trigger_is_said_as_one() {
+        let mut q = Request::new(vec![("A".into(), "D0".into())], 1000, 400);
+        (q.trigger, q.pretrigger) = (Some(("A".into(), "rise".into())), Some(100));
+        let say = |n: u64, tick: u64| {
+            let mut a = Acquired {
+                tick_hz: (1000, 1),
+                channels: vec![crate::Chan::Bits {
+                    name: "A".into(),
+                    data: crate::Data::Mem(vec![0; 64]),
+                    n,
+                    step: 1,
+                    pin: 0,
+                }],
+                meta: serde_json::Map::new(),
+                parts: None,
+                lost: vec![],
+                layout: "timeline".into(),
+                temp_dir: None,
+                samples: Some(n),
+            };
+            a.meta.insert("trigger_tick".into(), json!(tick));
+            let s = said(Path::new("x.sr"), &q, &a, false).lines;
+            s.into_iter()
+                .filter_map(|l| l.1.strip_prefix("note: ").map(String::from))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            say(330, 30),
+            ["the trigger came early: 30 samples before it of the 100 asked"]
+        );
+        assert_eq!(say(300, 100), ["A: 300 samples of the 400 asked (the probe's limit)"]);
+        assert!(say(400, 100).is_empty());
     }
 
     /// As Python's tests/test_sources.py has a stream whose link failed part way.

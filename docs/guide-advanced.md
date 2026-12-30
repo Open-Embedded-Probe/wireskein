@@ -192,6 +192,8 @@ jq -c '.lost[] | {at_tick, ticks, reason}' check.json
 
 A script stops there or keeps the file for a look; it never judges a capture with holes as if it were whole. Every later step says so too: `analyze` and `decode` exit 1 on such a file (§5.3), and `verify` gives it a `capture` NG.
 
+A long stream ends by itself before the disk or the memory runs out. If it has not reached its `--duration`, that is a failure too (exit 1). With no length set, it says why in one line and succeeds.
+
 ### 3.4 Long captures
 
 A stream of minutes is gigabytes. WireSkein reads it a block at a time, memory bounded ([long captures](long-captures.md)):

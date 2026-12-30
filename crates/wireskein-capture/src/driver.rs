@@ -1031,6 +1031,10 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
     }
     if let Some(why) = ctl.ended() {
         got.meta.insert("ended_by".into(), json!(why.name()));
+        // (one until stopped is whole as it is; of a set length it is not what was asked for)
+        if soft.is_none() && !crate::tally::is_tally(&got) {
+            got.lost.extend(crate::room::short(&got, req.duration(), why));
+        }
     }
     if let Err(e) = closed {
         crate::parts::end_error(&mut got.meta, format!("the device was not closed: {e}"));

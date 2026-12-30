@@ -174,7 +174,7 @@ Settings you use often can be kept as a named preset (*Presets*), the buses and 
 - **Until the first samples come**, the middle of the waveform says "Capturing from …".
 - **While it runs**, the waveform scrolls by, and the line of results shows the time run, the rate, what was received and the data waiting to be written.
 - **How it ends**: where it goes until stopped, *■ Stop* (Shift+F5) ends it. Where it has a length, it ends there. It can be stopped sooner, and what was taken is the recording.
-- **Left running**, it ends by itself before the disk has less than 1 GB free or the recording takes half of the memory that was free. What was taken is kept, and the line of results and *See every result…* on the *Analysis* tab say why.
+- **Left running**, it ends by itself before the disk has less than 1 GB free or the recording takes half of the memory that was free. What was taken is kept, and the line of results and *See every result…* on the *Analysis* tab say why. Where a length was set and is not reached, it counts as incomplete.
 - **After it**, the recording opens and the analysis starts by itself. The line of results says "Analyzing…" with a moving mark until the buses are found.
 
 A capture started while a recording is open is taken in a new tab: the recording before stays in its tab. A tab whose capture is not saved has a mark, and closing it asks whether to save. Starting a capture never asks.

@@ -1390,18 +1390,24 @@ def _link_line(link: dict) -> str:
 
 
 def _fewer(raw: dict, req) -> None:
-    """Say when the probe gave fewer samples than asked (its buffer limit): easy to miss otherwise. From the header."""
+    """Say when the probe gave fewer samples than asked (its buffer limit; an early trigger, with fewer before it): easy
+    to miss otherwise. From the header."""
+    early, at = 0, (raw["parts"][0].get("meta") or {}).get("trigger_tick")
+    if req.trigger and req.pretrigger and at is not None and at < req.pretrigger:
+        early = req.pretrigger - at
+        print(f"note: the trigger came early: {at} samples before it of the {req.pretrigger} asked")
     for c in raw["parts"][0]["channels"]:
         enc, n, name = c.get("encoding", ""), c.get("n", 0), c.get("name")
         if enc.startswith("analog"):
-            if req.analog_samples and n < req.analog_samples:
+            less = -(-early * (req.analog_samples or 0) // (req.samples or 1))
+            if req.analog_samples and n + less < req.analog_samples:
                 print(f"note: {name}: {n} samples of the {req.analog_samples} asked (the probe's limit)")
         elif enc == "bits" and c.get("step", 1) == 1:
-            if req.samples and n < req.samples:
+            if req.samples and n + early < req.samples:
                 print(f"note: {name}: {n} samples of the {req.samples} asked (the probe's limit)")
         elif enc in ("bits", "events"):
             end = c.get("phase", 0) + n * c.get("step", 1)
-            if req.samples and end < req.samples:          # kept at a coarser step: it covers fewer ticks
+            if req.samples and end + early < req.samples:          # kept at a coarser step: it covers fewer ticks
                 print(f"note: {name}: covers {end} of the {req.samples} samples asked (the probe's limit)")
 
 

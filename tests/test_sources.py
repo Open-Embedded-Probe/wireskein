@@ -199,6 +199,12 @@ def test_fewer_samples_than_asked_are_named(tmp_path, capsys):
                                  fileformat.analog_volts("V", [1.0] * 10, 100)])
     _fewer(fileformat.read_header(out), sources.Request([("A", "0")], 1000, 400, analog_samples=10))
     assert capsys.readouterr().out == "note: A: 64 samples of the 400 asked (the probe's limit)\n"
+    # fewer before an early trigger is said as that
+    fileformat.write(out, 1000, [fileformat.Channel("A", fileformat.pack(bytes(330)), 330)])
+    raw = fileformat.read_header(out)
+    raw["parts"][0]["meta"] = {"trigger_tick": 30}
+    _fewer(raw, sources.Request([("A", "0")], 1000, 400, trigger=("A", "rise"), pretrigger=100))
+    assert capsys.readouterr().out == "note: the trigger came early: 30 samples before it of the 100 asked\n"
 
 
 def test_a_probe_error_ends_in_one_line(monkeypatch, capsys):

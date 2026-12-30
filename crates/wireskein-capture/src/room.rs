@@ -11,6 +11,7 @@
 //! is not watched.
 
 use crate::live::{Changes, Live};
+use crate::parts::{Acquired, Loss};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -38,6 +39,27 @@ impl Full {
             Full::Memory => "memory",
         }
     }
+}
+
+/// What a capture ended for `why` lacks of the length it was to have (None: nothing, or it had none set).
+pub fn short(got: &Acquired, asked_s: Option<f64>, why: Full) -> Option<Loss> {
+    let parts = got.all_parts();
+    let ticks: u64 = parts.iter().filter_map(|p| p.samples).sum();
+    let took = ticks as f64 * got.tick_hz.1 as f64 / got.tick_hz.0.max(1) as f64;
+    let asked = asked_s.filter(|a| took < a * 0.999)?;
+    let what = match why {
+        Full::Disk => "the disk filled up",
+        Full::Memory => "the memory ran out",
+    };
+    Some(Loss::new(
+        parts.len() as i64 - 1,
+        format!(
+            "ended before {what}: {} s of the {} s asked for",
+            crate::fmt_g(took),
+            crate::fmt_g(asked)
+        ),
+        true,
+    ))
 }
 
 type Free = Box<dyn Fn() -> Option<u64> + Send + Sync>;
@@ -238,6 +260,39 @@ mod tests {
             a.lost
         );
         assert!(a.meta["stream"]["duration_s"].is_null());
+        let said = crate::said::said(std::path::Path::new("x.sr"), &q, &a, false);
+        assert!(!said.failed);
+        assert!(
+            said.lines
+                .iter()
+                .any(|(err, l)| *err && l.contains("before the disk filled up")),
+            "{:?}",
+            said.lines
+        );
+        a.discard();
+    }
+
+    /// Of a set length, one ended early is not what was asked for: kept, and a failure.
+    #[test]
+    fn a_stream_of_a_set_length_ended_early_is_short() {
+        let left = Arc::new(AtomicU64::new(4 << 30));
+        let room = Room::with(move || Some(left.fetch_sub(1 << 30, Ordering::SeqCst)), || None);
+        let mut q = Request::new(vec![("A".into(), "D0".into())], 1_000_000, 0);
+        q.mode = Mode::Stream;
+        q.duration_s = Some(60.0);
+        let ctl = Ctl::new().with_room(Arc::new(room));
+        let reg = crate::Registry::new().with(Box::new(crate::demo::Demo));
+        let a = reg
+            .capture("demo:counter?lines=8", &q, &crate::Open::new("test"), &ctl)
+            .unwrap();
+        assert!(
+            a.lost.len() == 1 && a.lost[0].reason.contains("s of the 60 s asked for"),
+            "{:?}",
+            a.lost
+        );
+        assert!(crate::said::said(std::path::Path::new("x.sr"), &q, &a, false).failed);
+        // (as long as it was to be: nothing lacks)
+        assert_eq!(short(&a, Some(1e-3), Full::Disk), None);
         a.discard();
     }
 }
