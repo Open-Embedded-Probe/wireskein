@@ -1338,7 +1338,7 @@ fn another_device_at_the_same_time() {
     later.ask_unsaved = true;
     open_run(&mut later).unwrap();
     let there = shown(&later);
-    assert_eq!(there.len(), 2);
+    assert_eq!(there.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), titles);
     let by_name = |v: &[(String, AlignBy, f64)], n: &str| v.iter().find(|a| a.0 == n).unwrap().2;
     for n in titles {
         assert!((by_name(&there, n) - by_name(&moved, n)).abs() < 1.0, "{n}");

@@ -63,9 +63,19 @@ fn written_with(path: &std::path::Path) -> Vec<std::path::PathBuf> {
         // (one that holds no alignment is not read: it may be long)
         .filter(|p| wireskein_io::markers::entries(p, wireskein_io::markers::ALIGNMENT).is_ok_and(|e| !e.is_empty()))
         .collect();
-    files.sort();
+    files.sort_by_key(|p| in_order(&p.file_stem().unwrap_or_default().to_string_lossy()));
     files.truncate(MOST);
     files
+}
+
+/// A name's place: several of a kind as they were numbered (`run.demo`, `run.demo-2`, `run.demo-10`).
+#[cfg(feature = "native")]
+fn in_order(stem: &str) -> (String, u32) {
+    let numbered = stem
+        .rsplit_once('-')
+        .and_then(|(kind, n)| Some((kind, n.parse().ok()?)));
+    let (kind, n) = numbered.unwrap_or((stem, 1));
+    (kind.into(), n)
 }
 
 impl Session {
