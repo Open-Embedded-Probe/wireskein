@@ -403,7 +403,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
 ```
 
-The checks are the run format's (§2.3): the objects Python's builders make, a key left out taking the builder's default. The capture is one section named after its file (`boot`); a capture in parts (a soft trigger's windows) is checked part by part against the list, each result naming its part (`boot.wireskein#part0`, `boot.wireskein#part1`, ...). The output, `--json`, `--junit`, `-v`, `--allow-unchecked` and the exit codes are those of `verify RUN_DIR`.
+The checks are the run format's (§2.3): the objects Python's builders make, a key left out taking the builder's default. Any file `analyze` reads can be checked: a `.sr`, a VCD, a CSV too. The capture is one section named after its file (`boot`); a capture in parts (a soft trigger's windows) is checked part by part against the list, each result naming its part (`boot.wireskein#part0`, `boot.wireskein#part1`, ...). The output, `--json`, `--junit`, `-v`, `--allow-unchecked` and the exit codes are those of `verify RUN_DIR`.
 
 The checks of a step are easier to write in Python and print as JSON once:
 
@@ -634,6 +634,30 @@ exit ${status:-0}
 ```
 
 The same for recorded runs: `wireskein verify` on the runs kept from earlier releases says whether a new WireSkein, or a new tolerance, changes a verdict.
+
+### 9.4 Judging a simulator's waveform
+
+The VCD an HDL simulator writes (Icarus Verilog, Verilator and others) is read as it is, so the simulation before the board exists and the capture from the board are judged by the same `checks.json`.
+
+The test bench writes the waveform:
+
+```verilog
+initial begin
+    $dumpfile("sim.vcd");
+    $dumpvars(1, tb);                  // the signals of tb itself
+end
+```
+
+```sh
+iverilog -o tb.vvp tb.v uart_tx.v && vvp tb.vvp                                # your build
+wireskein-rs summary sim.vcd                                                   # the lines and buses there
+wireskein-rs verify sim.vcd --checks checks.json --junit sim.xml               # checks as in §6.3
+```
+
+- **Names**: a line has its signal's name (`tx`), and `pin` in `checks.json` is that. With the levels below written too (`$dumpvars(0, tb)`), signals of one name get their scope (`dut.tx`); `summary` shows them.
+- **Times** are read as exact, not as samples: there is no rate to choose.
+- **Bit rates** are what the lines carry in the simulation's time: the faster one, if the simulation is sped up to be short.
+- To keep the verdicts on the waveform, convert it first (`wireskein-rs convert sim.vcd sim.wireskein`) and give `verify` `--mark`: a VCD has no place for them.
 
 ## 10. Letting an AI agent use it
 

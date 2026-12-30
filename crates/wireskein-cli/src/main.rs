@@ -699,6 +699,12 @@ fn verify_cmd(args: &[String]) -> ExitCode {
             if !run.is_file() {
                 return fail("verify", &format!("{}: no such file", run.display()));
             }
+            let kind = wireskein_io::sniff_path(run);
+            if a.has("--mark") && kind.is_some_and(|k| k != wireskein_io::Kind::WireSkein) {
+                let why =
+                    "--mark writes into a WireSkein file, which this is not: make one of it first (wireskein convert)";
+                return fail("verify", &format!("{}: {why}", run.display()));
+            }
             let checks = match checks_of(text) {
                 Ok(c) => c,
                 Err(e) => return fail("verify", &e),

@@ -4,7 +4,7 @@ wireskein.decode analyses what it read, a part or a one-part capture. Lines made
 import numpy as np
 import pytest
 
-from wireskein import capture, decode
+from wireskein import capture, decode, verify
 from fractions import Fraction
 
 
@@ -37,6 +37,17 @@ def test_each_kind_reads_as_a_capture_and_analyses_alike(tmp_path, suffix):
     doc = decode.export(decode.analyze(back), back)
     (claim,) = [c for c in doc["claims"] if c["protocol"] == "uart"]
     assert claim["verdict"] == "confirmed" and claim["params"]["baud"] == pytest.approx(115_200, rel=0.02)
+
+
+@pytest.mark.parametrize("suffix", [".wireskein", ".sr", ".vcd", ".csv"])
+def test_each_kind_is_checked_alike(tmp_path, suffix):
+    """`verify FILE --checks` reads what the other commands read (Python's took WireSkein files alone)."""
+    out = capture.write(tmp_path / f"c{suffix}", uart(b"boot ok"))
+    for text, status in (("boot ok", "ok"), ("boot no", "ng")):
+        run = tmp_path / status
+        run.mkdir()
+        rep = verify.verify(verify.checks_run(out, [{"kind": "uart", "pin": "TX", "baud": 115200, "text": text}], run))
+        assert [r["status"] for r in rep["results"]] == [status]
 
 
 def test_a_part_and_its_view_are_analysed_the_same(tmp_path):

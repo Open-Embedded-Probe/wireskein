@@ -1999,6 +1999,12 @@ def test_verify_quiet_suite_and_one_capture(env, tmp_path):
                                                                           "--mark")
     assert p == r and r[2] == 0
     assert fileformat.get(f, fileformat.VERDICTS) is not None
+    # another's file is checked as well, and has no place for them
+    vcd = tmp_path / "boot.vcd"
+    assert same("convert", f, vcd)[2] == 0
+    assert same("verify", vcd, "--checks", json.dumps(checks))[2] == 0
+    out, err, code = same("verify", vcd, "--checks", json.dumps(checks), "--mark")
+    assert code == 1 and "make one of it first" in out + err
 
 
 @engine

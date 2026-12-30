@@ -403,7 +403,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
 ```
 
-チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。取り込みデータはファイル名の区間（`boot`）1 つとして扱います。区画が複数ある取り込みデータ（ソフトウェアトリガーの時間窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
+チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。取り込みデータはファイル名の区間（`boot`）1 つとして扱います。`.sr`、VCD、CSV など、`analyze` が読めるファイルならどれでも判定できます。区画が複数ある取り込みデータ（ソフトウェアトリガーの時間窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
 
 ステップのチェックは Python で書いて、一度 JSON に出すと楽です。
 
@@ -634,6 +634,30 @@ exit ${status:-0}
 ```
 
 記録したテスト実行も同じです。以前のリリースで残したテスト実行に `wireskein verify` を掛ければ、新しい WireSkein や新しい許容幅で合否が変わるかが分かります。
+
+### 9.4 シミュレーターの波形を判定する
+
+HDL のシミュレーター（Icarus Verilog、Verilator など）が書く VCD も、そのまま読めます。回路ができる前のシミュレーションと、できた後の実機の取り込みを、同じ `checks.json` で判定できます。
+
+まず、テストベンチで波形を VCD に書き出します。
+
+```verilog
+initial begin
+    $dumpfile("sim.vcd");
+    $dumpvars(1, tb);                  // tb の直下の信号だけ
+end
+```
+
+```sh
+iverilog -o tb.vvp tb.v uart_tx.v && vvp tb.vvp                                # 自分のビルド
+wireskein-rs summary sim.vcd                                                   # 見えている線とバス
+wireskein-rs verify sim.vcd --checks checks.json --junit sim.xml               # チェックは §6.3 と同じ
+```
+
+- **線の名前**は、Verilog の信号の名前（`tx` など）です。`checks.json` の `pin` もこの名前にします。`$dumpvars(0, tb)` で下の階層まで書き出すと、同じ名前の信号には `dut.tx` のように階層が付きます。`summary` で確かめてください。
+- **時刻**は、サンプルではなく正確な値として読みます。レートの心配は要りません。
+- **ビットレート**は、シミュレーションの時刻で実際に流れている速さを書きます。シミュレーションを短くするために速くしているなら、その速さです。
+- 合否を波形の上に残したいときは、`wireskein-rs convert sim.vcd sim.wireskein` で変換してから、`verify` に `--mark` を付けます。VCD には書き込めません。
 
 ## 10. AI エージェントに使わせる
 

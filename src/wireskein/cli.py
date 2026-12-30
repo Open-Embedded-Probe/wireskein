@@ -1546,6 +1546,10 @@ def verify_cmd(args) -> None:
             args.parser.error("argument --checks: give a capture file, not a run")
         if not args.run.is_file():
             sys.exit(f"wireskein verify: {args.run}: no such file")
+        from . import _fileformat as fileformat
+        if args.mark and fileformat.sniff(args.run) not in ("wireskein", None):
+            sys.exit(f"wireskein verify: {args.run}: --mark writes into a WireSkein file, which this is not: make one of "
+                     "it first (wireskein convert)")
         try:
             checks = _checks(args.checks)
         except ValueError as e:

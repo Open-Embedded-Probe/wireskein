@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs" / "guide-advanced.md"
 # what needs a network, a board, or a file the guide leaves to the reader
-NOT_RUN = ("pip install", "make flash", "long.wireskein", "good.wireskein", "@hints.json", "corpus/",
+NOT_RUN = ("pip install", "make flash", "long.wireskein", "good.wireskein", "@hints.json", "corpus/", "sim.vcd",
            "wireskein measure")
 
 

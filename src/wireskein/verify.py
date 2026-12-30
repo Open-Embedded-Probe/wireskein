@@ -79,8 +79,16 @@ def load_capture(run_dir: Path, c: dict) -> list[Capture]:
 
 
 def _load_capture(run_dir: Path, c: dict) -> list[Capture]:
+    from . import _fileformat as fileformat
     from ._engine import fileio
-    parts = fileio.load_runs(run_dir / c["file"])        # parts that follow on without a gap, joined
+    at = run_dir / c["file"]
+    if fileformat.sniff(at) == "wireskein":
+        parts = fileio.load_runs(at)                     # parts that follow on without a gap, joined
+    else:                                                # another's file (a .sr, a VCD, a CSV, a scope's)
+        from .decode import _load_all
+        parts = _load_all(at)
+        for k, cap in enumerate(parts):
+            cap.meta.setdefault("part", k)
     for cap in parts:
         span = cap.meta.get("parts")
         label = c["file"] if len(parts) == 1 else (f"{c['file']}#part{span[0]}-{span[1]}" if span
