@@ -13,7 +13,7 @@ use crate::ws::{Broken, Message, Socket};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 use wireskein_capture::driver::{
-    Caps, Ctl, Device, Driver, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
+    Caps, Ctl, Device, Driver, External, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
     RateLimit, Stage, Thresholds,
 };
 use wireskein_capture::parts::{Chan, Data, Loss};
@@ -430,6 +430,14 @@ struct Took {
     rate: u64,
     n: u64,
     stopped: bool,
+    /// the sample the server marked as the trigger's
+    mark: Option<i64>,
+}
+
+/// The sample of the trigger's mark, of the marks a workspace has.
+fn marked(v: &Value) -> Option<i64> {
+    let mut all = v["markers"].as_array()?.iter();
+    all.find(|m| m["trigger"] == true)?["sample"].as_i64()
 }
 
 impl IkaDevice {
@@ -439,10 +447,13 @@ impl IkaDevice {
         let all = self.can[key].as_array().into_iter().flatten();
         all.filter_map(|v| v.as_f64()).map(round).collect()
     }
+    /// Volts it can be set to: the least, the most, the step.
+    fn range(&self, key: &str) -> Option<(f64, f64, f64)> {
+        let of = |k: &str| self.can[key][k].as_f64().map(|v| (v * 1e4).round() / 1e4);
+        Some((of("min")?, of("max")?, of("step")?))
+    }
     fn thresholds(&self) -> Thresholds {
-        let r = &self.can["custom_threshold"];
-        let of = |k: &str| r[k].as_f64().map(|v| (v * 1e4).round() / 1e4);
-        if let (Some(min), Some(max), Some(step)) = (of("min"), of("max"), of("step")) {
+        if let Some((min, max, step)) = self.range("custom_threshold") {
             return Thresholds::Range { min, max, step };
         }
         // (a logic level's threshold is half of it)
@@ -466,11 +477,19 @@ impl IkaDevice {
             m["logic_levels"] = json!(vec![if steps { 2.0 * v } else { v }; groups]);
         }
         if let Some((name, kind)) = &req.trigger {
-            let id = req.channels.iter().find(|c| &c.0 == name).map(|c| c.1.as_str());
             let edge = if kind == "rise" { "rising" } else { "falling" };
             let before = req.pretrigger.unwrap_or(0) as f64 / req.samples.max(1) as f64;
+            let a = if req.external() {
+                if let Some(v) = req.trigger_volts {
+                    m["ext_trig_threshold"] = json!(v);
+                }
+                json!({"kind": "ext", "edge": edge, "impedance": "100k"})
+            } else {
+                let id = req.channels.iter().find(|c| &c.0 == name).map(|c| c.1.as_str());
+                json!({"kind": "edge", "channel": self.index(id.unwrap_or_default())?, "edge": edge})
+            };
             m["trigger"] = json!({
-                "trig_a": {"kind": "edge", "channel": self.index(id.unwrap_or_default())?, "edge": edge},
+                "trig_a": a,
                 "trig_b": {"kind": "none"},
                 "sequence": "a_or_b",
                 "position": before,
@@ -491,6 +510,7 @@ impl IkaDevice {
         // since when the trigger is waited for, and since when it was told to stop
         let (mut waits, mut told): (Option<Instant>, Option<Instant>) = (None, None);
         let mut late = false;
+        let mut mark = None;
         loop {
             // (its own refusal of the start; one of the stop, sent once it had ended by itself, is none)
             if let Some(v) = s.event(mine, Duration::from_millis(50))? {
@@ -499,6 +519,7 @@ impl IkaDevice {
                         return Err(Error::Value(format!("ScanaStudio: {}", text(&v, "reason"))));
                     }
                     Some("capture_config") => rate = v["sample_rate"].as_u64().filter(|r| *r > 0).unwrap_or(rate),
+                    Some("annotations") => mark = marked(&v).or(mark),
                     Some("progress") => last = v["last_sample"].as_i64().unwrap_or(last),
                     Some("state") => {
                         last = v["last_sample"].as_i64().unwrap_or(-1);
@@ -564,10 +585,20 @@ impl IkaDevice {
                 "ScanaStudio: the capture ended with no samples".into()
             }));
         }
+        // (no line shows an edge of the external input: where it was is the server's to say, now or in a moment)
+        let end = Instant::now() + Duration::from_millis(500);
+        while req.external() && mark.is_none() && Instant::now() < end {
+            if let Some(v) = s.event(mine, Duration::from_millis(50))?
+                && v["type"] == "annotations"
+            {
+                mark = marked(&v);
+            }
+        }
         Ok(Took {
             rate,
             n: last as u64 + 1,
             stopped,
+            mark,
         })
     }
 
@@ -596,7 +627,12 @@ impl IkaDevice {
         let mut meta = Map::new();
         let pc: Map<String, Value> = req.channels.iter().map(|(n, id)| (n.clone(), json!(id))).collect();
         meta.insert("probe_channels".into(), Value::Object(pc));
-        if let Some(t) = trigger {
+        let trigger = if req.external() {
+            Some(took.mark.unwrap_or(req.pretrigger.unwrap_or(0) as i64))
+        } else {
+            trigger
+        };
+        if let Some(t) = trigger.filter(|t| (0..n as i64).contains(t)) {
             meta.insert("trigger_tick".into(), json!(t));
         }
         let mut probe = self.facts();
@@ -716,6 +752,9 @@ impl Device for IkaDevice {
             rates,
             modes: vec![Mode::OneShot],
             triggers: vec!["rise".into(), "fall".into()],
+            external: (self.can["can_ext_trig_in"] == true).then(|| External {
+                volts: self.range("ext_trig_threshold").map(|r| (r.0, r.1)),
+            }),
             thresholds: self.thresholds(),
             options: vec![OptionCap::new(
                 "timeout_s",

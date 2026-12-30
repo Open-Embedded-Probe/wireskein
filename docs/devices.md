@@ -341,6 +341,7 @@ The last one is a demo device of ScanaStudio's own: it needs no hardware, and sh
 | Length | What the device takes at most is asked of the server; more is refused. Samples come once the capture has ended: there is no streaming |
 | Threshold | `--threshold` in volts. On a model with logic levels in steps, half of each level (0.9 V for 1.8 V logic). Without it, the device's default. It is the same for every line |
 | Trigger | A rising or falling edge of one line. `--pretrigger` keeps up to nine tenths of the capture before it |
+| Trigger from another device | On the models with a TRIG IN connector, an edge on it starts the capture: `--trigger EXT:rise` or `EXT:fall`. It takes no channel and is not recorded. Where the input's threshold can be set (ScanaStudio's server says so), give its volts too: `--trigger EXT:rise:1.5`; without them the capture is refused with that said. The input is the 100 kΩ one, not the 50 Ω one |
 
 A capture is taken in a workspace (a tab of ScanaStudio's) made for it, which is closed afterwards. Workspaces of yours are not touched.
 

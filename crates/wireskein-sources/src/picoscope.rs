@@ -989,7 +989,7 @@ impl Device for Scope {
             repeats_analog: true,
             triggers: ["rise", "fall", "both", "high", "low"].map(String::from).to_vec(),
             external: series.external(&self.variant).then_some(External {
-                volts: Some(api::EXTERNAL_VOLTS),
+                volts: Some((-api::EXTERNAL_VOLTS, api::EXTERNAL_VOLTS)),
             }),
             thresholds: if !self.ports.is_empty() {
                 Thresholds::Range {

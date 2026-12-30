@@ -21,6 +21,8 @@ struct Stand {
     booting: bool,
     /// logic levels in steps, not a threshold of any height
     steps: bool,
+    /// no external trigger input (else one, its threshold to be set unless it has `steps`)
+    no_ext: bool,
     said: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -33,6 +35,7 @@ impl Default for Stand {
             refuses: false,
             booting: false,
             steps: false,
+            no_ext: false,
             said: Arc::default(),
         }
     }
@@ -152,6 +155,10 @@ impl Stand {
                     let mut c = json!({"type": "capabilities", "id": id, "device": v["device"],
                         "sample_rates": [250_000_000, RATE, 1_000_000], "sample_depths": [1000, 4_000_000_000u64],
                         "logic_levels": [], "logic_level_groups": ["CH1 to CH3", "CH4 to CH6"]});
+                    c["can_ext_trig_in"] = json!(!self.no_ext);
+                    if !self.steps {
+                        c["ext_trig_threshold"] = json!({"min": -2.0, "max": 2.5, "step": 0.1f32, "presets": []});
+                    }
                     if self.steps {
                         c["logic_levels"] = json!([1.8, 3.3]);
                     } else {
@@ -182,6 +189,8 @@ impl Stand {
                         w.say(state("sampling", 10));
                         w.say(json!({"type": "progress", "last_sample": n / 2, "data_gen": 1}));
                         w.say(state("done", n - 1));
+                        w.say(json!({"type": "annotations", "measures": [], "markers": [
+                            {"id": 1, "label": "M", "sample": 5}, {"id": 2, "label": "T", "sample": 2998, "trigger": true}]}));
                     }
                 }
                 "stop_capture" => w.say(state("done", 99)),
@@ -269,6 +278,57 @@ fn a_capture_is_read_whole_with_its_trigger() {
     assert!(said.iter().filter(|v| v["type"] == "transitions").count() > 5);
     let count = |k: &str| said.iter().filter(|v| v["type"] == k).count();
     assert_eq!(count("open_workspace"), count("close_workspace"));
+}
+
+#[test]
+fn a_trigger_on_its_external_input() {
+    let take = |s: &Stand, volts: Option<f64>| {
+        let mut r = req(&[("A", "CH1")], 10_000);
+        r.trigger = Some(("EXT".into(), "fall".into()));
+        r.trigger_volts = volts;
+        r.pretrigger = Some(3000);
+        let mut d = open(&s.at(), "").unwrap();
+        (d.caps().unwrap().external, d.capture(&r, &Ctl::new()))
+    };
+    let start = |s: &Stand| {
+        let said = s.said.lock().unwrap();
+        said.iter().find(|v| v["type"] == "start_capture").unwrap().clone()
+    };
+    let s = Stand::default();
+    let (ext, got) = take(&s, Some(1.5));
+    assert_eq!(
+        ext,
+        Some(External {
+            volts: Some((-2.0, 2.5))
+        })
+    );
+    // (where the server marks it)
+    assert_eq!(got.unwrap().meta["trigger_tick"], 2998);
+    let said = start(&s);
+    assert_eq!(said["ext_trig_threshold"], 1.5);
+    assert_eq!(said["trigger"]["position"], 0.3);
+    assert_eq!(
+        said["trigger"]["trig_a"],
+        json!({"kind": "ext", "edge": "falling", "impedance": "100k"})
+    );
+    let why = take(&s, Some(3.0)).1.unwrap_err().to_string();
+    assert!(why.contains("takes -2 to 2.5 V"), "{why}");
+    // a level of its own
+    let s = Stand {
+        steps: true,
+        ..Stand::default()
+    };
+    let (ext, got) = take(&s, None);
+    assert_eq!(ext, Some(External { volts: None }));
+    got.unwrap();
+    assert!(start(&s).get("ext_trig_threshold").is_none());
+    let s = Stand {
+        no_ext: true,
+        ..Stand::default()
+    };
+    let (ext, got) = take(&s, None);
+    assert_eq!(ext, None);
+    assert!(got.unwrap_err().to_string().contains("no external trigger input"));
 }
 
 #[test]

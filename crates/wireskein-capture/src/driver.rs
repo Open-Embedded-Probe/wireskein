@@ -394,8 +394,8 @@ fn runs(ids: &[String]) -> String {
 /// A trigger's own input.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct External {
-    /// Its level is given in volts, so many at most to either side of 0 (None: it has a level of its own)
-    pub volts: Option<f64>,
+    /// Its level is given in volts, from the one to the other (None: it has a level of its own)
+    pub volts: Option<(f64, f64)>,
 }
 
 impl External {
@@ -404,8 +404,8 @@ impl External {
             (Some(_), None) => Err(format!(
                 "trigger {name}:{kind}: give the volts it crosses ({name}:{kind}:1.5)"
             )),
-            (Some(most), Some(v)) if v.abs() > most => Err(format!(
-                "trigger {name}:{kind}:{v}: this input takes -{most} to {most} V"
+            (Some((least, most)), Some(v)) if !(least..=most).contains(&v) => Err(format!(
+                "trigger {name}:{kind}:{v}: this input takes {least} to {most} V"
             )),
             (None, Some(_)) => Err(format!(
                 "trigger {name}:{kind}: this input has a level of its own (no volts)"

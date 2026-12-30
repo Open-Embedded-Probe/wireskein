@@ -2033,16 +2033,18 @@ fn a_stream_brings_lines_and_voltages_together_in_each_form_of_the_call() {
 
 #[test]
 fn a_stream_with_no_end_is_stopped_and_one_with_losses_says_where() {
-    let ctl = Ctl::new();
-    let stop = ctl.clone();
-    let after = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
-        stop.stop();
+    // (stopped by what has come, not by the time: a busy computer starts late)
+    let flag = Arc::new(std::sync::OnceLock::<Arc<std::sync::atomic::AtomicBool>>::new());
+    let stop = flag.clone();
+    let ctl = Ctl::new().hearing(move |p| {
+        if p.bytes >= 600_000 {
+            stop.get().unwrap().store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     });
+    flag.set(ctl.stop_flag()).unwrap();
     let mut r = stream(&["D0"], &["A"], 1_000_000, 0.0);
     r.duration_s = Some(wireskein_capture::soft::UNTIL_STOPPED_S);
     let got = device("T5/stream").capture(&r, &ctl).unwrap();
-    after.join().unwrap();
     // (one that was read late has lost some)
     let late = last("T5/stream").stream.unwrap().away > Duration::from_millis(400);
     assert!(late || got.lost.is_empty() && whole(&got) > 100_000);
