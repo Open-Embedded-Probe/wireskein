@@ -300,6 +300,19 @@ pub fn source_list(py: Python<'_>, kind: Option<&str>) -> PyResult<String> {
     Ok(doc.to_string())
 }
 
+/// source_settled(source) -> JSON or None: what `source` is set to itself, where it has settings of its own (an
+/// oscilloscope): {"channels": [id], "analog": [id], "rate_hz", "samples"}.
+#[pyfunction]
+pub fn source_settled(py: Python<'_>, source: &str) -> PyResult<Option<String>> {
+    let got = py
+        .detach(|| wireskein_sources::scope::settled(source))
+        .map_err(py_err)?;
+    Ok(got.map(|s| {
+        serde_json::json!({"channels": s.channels, "analog": s.analog, "rate_hz": s.rate_hz, "samples": s.samples})
+            .to_string()
+    }))
+}
+
 /// oep_assemble(config_json, pushes, write_pos=None) -> (doc_json, [bytes]): a stream's data pushes put together as
 /// oep_capture does - config: names, ids, rate [num, den], format 0 (width, positions) or 1 (also block, raw_roles,
 /// reduced [[role, carriage, D]]), on_loss; pushes: (position, data, (segment position, samples, start_ns,

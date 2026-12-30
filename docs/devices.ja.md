@@ -102,7 +102,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae については §7）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae とオシロスコープについては §7 と §8）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
@@ -110,6 +110,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | --- | --- | --- |
 | OEP プローブ（ESP32-P4、CH32H417 など） | `oep:` | なし |
 | Saleae Logic 8、Pro 8、Pro 16 | `saleae:` | 自動化サーバーを有効にした Logic 2 か、画面のない公式サーバーを動かしておく（§7）。実機ではまだ試していない |
+| LAN につないだオシロスコープ: RIGOL（DS1000Z / MSO1000Z、MSO5000、DHO800 / 900）、Siglent（SDS800X HD、SDS1000X HD、SDS2000X Plus / HD 以降） | `scope:` | プログラミングマニュアルに沿って作ったもの（§8）。実機ではまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
 | Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
@@ -133,7 +134,7 @@ DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれ�
 | Ikalogic SP259、SP1000G 系、SE254 | ScanaStudio SDK（画面は不要） | サーバー本体は利用者が入れる。変化の時刻で受け取れる |
 | ADALM2000 | libm2k（LGPL） | 途切れずに取れるレートは不明 |
 | Acute TravelLogic など | メーカーの SDK か、起動中のアプリへの gRPC | 生のデータで受け取れるかは未確認 |
-| オシロスコープ: RIGOL（DS1000Z、MSO5000、DHO800/900）、Siglent（SDS2000X Plus、SDS800X HD ほか）、Keysight 2000X / 3000T、Tektronix 2 / 3 Series、R&S RTB / RTM | プログラミングマニュアルにある SCPI（LAN か USBTMC）。RIGOL DS1000Z、Siglent SDS1000、R&S は sigrok 0.7.2 も対応 | MSO ならデジタルの線も読める。止めてから読む機種が多く、読み出しは毎秒数 M サンプル |
+| ほかのオシロスコープ: Siglent SDS1000X-E、Keysight 2000X / 3000T、Tektronix 2 / 3 Series、R&S RTB / RTM。および USB（USBTMC）でつなぐ場合 | プログラミングマニュアルにある SCPI。Siglent SDS1000 と R&S は sigrok 0.7.2 も対応 | メーカーごとに命令が違うので、`scope:` に 1 つずつ足していく |
 
 ### 6.3 直接の手段が見つからないもの
 
@@ -170,3 +171,28 @@ wireskein capture --source saleae: --channels SCL=D0,SDA=D1 --rate 10M --samples
 | ポート | 10430。変えるときは `saleae:シリアル番号?port=N` か `WIRESKEIN_SALEAE_PORT` |
 
 **確認の範囲**: 公開された定義から作った代役のサーバーで試験しています。Saleae の実際のサーバーと実機では、まだ試していません。うまく動かないときは、表示されたメッセージを添えて報告してください。
+
+## 8. LAN につないだオシロスコープ
+
+`scope:`（`crates/wireskein-sources/src/scope.rs`）は、RIGOL と Siglent のオシロスコープから、メーカーのプログラミングマニュアルにある命令（SCPI）を使って、ネットワーク経由で波形を読みます。設定はオシロスコープ側のものをそのまま使います。使うチャンネル、電圧の目盛り、時間軸、メモリーの長さ、トリガーは、ふだんどおりオシロスコープの画面で合わせておいてください。WireSkein は 1 回だけ取り込みを始め、終わったらオシロスコープのメモリーから読み出します。
+
+```bash
+wireskein capture --source scope:192.168.1.50 -o wave.wireskein              # 新しく 1 回取る。オンのチャンネル全部
+wireskein capture --source "scope:192.168.1.50?read=held" -o wave.wireskein  # いまオシロスコープに残っている波形を読む
+wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wireskein
+```
+
+アドレスは、オシロスコープのネットワークの設定画面に表示されるものです。アプリでは、デバイスとしてソース（`scope:192.168.1.50`）を直接入力します。
+
+| | |
+| --- | --- |
+| チャンネル | `CH1`〜は電圧として取ります（`--analog`）。ロジック入力のある機種では `D0`〜も使えます（`--channels`）。オシロスコープでオンにしてあるものだけです |
+| レートと長さ | オシロスコープの設定のとおり。`--rate` と `--samples` を省くと、その値を使い、使った値を表示します。`--samples` を付けると、先頭からその数だけを残します |
+| トリガー | オシロスコープに設定したもの。待つ時間は `--timeout` で決めます。トリガーの位置は記録に残ります |
+| 終わったあと | オシロスコープは止まったままで、波形も残っています |
+| 電圧の細かさ | RIGOL は 8 ビット。8 ビットを超える Siglent は、すべてのビットを読みます |
+| ポート | 5025、次に 5555。ほかは `scope:ホスト:ポート` |
+
+アナログのチャンネルに出ているバスは、ほかの電圧の記録と同じように読めます。しきい値はサンプルから見つけます。
+
+**確認の範囲**: マニュアル（RIGOL の MSO1000Z / DS1000Z、MSO5000、DHO800 / 900、Siglent の EN11F）から作った代役で試験しています。実機ではまだ試していません。送られてきたデータがマニュアルと違うと分かったときは、誤った波形を出さずに、メッセージを表示して失敗します。最初の 1 回は、オシロスコープの画面と見比べてください。

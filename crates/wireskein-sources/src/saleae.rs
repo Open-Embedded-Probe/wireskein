@@ -842,8 +842,8 @@ fn write_bits(initial: u8, edges: &[i64], n: u64, to: &Path) -> std::io::Result<
     Ok(())
 }
 
-/// An analog line: its values within samples `from` to `from + n` of the capture.
-fn volts(name: &str, id: &str, w: Wave, at: impl Fn(f64) -> f64, from: i64, n: u64) -> Result<Chan> {
+/// An analog line: its values within samples `from` to `from + n` of the capture (`at`: the sample a time is at).
+pub(crate) fn volts(name: &str, id: &str, w: Wave, at: impl Fn(f64) -> f64, from: i64, n: u64) -> Result<Chan> {
     let Of::Volts { rate_hz, values, .. } = w.of else {
         return Err(broken(id));
     };
@@ -853,10 +853,13 @@ fn volts(name: &str, id: &str, w: Wave, at: impl Fn(f64) -> f64, from: i64, n: u
     let skip = (-t0 / every).ceil().max(0.0) as usize;
     let end = (((n as f64 - t0) / every).ceil().max(0.0) as usize).min(values.len());
     let kept = values.get(skip..end).unwrap_or(&[]);
-    // µV as unsigned raw values (wireskein-format §4.2), 0 V at 2^31: a negative voltage below it
+    // µV as unsigned raw values (wireskein-format §4.2), 0 V at 2^31: a negative voltage below it; mV where a value is
+    // past what that holds (2 kV)
+    let high = kept.iter().any(|v| v.abs() > 2000.0);
+    let scale_nv = if high { 1_000_000 } else { 1_000 };
     let data = kept
         .iter()
-        .map(|v| ((v * 1e6).round() + ANALOG_ZERO as f64).clamp(0.0, u32::MAX as f64) as u32)
+        .map(|v| ((v * 1e9 / scale_nv as f64).round() + ANALOG_ZERO as f64).clamp(0.0, u32::MAX as f64) as u32)
         .flat_map(u32::to_le_bytes)
         .collect();
     Ok(Chan::Analog(Box::new(AnalogChan {
@@ -868,7 +871,7 @@ fn volts(name: &str, id: &str, w: Wave, at: impl Fn(f64) -> f64, from: i64, n: u
         width: 32,
         value_bits: None,
         zero: Some(ANALOG_ZERO),
-        scale_nv: Some(1000),
+        scale_nv: Some(scale_nv),
         acquisition: Map::new(),
     })))
 }

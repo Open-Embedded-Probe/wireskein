@@ -1590,7 +1590,7 @@ TOOLS: dict[str, dict] = {
     "list_devices": _tool(
         "Devices to record with (no app)",
         "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture "
-        "takes) and label. source: only a kind's (oep, sigrok, saleae, demo). The demo device (demo:...) needs no hardware.",
+        "takes) and label. source: only a kind's (oep, sigrok, saleae, demo; an oscilloscope is not listed: scope:HOST). The demo device (demo:...) needs no hardware.",
         _obj({"source": {"type": "string", "description": "A kind: oep, sigrok, saleae, demo."},
               "timeout": {"type": "number", "default": 60}}, [], tab=False),
         Server.t_list_devices, {"readOnlyHint": True, "openWorldHint": True}),

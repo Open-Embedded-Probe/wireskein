@@ -1012,6 +1012,8 @@ def _demo_filled(args) -> None:
     from . import sources
     kind, _, of = args.source.partition(":")
     name, _, query = of.partition("?")
+    if kind == "scope":
+        return _scope_filled(args)
     if kind != "demo":
         return
     if (name or "counter") not in DEMO:
@@ -1029,6 +1031,26 @@ def _demo_filled(args) -> None:
         filled["samples"] = str(max(sources.parse_count(given_rate or rate) // 10, 1))
     if args.mode == "stream" and args.soft_trigger is None and not args.duration:
         filled["duration"] = "0.1"
+    _fill(args, filled)
+
+
+def _scope_filled(args) -> None:
+    """An oscilloscope's options with what was not given filled in by what it is set to, told on stderr."""
+    from . import _rust
+    lines = args.channels is not None or args.analog is not None
+    rate, long = args.rate or args.analog_rate, args.samples or args.analog_samples
+    if lines and rate and long:
+        return
+    s = _rust.source_settled(args.source)
+    filled = {} if lines else {k: ",".join(s[k]) for k in ("channels", "analog") if s[k]}
+    if not rate:
+        filled["rate"] = str(s["rate_hz"])
+    if not long:
+        filled["samples"] = str(s["samples"])
+    _fill(args, filled)
+
+
+def _fill(args, filled: dict) -> None:
     if filled:
         print("not given, so taken with " + " ".join(f"--{k} {v}" for k, v in filled.items()), file=sys.stderr)
         for k, v in filled.items():
@@ -1767,12 +1789,13 @@ def _parser():
     cv.add_argument("--every", type=_time, default=None,
                     help="seconds: a CSV (OUT.csv) of a row at each such interval (rounded to whole ticks), each "
                          "line's level and value there, instead of a row where any changes")
-    cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, demo)")
+    cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope, demo)")
     cp.add_argument("--list", action="store_true", help="list the devices the Rust drivers see now "
                     "(SOURCE<TAB>LABEL; --source KIND narrows) and stop")
     cp.add_argument("--source", default=None, help="oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|"
                          "tty:PATH], a serial port, tcp://HOST:PORT), sigrok:<driver>, saleae:[SERIAL] (Logic 2 "
-                         "running, its automation on) or demo:<options> (the demo device, no hardware)")
+                         "running, its automation on), scope:HOST[?read=held] (a RIGOL or Siglent oscilloscope on the "
+                         "network, as it is set) or demo:<options> (the demo device, no hardware)")
     cp.add_argument("--fast", default=None, help="oep: the rates a UART probe's link is raised to for reading back "
                          "(default: 1.5M / 921600 / 500000 as the client's record of this port and probe says; 0 keeps "
                          "the boot speed; RATE,RATE tries those)")

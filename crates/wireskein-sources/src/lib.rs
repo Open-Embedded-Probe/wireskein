@@ -11,18 +11,21 @@
 
 mod grpc;
 pub mod saleae;
+pub mod scope;
 pub mod sigrok;
 
 pub use wireskein_capture::{Acquired, Ctl, Error, Open, Registry, Request, Result};
 
 /// Every built-in kind: `demo` (no hardware), `oep` (an OEP probe), `sigrok` (a device sigrok supports, through
-/// the sigrok-cli programs known now: [`sigrok::tools`]), `saleae` (a Saleae device, through Logic 2's automation).
+/// the sigrok-cli programs known now: [`sigrok::tools`]), `saleae` (a Saleae device, through Logic 2's automation), `scope` (an
+/// oscilloscope on the network).
 pub fn builtin() -> Registry {
     Registry::new()
         .with(Box::new(wireskein_capture::demo::Demo))
         .with(Box::new(wireskein_oep::driver::Oep))
         .with(Box::new(sigrok::Sigrok::from_config()))
         .with(Box::new(saleae::Saleae::default()))
+        .with(Box::new(scope::Scope))
 }
 
 /// One capture from `source` (`<kind>:<address>`), held as `owner`.

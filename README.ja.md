@@ -165,6 +165,7 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | `oep:<address>` | oep-client-python（その `acquire`）経由の OEP のプローブ。`<address>` は OEP のアドレス `oep://<unit_id>` で、経路を指定することもできる（`?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH`）。または短い形式: シリアルポート、`tcp://HOST:PORT` | プローブのチャンネル名（`GPIO47`）か、そのポートの信号線のラベル（`x035.scl`）。番号はその起動の間だけ有効 |
 | `sigrok:<driver>[?cli=NAME]` | sigrok が対応する任意のデバイス。`sigrok-cli`（`fx2lafw`、`dreamsourcelab-dslogic`、`demo` など）か、フルパスで追加したそのフォーク（アプリの設定、`WIRESKEIN_SIGROK_CLI`: [デバイス](docs/devices.ja.md) §5）を使う | sigrok のチャンネル名（`D0` など） |
 | `saleae:[シリアル番号]` | Saleae の Logic 8、Pro 8、Pro 16。自動化サーバーを有効にした Logic 2 を通す（[デバイス](docs/devices.ja.md) §7） | `D0` など。`--analog` で `A0` など |
+| `scope:ホスト[?read=held]` | LAN につないだ RIGOL か Siglent のオシロスコープ。設定とトリガーはオシロスコープ側のもの（[デバイス](docs/devices.ja.md) §8） | `--analog` で `CH1` など。`D0` など |
 
 - `--channels` は各デジタルチャンネルに名前を付けます（`NAME=ID`）。
 - 取り込み形式 1 を持つ OEP のプローブでは、すべてのサンプルを必要としないチャンネルを D サンプルごとに間引けます。ID の後ろに `MODE:D` と書きます（[ファイル形式](docs/wireskein-format.ja.md) §4.5）。

@@ -9,7 +9,7 @@
   convert    convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT
              ends in .sr / .vcd / .csv, else WireSkein)
   capture    capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae,
-             demo)
+             scope, demo)
   gui        the desktop app (wireskein-gui) opened on a recording or a run
   mcp        an MCP server on stdio for AI agents: the desktop app's automation API (wireskein-gui
              --listen) and analyze / decode without it
@@ -200,15 +200,16 @@ options:
 %% capture
 usage: {PROG} capture [options]
 
-capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, demo)
+capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope, demo)
 
 options:
   --list                  list the devices the Rust drivers see now (SOURCE<TAB>LABEL; --source KIND
                           narrows) and stop
   --source SOURCE         oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|tty:PATH], a
                           serial port, tcp://HOST:PORT), sigrok:<driver>, saleae:[SERIAL] (Logic 2
-                          running, its automation on) or demo:<options> (the demo device, no
-                          hardware)
+                          running, its automation on), scope:HOST[?read=held] (a RIGOL or Siglent
+                          oscilloscope on the network, as it is set) or demo:<options> (the demo
+                          device, no hardware)
   --fast FAST             oep: the rates a UART probe's link is raised to for reading back (default:
                           1.5M / 921600 / 500000 as the client's record of this port and probe says;
                           0 keeps the boot speed; RATE,RATE tries those)

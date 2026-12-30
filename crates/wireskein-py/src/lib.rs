@@ -1015,6 +1015,7 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(oep::capture_file, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_kinds, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_list, m)?)?;
+    m.add_function(wrap_pyfunction!(oep::source_settled, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(read_file, m)?)?;
     m.add_function(wrap_pyfunction!(joined, m)?)?;

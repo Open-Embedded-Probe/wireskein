@@ -372,8 +372,48 @@ fn demo_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
     if a.get("--mode") == Some("stream") && a.get("--soft-trigger").is_none() && a.get("--duration").is_none() {
         filled.push(("--duration", "0.1".into()));
     }
-    if filled.is_empty() {
+    Ok(with(a, filled))
+}
+
+/// An oscilloscope's options with what was not given filled in by what it is set to (`scope::settled`), and what that
+/// was; None: all was given, or another source.
+fn scope_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
+    let given = |of: &[&str]| of.iter().any(|k| a.get(k).is_some());
+    let lines = given(&["--channels", "--analog"]);
+    let (rate, long) = (
+        given(&["--rate", "--analog-rate"]),
+        given(&["--samples", "--analog-samples"]),
+    );
+    let Some(source) = a.get("--source").filter(|s| s.starts_with("scope:")) else {
         return Ok(None);
+    };
+    if lines && rate && long {
+        return Ok(None);
+    }
+    let Some(s) = wireskein_sources::scope::settled(source).map_err(|e| err_text(&e))? else {
+        return Ok(None);
+    };
+    let mut filled: Vec<(&str, String)> = vec![];
+    if !lines {
+        for (k, of) in [("--channels", &s.channels), ("--analog", &s.analog)] {
+            if !of.is_empty() {
+                filled.push((k, of.join(",")));
+            }
+        }
+    }
+    if !rate {
+        filled.push(("--rate", s.rate_hz.to_string()));
+    }
+    if !long {
+        filled.push(("--samples", s.samples.to_string()));
+    }
+    Ok(with(a, filled))
+}
+
+/// The options with `filled` among them, and those as they are written (None: nothing filled in).
+fn with(a: &Args, filled: Vec<(&str, String)>) -> Option<(Args, String)> {
+    if filled.is_empty() {
+        return None;
     }
     let said: Vec<String> = filled.iter().map(|(k, v)| format!("{k} {v}")).collect();
     let mut vals = a.vals.clone();
@@ -384,12 +424,15 @@ fn demo_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
         flags: a.flags.clone(),
         lists: a.lists.clone(),
     };
-    Ok(Some((args, said.join(" "))))
+    Some((args, said.join(" ")))
 }
 
 /// The request the options make (no preset).
 fn args_request(a: &Args) -> Result<Request, String> {
-    let filled = demo_filled(a)?;
+    let filled = match demo_filled(a)? {
+        None => scope_filled(a)?,
+        demo => demo,
+    };
     if let Some((_, said)) = &filled {
         eprintln!("not given, so taken with {said}");
     }
