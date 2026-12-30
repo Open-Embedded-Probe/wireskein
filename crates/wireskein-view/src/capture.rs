@@ -35,7 +35,9 @@ use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use wireskein_capture::driver::{FirmwareNeed, Stage, Thresholds};
+use wireskein_capture::parts::Acquired;
 use wireskein_capture::request::{Mode, Request};
+use wireskein_capture::together::{Job, Told};
 use wireskein_capture::{Caps, Ctl, Found, Hold, Open, Progress, Registry};
 
 /// How a capture runs.
@@ -437,6 +439,9 @@ pub struct Settings {
     pub how: How,
     /// the pass conditions the result is judged by (kept in the recording)
     pub conditions: crate::plan::Conditions,
+    /// other devices taken at the same time, each by its preset's name: each into a file of its own beside `save_to`,
+    /// laid onto this one's time by the clock, the first of them opened as the compared recording
+    pub also: Vec<String>,
 }
 
 impl Settings {
@@ -488,6 +493,7 @@ impl Default for Settings {
             rate_auto: true,
             how: How::Auto,
             conditions: Default::default(),
+            also: vec![],
         }
     }
 }
@@ -508,6 +514,8 @@ pub enum Field {
     Threshold,
     Reductions,
     SaveTo,
+    /// the devices taken at the same time (`Settings::also`)
+    Also,
     /// a setting of the device's own (`Caps::options`)
     Options,
 }
@@ -693,6 +701,8 @@ pub enum CaptureCmd {
         stop: bool,
     },
     SetSaveTo(String),
+    /// the presets whose devices are taken at the same time (`Settings::also`)
+    SetAlso(Vec<String>),
     /// an analog line taken or not
     SetAnalog {
         id: String,
@@ -840,6 +850,8 @@ pub struct CaptureRun {
     pub link_lost: bool,
     /// the name its recording is given until saved (`capture_name`: `demo-buses-1.wireskein`)
     pub name: String,
+    /// the devices taken at the same time, once done
+    pub beside: Vec<Beside>,
     heard: Arc<Mutex<Heard>>,
     ctl: Ctl,
 }
@@ -907,6 +919,19 @@ impl ProgressView {
 pub struct Captured {
     pub doc: Document,
     pub saved: Option<String>,
+    /// the first recording taken beside it (`Settings::also`), for the session to open as the compared one
+    pub beside: Option<String>,
+}
+
+/// How a device taken at the same time went (`Settings::also`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beside {
+    /// its preset
+    pub name: String,
+    /// its recording (None: nothing was taken)
+    pub path: Option<String>,
+    /// what went wrong: nothing taken, data lost, or not laid onto the first's time
+    pub why: Option<String>,
 }
 
 #[allow(clippy::large_enum_variant)] // a few in the queue at most
@@ -931,6 +956,8 @@ enum TaskWhat {
         view: (Option<Value>, Option<crate::plan::Conditions>),
         /// put together as a file's bytes (the web: its engine reads bytes)
         as_bytes: bool,
+        /// the devices taken at the same time, each by its preset's name
+        others: Vec<(String, Job)>,
     },
 }
 
@@ -938,7 +965,7 @@ enum TaskWhat {
 enum TaskOut {
     Listed(Result<wireskein_capture::source::Listed, String>),
     Opened(Result<DeviceInfo, String>),
-    Captured(Result<Captured, String>),
+    Captured(Result<Captured, String>, Vec<Beside>),
 }
 
 /// Blocking work with a device, for the frontend to run on a thread of its own and give back.
@@ -982,7 +1009,7 @@ impl CaptureTask {
         self.out = Some(match self.what {
             TaskWhat::List => TaskOut::Listed(Err(why)),
             TaskWhat::Open { .. } => TaskOut::Opened(Err(why)),
-            TaskWhat::Capture { .. } => TaskOut::Captured(Err(why)),
+            TaskWhat::Capture { .. } => TaskOut::Captured(Err(why), vec![]),
         });
     }
 
@@ -1006,25 +1033,21 @@ impl CaptureTask {
                 extras,
                 view,
                 as_bytes,
-            } => TaskOut::Captured(
-                take(
-                    reg,
-                    name,
-                    source,
-                    req,
-                    save_to.as_deref(),
-                    owner,
-                    ctl,
-                    extras,
-                    *as_bytes,
-                )
-                .map(|mut c| {
+                others,
+            } => {
+                let save_to = save_to.as_deref();
+                let (got, told) = take(reg, source, req, owner, ctl, others);
+                let kept = got.and_then(|got| kept(got, name, source, req, save_to, extras, *as_bytes));
+                let beside = laid(others, told, save_to.filter(|_| kept.is_ok()));
+                let kept = kept.map(|mut c| {
                     // what the form asked: the analysis's hints and the pass conditions, as the file keeps them
                     c.doc.view_hints = view.0.clone();
                     c.doc.view_conditions = view.1;
+                    c.beside = beside.iter().find_map(|b| b.path.clone());
                     c
-                }),
-            ),
+                });
+                TaskOut::Captured(kept, beside)
+            }
         });
     }
 }
@@ -1045,23 +1068,67 @@ fn open_device(reg: &Registry, source: &str, owner: &str) -> Result<DeviceInfo, 
     })
 }
 
-/// One capture: taken, put together as a recording (in memory, or written to `save_to` with the form's entries
-/// `extras`; `as_bytes`: in memory as a WireSkein file's bytes), the device's files on disk removed.
-#[allow(clippy::too_many_arguments)]
+/// One capture taken, and with it `others`' (each written to its file): how they went.
 fn take(
     reg: &Registry,
+    source: &str,
+    req: &Request,
+    owner: &str,
+    ctl: &Ctl,
+    others: &[(String, Job)],
+) -> (Result<Acquired, String>, Vec<Told>) {
+    let how = Open::new(owner);
+    if others.is_empty() {
+        return (reg.capture(source, req, &how, ctl).map_err(|e| e.to_string()), vec![]);
+    }
+    let first = Job {
+        source: source.into(),
+        req: req.clone(),
+        // (written by `kept`)
+        out: Default::default(),
+        note: None,
+        extras: vec![],
+    };
+    let jobs = others.iter().map(|(_, j)| j.clone()).collect();
+    match reg.capture_beside(first, ctl, jobs, &how) {
+        Ok((got, told)) => (got.map_err(|e| e.to_string()), told),
+        Err(e) => (Err(e.to_string()), vec![]),
+    }
+}
+
+/// How the devices taken beside a capture went, their recordings laid onto it (`to`: where it was written).
+fn laid(others: &[(String, Job)], told: Vec<Told>, to: Option<&str>) -> Vec<Beside> {
+    let one = |((name, j), t): (&(String, Job), Told)| {
+        let mut why: Vec<String> = vec![];
+        if t.failed {
+            why.extend(t.lines.into_iter().filter(|(err, _)| *err).map(|(_, l)| l));
+        }
+        if t.written
+            && let Some(to) = to
+            && let Err(e) = wireskein_capture::together::onto(&j.out, std::path::Path::new(to))
+        {
+            why.push(e);
+        }
+        Beside {
+            name: name.clone(),
+            path: t.written.then(|| j.out.to_string_lossy().into_owned()),
+            why: (!why.is_empty()).then(|| why.join("; ")),
+        }
+    };
+    others.iter().zip(told).map(one).collect()
+}
+
+/// A capture put together as a recording (in memory, or written to `save_to` with the form's entries `extras`;
+/// `as_bytes`: in memory as a WireSkein file's bytes), the device's files on disk removed.
+fn kept(
+    got: Acquired,
     title: &str,
     source: &str,
     req: &Request,
     save_to: Option<&str>,
-    owner: &str,
-    ctl: &Ctl,
     extras: &[(String, Vec<u8>)],
     as_bytes: bool,
 ) -> Result<Captured, String> {
-    let got = reg
-        .capture(source, req, &Open::new(owner), ctl)
-        .map_err(|e| e.to_string())?;
     let mut extra = Map::new();
     extra.insert("source".into(), json!(source));
     extra.insert("requested_rate".into(), json!(req.rate_hz));
@@ -1076,12 +1143,16 @@ fn take(
             #[cfg(feature = "native")]
             {
                 let p = std::path::PathBuf::from(path);
+                // (its id is the file's: another recording's alignment names it)
+                let mut cap = cap;
+                cap.id.get_or_insert_with(wireskein_io::write::new_id);
                 wireskein_io::write::write(&p, &cap, extras).map_err(|e| format!("{path}: {e}"))?;
                 let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(title);
                 let doc = Document::from_capture(cap, &name, Source::Path(p), 0, &[], &[])?;
                 Ok(Captured {
                     doc,
                     saved: Some(path.into()),
+                    beside: None,
                 })
             }
             #[cfg(not(feature = "native"))]
@@ -1096,11 +1167,19 @@ fn take(
             let mut doc = Document::from_bytes(&title, Arc::new(out.into_inner()), 0)?;
             // not saved yet: kept in memory until the user saves it (a download)
             doc.markers.dirty = true;
-            Ok(Captured { doc, saved: None })
+            Ok(Captured {
+                doc,
+                saved: None,
+                beside: None,
+            })
         }
         None => {
             let doc = Document::from_capture(cap.clone(), &title, Source::Memory(Arc::new(cap)), 0, &[], &[])?;
-            Ok(Captured { doc, saved: None })
+            Ok(Captured {
+                doc,
+                saved: None,
+                beside: None,
+            })
         }
     }
 }
@@ -1664,6 +1743,50 @@ impl CaptureModel {
             self.device_for(&self.settings.source).map(|d| &d.caps),
             lang,
         )
+        .and_then(|r| self.others(lang).map(|_| r))
+    }
+
+    /// The devices taken at the same time (`Settings::also`), each by its preset's name and as it asks, its file
+    /// beside the form's own; or the first problem with them.
+    fn others(&self, lang: Lang) -> Result<Vec<(String, Job)>, Problem> {
+        let s = &self.settings;
+        let mut out: Vec<(String, Job)> = vec![];
+        if s.also.is_empty() {
+            return Ok(out);
+        }
+        let first = std::path::Path::new(s.save_to.trim());
+        let mut taken = vec![first.to_path_buf()];
+        for name in &s.also {
+            let wrong = |text: &str| Problem {
+                field: Field::Also,
+                text: format!("{name}: {text}"),
+            };
+            let Some(p) = self.presets.iter().find(|p| &p.name == name) else {
+                return Err(wrong(tr("cap.no_preset", lang)));
+            };
+            let source = &p.settings.source;
+            if *source == s.source || out.iter().any(|(_, j)| j.source == *source) {
+                return Err(wrong(tr("cap.also_same", lang)));
+            }
+            let req = request_of(&p.settings, None, lang).map_err(|e| wrong(&e.text))?;
+            let file = wireskein_capture::together::beside(first, source, &taken);
+            taken.push(file.clone());
+            let job = Job {
+                source: source.clone(),
+                req,
+                out: file,
+                note: None,
+                extras: crate::plan::entry_files(&p.settings),
+            };
+            out.push((name.clone(), job));
+        }
+        if s.save_to.trim().is_empty() || !wireskein_io::write::writes_wireskein(first) {
+            return Err(Problem {
+                field: Field::SaveTo,
+                text: tr("cap.also_file", lang).into(),
+            });
+        }
+        Ok(out)
     }
 
     /// The form fitted to a device's caps: lines by its ids (names and choices kept for the ids it shares with the
@@ -2086,6 +2209,7 @@ impl CaptureModel {
             }
             C::SetOnLoss { stop } => self.settings.on_loss_stop = stop,
             C::SetSaveTo(p) => self.settings.save_to = p,
+            C::SetAlso(names) => self.settings.also = names,
             C::SetAnalog { id, on } => self.analog_line(&id)?.on = on,
             C::NameAnalog { id, name } => self.analog_line(&id)?.name = name,
             C::SetTriggerVolts(v) => self.settings.trigger_volts = v,
@@ -2172,7 +2296,11 @@ impl CaptureModel {
                     .iter()
                     .find(|p| p.name == name)
                     .ok_or(format!("{}: {name}", tr("cap.no_preset", lang)))?;
-                let s = p.settings.clone();
+                let mut s = p.settings.clone();
+                if !cfg!(feature = "native") {
+                    // (a browser takes one device, and writes no file)
+                    s.also.clear();
+                }
                 let open = self.device_for(&s.source).is_none() && !s.source.is_empty();
                 self.settings = s;
                 // its rate as it was kept, whatever is changed after (with buses given it follows them)
@@ -2187,7 +2315,10 @@ impl CaptureModel {
                     });
                 }
             }
-            C::RemovePreset(name) => self.presets.retain(|p| p.name != name),
+            C::RemovePreset(name) => {
+                self.presets.retain(|p| p.name != name);
+                self.settings.also.retain(|n| *n != name);
+            }
             C::SetPresets(p) => self.presets = p,
             C::SetKnown(k) => self.known = k,
             C::ExportPresets => unreachable!("the session gives the text back"),
@@ -2262,7 +2393,7 @@ impl CaptureModel {
         if self.capturing() {
             return Err(tr("cap.running", lang).into());
         }
-        let req = match self.check(lang) {
+        let (req, others) = match self.check(lang).and_then(|r| Ok((r, self.others(lang)?))) {
             Ok(r) => r,
             Err(p) => {
                 let text = p.text.clone();
@@ -2333,6 +2464,7 @@ impl CaptureModel {
             try_rate: None,
             link_lost: false,
             name: name.clone(),
+            beside: vec![],
             heard,
             ctl: ctl.clone(),
         });
@@ -2348,6 +2480,7 @@ impl CaptureModel {
             extras: crate::plan::entry_files(&s),
             view: (hints, conds.and(Some(s.conditions))),
             as_bytes: self.as_bytes,
+            others,
         });
         self.last = Some(s);
         Ok(())
@@ -2426,7 +2559,7 @@ impl CaptureModel {
                 }
                 None
             }
-            TaskOut::Captured(r) => {
+            TaskOut::Captured(r, beside) => {
                 let TaskWhat::Capture { run, .. } = task.what else {
                     return None;
                 };
@@ -2434,6 +2567,7 @@ impl CaptureModel {
                 if self.live.as_ref().is_some_and(|l| l.run == run) {
                     self.ended = self.live.take();
                 }
+                cur.beside = beside;
                 match r {
                     Ok(c) => {
                         cur.losses = c.doc.losses.clone();

@@ -301,6 +301,7 @@ pub fn capture_files(py: Python<'_>, jobs_json: &str, owner: &str) -> PyResult<(
             req: request(j.get("request").unwrap_or(&Value::Null))?,
             out: text("out").ok_or_else(|| bad("jobs: out"))?.into(),
             note: text("note").map(String::from),
+            extras: vec![],
         });
     }
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

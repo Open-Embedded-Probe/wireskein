@@ -140,6 +140,10 @@ pub fn capture(args: &[String]) -> ExitCode {
         Ok(q) => q,
         Err(code) => return code,
     };
+    if let Some(p) = q.preset.as_ref().filter(|p| !p.also.is_empty()) {
+        let names = p.also.join(", ");
+        eprintln!("note: the preset's other devices are not captured with it here ({names}): give each after --and");
+    }
     match run(&q.a, &q.source, &registry, Path::new(&q.output), q.preset.as_ref()) {
         Ok(code) => code,
         Err(e) => fail(&e),
@@ -169,6 +173,7 @@ fn several(args: &[String], registry: &wireskein_capture::Registry) -> ExitCode 
             req,
             out: q.output.into(),
             note: q.a.get("--note").map(String::from),
+            extras: vec![],
         });
     }
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -296,7 +301,11 @@ fn asked(args: &[String], registry: &wireskein_capture::Registry, beside: Option
     // (the later of several: beside the first, named by its kind)
     let output = match (a.get("--output").or(a.get("-o")), beside) {
         (Some(o), _) => o.to_string(),
-        (None, Some(jobs)) if !jobs.is_empty() => beside_the_first(jobs, &source),
+        (None, Some(jobs)) if !jobs.is_empty() => {
+            let taken: Vec<_> = jobs.iter().map(|j| j.out.clone()).collect();
+            let out = wireskein_capture::together::beside(&jobs[0].out, &source, &taken);
+            out.to_string_lossy().into_owned()
+        }
         _ => {
             return Err(usage_error(
                 "capture",
@@ -344,20 +353,6 @@ fn asked(args: &[String], registry: &wireskein_capture::Registry, beside: Option
         output,
         preset,
     })
-}
-
-/// The file of one of several devices that was given none: the first's name with this one's kind
-/// (`run.wireskein`: `run.ppk2.wireskein`).
-fn beside_the_first(jobs: &[Job], source: &str) -> String {
-    let first = &jobs[0].out;
-    let stem = first.file_stem().unwrap_or_default().to_string_lossy();
-    let kind = source.split(':').next().unwrap_or_default();
-    let named = |n: usize| match n {
-        1 => first.with_file_name(format!("{stem}.{kind}.wireskein")),
-        n => first.with_file_name(format!("{stem}.{kind}-{n}.wireskein")),
-    };
-    let free = (1..).map(named).find(|p| jobs.iter().all(|j| j.out != *p));
-    free.unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// The options a preset's form gives (refused beside --preset).

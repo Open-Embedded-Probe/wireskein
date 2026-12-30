@@ -352,7 +352,7 @@ pub struct Session {
     pub clock: Option<fn() -> String>,
     pub(crate) confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
-    pub(crate) captured: Option<Document>,
+    pub(crate) captured: Option<crate::capture::Captured>,
     /// the recording the user agreed to let go (its generation)
     discard_ok: Option<u64>,
     /// the app may close (`Command::Quit` with nothing unsaved, or once answered)
@@ -1831,7 +1831,7 @@ impl Session {
                     && let Some(u) = self.unsaved()
                 {
                     // a question asked before (about a command) gives way: that command is not done
-                    self.captured = Some(c.doc);
+                    self.captured = Some(c);
                     self.confirm = Some(Confirm {
                         unsaved: u,
                         then: Then::OpenCaptured,
@@ -1839,8 +1839,7 @@ impl Session {
                     });
                     return false;
                 }
-                self.drop_run();
-                self.open(c.doc);
+                self.open_captured(c);
                 true
             }
             None => {
@@ -1849,6 +1848,19 @@ impl Session {
                 }
                 self.start_wanted();
                 false
+            }
+        }
+    }
+
+    /// A capture's recording opened, and the first taken beside it (`capture::Settings::also`) as the compared one.
+    fn open_captured(&mut self, c: crate::capture::Captured) {
+        self.drop_run();
+        self.open(c.doc);
+        #[cfg(feature = "native")]
+        if let Some(p) = c.beside {
+            let there = self.recording_at(std::path::Path::new(&p), 0);
+            if let Err(e) = there.and_then(|d| self.open_reference(d)) {
+                self.push_delivery(Delivery::Failed(e));
             }
         }
     }
@@ -2214,9 +2226,8 @@ impl Session {
             Then::Stay => Ok(Outcome::None),
             Then::Command(cmd) => self.apply_inner(*cmd),
             Then::OpenCaptured => {
-                if let Some(d) = self.captured.take() {
-                    self.drop_run();
-                    self.open(d);
+                if let Some(c) = self.captured.take() {
+                    self.open_captured(c);
                 }
                 Ok(Outcome::None)
             }

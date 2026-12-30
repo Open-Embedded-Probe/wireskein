@@ -258,6 +258,8 @@ A computer's clock is good to a few milliseconds here on a quiet computer, tens 
 
 `--move` shifts the whole recording from where it is now, `--offset` puts its start at a time of the other's, and `--clock` goes back to the clock. No sample is changed: only the alignment is written again.
 
+The desktop app does it too, with devices kept as presets ([the app](app.md) §3.3).
+
 From Python, the same with `capture_together`: a device's source, its request and its file each.
 
 ```python

@@ -167,6 +167,18 @@ What is given is said while it is folded ("UART, I2C given · 2 conditions"), an
 
 Settings you use often can be kept as a named preset (*Presets*), the buses and the pass conditions with them. Exported to a file, a preset works on the command line too (`wireskein-rs capture --preset FILE -o OUT.wireskein`, exit 1 when it fails).
 
+#### Another device at the same time
+
+Two devices or more can be captured together, for example to see a board's current beside its buses (in the desktop app only).
+
+1. Choose the device to take along, set it up, and keep it under a name in *Presets*.
+2. Choose the device you mainly look at, set it up, and give a `.wireskein` file in *Write to* (*All settings…*, *More settings*).
+3. Below it, in *At the same time*, tick the preset of step 1, and capture.
+
+Each device gets a file of its own: with `run.wireskein`, a PPK2's is `run.ppk2.wireskein` beside it. At the end the main device's recording opens, and that of the first preset is under it as the compared recording (§5.8). The computer's clock has lined them up, which may be off by a few milliseconds to some tens of them. Drag the compared recording's header to put it right, by a peak both have for example.
+
+A preset that streams with no length given ends when the main device does. If one of the devices does not open, none is captured. If one fails on the way, the others' recordings are kept.
+
 ### 3.4 From the start of a capture to its end
 
 *● Capture* (F5) turns to *■ Stop* at once.

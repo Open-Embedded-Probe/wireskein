@@ -173,6 +173,8 @@ run.ppk2.wireskein onto run.wireskein: tick 0 at -1874.210 us, by this computer'
 
 `--move` は今の位置から記録全体をずらし、`--offset` は記録の先頭を相手の指定した時刻に置き、`--clock` は時計での位置に戻します。サンプルは変わりません。書き直されるのは位置合わせの情報だけです。
 
+デスクトップアプリでも、プリセットに保存したデバイスを一緒に取り込めます（[アプリの使い方](app.ja.md) §3.3）。
+
 Python からは `capture_together` を使います。デバイスごとに、ソース、取り込みの指定、ファイル名を並べます。
 
 ```python

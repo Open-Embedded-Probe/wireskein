@@ -6,7 +6,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "soft.hint",
         "Decided on this computer from every sample the device streams: only the samples around each trigger are kept, each a segment of its own. The length is then the longest it runs (0: until the windows are taken or it is stopped).",
-        "デバイスがストリーミングする全サンプルを、このコンピュータで判定します。トリガーの前後だけを残し、それぞれを 1 つのセグメントにします。このとき取り込み長は最大の実行時間になります（0 ならセグメント数に達するか停止するまで）。",
+        "デバイスがストリーミングする全サンプルを、このコンピューターで判定します。トリガーの前後だけを残し、それぞれを 1 つのセグメントにします。このとき取り込み長は最大の実行時間になります（0 ならセグメント数に達するか停止するまで）。",
     ),
     ("soft.none", "none", "なし"),
     ("soft.pattern", "Pattern", "パターン"),

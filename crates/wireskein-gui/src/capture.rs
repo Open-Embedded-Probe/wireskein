@@ -818,10 +818,11 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         problem_at(ui, cx, p, fld);
     }
     // the rest, unfolded by itself when a problem is there
-    const REST: [Field; 5] = [
+    const REST: [Field; 6] = [
         Field::Pretrigger,
         Field::Threshold,
         Field::SaveTo,
+        Field::Also,
         Field::Reductions,
         Field::Options,
     ];
@@ -938,8 +939,36 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 }
             });
             ui.end_row();
+            // the devices taken at the same time: the presets of others (and one ticked that is there no more)
+            ui.label(t(cx, "cap.also")).on_hover_text(t(cx, "cap.also_tip"));
+            let others = (cx.s.capture.presets.iter())
+                .filter(|p| p.settings.source != s.source)
+                .map(|p| &p.name);
+            let gone = s.also.iter().filter(|n| !others.clone().any(|o| o == *n));
+            let names: Vec<String> = others.clone().chain(gone).cloned().collect();
+            ui.vertical(|ui| {
+                if names.is_empty() {
+                    ui.label(RichText::new(t(cx, "cap.also_empty")).color(pal.dim));
+                }
+                for n in names {
+                    let mut on = s.also.contains(&n);
+                    if ui
+                        .checkbox(&mut on, n.as_str())
+                        .on_hover_text(t(cx, "cap.also_tip"))
+                        .changed()
+                    {
+                        let mut also = s.also.clone();
+                        also.retain(|a| *a != n);
+                        if on {
+                            also.push(n);
+                        }
+                        cmds.push(K::SetAlso(also));
+                    }
+                }
+            });
+            ui.end_row();
         });
-        for fld in [Field::Pretrigger, Field::Threshold, Field::SaveTo] {
+        for fld in [Field::Pretrigger, Field::Threshold, Field::SaveTo, Field::Also] {
             problem_at(ui, cx, p, fld);
         }
         soft(ui, cx, &f, &s, cmds);
@@ -1757,6 +1786,17 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 }
             }
         });
+    }
+    // those taken beside it, whether it was taken itself or not
+    if !r.beside.is_empty() {
+        ui.label(t(cx, "cap.also_got"));
+    }
+    for b in &r.beside {
+        let at = b.path.as_deref().unwrap_or(t(cx, "cap.state_failed"));
+        ui.add(egui::Label::new(format!("{}: {at}", b.name)).wrap());
+        if let Some(why) = &b.why {
+            look::said(ui, pal.alert, why, false);
+        }
     }
 }
 

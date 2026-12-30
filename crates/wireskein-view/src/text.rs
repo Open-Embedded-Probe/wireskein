@@ -957,6 +957,29 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "empty: kept in memory until saved",
         "空欄なら保存するまでメモリーに保持します",
     ),
+    ("cap.also", "At the same time", "同時に取り込む"),
+    (
+        "cap.also_tip",
+        "Other devices, each kept as a preset, taken together with this one. Each goes into a file of its own beside \
+         this one's, laid onto its time by the clock; the first is opened as the compared recording",
+        "プリセットに保存した別のデバイスを、このデバイスと同時に取り込みます。デバイスごとに別のファイルになり、時刻を合わせて保存します。1 つ目は比較対象として開きます",
+    ),
+    (
+        "cap.also_empty",
+        "Keep another device's settings as a preset first",
+        "先に、別のデバイスの設定をプリセットに保存してください",
+    ),
+    (
+        "cap.also_file",
+        "Devices taken at the same time are written to files: give a .wireskein file to write to",
+        "同時に取り込むデータはファイルに保存します。保存先に .wireskein のファイルを指定してください",
+    ),
+    (
+        "cap.also_same",
+        "this device is taken already",
+        "このデバイスは、すでに取り込む対象です",
+    ),
+    ("cap.also_got", "Taken at the same time", "同時に取り込んだデータ"),
     ("cap.start", "Start", "開始"),
     ("cap.stop", "Stop", "停止"),
     ("cap.force", "Trigger now", "強制トリガー"),

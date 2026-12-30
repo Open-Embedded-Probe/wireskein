@@ -1218,3 +1218,84 @@ fn capture_is_greyed_with_why_the_trigger_has_every_line_and_the_demo_is_one_pre
     assert!(s.doc.as_ref().unwrap().title.starts_with("demo-buses-"));
     assert_eq!(s.capture.settings.source, "demo:buses");
 }
+
+/// Other devices taken at the same time, each a preset: a file of its own beside the main one's, laid onto its time,
+/// the first opened as the compared recording.
+#[cfg(feature = "native")]
+#[test]
+fn another_device_at_the_same_time() {
+    use wireskein_view::compare::AlignBy;
+    let dir = scratch("also");
+    let mut s = session();
+    let preset = |s: &mut Session, source: &str, name: &str| {
+        open(s, source);
+        lines_a_b(s);
+        cap(s, K::SetMode(CaptureMode::Stream)).unwrap();
+        cap(s, K::SetLength(Length::Samples(20_000))).unwrap();
+        cap(s, K::SavePreset(name.into())).unwrap();
+    };
+    preset(&mut s, "demo:?lines=8&pace=fast", "other");
+    preset(&mut s, "demo:counter?lines=8&chunk=1024&drop=3", "loses");
+    preset(&mut s, "demo:counter?lines=8&pace=fast", "same");
+    let refused = |s: &mut Session, also: &[&str], file: &std::path::Path| {
+        cap(s, K::SetSaveTo(file.to_string_lossy().into())).unwrap();
+        cap(s, K::SetAlso(also.iter().map(|n| n.to_string()).collect())).unwrap();
+        let p = s.capture.check(Lang::En).err();
+        assert_eq!(cap(s, K::Start).is_err(), p.is_some());
+        p.map(|p| (p.field, p.text))
+    };
+    let run = dir.join("run.wireskein");
+    assert_eq!(
+        refused(&mut s, &["other"], std::path::Path::new("")).unwrap().0,
+        Field::SaveTo
+    );
+    assert_eq!(
+        refused(&mut s, &["other"], &dir.join("run.sr")).unwrap().0,
+        Field::SaveTo
+    );
+    for (also, why) in [
+        (&["gone"][..], "gone: No such preset"),
+        (&["same"], "same: this device is taken already"),
+        (&["other", "other"], "other: this device is taken already"),
+    ] {
+        assert_eq!(refused(&mut s, also, &run), Some((Field::Also, why.into())));
+    }
+    assert!(!run.exists());
+
+    // taken: both files, the other's laid onto the first's, and shown under it
+    assert_eq!(refused(&mut s, &["other", "loses"], &run), None);
+    s.step_capture_tasks();
+    let r = s.capture.run.as_ref().unwrap();
+    assert!(matches!(r.state, RunState::Done { lost: 0 }), "{:?}", r.state);
+    let at = |n: &str| Some(dir.join(n).to_string_lossy().into_owned());
+    assert_eq!(r.beside.len(), 2);
+    assert_eq!(
+        (&r.beside[0].path, &r.beside[0].why),
+        (&at("run.demo.wireskein"), &None)
+    );
+    // (one that lost data: said, and what came kept)
+    assert_eq!(r.beside[1].path, at("run.demo-2.wireskein"));
+    assert!(r.beside[1].why.is_some());
+    assert_eq!(s.doc.as_ref().unwrap().title, "run.wireskein");
+    let c = s.reference.as_ref().unwrap();
+    assert_eq!((c.doc.title.as_str(), &c.by), ("run.demo.wireskein", &AlignBy::File));
+    assert_eq!(c.doc.n_ticks, 20_000);
+
+    // one that does not open: none is taken, and why is said
+    cap(&mut s, K::RemovePreset("loses".into())).unwrap();
+    assert_eq!(s.capture.settings.also, ["other"]);
+    let mut presets = s.capture.presets.clone();
+    presets[0].settings.source = "demo:nothing".into();
+    cap(&mut s, K::SetPresets(presets)).unwrap();
+    let again = dir.join("again.wireskein");
+    assert_eq!(refused(&mut s, &["other"], &again), None);
+    s.step_capture_tasks();
+    let r = s.capture.run.as_ref().unwrap();
+    assert!(
+        matches!(&r.state, RunState::Failed(e) if e.contains("demo:nothing")),
+        "{:?}",
+        r.state
+    );
+    assert!(!again.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
