@@ -56,6 +56,8 @@ const COUPLING: [(&str, i32); 3] = [("ac", 0), ("dc", 1), ("dc50", 50)];
 const LEVEL: f64 = 1.5;
 /// Samples read at a time (a multiple of 8).
 const AT_ONCE: usize = 1 << 20;
+/// The most parts of its memory read with one call.
+const PARTS_AT_ONCE: u64 = 256;
 
 /// How an input's voltages are kept (wireskein-format §4.2): its own counts in 16 bits, 0 V at 2^15, a step of theirs
 /// in whole nanovolts; where rounding that would change the volts (the small ranges), steps of 0.1 µV in 32 bits.
@@ -245,6 +247,21 @@ struct Scope {
     set: Map<String, Value>,
     /// Where the library writes samples, by the input: kept as long as the scope is open, as it may write there.
     room: HashMap<i32, Vec<i16>>,
+    /// Parts read together, before each is asked for.
+    ahead: Ahead,
+}
+
+/// Parts of a scope's memory read with one call: from which on, of how many samples each, and which analog inputs
+/// went past their range in each (as many as were read).
+#[derive(Default)]
+struct Ahead {
+    from: u64,
+    n: usize,
+    over: Vec<i16>,
+    /// each input's samples, one part's after another's (kept as `Scope::room` is)
+    room: HashMap<i32, Vec<i16>>,
+    /// one call for several did not go well: each by itself, till the next capture
+    alone: bool,
 }
 
 /// What is said where PicoSDK is not found.
@@ -460,6 +477,7 @@ impl Scope {
             ports,
             set,
             room: HashMap::new(),
+            ahead: Ahead::default(),
         })
     }
 
@@ -613,6 +631,66 @@ impl Scope {
             unsafe { self.unit.buffer(*source, &mut room[..len], k == 0, part) }?;
         }
         Ok(())
+    }
+
+    /// Where a part is among those read together: read now, with those after it, where it is not there yet. `None`:
+    /// it is to be read by itself.
+    fn read_ahead(&mut self, of: &[i32], n: usize, (part, parts): (u64, u64)) -> Option<usize> {
+        let a = &self.ahead;
+        if a.n == n && (a.from..a.from + a.over.len() as u64).contains(&part) {
+            return Some((part - a.from) as usize);
+        }
+        let many = (parts - part).min((AT_ONCE / n.max(1)) as u64).min(PARTS_AT_ONCE);
+        if a.alone || many < 2 || !self.unit.reads_many() {
+            return None;
+        }
+        let got = self.read_together(of, n, part, many);
+        // (each part's room is taken back: a part read by itself has another)
+        for k in part..part + many {
+            for source in of {
+                // SAFETY: an empty one takes the room back
+                unsafe { self.unit.buffer(*source, &mut [], false, k) }.ok();
+            }
+        }
+        match got {
+            Ok((all, over)) if all == n => {
+                (self.ahead.from, self.ahead.n, self.ahead.over) = (part, n, over);
+                Some(0)
+            }
+            _ => {
+                self.ahead.over.clear();
+                self.ahead.alone = true;
+                None
+            }
+        }
+    }
+    fn read_together(&mut self, of: &[i32], n: usize, part: u64, many: u64) -> Result<(usize, Vec<i16>)> {
+        for source in self.room.keys().filter(|s| !of.contains(s)) {
+            // SAFETY: an empty one takes the room back
+            unsafe { self.unit.buffer(*source, &mut [], false, part) }.ok();
+        }
+        // (one too small is let go only once the library has the other in its place)
+        let mut before = vec![];
+        let len = n * many as usize;
+        for source in of {
+            let room = self.ahead.room.entry(*source).or_default();
+            if room.len() < len {
+                before.push(std::mem::replace(room, vec![0; len]));
+            }
+        }
+        let mut first = true;
+        for k in 0..many as usize {
+            for source in of {
+                let room = self.ahead.room.get_mut(source).expect("made above");
+                // SAFETY: as in `rooms`
+                unsafe {
+                    self.unit
+                        .buffer(*source, &mut room[k * n..][..n], first, part + k as u64)
+                }?;
+                first = false;
+            }
+        }
+        self.unit.values_of(part, many, n)
     }
 
     /// Waits for what it was started to take, `parts` blocks of `seconds` each: how many there are, and why no more.
@@ -1135,6 +1213,8 @@ impl Scope {
         }
 
         let (mut all, mut lost, mut past) = (vec![], vec![], 0i16);
+        self.ahead.over.clear();
+        self.ahead.alone = false;
         for part in 0..there {
             let (channels, have, over) = read(self, part)?;
             past |= over;
@@ -1225,22 +1305,35 @@ impl Scope {
     ) -> Result<Block> {
         let (n, (part, parts)) = (req.samples, of);
         let sources = set.on.sources();
-        self.rooms(&sources, AT_ONCE.min(n as usize), part)?;
+        let ahead = match req.mode {
+            Mode::Repeat => self.read_ahead(&sources, n as usize, (part, parts)),
+            _ => None,
+        };
+        if ahead.is_none() {
+            self.rooms(&sources, AT_ONCE.min(n as usize), part)?;
+        }
         let mut bits: Vec<Vec<u8>> = vec![Vec::with_capacity(n.div_ceil(8) as usize); req.channels.len()];
         let kept: Vec<Kept> = req.analog.iter().map(|a| set.kept(&a.1)).collect();
         let mut volts: Vec<Vec<u8>> = vec![vec![]; req.analog.len()];
         let (mut have, mut over) = (0u64, 0i16);
         while have < n {
             let want = AT_ONCE.min((n - have) as usize);
-            let (got, past) = self.unit.values(part, have, want)?;
+            let (got, past) = match ahead {
+                Some(k) => (want, self.ahead.over[k]),
+                None => self.unit.values(part, have, want)?,
+            };
             let got = got.min(want);
+            let room = |source: i32| match ahead {
+                Some(k) => &self.ahead.room[&source][k * want..][..got],
+                None => &self.room[&source][..got],
+            };
             over |= past;
             for s in &sources {
-                samples(api::OF, &format!("samples of {s}"), &self.room[s][..got]);
+                samples(api::OF, &format!("samples of {s}"), room(*s));
             }
             for ((_, id), to) in req.channels.iter().zip(&mut bits) {
                 let d = digital(id)?;
-                let from = &self.room[&api::port_source(d as i32 / 8)][..got];
+                let from = room(api::port_source(d as i32 / 8));
                 let of = |eight: &[i16]| {
                     let bit = |(k, v): (usize, &i16)| ((*v >> (d % 8) & 1) as u8) << k;
                     eight.iter().enumerate().map(bit).fold(0, |a, b| a | b)
@@ -1248,7 +1341,7 @@ impl Scope {
                 to.extend(from.chunks(8).map(of));
             }
             for (((_, id, _), how), to) in req.analog.iter().zip(&kept).zip(&mut volts) {
-                how.add(&self.room[&(input(id).unwrap_or(0) as i32)][..got], to);
+                how.add(room(input(id).unwrap_or(0) as i32), to);
             }
             have += got as u64;
             let each = 2 * sources.len() as u64;
@@ -1270,7 +1363,7 @@ impl Scope {
                 break;
             }
         }
-        if part > 0 {
+        if part > 0 && ahead.is_none() {
             for source in &sources {
                 // SAFETY: an empty one takes the room back (the next part's is given anew)
                 unsafe { self.unit.buffer(*source, &mut [], false, part) }.ok();

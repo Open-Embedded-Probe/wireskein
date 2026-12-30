@@ -13,7 +13,7 @@ mod mso;
 use crate::grpc::{Client, Fault, Message, field, fields};
 use crate::sigrok::{ANALOG_ZERO, bits_of};
 use serde_json::{Map, Value, json};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -918,6 +918,12 @@ fn wave(p: &Path) -> Result<Wave> {
 
 /// When a file's wave begins and ends, in the server's seconds.
 fn span(p: &Path) -> Result<(f64, f64)> {
+    // (its beginning tells: the samples are read once, when it is their turn)
+    let mut head = vec![];
+    let read = std::fs::File::open(p).and_then(|f| f.take(waves::SPAN).read_to_end(&mut head));
+    if let (Ok(_), Some(s)) = (read, waves::span_of(&head)) {
+        return Ok(s);
+    }
     let w = wave(p)?;
     let end = match &w.of {
         Of::Logic { end, .. } => *end,

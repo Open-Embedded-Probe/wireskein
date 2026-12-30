@@ -24,6 +24,9 @@ struct Stand {
     /// the digital lines are among the conditions
     condition: bool,
     rooms: HashMap<i32, (usize, i32)>,
+    /// the same by the part and the input, and how often several parts were read with one call
+    each: HashMap<(u64, i32), (usize, i32)>,
+    together: u32,
     block: Option<(i32, i32, u32)>,
     polls: u32,
     stops: u32,
@@ -424,8 +427,58 @@ unsafe extern "system" fn room(h: i16, source: i32, to: *mut i16, len: i32, segm
         s.room_of = Some(segment as u64);
         s.rooms.insert(source, (to as usize, len));
         s.rooms.retain(|_, r| r.1 > 0);
+        s.each.insert((segment as u64, source), (to as usize, len));
+        s.each.retain(|_, r| r.1 > 0);
     });
     0
+}
+/// (one scope does not do it)
+unsafe extern "system" fn values_of(
+    h: i16,
+    n: *mut u32,
+    from: u32,
+    to: u32,
+    ratio: u32,
+    mode: i32,
+    over: *mut i16,
+) -> u32 {
+    let one = with(h, |s| {
+        s.together += 1;
+        s.serial == "T3/four"
+    });
+    if one {
+        return 0x0E;
+    }
+    for part in from..=to {
+        with(h, |s| {
+            let of = s.each.iter().filter(|e| e.0.0 == part as u64);
+            s.rooms = of.map(|(k, v)| (k.1, *v)).collect();
+            assert!(s.rooms.len() == s.on(), "{:?}", s.rooms);
+            s.room_of = Some(part as u64);
+        });
+        let got = unsafe { values(h, 0, n, ratio, mode, part, over.add((part - from) as usize)) };
+        assert_eq!(got, 0);
+    }
+    0
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn values_of6(
+    h: i16,
+    start: u64,
+    n: *mut u64,
+    from: u64,
+    to: u64,
+    ratio: u64,
+    mode: u32,
+    over: *mut i16,
+) -> u32 {
+    assert_eq!((start, mode), (0, 0x8000_0000));
+    unsafe {
+        let mut some = *n as u32;
+        let got = values_of(h, &mut some, from as u32, to as u32, ratio as u32, 0, over);
+        *n = some as u64;
+        got
+    }
 }
 unsafe extern "system" fn values(
     h: i16,
@@ -939,9 +992,11 @@ fn room6(h: i16, source: i32, to: *mut c_void, len: i64, kind: i32, segment: u64
         s.room_of = Some(segment);
         if action & 1 == 1 {
             s.rooms.clear();
+            s.each.clear();
         }
         assert_eq!(action & 2, 2);
         s.rooms.insert(source, (to as usize, len as i32));
+        s.each.insert((segment, source), (to as usize, len as i32));
     });
     0
 }
@@ -1023,6 +1078,7 @@ fn find_later(series: &str, f: &str) -> Option<*const c_void> {
         (_, "SetNoOfCaptures") => at!(captures6, i16, u64),
         (_, "GetNoOfCaptures") => at!(filled6, i16, *mut u64),
         (_, "GetTriggerInfo") => at!(infos6, i16, V, u64, u64),
+        (_, "GetValuesBulk") => at!(values_of6, i16, u64, *mut u64, u64, u64, u64, u32, I),
         (_, "GetValues") => at!(values6, i16, u64, *mut u64, u64, u32, u64, I),
         _ => return None,
     })
@@ -1240,6 +1296,7 @@ fn find(name: &str) -> Option<*const c_void> {
         (_, "SetNoOfCaptures") => at!(captures, i16, u32),
         (_, "GetNoOfCaptures") => at!(filled, i16, *mut u32),
         ("ps3000a" | "ps5000a", "GetTriggerInfoBulk") => at!(infos, i16, V, u32, u32),
+        (_, "GetValuesBulk") => at!(values_of, i16, *mut u32, u32, u32, u32, i32, I),
         (_, "GetValues") => at!(values, i16, u32, *mut u32, u32, i32, u32, I),
         (_, "RunStreaming") => at!(run_stream, i16, *mut u32, i32, u32, u32, i16, u32, i32, u32),
         (_, "GetStreamingLatestValues") => at!(latest, i16, Call, V),
@@ -1905,6 +1962,8 @@ fn a_repeat_takes_lines_and_voltages_at_each_trigger() {
         // its memory is whole again
         let s = last(of);
         assert_eq!((s.parts, s.captures), (1, 1), "{of}");
+        // all five with one call, where the library has it (one that then fails: each by itself)
+        assert_eq!(s.together, !of.starts_with("OLD") as u32, "{of}");
         let got = d.capture(&request(&[], &["A"], 1_000_000, 100), &Ctl::new()).unwrap();
         assert_eq!((got.samples, got.parts.is_none()), (Some(100), true));
     }

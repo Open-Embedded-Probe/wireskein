@@ -1176,6 +1176,31 @@ impl Unit {
         self.api.done("reading it", got)?;
         Ok((n as usize, over))
     }
+    /// Whether it reads several parts with one call (`values_of`): the A API's libraries do.
+    pub(super) fn reads_many(&self) -> bool {
+        let of = self.api.series;
+        let known = ["ps2000a", "ps3000a", "ps4000a", "ps5000a"].contains(&of.prefix) || of.later;
+        known && self.api.function("GetValuesBulk").is_ok()
+    }
+    /// The first `n` samples of `many` parts from `part` on, into the buffers each was given: how many of each, and
+    /// which analog inputs went past their range in each.
+    pub(super) fn values_of(&self, part: u64, many: u64, n: usize) -> Result<(usize, Vec<i16>)> {
+        let mut over = vec![0i16; many as usize];
+        let end = part + many - 1;
+        let (got, n) = if self.api.series.later {
+            let mut n = n as u64;
+            let got = call!(self.api, "GetValuesBulk", self.h => i16, 0 => u64, &mut n => *mut u64, part => u64,
+                end => u64, 1 => u64, RAW => u32, over.as_mut_ptr() => *mut i16);
+            (got, n as usize)
+        } else {
+            let mut n = n as u32;
+            let got = call!(self.api, "GetValuesBulk", self.h => i16, &mut n => *mut u32, part as u32 => u32,
+                end as u32 => u32, 1 => u32, 0 => i32, over.as_mut_ptr() => *mut i16);
+            (got, n as usize)
+        };
+        self.api.done("reading its acquisitions", got)?;
+        Ok((n, over))
+    }
     /// Its memory in so many parts, each filled at a trigger of its own once it runs (1: whole, as it is opened).
     pub(super) fn parts(&self, n: u64) -> Result<()> {
         if self.first() {

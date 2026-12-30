@@ -363,6 +363,44 @@ fn trc(b: &[u8]) -> Result<Vec<Vec<Wave>>, String> {
     Ok(out)
 }
 
+/// When the one stretch of a channel of Logic 2's binary export begins and ends, by the file's first `SPAN` bytes.
+/// `None`: another file, or one of several stretches.
+pub fn span_of(head: &[u8]) -> Option<(f64, f64)> {
+    let mut f = Bytes {
+        b: head.strip_prefix(SALEAE)?,
+        at: 0,
+        big: false,
+    };
+    let (version, analog) = (f.uint(4).ok()?, f.uint(4).ok()?);
+    if version > 1 || version == 1 && f.uint(8).ok()? != 1 {
+        return None;
+    }
+    let (start, end) = if analog == 1 {
+        let start = f.double().ok()?;
+        let rate = if version == 1 {
+            f.double().ok()?;
+            f.double().ok()?
+        } else {
+            f.uint(8).ok()? as f64
+        };
+        let (one_of, n) = (f.uint(8).ok()?.max(1) as f64, f.uint(8).ok()?);
+        if rate.is_nan() || rate <= 0.0 {
+            return None;
+        }
+        let hz = round_rate(rate / one_of, 1e-9);
+        (start, start + n as f64 * hz.1 as f64 / hz.0 as f64)
+    } else {
+        f.uint(4).ok()?;
+        if version == 1 {
+            f.double().ok()?;
+        }
+        (f.double().ok()?, f.double().ok()?)
+    };
+    (start.is_finite() && end.is_finite() && end >= start).then_some((start, end))
+}
+/// The bytes `span_of` needs.
+pub const SPAN: u64 = 64;
+
 /// A channel of Logic 2's binary export: its stretches.
 fn saleae(b: &[u8]) -> Result<Vec<Vec<Wave>>, String> {
     let mut f = Bytes {
@@ -1015,6 +1053,14 @@ mod tests {
             ((10_000_000, 1), vec![0.25, 3.25])
         );
         assert!(read(&b[..b.len() - 1]).unwrap_err().starts_with("cut short"));
+        // when they begin and end, by their first bytes alone
+        let head = |b: &[u8]| span_of(&b[..b.len().min(SPAN as usize)]);
+        assert_eq!(head(&b), Some((0.0, 2e-7)));
+        let long = logic(1, 0, 1.0, 1.5, &[1.25; 9]);
+        assert_eq!(head(&long), Some((1.0, 1.5)));
+        assert_eq!(head(&logic(0, 1, -0.5, 1.5, &[])), Some((-0.5, 1.5)));
+        assert_eq!(head(&logic(0, 1, 2.0, 1.0, &[])), None);
+        assert_eq!((head(&long[..30]), head(b"<SALEAE>"), head(b"x")), (None, None, None));
     }
 
     #[test]
