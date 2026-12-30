@@ -179,6 +179,8 @@ pub fn collect(
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
+                // (an IN side that sees the caller's stop for itself may be done before it is seen here)
+                stopped = ctl.stopped() && until.of_bytes.is_none_or(|n| end.unwrap_or(0) < n);
                 done = true;
                 break;
             }
@@ -240,4 +242,37 @@ pub fn temp_dir(base: &Path, prefix: &str) -> Result<PathBuf> {
         }
     }
     Err(Error::Io(format!("{}: no new directory", base.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow::Shape;
+    use crate::tally::Tally;
+
+    #[test]
+    fn a_stream_the_caller_stopped_says_so_whoever_sees_it_first() {
+        for _ in 0..20 {
+            let (inlet, outlet) = pipe(Arc::new(Flow::new(Shape::default())));
+            let ctl = Ctl::new();
+            let c = ctl.clone();
+            // (the IN side sees the stop for itself, and is done at once)
+            let device = std::thread::spawn(move || {
+                let data = vec![1; 10];
+                assert!(inlet.put(Chunk { at: 0, data }));
+                std::thread::sleep(Duration::from_millis(5));
+                c.stop();
+            });
+            let until = Until {
+                deadline: None,
+                of_bytes: None,
+                stage: Stage::Taking,
+                on_loss_stop: true,
+            };
+            let spool = Taker::Tally(Tally::new(vec!["A".into()], Some(8), true));
+            let got = collect(&outlet, spool, &until, &ctl, || None).unwrap();
+            device.join().unwrap();
+            assert_eq!((got.bytes, got.stopped), (10, true));
+        }
+    }
 }
