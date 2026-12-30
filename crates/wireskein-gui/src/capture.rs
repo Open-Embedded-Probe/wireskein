@@ -1645,7 +1645,7 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
 fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let pal = cx.u.pal;
     let m = &cx.s.capture;
-    let capturing = m.capturing();
+    let (capturing, reports) = (m.capturing(), m.reports());
     let key = |id: &str| {
         cx.s.keymap
             .keys_of(id)
@@ -1787,7 +1787,7 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             }
         });
     }
-    if m.reports()
+    if reports
         && ui
             .link(t(cx, "cap.report"))
             .on_hover_text(t(cx, "cap.report_tip"))
