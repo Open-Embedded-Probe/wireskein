@@ -134,9 +134,10 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 
 | Device | What is published | For a driver |
 | --- | --- | --- |
-| PicoScope 4444, 5203 and 5204 | PicoSDK | a 4444's inputs are what its probes are. The guide of the 5203 and 5204 is no longer given out: what their values are out of is not known for sure |
+| PicoScope 4444, 5203 and 5204 | PicoSDK | which of a 4444's ranges is how many volts depends on the probe, and is told only in a header that comes with PicoSDK (`PicoConnectProbes.h`), not in the guide. The guide of the 5203 and 5204 is no longer given out: what their values are out of is not known for sure |
 | ADALM2000 | libm2k (LGPL) | it is for C++ and Python only, with nothing to call from C; what libiio alone would need (names of its devices and settings, how samples become volts) is not documented |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
+| Hantek DSO2D20 series | SCPI in its programming manual | the samples' form is there, but no way to know that the scope has stopped, so a new acquisition could be read half old |
 | Other oscilloscopes (such as R&S's RTO and MXO, Keysight's Infiniium) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one; the manuals of these three could not be had without signing in |
 
 ### 6.3 No direct way found
@@ -238,7 +239,7 @@ The scopes it knows:
 | Tektronix | 2, 4, 5 and 6 Series MSO, 6 Series LPD, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is. On a 4, 5 or 6 Series a logic probe takes an input: the lines on input 1 are `D0` to `D7`, on input 2 `D8` to `D15`, and so on |
 | Teledyne LeCroy | WaveSurfer, HDO, WaveRunner, WavePro and WaveMaster with the MAUI screen | set its remote control to *TCP/IP (VICP)*, real time sampling, and no sequence mode. Its logic lines cannot be read: save those to a file. It must have triggered once as it is set now. The T3DSO, WaveJet and WaveAce series are not known |
 | GW Instek | GDS-1000B, and others that answer the same commands | turn on *Socket Server* in its interface settings and use the port set there (`scope:192.168.1.50:3000`). No command tells its rate: the one said beforehand is worked out from the time base and the memory's length, the recording has the true one |
-| Hantek | MPO6000, DPO6000 | Its time base is to be in YT mode, its acquisition anything but peak detection. The logic lines `D0` to `D3` are D10 to D13 on the scope, `D4` to `D7` D20 to D23, `D8` to `D11` D30 to D33, `D12` to `D15` D40 to D43. USB is the way to connect it. Where it cannot be reached on the network, install a VISA library and write `scope:TCPIP0::192.168.1.127::INSTR` |
+| Hantek | MPO6000, DPO6000, HRDO2000 | Its time base is to be in YT mode, its acquisition anything but peak detection. The logic lines `D0` to `D3` are D10 to D13 on the scope, `D4` to `D7` D20 to D23, `D8` to `D11` D30 to D33, `D12` to `D15` D40 to D43; on an HRDO2000 they are POD1 to POD4 in order, four each. USB is the way to connect it. Where it cannot be reached on the network, install a VISA library and write `scope:TCPIP0::192.168.1.127::INSTR` |
 
 Any other is refused with what it says it is: save its recording to a file and open that ([formats](app.md)).
 
@@ -246,7 +247,7 @@ A bus on analog channels is read as from any recording of voltages: the threshol
 
 **How far it is checked**: against stand-ins made from the programming manuals of these series, not yet on a real scope. If what it sends is not what the manual says, the capture fails with a message rather than giving a wrong waveform where that can be told. Please compare the first recording with the scope's screen.
 
-Hantek's manual does not say clearly how its samples become volts. WireSkein takes the reading that gives the highest and lowest voltages the scope measures itself (VMAX, VMIN). Where none does, it fails, and shows both. There is no such check for the logic lines: compare their order with the scope's screen the first time.
+The manual of Hantek's MPO6000 does not say clearly how its samples become volts. WireSkein takes the reading that gives the highest and lowest voltages the scope measures itself (VMAX, VMIN). Where none does, it fails, and shows both. There is no such check for the logic lines: compare their order with the scope's screen the first time.
 
 If a scope cannot be read, or one not in the table is to be added, capture with `--report report.zip` and send the [report](device-report.md). What was said to the scope and its answers are in it, and it can be put right from that without the scope.
 

@@ -1,28 +1,65 @@
-//! Hantek's commands: MPO6000 / DPO6000. One question brings the samples of every line that is on, a packet each time it
-//! is asked, the first with a header of 128 bytes (`:WAVeform:DATA:ALL?`).
+//! Hantek's commands: MPO6000 / DPO6000, and HRDO2000. One question brings the samples of every line that is on, a
+//! packet each time it is asked, the first with a header of 128 bytes (`:WAVeform:DATA:ALL?`).
 //!
-//! Its programming guide (V1.1) leaves open what a sample's counts are: how many to a division, from where, and which
-//! way the offset goes. The guides of Hantek's later series say 24 to a division from 128, the offset taken off. What
+//! The MPO6000's programming guide (V1.1) leaves open what a sample's counts are: how many to a division, from where,
+//! and which way the offset goes. The guides of Hantek's later series say 24 to a division from 128, the offset taken off. What
 //! holds is told by the scope: it measures each channel's highest and lowest voltage itself (`VMAX`, `VMIN`), and the
 //! reading that gives those is taken. Where none does, the samples are not what they are thought to be, and nothing is
 //! made of them.
+//!
+//! The HRDO2000's says what a count is, and where the trigger was in the first packet's header; the lengths of a
+//! packet that the MPO6000 has there it calls reserved, so a packet ends where nothing more comes.
 
 use super::*;
 
-pub(super) struct Hantek;
+pub(super) struct Hantek {
+    /// an HRDO2000: what differs from an MPO6000
+    hrdo: bool,
+}
 
 const ALL: &str = ":WAVeform:DATA:ALL?";
 /// The header of the first packet, and of each after it.
 const HEAD: [usize; 2] = [128, 29];
+/// The first packet's header, kept beside the lines' samples.
+const FIRST: &str = "first";
 /// The screen's divisions at the most, which it keeps where its memory is set to AUTO.
 const WIDE: f64 = 12.0;
 /// The digital lines of a group (LA1 to LA4, D10 to D13 ... D40 to D43 on its screen): a byte a sample.
 const GROUP: usize = 4;
 
-/// One of those of these commands, by who it says it is (some say no more than `ODM`).
-pub(super) fn is_one(maker: &str, model: &str) -> bool {
+/// The one of these commands that it is, by who it says it is (some say no more than `ODM`).
+pub(super) fn of(maker: &str, model: &str) -> Option<&'static Hantek> {
     let model = model.to_ascii_uppercase();
-    (maker.contains("HANTEK") || maker == "ODM") && (model.starts_with("MPO6") || model.starts_with("DPO6"))
+    let known = |k: &[&str]| k.iter().any(|k| model.starts_with(k));
+    match maker.contains("HANTEK") || maker == "ODM" {
+        true if known(&["MPO6", "DPO6"]) => Some(&Hantek { hrdo: false }),
+        true if known(&["HRDO2"]) => Some(&Hantek { hrdo: true }),
+        _ => None,
+    }
+}
+
+/// Whether a packet is a first one, or the first again: by how far it says it is; an HRDO2000's, where that is
+/// reserved, by the lines that are on and the rate its header has.
+fn begins(p: &[u8], hrdo: bool) -> Result<bool> {
+    if !hrdo {
+        let n = field(p, 20..29)?;
+        return Ok(n == 0 || n == field(p, 2..11)?);
+    }
+    field(p, 11..20)?;
+    let rate = p.get(79..88).map(|b| String::from_utf8_lossy(b).replace(',', ""));
+    Ok(p.len() >= HEAD[0]
+        && p[75..79].iter().all(|b| (b'0'..=b'3').contains(b))
+        && rate.and_then(|r| number(&r)).is_some_and(|r| r > 0.0))
+}
+
+/// The first sample's time from the trigger, as an HRDO2000's header has it: how long before the trigger it is, in ps.
+fn before(head: &[u8], long: f64) -> Result<f64> {
+    let b = head.get(103..111).and_then(|b| b.try_into().ok());
+    let s = b.map(|b| i64::from_le_bytes(b) as f64 * 1e-12);
+    // (a trigger far off the record is one its delay put there)
+    s.filter(|s| s.abs() <= 1000.0 * long)
+        .map(|s| -s)
+        .ok_or_else(|| Error::Protocol("the scope does not say where its trigger was as its guide has it".into()))
 }
 
 /// A field of a packet's header, a number written out.
@@ -41,15 +78,30 @@ fn rate(l: &mut Link) -> Result<f64> {
         .ok_or_else(|| Error::Protocol(format!("the scope answers :ACQuire:SRATe? with {s:?}, no rate")))
 }
 
+/// How many newlines, that are no samples, each packet can end with for all of them together to be `long` bytes.
+fn beyond(parts: &[Vec<u8>], long: impl Fn(usize) -> bool) -> Vec<usize> {
+    let got: usize = parts.iter().map(Vec::len).sum();
+    let ends = |p: &Vec<u8>, n: usize| p.len() >= n && p[p.len() - n..].iter().all(|b| *b == b'\n');
+    let all = |n: &usize| parts.iter().all(|p| ends(p, *n)) && long(got - n * parts.len());
+    (0..=2).filter(all).collect()
+}
+
 /// Every line that is on, by its name (`CH2`; a group of digital ones `LA3`), a byte a sample.
-fn every(l: &mut Link, told: &mut Told) -> Result<HashMap<String, Vec<u8>>> {
+fn every(l: &mut Link, hrdo: bool, told: &mut Told) -> Result<HashMap<String, Vec<u8>>> {
     let mut over = vec![];
-    let mut p = l.packet(ALL, &mut over)?;
+    let mut next = |l: &mut Link| if hrdo { l.unsaid(ALL) } else { l.packet(ALL, &mut over) };
+    let mut p = next(l)?;
     // (a program before this one may have left off in the middle: on to the next beginning)
-    let begins = |p: &[u8]| Ok::<bool, Error>(matches!(field(p, 20..29)?, n if n == 0 || n == field(p, 2..11)?));
-    while !begins(&p)? {
+    let mut past = 0;
+    while !begins(&p, hrdo)? {
+        past += p.len();
+        if past > 2 * (field(&p, 11..20)? + HEAD[0]) + p.len() * 2 {
+            return Err(Error::Protocol(
+                "the scope's samples come without the header they begin with".into(),
+            ));
+        }
         told.on(0)?;
-        p = l.packet(ALL, &mut over)?;
+        p = next(l)?;
     }
     if p.len() < HEAD[0] {
         return Err(Error::Protocol(format!(
@@ -65,20 +117,47 @@ fn every(l: &mut Link, told: &mut Told) -> Result<HashMap<String, Vec<u8>>> {
         lines.extend(a.then(|| format!("{name}{first}")));
         lines.extend(b.then(|| format!("{name}{}", first + 1)));
     }
-    let mut all = p[HEAD[0]..].to_vec();
-    told.on(all.len())?;
+    let mut parts = vec![p[HEAD[0]..].to_vec()];
+    let mut got = parts[0].len();
+    told.on(got)?;
     let mut none = 0;
-    while all.len() < total && none < 2 {
-        let p = l.packet(ALL, &mut over)?;
-        if !all.is_empty() && field(&p, 20..29)? == 0 {
+    // (an HRDO2000's may each have a newline or two that are no samples)
+    let whole = |parts: &[Vec<u8>], got: usize| match hrdo {
+        true => !beyond(parts, |n| n == total).is_empty() || got > total + 2 * parts.len(),
+        false => got >= total,
+    };
+    while !whole(&parts, got) && none < 2 {
+        let p = next(l)?;
+        let again = if hrdo {
+            begins(&p, hrdo)?
+        } else {
+            field(&p, 20..29)? == 0
+        };
+        if parts.iter().any(|p| p.len() > 2 * hrdo as usize) && again {
             // (from its beginning again: that was all)
             break;
         }
         let more = p.get(HEAD[1]..).unwrap_or_default();
-        none = if more.is_empty() { none + 1 } else { 0 };
-        all.extend_from_slice(more);
+        none = if more.len() <= 2 * hrdo as usize { none + 1 } else { 0 };
+        got += more.len();
         told.on(more.len())?;
+        parts.push(more.to_vec());
     }
+    if hrdo {
+        // (where they are not as many as it says: what is as many of each line, if that is one number)
+        let each = beyond(&parts, |n| n > 0 && n.is_multiple_of(lines.len().max(1)));
+        let n = match (beyond(&parts, |n| n == total).first(), &each[..]) {
+            (Some(n), _) | (None, [n]) => *n,
+            _ => {
+                return Err(Error::Protocol(format!(
+                    "the scope sends {got} bytes in {} packets, not the {total} it says",
+                    parts.len()
+                )));
+            }
+        };
+        parts.iter_mut().for_each(|p| p.truncate(p.len() - n));
+    }
+    let all = parts.concat();
     if lines.is_empty() || all.is_empty() {
         return Err(Error::Runtime("the scope holds no samples of a line".into()));
     }
@@ -91,7 +170,9 @@ fn every(l: &mut Link, told: &mut Told) -> Result<HashMap<String, Vec<u8>>> {
         )));
     }
     let n = all.len() / lines.len();
-    Ok(lines.into_iter().zip(all.chunks(n).map(<[u8]>::to_vec)).collect())
+    let mut out: HashMap<_, _> = lines.into_iter().zip(all.chunks(n).map(<[u8]>::to_vec)).collect();
+    out.insert(FIRST.into(), p[..HEAD[0]].to_vec());
+    Ok(out)
 }
 
 /// What a sample's byte is: signed or from 128, how many counts a division has, and whether the offset is added.
@@ -202,14 +283,19 @@ impl Maker for Hantek {
         l.say(":SINGle")
     }
     fn stop(&self, l: &mut Link) -> Result<()> {
-        l.say(":STOP")
+        l.say(if self.hrdo { ":RUNing OFF" } else { ":STOP" })
     }
     fn stopped(&self, l: &mut Link) -> Result<bool> {
         Ok(l.ask(":TRIGger:STATus?")?.eq_ignore_ascii_case("stop"))
     }
     fn ready(&self, l: &mut Link) -> Result<()> {
         let no = |what: &str| Err(Error::Value(format!("the scope is set to {what}")));
-        if !l.ask(":TIMebase:MODE?")?.to_ascii_uppercase().starts_with("MAIN") {
+        // (the HRDO2000's guide names it without saying what it answers)
+        let mode = match self.hrdo {
+            true => l.maybe(":TIMebase:MODE?")?,
+            false => Some(l.ask(":TIMebase:MODE?")?),
+        };
+        if mode.is_some_and(|m| !m.to_ascii_uppercase().starts_with("MAIN")) {
             return no("roll or XY: set its time base to YT");
         }
         if l.ask(":ACQuire:TYPE?")?.to_ascii_uppercase().starts_with("PEAK") {
@@ -224,13 +310,24 @@ impl Maker for Hantek {
             return Ok(line);
         }
         if pods.1.is_empty() {
-            pods.1 = every(l, told)?;
+            pods.1 = every(l, self.hrdo, told)?;
         }
         let off = || Error::Runtime(format!("the scope sends no samples of {id}"));
         let rate = rate(l)?;
-        // (-1: before or after what it holds, -2: it has not triggered)
-        let at = l.number(":TRIGger:POSition?")?;
-        let first = if at >= 0.0 { -at / rate } else { 1.0 / rate };
+        let first = if self.hrdo {
+            let long = pods
+                .1
+                .iter()
+                .filter(|p| p.0 != FIRST)
+                .map(|p| p.1.len())
+                .max()
+                .unwrap_or(0);
+            before(&pods.1[FIRST], long as f64 / rate)?
+        } else {
+            // (-1: before or after what it holds, -2: it has not triggered)
+            let at = l.number(":TRIGger:POSition?")?;
+            if at >= 0.0 { -at / rate } else { 1.0 / rate }
+        };
         if let Some(d) = logic {
             let of = |k: usize| pods.1.get(&format!("LA{}", d / 8 * 2 + k + 1));
             let (low, high) = (of(0), of(1));

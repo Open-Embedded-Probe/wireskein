@@ -346,6 +346,32 @@ impl Link {
     pub(super) fn headed(&mut self, query: &str, mark: &str) -> Result<(String, Vec<u8>)> {
         self.after(query, Some(mark), Ok)
     }
+    /// One packet of an answer in packets that begin with `#9` and do not say how long they are: what comes until it is
+    /// quiet, with the newlines it ends with.
+    pub(super) fn unsaid(&mut self, query: &str) -> Result<Vec<u8>> {
+        self.say(query)?;
+        let net = matches!(self.wire, Wire::Net(..));
+        loop {
+            while self.got.first().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
+                self.got.remove(0);
+            }
+            if self.got.len() >= 2 && !self.got.starts_with(b"#9") {
+                return Err(Error::Protocol(format!(
+                    "the scope answers {query} with no packet of samples"
+                )));
+            }
+            let some = if net { self.got.len() >= 2 } else { !self.asked };
+            if some && !(net && self.more(Instant::now() + QUIET)?) {
+                return Ok(std::mem::take(&mut self.got));
+            }
+            if !some && !self.more(Instant::now() + BLOCK)? {
+                return Err(Error::Timeout(format!(
+                    "the scope at {} did not answer {query} to its end",
+                    self.name
+                )));
+            }
+        }
+    }
     /// One packet of an answer in packets, each of which begins with `#9` and nine digits of a length (Hantek's): with
     /// those. What the length counts its guide does not say: of the first two what comes until it is quiet is taken,
     /// and `over`, how many bytes came beyond it, holds for the rest.

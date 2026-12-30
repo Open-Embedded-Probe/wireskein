@@ -40,7 +40,7 @@ const LOGIC: usize = 16;
 /// Whose scopes can be read, as a message says it.
 const KNOWN: &str = "RIGOL, Siglent, Keysight InfiniiVision, Rohde & Schwarz RTB / RTM, \
                      Tektronix 2 / 3 / 4 / 5 / 6 Series / MDO3000 / MDO4000, \
-                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro, GW Instek GDS-1000B, Hantek MPO6000 / DPO6000";
+                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro, GW Instek GDS-1000B, Hantek MPO6000 / DPO6000 / HRDO2000";
 
 /// What the scopes of one kind of commands are told and asked.
 trait Maker: Sync {
@@ -80,10 +80,8 @@ fn maker_of(who: &str, model: &str, l: &mut Link) -> Result<Option<&'static dyn 
         lecroy::is_one(model).then_some(&lecroy::LeCroy as _)
     } else if maker.starts_with("GW") {
         gwinstek::is_one(l)?.then_some(&gwinstek::GwInstek as _)
-    } else if hantek::is_one(&maker, model) {
-        Some(&hantek::Hantek)
     } else {
-        None
+        hantek::of(&maker, model).map(|h| h as _)
     })
 }
 

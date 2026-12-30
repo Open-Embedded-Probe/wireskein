@@ -24,6 +24,8 @@ struct Mpo {
     left: usize,
     mode: &'static str,
     who: &'static str,
+    /// an HRDO2000
+    hrdo: bool,
 }
 
 const USUAL: Mpo = Mpo {
@@ -36,6 +38,13 @@ const USUAL: Mpo = Mpo {
     left: 0,
     mode: "MAIN",
     who: "HANTEK,MPO6084D,CN2030000000001,3.0.0",
+    hrdo: false,
+};
+const HRDO: Mpo = Mpo {
+    per: 24.0,
+    who: "HANTEK,HRDO2504E,CN2142000000035,(2025.08.29)",
+    hrdo: true,
+    ..USUAL
 };
 
 impl Mpo {
@@ -75,8 +84,15 @@ impl Mpo {
             p.extend(b"2233"); // (channels 1 and 3, all four groups)
             p.extend(b"1.000e+06");
             p.resize(128 - 29, b'0');
+            // (the trigger 4000 samples of 1 us in, in ps)
+            p[103 - 29..111 - 29].copy_from_slice(&4_000_000_000i64.to_le_bytes());
         }
         p.extend(samples);
+        if self.hrdo {
+            let head = format!("#9{:9}{:09}{:9}", "", all.len(), "").into_bytes();
+            let end = &b"\n"[..(self.beyond > 0) as usize];
+            return [&head, &p, end].concat();
+        }
         let long = 29 + p.len() - self.beyond;
         [
             format!("#9{long:09}{:09}{:09}", all.len(), from(k)).into_bytes(),
@@ -98,7 +114,11 @@ impl Mpo {
                     *runs.lock().unwrap() = true;
                     None
                 }
-                ":STOP" => {
+                ":STOP" if self.hrdo => panic!("{q}"),
+                ":TRIGger:POSition?" if self.hrdo => panic!("{q}"),
+                // (it is said nowhere what it answers)
+                ":TIMebase:MODE?" if self.hrdo => None,
+                ":STOP" | ":RUNing OFF" => {
                     *runs.lock().unwrap() = false;
                     None
                 }
@@ -158,6 +178,11 @@ fn every_line_is_told_from_the_packets_and_its_volts_by_what_the_scope_measures(
             who: "ODM,MPO6084D,test,2.0.0.1(181229.0)",
             ..USUAL
         },
+        HRDO,
+        Mpo { left: 7, ..HRDO },
+        Mpo { full: true, ..HRDO },
+        // (no newline after a packet)
+        Mpo { beyond: 0, ..HRDO },
     ];
     for (k, mpo) in all.into_iter().enumerate() {
         let (said, at) = mpo.at();
@@ -173,7 +198,15 @@ fn every_line_is_told_from_the_packets_and_its_volts_by_what_the_scope_measures(
             "{k}"
         );
         assert_eq!(a.meta["trigger_tick"], 4000);
-        assert_eq!(a.meta["probe"]["model"], "Hantek MPO6084D");
+        let model = a.meta["probe"]["model"].as_str().unwrap();
+        assert_eq!(
+            model,
+            if mpo.hrdo {
+                "Hantek HRDO2504E"
+            } else {
+                "Hantek MPO6084D"
+            }
+        );
         assert!(!a.meta.contains_key("capture_notes"));
         let v: Vec<Vec<f64>> = a.channels.iter().map(values).collect();
         for i in 0..N {
