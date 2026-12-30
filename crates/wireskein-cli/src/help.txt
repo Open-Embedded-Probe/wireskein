@@ -9,7 +9,7 @@
   convert    convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT
              ends in .sr / .vcd / .csv, else WireSkein)
   capture    capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae,
-             scope, picoscope, digilent, demo)
+             scope, picoscope, digilent, ikalogic, demo)
   gui        the desktop app (wireskein-gui) opened on a recording or a run
   mcp        an MCP server on stdio for AI agents: the desktop app's automation API (wireskein-gui
              --listen) and analyze / decode without it
@@ -201,7 +201,7 @@ options:
 usage: {PROG} capture [options]
 
 capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope,
-picoscope, digilent, demo)
+picoscope, digilent, ikalogic, demo)
 
 options:
   --list                  list the devices the Rust drivers see now (SOURCE<TAB>LABEL; --source KIND
@@ -211,8 +211,8 @@ options:
                           running, its automation on), scope:HOST[?read=held] (an oscilloscope on
                           the network, as it is set), picoscope:[SERIAL][?A=2] (PicoSDK installed;
                           A=2: input A takes +-2 V), digilent:[SERIAL][?CH1=2.5] (WaveForms
-                          installed; input CH1 takes +-2.5 V) or demo:<options> (the demo device, no
-                          hardware)
+                          installed; input CH1 takes +-2.5 V), ikalogic:[SERIAL][?at=HOST:PORT]
+                          (ScanaStudio 6 running) or demo:<options> (the demo device, no hardware)
   --fast FAST             oep: the rates a UART probe's link is raised to for reading back (default:
                           1.5M / 921600 / 500000 as the client's record of this port and probe says;
                           0 keeps the boot speed; RATE,RATE tries those)

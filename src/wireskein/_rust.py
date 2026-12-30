@@ -782,7 +782,7 @@ def captures_file(source: str) -> bool:
     kind, _, target = source.partition(":")
     if not built():
         return False
-    if kind in ("demo", "saleae", "scope", "picoscope", "digilent"):
+    if kind in ("demo", "saleae", "scope", "picoscope", "digilent", "ikalogic"):
         return True
     if kind == "oep":
         return on("capture") and oep_route(target) is not None

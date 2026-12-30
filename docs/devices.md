@@ -102,7 +102,7 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes and Digilent's are checked: §7 to §10). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes, Digilent's and Ikalogic's are checked: §7 to §11). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
@@ -113,6 +113,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz, Tektronix and Teledyne LeCroy (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
 | PicoScope 2000 (the 2204A and 2205A too), 3000, 3000E, 4000A, 5000 and 6000E series; not the 4444 | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides and Pico's open Python wrappers. Not yet tried on a scope |
 | Digilent Analog Discovery 1 / 2 / 3, Digital Discovery, Analog Discovery Pro (ADP3000 series and others) | `digilent:` | WaveForms installed (§10). Written from its library's header and Digilent's published examples. Not yet tried on a device |
+| Ikalogic SP209, SP259, SP1000G and the SQ series | `ikalogic:` | ScanaStudio 6, or its server, running (§11). Written from the protocol the maker publishes. Not yet tried with the server or a device |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -132,10 +133,9 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | --- | --- | --- |
 | Saleae Logic MSO | the same server as §7, its captures set another way | the server alone, not Logic 2 |
 | PicoScope 4444, and the older 3000, 4000, 5200 and 6400 (before the A API) | PicoSDK | an API for each series, added to `picoscope:` one by one |
-| Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
 | ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
-| Other oscilloscopes (Teledyne LeCroy, GW Instek, the larger series of the makers in §8), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
+| Other oscilloscopes (GW Instek, the larger series of the makers in §8), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
 
 ### 6.3 No direct way found
 
@@ -143,7 +143,8 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | --- | --- |
 | The newer DSLogic Plus (from about 2023: USB ID `2a0e:0030` or `2a0e:0034`) | the released sigrok-cli does not work with it; for `0034` a change is proposed to sigrok, not merged |
 | DSLogic U2Basic / U2Pro16 | open a file saved by DSView |
-| The digital lines of GW Instek and LeCroy scopes | their analog channels can be read by SCPI |
+| The digital lines of LeCroy scopes | its analog channels are read (§8); for the digital ones open a file saved on it |
+| The digital lines of GW Instek scopes | their analog channels can be read by SCPI |
 
 A file saved by any of them opens if it is in one of [the forms the app reads](app.md#4-opening-a-recording).
 
@@ -260,3 +261,29 @@ wireskein capture --source digilent: --channels TX=D0,RX=D1 --rate 1M --mode str
 In the app the device is in the list of devices, and the ranges are among *The device's settings*. Where the library is in a place of its own, give its directory or its file in the environment variable `WIRESKEIN_DWF`.
 
 **How far it is checked**: against a stand-in library made from the library's header and Digilent's published examples, not yet with a real device or WaveForms itself. Please compare the first recording with what WaveForms shows.
+
+## 11. Ikalogic, through ScanaStudio
+
+`ikalogic:` (`crates/wireskein-sources/src/ikalogic.rs`) captures from an SP209, SP259, SP1000G or SQ series analyzer through the server of Ikalogic's ScanaStudio 6. Start ScanaStudio first, or its server alone (`scanastudio-server`, installed with it, for a computer without a screen). Nothing else is to be installed.
+
+```bash
+wireskein capture --list --source ikalogic
+wireskein capture --source ikalogic: --channels SCL=CH1,SDA=CH2 --rate 25M --samples 1M --trigger SDA:fall --pretrigger 1000 -o i2c.wireskein
+wireskein capture --source ikalogic:se254 --channels CH1,CH2 --rate 25M --samples 100k -o demo.wireskein
+```
+
+The last one is a demo device of ScanaStudio's own: it needs no hardware, and shows whether WireSkein reaches the server.
+
+| | |
+| --- | --- |
+| Lines | By the names on the device, without their spaces: `CH1`, `CHB3` |
+| Rate | One of the rates the device offers; another is refused with those there are |
+| Length | What the device takes at most is asked of the server; more is refused. Samples come once the capture has ended: there is no streaming |
+| Threshold | `--threshold` in volts. On a model with logic levels in steps, half of each level (0.9 V for 1.8 V logic). Without it, the device's default. It is the same for every line |
+| Trigger | A rising or falling edge of one line. `--pretrigger` keeps up to nine tenths of the capture before it |
+
+A capture is taken in a workspace (a tab of ScanaStudio's) made for it, which is closed afterwards. Workspaces of yours are not touched.
+
+The server is looked for on this computer, at port 4911. For one elsewhere, write `?at=HOST:PORT` in the source or `HOST:PORT` in the environment variable `WIRESKEIN_SCANASTUDIO`. That server asks for no password: whoever reaches its port can use the device, so open it only to a network you trust.
+
+**How far it is checked**: against a stand-in made from the protocol Ikalogic publishes (version 11, ScanaStudio 6.0.36), not yet with ScanaStudio itself or a device. A server of another version of the protocol is refused with a message that says so. Please compare the first recording with what ScanaStudio shows.

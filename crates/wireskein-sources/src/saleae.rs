@@ -817,7 +817,7 @@ fn span(p: &Path) -> Result<(f64, f64)> {
 
 /// Where the trigger was: the edge of its kind nearest to sample `before`, if there is one within a thousandth of the
 /// capture (at its very start: the level it leads to there).
-fn trigger_at(initial: u8, edges: &[i64], rise: bool, n: u64, before: u64) -> Option<i64> {
+pub(crate) fn trigger_at(initial: u8, edges: &[i64], rise: bool, n: u64, before: u64) -> Option<i64> {
     if before == 0 && (initial == 1) == rise {
         return Some(0);
     }
@@ -828,7 +828,7 @@ fn trigger_at(initial: u8, edges: &[i64], rise: bool, n: u64, before: u64) -> Op
 }
 
 /// A line's bits written into a file, some at a time.
-fn write_bits(initial: u8, edges: &[i64], n: u64, to: &Path) -> std::io::Result<()> {
+pub(crate) fn write_bits(initial: u8, edges: &[i64], n: u64, to: &Path) -> std::io::Result<()> {
     let mut f = std::fs::File::create(to)?;
     let (mut level, mut k) = (initial, 0);
     for start in (0..n).step_by(AT_ONCE as usize) {

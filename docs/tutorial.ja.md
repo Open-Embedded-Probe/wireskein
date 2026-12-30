@@ -96,6 +96,7 @@
 | LAN につないだオシロスコープ | RIGOL、Siglent、Keysight、R&S、Tektronix、LeCroy は、デバイスとして `scope:` とアドレスを入力します（[使い方](devices.ja.md#8-lan-につないだオシロスコープ)）。ほかの機種は、波形をファイルに保存して開きます | オシロスコープの設定のとおり |
 | PicoScope | 2000、3000、4000A、5000、6000E シリーズ。メーカーの PicoSDK を入れておくと、デバイスの一覧に出ます（[使い方](devices.ja.md#9-picoscopepicosdk-を通して)） | 機種と、使うチャンネルの数による |
 | Digilent の Analog Discovery、Digital Discovery | Digilent の WaveForms を入れておくと、デバイスの一覧に出ます（[使い方](devices.ja.md#10-digilentwaveforms-を通して)） | Analog Discovery 2 なら、短い取り込みで 100 MS/s、長い取り込みで数 MS/s |
+| Ikalogic の SP209、SP259、SP1000G、SQ | ScanaStudio 6 を起動しておくと、デバイスの一覧に出ます（[使い方](devices.ja.md#11-ikalogicscanastudio-を通して)） | デバイスの最高レートで、メモリーに入るだけ |
 | オシロスコープなど、ほかの機材 | そのソフトで取って CSV などで保存し、WireSkein で開きます | 機材による |
 
 - OEP のファームウェアを書いたボードを、**OEP プローブ**と呼びます。アナログの入力があるボードなら、電圧も一緒に記録できます。

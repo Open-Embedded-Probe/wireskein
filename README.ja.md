@@ -168,6 +168,7 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | `scope:ホスト[?read=held]` | LAN につないだオシロスコープ（RIGOL、Siglent、Keysight、R&S、Tektronix、LeCroy）。設定とトリガーはオシロスコープ側のもの（[デバイス](docs/devices.ja.md) §8） | `--analog` で `CH1` など。`D0` など |
 | `picoscope:[シリアル番号]` | PicoScope 2000 / 3000 / 4000A / 5000 / 6000E シリーズ。メーカーの PicoSDK を入れておく（[デバイス](docs/devices.ja.md) §9） | `--analog` で `A` など。MSO では `D0` なども |
 | `digilent:[シリアル番号]` | Digilent の Analog Discovery、Digital Discovery、ADP。WaveForms を入れておく（[デバイス](docs/devices.ja.md) §10） | `D0` など。`--analog` で `CH1` など |
+| `ikalogic:[シリアル番号]` | Ikalogic の SP209、SP259、SP1000G、SQ。ScanaStudio 6 を起動しておく（[デバイス](docs/devices.ja.md) §11） | `CH1` など |
 
 - `--channels` は各デジタルチャンネルに名前を付けます（`NAME=ID`）。
 - 取り込み形式 1 を持つ OEP のプローブでは、すべてのサンプルを必要としないチャンネルを D サンプルごとに間引けます。ID の後ろに `MODE:D` と書きます（[ファイル形式](docs/wireskein-format.ja.md) §4.5）。

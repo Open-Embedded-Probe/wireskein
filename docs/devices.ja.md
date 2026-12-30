@@ -102,7 +102,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent については §7〜§10）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent、Ikalogic については §7〜§11）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
@@ -113,6 +113,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | LAN につないだ RIGOL、Siglent、Keysight、Rohde & Schwarz、Tektronix、Teledyne LeCroy のオシロスコープ（対応するシリーズは §8） | `scope:` | プログラミングマニュアルに沿って作ったもの。実機ではまだ試していない |
 | PicoScope 2000（2204A、2205A も）/ 3000 / 3000E / 4000A / 5000 / 6000E シリーズ。4444 を除く | `picoscope:` | メーカーの PicoSDK を入れておく（§9）。公開されているプログラマーズガイドと、Pico が公開している Python 用ラッパーに沿って作ったもの。実機ではまだ試していない |
 | Digilent Analog Discovery（初代 / 2 / 3）、Digital Discovery、Analog Discovery Pro（ADP3000 系など） | `digilent:` | WaveForms を入れておく（§10）。ライブラリーのヘッダーファイルと、Digilent が公開しているサンプルに沿って作ったもの。実機ではまだ試していない |
+| Ikalogic SP209、SP259、SP1000G、SQ シリーズ | `ikalogic:` | ScanaStudio 6 か、そのサーバーを起動しておく（§11）。メーカーが公開しているプロトコルに沿って作ったもの。サーバーでも実機でもまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
 | Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
@@ -132,10 +133,9 @@ DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれ�
 | --- | --- | --- |
 | Saleae Logic MSO | §7 と同じサーバー。取り込みの設定のしかたが違う | 画面のない公式サーバーだけが対応し、Logic 2 からは使えない |
 | PicoScope 4444 と、A API より前の古い 3000 / 4000 / 5200 / 6400 | PicoSDK | シリーズごとに API が違うので、`picoscope:` に 1 つずつ足していく |
-| Ikalogic SP259、SP1000G 系、SE254 | ScanaStudio SDK（画面は不要） | サーバー本体は利用者が入れる。変化の時刻で受け取れる |
 | ADALM2000 | libm2k（LGPL） | 途切れずに取れるレートは不明 |
 | Acute TravelLogic など | メーカーの SDK か、起動中のアプリへの gRPC | 生のデータで受け取れるかは未確認 |
-| ほかのオシロスコープ（Teledyne LeCroy、GW Instek、§8 のメーカーの上位シリーズ）。および USB（USBTMC）でつなぐ場合 | プログラミングマニュアルにある SCPI | シリーズごとに命令が違うので、`scope:` に 1 つずつ足していく |
+| ほかのオシロスコープ（GW Instek、§8 のメーカーの上位シリーズ）。および USB（USBTMC）でつなぐ場合 | プログラミングマニュアルにある SCPI | シリーズごとに命令が違うので、`scope:` に 1 つずつ足していく |
 
 ### 6.3 直接の手段が見つからないもの
 
@@ -143,7 +143,8 @@ DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれ�
 | --- | --- |
 | 新しい DSLogic Plus（2023 年ごろから。USB の ID が `2a0e:0030` か `2a0e:0034`） | 配布中の sigrok-cli では動かない。`0034` には、sigrok にまだ入っていない変更の提案がある |
 | DSLogic U2Basic / U2Pro16 | DSView で保存したファイルを開く |
-| GW Instek と LeCroy のデジタルの線 | アナログだけなら SCPI で読める |
+| LeCroy のデジタルの線 | アナログは読める（§8）。デジタルは、オシロスコープで保存したファイルを開く |
+| GW Instek のデジタルの線 | アナログだけなら SCPI で読める |
 
 ファイルから開くだけなら、機種によらず [アプリの使い方](app.ja.md#4-記録を開く) の形式が使えます。
 
@@ -260,3 +261,29 @@ wireskein capture --source digilent: --channels TX=D0,RX=D1 --rate 1M --mode str
 アプリでは、デバイスの一覧に出ます。レンジは「デバイスの設定」で選べます。ライブラリーが標準と違う場所にあるときは、そのフォルダかファイルを環境変数 `WIRESKEIN_DWF` に書きます。
 
 **確認の範囲**: ライブラリーのヘッダーファイルと Digilent の公開サンプルから作った、代役のライブラリーで試験しています。実機と本物の WaveForms では、まだ試していません。最初の 1 回は、WaveForms で見た波形と見比べてください。
+
+## 11. Ikalogic（ScanaStudio を通して）
+
+`ikalogic:`（`crates/wireskein-sources/src/ikalogic.rs`）は、SP209、SP259、SP1000G、SQ シリーズから取り込みます。Ikalogic の ScanaStudio 6 が持つサーバーを通すので、先に ScanaStudio を起動してください。画面のない PC では、一緒に入る `scanastudio-server` だけでも使えます。ほかに入れるものはありません。
+
+```bash
+wireskein capture --list --source ikalogic
+wireskein capture --source ikalogic: --channels SCL=CH1,SDA=CH2 --rate 25M --samples 1M --trigger SDA:fall --pretrigger 1000 -o i2c.wireskein
+wireskein capture --source ikalogic:se254 --channels CH1,CH2 --rate 25M --samples 100k -o demo.wireskein
+```
+
+最後の例は、ScanaStudio が持つデモ用のデバイスです。機器がなくても、サーバーにつながるかを確かめられます。
+
+| | |
+| --- | --- |
+| チャンネル | デバイスに書かれた名前から空白を除いたもの（`CH1`、`CHB3`） |
+| レート | デバイスが持つレートのどれか。それ以外は、使えるレートを示して断ります |
+| 長さ | デバイスが取れる上限をサーバーに聞き、超えるものは断ります。サンプルは取り込みが終わってから届くので、ストリームはありません |
+| しきい値 | `--threshold` に電圧で書きます。ロジックレベルが段階式の機種では、レベルの半分の電圧です（1.8 V なら 0.9 V）。省くとデバイスの既定値です。全チャンネルで共通です |
+| トリガー | 線 1 本の立ち上がりか立ち下がり。`--pretrigger` で、取り込み全体の 9 割までをトリガーの前に残せます |
+
+取り込みのたびに専用のワークスペース（ScanaStudio のタブ）を作り、終わったら閉じます。使用中のワークスペースには触れません。
+
+サーバーは、この PC のポート 4911 を探します。ほかの場所にあるときは、ソースに `?at=ホスト:ポート` を付けるか、環境変数 `WIRESKEIN_SCANASTUDIO` に `ホスト:ポート` を書きます。このサーバーにはパスワードがありません。ポートに届く人は誰でもデバイスを操作できるので、信頼できるネットワークだけに開いてください。
+
+**確認の範囲**: Ikalogic が公開しているプロトコル（バージョン 11、ScanaStudio 6.0.36）から作った代役で試験しています。本物の ScanaStudio と実機では、まだ試していません。プロトコルのバージョンが違うサーバーには、そのことを示してつなぎません。最初の 1 回は、ScanaStudio で見た波形と見比べてください。

@@ -111,6 +111,7 @@ The line says where it differs and how, and the exit code is 1: that is all a sc
 | `scope:HOST`, `scope:HOST?read=held` | An oscilloscope on the network, of five makers ([how](devices.md#8-oscilloscopes-on-the-network)) | `CH1` ... by `--analog`, and `D0` ... |
 | `picoscope:`, `picoscope:SERIAL?A=2` | A PicoScope, through PicoSDK ([how](devices.md#9-picoscope-through-picosdk)) | `A` ... by `--analog`, and `D0` ... on an MSO |
 | `digilent:`, `digilent:SERIAL?CH1=2.5` | An Analog Discovery, Digital Discovery or ADP of Digilent, through WaveForms ([how](devices.md#10-digilent-through-waveforms)) | `D0` ..., and `CH1` ... by `--analog` |
+| `ikalogic:`, `ikalogic:SERIAL?at=HOST:PORT` | An SP209, SP259, SP1000G or SQ analyzer of Ikalogic, through ScanaStudio 6 ([how](devices.md#11-ikalogic-through-scanastudio)) | `CH1` ... |
 | `demo:buses`, `demo:counter` (`?lines=8`, ...) | The demo device, no hardware | `D0` ... |
 | `demo:analog` | The demo device's voltages, no hardware | `A0` ... `A3` (by `--analog`) |
 

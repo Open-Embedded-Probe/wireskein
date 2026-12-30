@@ -1795,14 +1795,15 @@ def _parser():
     cv.add_argument("--every", type=_time, default=None,
                     help="seconds: a CSV (OUT.csv) of a row at each such interval (rounded to whole ticks), each "
                          "line's level and value there, instead of a row where any changes")
-    cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope, picoscope, digilent, demo)")
+    cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope, picoscope, digilent, ikalogic, demo)")
     cp.add_argument("--list", action="store_true", help="list the devices the Rust drivers see now "
                     "(SOURCE<TAB>LABEL; --source KIND narrows) and stop")
     cp.add_argument("--source", default=None, help="oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|"
                          "tty:PATH], a serial port, tcp://HOST:PORT), sigrok:<driver>, saleae:[SERIAL] (Logic 2 "
                          "running, its automation on), scope:HOST[?read=held] (an oscilloscope on the network, as "
                          "it is set), picoscope:[SERIAL][?A=2] (PicoSDK installed; A=2: input A takes +-2 V), "
-                         "digilent:[SERIAL][?CH1=2.5] (WaveForms installed; input CH1 takes +-2.5 V) or "
+                         "digilent:[SERIAL][?CH1=2.5] (WaveForms installed; input CH1 takes +-2.5 V), "
+                         "ikalogic:[SERIAL][?at=HOST:PORT] (ScanaStudio 6 running) or "
                          "demo:<options> (the demo device, no hardware)")
     cp.add_argument("--fast", default=None, help="oep: the rates a UART probe's link is raised to for reading back "
                          "(default: 1.5M / 921600 / 500000 as the client's record of this port and probe says; 0 keeps "
