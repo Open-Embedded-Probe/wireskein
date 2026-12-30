@@ -1,4 +1,5 @@
-//! The connection to a scope: lines of text out, lines and blocks of bytes back.
+//! The connection to a scope: lines of text out, lines and blocks of bytes back. A LeCroy's are put in blocks of its own
+//! (VICP), each after a header of 8 bytes: what it is, a version, a number, a spare one, how long it is.
 
 use super::Address;
 use std::io::{ErrorKind, Read, Write};
@@ -12,6 +13,63 @@ use wireskein_capture::{Error, Result};
 pub(super) const ANSWER: Duration = Duration::from_secs(5);
 const MAYBE: Duration = Duration::from_millis(800);
 const BLOCK: Duration = Duration::from_secs(20);
+/// How long a port is tried for: all of them once, as a scope near by answers, then again with patience (a port shut
+/// by a firewall says nothing).
+const DIAL: [Duration; 2] = [Duration::from_millis(700), Duration::from_secs(2)];
+
+/// The port of LeCroy's scopes, and of its header what WireSkein needs: data, the last of an answer; its version.
+pub(super) const VICP: u16 = 1861;
+const DATA: u8 = 0x80;
+const END: u8 = 0x01;
+const VERSION: u8 = 1;
+
+/// What comes by VICP: the bytes whose block is not whole, how many of a block are still to come, and whether they are
+/// data and an answer's last.
+#[derive(Default)]
+struct Frames {
+    number: u8,
+    raw: Vec<u8>,
+    left: usize,
+    what: u8,
+}
+
+impl Frames {
+    /// A command as it is sent. The number is never 0.
+    fn put(&mut self, line: &[u8]) -> Vec<u8> {
+        self.number = self.number % 255 + 1;
+        let head = [DATA | END, VERSION, self.number, 0];
+        [&head, &(line.len() as u32).to_be_bytes()[..], line].concat()
+    }
+    /// The answers' own bytes out of what came, a newline after each one's last.
+    fn take(&mut self, came: &[u8], got: &mut Vec<u8>) -> std::io::Result<()> {
+        self.raw.extend_from_slice(came);
+        let mut at = 0;
+        loop {
+            if self.left == 0 {
+                let Some(h) = self.raw.get(at..at + 8) else { break };
+                if h[1] != VERSION {
+                    return Err(std::io::Error::new(ErrorKind::InvalidData, "it does not speak VICP"));
+                }
+                self.what = h[0];
+                self.left = u32::from_be_bytes([h[4], h[5], h[6], h[7]]) as usize;
+                at += 8;
+            }
+            let n = self.left.min(self.raw.len() - at);
+            if self.what & DATA != 0 {
+                got.extend_from_slice(&self.raw[at..at + n]);
+            }
+            (at, self.left) = (at + n, self.left - n);
+            if self.left > 0 {
+                break;
+            }
+            if self.what & (DATA | END) == DATA | END {
+                got.push(b'\n');
+            }
+        }
+        self.raw.drain(..at);
+        Ok(())
+    }
+}
 
 /// A number as a scope writes it: `1.00E+09`, `10M`, `1.00GSa/s`, `3.58ns`.
 pub(super) fn number(s: &str) -> Option<f64> {
@@ -54,6 +112,8 @@ pub(super) struct Link {
     pub(super) to: (String, u16),
     s: TcpStream,
     got: Vec<u8>,
+    /// (a LeCroy's)
+    frames: Option<Frames>,
 }
 
 fn no_number(query: &str, s: &str) -> Error {
@@ -75,20 +135,24 @@ fn dial(host: &str, port: u16, wait: Duration) -> std::io::Result<TcpStream> {
 }
 
 impl Link {
-    /// To the address's port, or to those the makers use (5025 most of them, 5555 RIGOL, 4000 Tektronix).
+    /// To the address's port, or to those the makers use (5025 most of them, 5555 RIGOL, 4000 Tektronix, 1861
+    /// LeCroy).
     pub(super) fn to(at: &Address) -> Result<Link> {
-        let ports = at.port.map_or(vec![5025, 5555, 4000], |p| vec![p]);
+        let ports = at.port.map_or(vec![5025, 5555, 4000, VICP], |p| vec![p]);
         let mut why = String::new();
-        for port in &ports {
-            match dial(&at.host, *port, Duration::from_secs(3)) {
-                Ok(s) => {
-                    return Ok(Link {
-                        to: (at.host.clone(), *port),
-                        s,
-                        got: vec![],
-                    });
+        for wait in DIAL {
+            for port in &ports {
+                match dial(&at.host, *port, wait) {
+                    Ok(s) => {
+                        return Ok(Link {
+                            to: (at.host.clone(), *port),
+                            s,
+                            got: vec![],
+                            frames: (at.vicp || *port == VICP).then(Frames::default),
+                        });
+                    }
+                    Err(e) => why = e.to_string(),
                 }
-                Err(e) => why = e.to_string(),
             }
         }
         let ports: Vec<String> = ports.iter().map(|p| p.to_string()).collect();
@@ -98,12 +162,20 @@ impl Link {
             ports.join(" or ")
         )))
     }
+    /// Whether it is spoken to by VICP.
+    pub(super) fn framed(&self) -> bool {
+        self.frames.is_some()
+    }
     fn lost(&self, e: std::io::Error) -> Error {
         Error::Connection(format!("the scope at {}: {e}", self.to.0))
     }
     pub(super) fn say(&mut self, command: &str) -> Result<()> {
-        let line = format!("{command}\n");
-        self.s.write_all(line.as_bytes()).map_err(|e| self.lost(e))
+        let line = format!("{command}\n").into_bytes();
+        let line = match &mut self.frames {
+            Some(f) => f.put(&line),
+            None => line,
+        };
+        self.s.write_all(&line).map_err(|e| self.lost(e))
     }
     /// More of what it sends, waited for until `end`: false when nothing came by then.
     fn more(&mut self, end: Instant) -> Result<bool> {
@@ -116,7 +188,10 @@ impl Link {
         match self.s.read(&mut b) {
             Ok(0) => Err(self.lost(ErrorKind::UnexpectedEof.into())),
             Ok(n) => {
-                self.got.extend_from_slice(&b[..n]);
+                match &mut self.frames {
+                    Some(f) => f.take(&b[..n], &mut self.got).map_err(|e| self.lost(e))?,
+                    None => self.got.extend_from_slice(&b[..n]),
+                }
                 Ok(true)
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(false),
@@ -166,6 +241,7 @@ impl Link {
         if got.is_none() {
             self.s = dial(&self.to.0, self.to.1, Duration::from_secs(3)).map_err(|e| self.lost(e))?;
             self.got.clear();
+            self.frames = self.frames.is_some().then(Frames::default);
         }
         Ok(got)
     }

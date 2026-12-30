@@ -1,6 +1,6 @@
-//! `scope:HOST[:PORT][?read=held]` - an oscilloscope over the network, by the commands (SCPI) its maker's programming
+//! `scope:HOST[:PORT][?read=held][&by=vicp]` - an oscilloscope over the network, by the commands (SCPI) its maker's programming
 //! manual gives. Each maker's are a file of `scope/`: RIGOL, Siglent (the later ones and those before), Keysight
-//! InfiniiVision, Rohde & Schwarz RTB / RTM, Tektronix.
+//! InfiniiVision, Rohde & Schwarz RTB / RTM, Tektronix, Teledyne LeCroy.
 //!
 //! The scope keeps its own settings: which channels are on, their volts a division, the time base, the memory and the
 //! trigger are set on it, and what WireSkein asks for follows (`settled`: its lines, rate and length, for what the
@@ -8,6 +8,7 @@
 //! `?read=held` takes what it holds already, stopping it if it runs.
 
 mod keysight;
+mod lecroy;
 mod link;
 mod rigol;
 mod rohde;
@@ -35,7 +36,8 @@ const LOGIC: usize = 16;
 
 /// Whose scopes can be read, as a message says it.
 const KNOWN: &str = "RIGOL, Siglent, Keysight InfiniiVision, Rohde & Schwarz RTB / RTM, \
-                     Tektronix 2 Series / 3 Series MDO / MDO3000 / MDO4000";
+                     Tektronix 2 Series / 3 Series MDO / MDO3000 / MDO4000, \
+                     LeCroy WaveSurfer / HDO / WaveRunner / WavePro";
 
 /// What the scopes of one kind of commands are told and asked.
 trait Maker: Sync {
@@ -71,6 +73,8 @@ fn maker_of(who: &str, model: &str, l: &mut Link) -> Result<Option<&'static dyn 
         rohde::is_one(model).then_some(&rohde::Rohde as _)
     } else if maker.contains("TEKTRONIX") {
         tektronix::of(model).map(|t| t as _)
+    } else if maker.contains("LECROY") {
+        lecroy::is_one(model).then_some(&lecroy::LeCroy as _)
     } else {
         None
     })
@@ -86,21 +90,24 @@ pub struct Address {
     pub host: String,
     pub port: Option<u16>,
     pub held: bool,
+    /// its commands are framed by VICP (LeCroy's; its own port's always are)
+    pub vicp: bool,
 }
 
 pub fn parse_address(address: &str) -> Result<Address> {
     let (at, how) = address.split_once('?').unwrap_or((address, ""));
-    let mut held = false;
+    let (mut held, mut vicp) = (false, false);
     for o in how.split('&').filter(|o| !o.is_empty()) {
-        held = match o {
-            "read=held" => true,
-            "read=new" => false,
+        match o {
+            "read=held" => held = true,
+            "read=new" => held = false,
+            "by=vicp" => vicp = true,
             _ => {
                 return Err(Error::Value(format!(
-                    "scope:{address}: {o} is not known (read=held: what the scope holds now; read=new: one new acquisition)"
+                    "scope:{address}: {o} is not known (read=held: what the scope holds now; read=new: one new acquisition; by=vicp: a LeCroy on a port not its own)"
                 )));
             }
-        };
+        }
     }
     let (host, port) = match at.rsplit_once(':') {
         // (an IPv6 address is in brackets when a port follows)
@@ -117,7 +124,8 @@ pub fn parse_address(address: &str) -> Result<Address> {
             "scope: give its address on the network, as scope:192.168.1.50 (its own menu shows it)".into(),
         ));
     }
-    Ok(Address { host, port, held })
+    let vicp = vicp || port == Some(link::VICP);
+    Ok(Address { host, port, held, vicp })
 }
 
 /// What the scope is set to now.
@@ -195,7 +203,7 @@ impl Driver for Scope {
         "scope"
     }
     fn about(&self) -> &'static str {
-        "an oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix): scope:HOST, scope:HOST?read=held for what it holds now"
+        "an oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy): scope:HOST, scope:HOST?read=held for what it holds now"
     }
     fn list(&self) -> Result<Vec<Found>> {
         Ok(vec![])
@@ -221,6 +229,7 @@ fn find(address: &str) -> Result<ScopeDevice> {
     Ok(ScopeDevice {
         at: Address {
             port: Some(l.to.1),
+            vicp: l.framed(),
             ..at
         },
         maker,

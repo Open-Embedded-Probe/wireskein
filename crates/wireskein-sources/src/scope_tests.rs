@@ -6,6 +6,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};
 
+#[path = "scope/lecroy_tests.rs"]
+mod croy;
 #[path = "scope/more_tests.rs"]
 mod more;
 
@@ -240,11 +242,18 @@ fn an_address_is_a_host_a_port_and_what_to_read() {
         host: host.into(),
         port,
         held,
+        vicp: port == Some(1861),
     };
     assert_eq!(of("192.168.1.50"), at("192.168.1.50", None, false));
     assert_eq!(of("scope.local:5025?read=held"), at("scope.local", Some(5025), true));
     assert_eq!(of("[fe80::1]:5555"), at("fe80::1", Some(5555), false));
     assert_eq!(of("fe80::1"), at("fe80::1", None, false));
+    assert_eq!(of("scope.local:1861"), at("scope.local", Some(1861), false));
+    let other = Address {
+        vicp: true,
+        ..at("h", Some(9000), true)
+    };
+    assert_eq!(of("h:9000?read=held&by=vicp"), other);
     for bad in ["", "?read=held", "h:0", "h:x", "h?read=all"] {
         assert!(parse_address(bad).is_err(), "{bad}");
     }
