@@ -99,3 +99,47 @@ Many vendors' host software, and the community drivers for their devices, are un
 The command lines, Python and the app read the same tools. `--list` (and the app's device list) scans with each of them; a device found is `sigrok:SPEC?cli=NAME`. A source is `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]`; without `cli`, the first tool whose drivers (`-L`) include DRIVER is used. What a device can do comes from `-d DRIVER --show` (its lines, rates, triggers, a capture ratio for the pretrigger, `voltage_threshold` steps for `--threshold`). A capture is one-shot (`--samples N`); fewer samples than asked is a loss (the capture fails, what came is kept), and a trigger that never comes is a timeout. The capture's `meta.probe` names the tool (`sigrok_cli`) and the command line, never a path of the host.
 
 Notes on devices: fx2lafw sends its firmware each time it opens a board, and the board comes back on another USB address (`conn=` changes), so keep the source without `conn` when one board is plugged in. Kingst LA2016 needs a libsigrok newer than 0.5.2 (its `kingst-la2016` driver) and the firmware extracted from the vendor's application; an older sigrok-cli does not see it.
+
+## 6. Which devices can be captured from directly
+
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes. "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+
+### 6.1 Now
+
+| Device | Through | Notes |
+| --- | --- | --- |
+| OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
+| FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
+| Saleae Logic16 | the same | firmware extracted from an old Saleae application |
+| Saleae Logic Pro 16 | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
+| DSLogic (first), Pro, Basic, the older Plus | the same | files fetched by sigrok's script |
+| Hantek 4032L, Sysclk LWLA / SLA5032, ASIX SIGMA, ZeroPlus LAP-C, Ikalogic ScanaPLUS, ChronoVu LA8 / LA16, LeCroy LogicStudio | the same | Sysclk and LeCroy: files extracted from the vendor's software (not for the LWLA1034) |
+| What speaks SUMP: Openbench Logic Sniffer, Bus Pirate 5 / 6, SUMP firmware on an ESP32 or RP2040 | the same (driver `ols`, the serial port as `conn=`) | not the Openbench's 200 MHz mode, nor its compression |
+| Sipeed SLogic Combo 8 / 16U3 / 32U3 | the vendor's sigrok-cli, added by its path (§5) | the 16U3 and 32U3 need firmware that matches it |
+| WeAct Logic Analyzer V2 with its own firmware | the same (`u3logicanalyzer-cli`) | with OEP's firmware: `oep:` |
+| Kingst LA1010 / 1016 / 2016 / 5016 / 5032 | a nightly sigrok-cli, added by its path | firmware extracted from KingstVIS for Linux. Trouble is reported with the LA1010 at low rates and the LA5016 at 500 MHz |
+| sigrok-pico (Raspberry Pi Pico), GreatFET | a nightly sigrok-cli, added by its path | the Pico needs that firmware |
+
+Saleae Logic Pro 8 and DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one builds oneself.
+
+### 6.2 Not yet, but by something published
+
+| Device | What is published | For a driver |
+| --- | --- | --- |
+| Saleae Logic 8 / Pro 8 / Pro 16 / MSO | the vendor's automation server (`logic2-automation`, no GUI needed); its gRPC definition is Apache-2.0 | the server may not be redistributed: the user installs it. Records come as CSV or binary files. A simulated device allows work without hardware |
+| Digilent Analog Discovery 2 / 3, Digital Discovery, ADP3000 series | WaveForms SDK (`dwf`) | the user's installed copy is loaded. Continuous capture is about 1-10 MS/s, so mostly captures into its memory |
+| PicoScope MSO models | PicoSDK | may be redistributed; an API for each series |
+| Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
+| ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
+| Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
+| Oscilloscopes: RIGOL (DS1000Z, MSO5000, DHO800/900), Siglent (SDS2000X Plus, SDS800X HD and others), Keysight 2000X / 3000T, Tektronix 2 / 3 Series, R&S RTB / RTM | SCPI in their programming manuals (LAN or USBTMC); sigrok 0.7.2 takes the RIGOL DS1000Z, Siglent SDS1000 and R&S too | an MSO's digital lines can be read. Most must be stopped first, and read out at a few million samples a second |
+
+### 6.3 No direct way found
+
+| Device | Instead |
+| --- | --- |
+| The newer DSLogic Plus (from about 2023: USB ID `2a0e:0030` or `2a0e:0034`) | the released sigrok-cli does not work with it; for `0034` a change is proposed to sigrok, not merged |
+| DSLogic U2Basic / U2Pro16 | open a file saved by DSView |
+| The digital lines of GW Instek and LeCroy scopes | their analog channels can be read by SCPI |
+
+A file saved by any of them opens if it is in one of [the forms the app reads](app.md#4-opening-a-recording).

@@ -91,7 +91,7 @@ That is once around. With a circuit of your own you do the same.
 | --- | --- | --- |
 | **A board with an ESP32-P4** (for a first one) | Put [Open Embedded Probe](https://github.com/Open-Embedded-Probe/oep-spec) (OEP) firmware on it. Plugged in over USB, it shows in the device list | 20 MS/s on 16 lines, 40 MS/s on 8, 160 MS/s on 2 |
 | WeAct Studio's Logic Analyzer V2 (its chip is a CH32H417) | With OEP firmware too | up to 16 lines, 200 MS/s at most |
-| A logic analyzer you can buy | With [sigrok](https://sigrok.org/)'s `sigrok-cli` installed, the devices sigrok supports (cheap 8-channel FX2 boards, Kingst LA2016, DSLogic and more) show in the list | an FX2 board: about 24 MS/s on 8 lines |
+| A logic analyzer you can buy | With [sigrok](https://sigrok.org/)'s `sigrok-cli` installed, the devices sigrok supports (cheap 8-channel FX2 boards and more) show in the list; some need more to be set up, which [the table of devices](devices.md#6-which-devices-can-be-captured-from-directly) tells | an FX2 board: about 24 MS/s on 8 lines |
 | An oscilloscope, or any other | Capture with its own program, save as CSV or the like, and open that in WireSkein | depends on the device |
 
 - A board with OEP firmware is called an **OEP probe**. One with analog inputs records voltages alongside.

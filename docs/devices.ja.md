@@ -99,3 +99,47 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 コマンドライン、Python、アプリはどれも同じツールの設定を読みます。`--list`（とアプリのデバイス一覧）は、それぞれのツールでスキャンし、見つかったデバイスは `sigrok:SPEC?cli=NAME` になります。ソースは `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]` で、`cli` がなければ、ドライバー一覧（`-L`）に DRIVER を含む最初のツールを使います。デバイスの能力は `-d DRIVER --show` から読みます（チャンネル、サンプリングレート、トリガー、プリトリガーのための capture ratio、`--threshold` のための `voltage_threshold` の段階）。取り込みはワンショットです（`--samples N`）。要求より少ないサンプルしか届かなければデータ欠落（取り込みは失敗し、届いた分は残す）になり、来ないトリガーはタイムアウトになります。取り込みの `meta.probe` にはツールの名前（`sigrok_cli`）とコマンドラインを記録し、ホストのパスは記録しません。
 
 デバイスについての注意: fx2lafw はボードを開くたびにファームウェアを転送し、ボードは別の USB アドレスで再接続されます（`conn=` が変わる）。ボードを 1 枚だけ接続している場合は、ソースに `conn` を付けないでおいてください。Kingst LA2016 には 0.5.2 より新しい libsigrok（その `kingst-la2016` ドライバー）と、メーカーのアプリケーションから取り出したファームウェアが必要です。古い sigrok-cli では認識されません。
+
+## 6. 機種別: 直接取り込めるか
+
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+
+### 6.1 いま取り込めるもの
+
+| 機種 | 使うもの | 注意 |
+| --- | --- | --- |
+| OEP プローブ（ESP32-P4、CH32H417 など） | `oep:` | なし |
+| FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
+| Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
+| Saleae Logic Pro 16 | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
+| DSLogic の初代、Pro、Basic、旧 Plus | 同上 | sigrok のスクリプトでファイルを取得する |
+| Hantek 4032L、Sysclk LWLA / SLA5032、ASIX SIGMA、ZeroPlus LAP-C、Ikalogic ScanaPLUS、ChronoVu LA8 / LA16、LeCroy LogicStudio | 同上 | Sysclk と LeCroy はメーカーのソフトからファイルを取り出す（LWLA1034 は不要） |
+| SUMP を話すもの: Openbench Logic Sniffer、Bus Pirate 5 / 6、ESP32 や RP2040 の SUMP 対応ファームウェア | 同上（`ols` ドライバー、`conn=` にシリアルポート） | Openbench の 200 MHz と圧縮は使えない |
+| Sipeed SLogic Combo 8 / 16U3 / 32U3 | メーカーの sigrok-cli を §5 のとおりパスで足す | 16U3 / 32U3 は、対応する版のファームウェアが必要 |
+| WeAct Logic Analyzer V2（元のファームウェア） | 同上（`u3logicanalyzer-cli`） | OEP のファームウェアなら `oep:` |
+| Kingst LA1010 / 1016 / 2016 / 5016 / 5032 | 開発版（nightly）の sigrok-cli をパスで足す | ファームウェアを Linux 版の KingstVIS から取り出す。LA1010 の低いレートと LA5016 の 500 MHz は、うまく動かないという報告がある |
+| sigrok-pico（Raspberry Pi Pico）、GreatFET | 開発版の sigrok-cli をパスで足す | Pico は専用のファームウェアを書く |
+
+Saleae Logic Pro 8 と DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれば同じ形で使えます。
+
+### 6.2 まだ取り込めないが、公開された手段があるもの
+
+| 機種 | 公開されている手段 | ドライバーを作るときの注意 |
+| --- | --- | --- |
+| Saleae Logic 8 / Pro 8 / Pro 16 / MSO | 公式の自動化サーバー（`logic2-automation`、画面は不要）。gRPC の定義は Apache-2.0 | サーバー本体は再配布できず、利用者が入れる。記録は CSV かバイナリのファイルで受け取る。模擬デバイスがあり、実機なしで試せる |
+| Digilent Analog Discovery 2 / 3、Digital Discovery、ADP3000 系 | WaveForms SDK（`dwf`） | 利用者が入れたものを読み込む。連続取り込みは 1〜10 MS/s 程度なので、メモリーに貯める形が主になる |
+| PicoScope の MSO | PicoSDK | 再配布できる。シリーズごとに API が違う |
+| Ikalogic SP259、SP1000G 系、SE254 | ScanaStudio SDK（画面は不要） | サーバー本体は利用者が入れる。変化の時刻で受け取れる |
+| ADALM2000 | libm2k（LGPL） | 途切れずに取れるレートは不明 |
+| Acute TravelLogic など | メーカーの SDK か、起動中のアプリへの gRPC | 生のデータで受け取れるかは未確認 |
+| オシロスコープ: RIGOL（DS1000Z、MSO5000、DHO800/900）、Siglent（SDS2000X Plus、SDS800X HD ほか）、Keysight 2000X / 3000T、Tektronix 2 / 3 Series、R&S RTB / RTM | プログラミングマニュアルにある SCPI（LAN か USBTMC）。RIGOL DS1000Z、Siglent SDS1000、R&S は sigrok 0.7.2 も対応 | MSO ならデジタルの線も読める。止めてから読む機種が多く、読み出しは毎秒数 M サンプル |
+
+### 6.3 直接の手段が見つからないもの
+
+| 機種 | 代わりの方法 |
+| --- | --- |
+| 新しい DSLogic Plus（2023 年ごろから。USB の ID が `2a0e:0030` か `2a0e:0034`） | 配布中の sigrok-cli では動かない。`0034` には、sigrok にまだ入っていない変更の提案がある |
+| DSLogic U2Basic / U2Pro16 | DSView で保存したファイルを開く |
+| GW Instek と LeCroy のデジタルの線 | アナログだけなら SCPI で読める |
+
+ファイルから開くだけなら、機種によらず [アプリの使い方](app.ja.md#4-記録を開く) の形式が使えます。
