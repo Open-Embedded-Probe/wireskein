@@ -101,7 +101,8 @@ async function openSet(first: Found, under: Found[]): Promise<string | null> {
   const why: string[] = [];
   for (const f of under) {
     try {
-      const o = await openBeside(f.name, await (await asFile(f)).arrayBuffer());
+      const file = await asFile(f);
+      const o = await openBeside(f.name, await file.arrayBuffer(), openedAt(f, file));
       if (!o.ok) why.push(o.error ?? f.name);
     } catch {
       why.push(t('file.unread').replace('{name}', f.name).replace('{why}', t('file.no_bytes')));
@@ -254,19 +255,21 @@ async function saveFirst(f: { name: string; bytes: ArrayBuffer }): Promise<boole
   return true;
 }
 
+interface Kept {
+  name: string;
+  mime: string;
+  bytes: ArrayBuffer;
+  origin: string | null;
+  overwrite?: boolean;
+}
+
 /** A file the core gave back to keep (a recording with its markers, notes and layout written in): written back to
  * the file it came from when its place is known (`places.ts`: served by `wireskein gui`, or a file of the user's
  * chosen or dropped where the browser gives its place); at its first save, to where the user says (`saveFirst`);
  * otherwise, or when that fails, a download (what was saved is never lost). Only while the file is as it was read:
  * when another tool changed it since, nothing is written and the core asks (`SaveRefused`: overwrite anyway / a
  * download / cancel). */
-export async function keepFile(f: {
-  name: string;
-  mime: string;
-  bytes: ArrayBuffer;
-  origin: string | null;
-  overwrite?: boolean;
-}) {
+export async function keepFile(f: Kept) {
   const place = placeOf(f.origin);
   if (place && f.origin) {
     const origin = f.origin;

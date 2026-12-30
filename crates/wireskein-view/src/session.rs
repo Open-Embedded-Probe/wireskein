@@ -256,7 +256,7 @@ pub struct Session {
     /// the terminals open (`terminal`)
     pub terminals: Vec<crate::terminal::TerminalModel>,
     /// what jobs made for the frontend (`take_delivery`)
-    deliveries: VecDeque<Delivery>,
+    pub(crate) deliveries: VecDeque<Delivery>,
     /// the test run open, if any (its captures are the recordings opened from it)
     pub run: Option<crate::run::RunView>,
     /// the run's results and the recording's verdicts listed only where NG (`Command::RunNgOnly`)
@@ -4080,8 +4080,9 @@ impl Session {
                     return Err(crate::text::tr("msg.native_only", self.lang).into());
                 }
             }
-            C::OpenBesideBytes { name, bytes } => {
-                let d = self.recording(&name, bytes, 0)?;
+            C::OpenBesideBytes { name, bytes, origin } => {
+                let mut d = self.recording(&name, bytes, 0)?;
+                d.origin = origin;
                 self.open_beside(d)?;
             }
             C::CloseReference => {
@@ -4828,10 +4829,17 @@ impl Session {
                 if self.confirm.is_some() {
                     return Err(crate::text::tr("unsaved.answer_first", lang).into());
                 }
+                let from = |d: &Document| d.origin.as_deref() == Some(origin.as_str());
+                // (of one captured with it, which is given as a download then)
+                let mut beside = self.doc.iter().flat_map(|d| &d.beside);
+                if let Some(r) = beside.find(|r| from(&r.doc)) {
+                    let why = crate::text::tr("beside.changed", lang);
+                    return Err(why.replace("{name}", &r.doc.title));
+                }
                 let d = self
                     .doc
                     .as_mut()
-                    .filter(|d| d.origin.as_deref() == Some(origin.as_str()))
+                    .filter(|d| from(d))
                     .ok_or_else(|| crate::text::tr("unsaved.changed_gone", lang).to_string())?;
                 d.unkeep();
                 self.discard_ok = None;

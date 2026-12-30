@@ -11,6 +11,7 @@ use crate::Session;
 use crate::compare::{AlignBy, Reference};
 use crate::document::Document;
 use crate::job::Job;
+use crate::session::{Delivery, Outcome};
 
 /// So many at most are found beside a file.
 #[cfg(feature = "native")]
@@ -23,10 +24,14 @@ impl Document {
     }
     /// Whether where they are can be kept: their files name it by its own file and its id.
     fn keeps_beside(&self) -> bool {
-        #[cfg(feature = "native")]
-        return matches!(self.source, crate::document::Source::Path(_)) && self.capture_id.is_some();
-        #[cfg(not(feature = "native"))]
-        false
+        use crate::document::Source;
+        let file = match self.source {
+            #[cfg(feature = "native")]
+            Source::Path(_) => true,
+            Source::Bytes { .. } => true,
+            _ => false,
+        };
+        file && self.capture_id.is_some()
     }
 }
 
@@ -213,7 +218,8 @@ impl Session {
         Ok(())
     }
 
-    /// Where those moved by hand are, kept in their files (saved with the recording).
+    /// Where those moved by hand are, kept in their files (saved with the recording). One held as its file's bytes
+    /// (the web) is a file to keep like the recording's own, each handed over by `take_delivery`.
     pub(crate) fn save_beside(&mut self) -> Result<(), String> {
         let Some(d) = self.doc.as_mut().filter(|d| d.beside_moved()) else {
             return Ok(());
@@ -222,8 +228,17 @@ impl Session {
         let id = d.capture_id.clone().unwrap_or_default();
         for r in d.beside.iter_mut().filter(|r| moved(r)) {
             let entry = r.entry(hz);
-            r.doc.save_alignment(&title, &id, &entry)?;
+            let given = r.doc.save_alignment(&title, &id, &entry)?;
             (r.by, r.asked) = (AlignBy::File, AlignBy::File);
+            if let Some((name, bytes)) = given {
+                self.deliveries.push_back(Delivery::Outcome(Outcome::File {
+                    name,
+                    mime: "application/zip",
+                    bytes,
+                    origin: r.doc.origin.clone(),
+                    overwrite: false,
+                }));
+            }
         }
         Ok(())
     }

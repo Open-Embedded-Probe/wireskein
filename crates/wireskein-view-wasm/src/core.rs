@@ -337,10 +337,12 @@ impl Core {
     }
 
     /// A recording's bytes shown under the one open, which it was captured with (`Command::OpenBesideBytes`).
-    pub fn open_beside_bytes(&mut self, name: &str, bytes: Vec<u8>) -> Value {
+    /// `origin`: where its file is, as `open_bytes_from`'s ("": not known).
+    pub fn open_beside_bytes(&mut self, name: &str, bytes: Vec<u8>, origin: &str) -> Value {
         self.apply(Command::OpenBesideBytes {
             name: name.into(),
             bytes,
+            origin: (!origin.is_empty()).then(|| origin.into()),
         })
     }
 

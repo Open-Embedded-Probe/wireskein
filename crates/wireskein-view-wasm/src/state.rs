@@ -683,7 +683,7 @@ pub fn state(s: &Session) -> Value {
         "reference": reference(s),
         "beside": beside(s),
         "edits": edits(s),
-        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),
+        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes, "moved": u.moved})),
         "confirm": s.confirm().map(|c| {
             use wireskein_view::session::{Reason, Then};
             json!({
@@ -698,6 +698,7 @@ pub fn state(s: &Session) -> Value {
                 "other_format": c.unsaved.other_format,
                 "markers": c.unsaved.markers,
                 "notes": c.unsaved.notes,
+                "moved": c.unsaved.moved,
                 "cancel": c.can_cancel(),
                 "then": match &c.then {
                     Then::Quit => "quit",

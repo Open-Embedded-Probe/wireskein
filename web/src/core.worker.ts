@@ -501,6 +501,8 @@ function handle(m: ToCore) {
     if (r.file) {
       const b = core.take_file();
       r.file.bytes = b.buffer;
+      // (the files saved with it first: the tab may be let go once this is answered)
+      deliveries();
       reply(r, [b.buffer]);
     } else reply(r);
   };
@@ -554,7 +556,7 @@ function handle(m: ToCore) {
       replyOutcome(core.open_reference_bytes(m.name, new Uint8Array(m.bytes)));
       break;
     case 'beside':
-      replyOutcome(core.open_beside_bytes(m.name, new Uint8Array(m.bytes)));
+      replyOutcome(core.open_beside_bytes(m.name, new Uint8Array(m.bytes), m.origin));
       break;
     case 'laid':
       reply(JSON.parse(core.laid(m.name, new Uint8Array(m.bytes))));

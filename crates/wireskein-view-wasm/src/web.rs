@@ -127,8 +127,8 @@ impl WebCore {
     pub fn open_reference_bytes(&mut self, name: &str, bytes: Vec<u8>) -> String {
         self.core.open_reference_bytes(name, bytes).to_string()
     }
-    pub fn open_beside_bytes(&mut self, name: &str, bytes: Vec<u8>) -> String {
-        self.core.open_beside_bytes(name, bytes).to_string()
+    pub fn open_beside_bytes(&mut self, name: &str, bytes: Vec<u8>, origin: &str) -> String {
+        self.core.open_beside_bytes(name, bytes, origin).to_string()
     }
     /// What tells which files opened together were captured together (`wireskein_io::alignment::laid_bytes`): a JSON
     /// object for `sets`, "null" for a file that is no WireSkein one.

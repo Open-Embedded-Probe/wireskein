@@ -177,8 +177,8 @@ Two devices or more can be captured together, for example to see a board's curre
 
 Each device gets a file of its own: with `run.wireskein`, a PPK2's is `run.ppk2.wireskein` beside it. At the end the main device's recording opens, and under it, on the same time axis, every recording captured with it, however many. Each has a band with its name (its header), and zooming and the cursors work across all of them.
 
-- **To put one right**: the computer's clock has lined them up, which may be off by a few milliseconds to some tens of them. Drag the header of the one that is off to the left or right, by a peak both have for example. Each moves on its own. Ctrl+S keeps the place in that recording's file.
-- **To open them later**: open the main device's file (`run.wireskein`), and the others beside it come with it. Leave the files in the same folder. Where they were renamed or moved apart, and in the web app, choose them all at once or drop them together: the alignment kept in the files tells that they were captured together. (In the web app a place put right by dragging is not kept in the file.)
+- **To put one right**: the computer's clock has lined them up, which may be off by a few milliseconds to some tens of them. Drag the header of the one that is off to the left or right, by a peak both have for example. Each moves on its own. Ctrl+S keeps the place in that recording's file (in the web app, where the file cannot be written, a file with the new place in it is downloaded).
+- **To open them later**: open the main device's file (`run.wireskein`), and the others beside it come with it. Leave the files in the same folder. Where they were renamed or moved apart, and in the web app, choose them all at once or drop them together: the alignment kept in the files tells that they were captured together.
 - **To put one away**: *Stop showing it*, under its name in the *Results* panel. Its file stays.
 
 No differences are looked for, since each device took lines of its own. To compare two recordings of the same signals, see §5.8.

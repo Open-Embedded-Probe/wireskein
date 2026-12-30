@@ -292,7 +292,7 @@ pub fn state(s: &Session) -> Value {
         })).collect::<Vec<_>>(),
         "busy": s.busy(),
         "unsaved": s.unsaved().map(|u| json!({
-            "capture": u.capture, "markers": u.markers, "notes": u.notes,
+            "capture": u.capture, "markers": u.markers, "notes": u.notes, "moved": u.moved,
             // a save makes a file of its own: `{"Save": {"path": FILE}}` (or the command `{"Capture": {"Save": ...}}`)
             "new_file": u.new_file,
         })),

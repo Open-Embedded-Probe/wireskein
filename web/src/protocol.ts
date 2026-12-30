@@ -45,7 +45,7 @@ export type ToCore = { id?: number } & (
   | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number; origin?: string }
   | { t: 'runCapture'; capture: number; name: string; bytes: ArrayBuffer; part: number; origin: string }
   | { t: 'reference'; name: string; bytes: ArrayBuffer }
-  | { t: 'beside'; name: string; bytes: ArrayBuffer }
+  | { t: 'beside'; name: string; bytes: ArrayBuffer; origin: string }
   | { t: 'laid'; name: string; bytes: ArrayBuffer }
   | { t: 'sets'; laid: unknown[] }
   | { t: 'ptr'; view: number; ev: PointerEv }

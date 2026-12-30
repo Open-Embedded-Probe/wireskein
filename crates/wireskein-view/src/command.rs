@@ -247,10 +247,12 @@ pub enum Command {
     OpenBeside {
         path: String,
     },
-    /// the same from its bytes (the web)
+    /// the same from its bytes (the web), `origin` where they came from (`Document::origin`: a save goes back there)
     OpenBesideBytes {
         name: String,
         bytes: Vec<u8>,
+        #[serde(default)]
+        origin: Option<String>,
     },
     CloseReference,
     /// the reference's math lines: its own file's (`view/layout.json`'s `math`), else the main recording's (the

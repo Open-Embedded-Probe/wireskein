@@ -1893,11 +1893,11 @@ fn recordings_captured_together() {
     let mine = state(&c)["claims"]["claims"].clone();
     // (one that is not aligned to it is not one of them)
     assert_eq!(
-        c.open_beside_bytes("alone.wireskein", other.clone())["ok"],
+        c.open_beside_bytes("alone.wireskein", other.clone(), "")["ok"],
         json!(false)
     );
     assert_eq!(
-        c.open_beside_bytes("current.wireskein", laid.clone())["ok"],
+        c.open_beside_bytes("current.wireskein", laid.clone(), "file:2/current.wireskein")["ok"],
         json!(true)
     );
     let st = state(&c);
@@ -1920,6 +1920,36 @@ fn recordings_captured_together() {
     let r = c.apply_json("{\"HideBesideClaim\": {\"of\": 1, \"claim\": 0, \"hidden\": true}}");
     assert_eq!(r["ok"], json!(true), "{r}");
     assert_eq!(state(&c)["beside"][0]["claims"]["claims"][0]["hidden"], json!(true));
+
+    // moved by hand: saved with the recording, each a file to keep where it came from
+    assert_eq!(state(&c)["unsaved"], Value::Null);
+    let r = c.apply_json("{\"ShiftBeside\": {\"of\": 1, \"seconds\": 0.001}}");
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(state(&c)["unsaved"]["moved"], json!(true));
+    let r = c.apply_json("\"SaveMarkers\"");
+    assert_eq!(r["file"]["name"], json!("run.wireskein"), "{r}");
+    assert!(c.take_file().is_some());
+    let r = c.take_delivery().unwrap();
+    assert_eq!(
+        r["file"],
+        json!({"name": "current.wireskein", "mime": "application/zip", "origin": "file:2/current.wireskein",
+               "overwrite": false})
+    );
+    let kept = c.take_file().unwrap().to_vec();
+    assert!(c.take_delivery().is_none());
+    assert_eq!(state(&c)["unsaved"], Value::Null);
+    let offset = |bytes: &[u8]| {
+        let at = wireskein_io::wsk::entry(bytes, wireskein_io::markers::ALIGNMENT).unwrap();
+        let at: Value = serde_json::from_slice(&at).unwrap();
+        at["files"]["run.wireskein"]["offset_ticks"].as_f64().unwrap()
+    };
+    assert_eq!(offset(&laid), 5.0);
+    assert!(offset(&kept) > 5.0);
+    // (one another tool changed meanwhile: said, for the page to give it as a download)
+    let r = c.apply_json("{\"SaveRefused\": {\"origin\": \"file:2/current.wireskein\"}}");
+    assert!(r["error"].as_str().unwrap().contains("current.wireskein"), "{r}");
+    assert_eq!(state(&c)["confirm"], Value::Null);
+
     assert_eq!(c.apply_json("{\"CloseBeside\": {\"of\": 1}}")["ok"], json!(true));
     assert_eq!(state(&c)["beside"], json!([]));
     assert!(c.other_generations().is_empty());

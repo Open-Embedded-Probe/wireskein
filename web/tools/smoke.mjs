@@ -3636,6 +3636,16 @@ else if (python) await section('5', async () => {
     await page.evaluate(() => window.__wsk.showPanel('claims'));
     check(await until(() => page.evaluate(() => document.querySelectorAll('h4.beside-claims').length === 2)), 'served-beside: their buses listed under their names');
     if (shots) await page.screenshot({ path: path.join(shots, 'smoke-beside.png') });
+    // one moved by hand: saved with the main one, each file a download of its own here (no place to write to)
+    const client = await page.createCDPSession();
+    const dl = tempDir('wsk-smoke-');
+    await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+    await page.evaluate(() => window.__wsk.cmd({ ShiftBeside: { of: 2, seconds: 0.001 } }));
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.moved === true)), 'served-beside: one moved is unsaved');
+    await page.evaluate(() => void window.__wsk.cmd('SaveMarkers'));
+    const kept = () => fs.readdirSync(dl).filter((f) => f.endsWith('.wireskein')).sort().join(',');
+    check(await until(() => kept() === 'main.wireskein,third.wireskein'), `served-beside: the one moved kept in a file of its own (${kept()})`);
+    check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served-beside: nothing unsaved then');
     await page.evaluate(() => document.querySelector('h4.beside-claims + button')?.click());
     check(await until(async () => (await under()) === 'third.wireskein'), `served-beside: one put away (${await under()})`);
     await page.close();

@@ -260,6 +260,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{name} には、開いている記録との位置合わせがありません。「別の記録と比べる」で開いてください",
     ),
     (
+        "beside.changed",
+        "{name} was changed by another tool since it was opened: the file with its new place was downloaded instead",
+        "{name} は、開いたあとに別のツールで変更されています。直した位置を入れたファイルは、代わりにダウンロードしました",
+    ),
+    (
         "beside.close",
         "Stop showing it (its file stays)",
         "表示をやめる（ファイルは残ります）",
