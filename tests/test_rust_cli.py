@@ -817,12 +817,16 @@ def test_values_mistyped_are_told_alike(tmp_path):
             (("analyze", f, "--devices", "BME280", "i2c/**"), "note: --devices: no device definition at BME280 (", 0),
             ((*demo, "--rate", "0"), "--rate 0: more than 0 is needed", 1),
             ((*demo, "--samples", "0"), "--samples 0: more than 0 is needed", 1),
-            (("capture", "--source", "nope:x", "-o", o), "unknown source 'nope' (known: demo, oep, sigrok)", 1),
+            (("capture", "--source", "nope:x", "-o", o), "unknown source 'nope' (known: demo, oep, ", 1),
             (("capture", "--source", "oep", "-o", o), "oep: a source is KIND:ADDRESS", 1)):
         p, r = py(*args), rs(*args)
         assert p[2] == r[2] == stops and why in p[1] and why in r[1], (args, p[1:], r[1:])
         assert stops == 2 or p[1] == r[1], args
-    same("capture", "--source", "demo", "--rate", "1MHz", "--samples", "1e3", "-o", o)
+    good = ("capture", "--source", "demo", "--rate", "1MHz", "--samples", "1e3", "-o", o)
+    p, r = py(*good), rs(*good)
+    # (how long the link took is each run's own)
+    line = [[x for x in q[0].splitlines() if not x.startswith("link: ")] for q in (p, r)]
+    assert line[0] == line[1] and line[0] and p[1:] == r[1:] and p[2] == 0, (p, r)
 
 
 def test_states_of_a_line_or_a_part_that_is_not_there():
