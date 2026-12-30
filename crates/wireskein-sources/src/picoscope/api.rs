@@ -159,6 +159,18 @@ impl Series {
     pub(super) fn fifty(&self) -> bool {
         self.later || self.prefix == OLD_6000
     }
+    /// The middle of its inputs' ranges can be another voltage than 0.
+    pub(super) fn offsets(&self) -> bool {
+        !self.first() && self.prefix != OLD_4000
+    }
+    /// This one has the 20 MHz limit of its inputs' bandwidth (as the guides say: the 3400 and the 3000D, every 5000).
+    pub(super) fn limits(&self, variant: &str) -> bool {
+        match self.prefix {
+            "ps3000a" => variant.starts_with("34") || variant.get(4..5) == Some("D"),
+            "ps5000a" => true,
+            _ => self.later,
+        }
+    }
     /// The most samples a second it streams with so many inputs on (eight digital lines are one).
     pub(super) fn streams(&self, inputs: usize) -> u64 {
         if self.first() {
@@ -193,6 +205,8 @@ fn status(code: u32) -> String {
         INVALID_TIMEBASE => "a sampling rate it does not take with these lines",
         0x0F => "a voltage range it does not have",
         0x10 => "a channel it does not have",
+        0x50 => "a middle of the range it does not take (offset)",
+        0x10D | 0x10E => "it has no such bandwidth limit",
         0x14 => "its stream failed",
         0x1C => "its stream's buffer is full",
         TOO_MANY_SAMPLES => "more samples than its memory holds",
@@ -523,6 +537,20 @@ impl Drop for Unit {
     }
 }
 
+/// How an analog input is turned on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Input {
+    /// 0: AC, 1: DC, 50: DC into 50 ohms
+    pub(super) coupling: i32,
+    /// its range by number and by its volts
+    pub(super) range: i32,
+    pub(super) volts: f64,
+    /// the volts added to it before it is sampled
+    pub(super) add: f64,
+    /// limited to 20 MHz (None: it has no such limit)
+    pub(super) limited: Option<bool>,
+}
+
 /// What `RunBlock` waits for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Trigger {
@@ -580,9 +608,32 @@ impl Unit {
         let got = call!(self.api, "SetDeviceResolution", self.h => i16, which => i32);
         self.api.done("setting its resolution", got)
     }
-    /// An analog input on (its coupling 0: AC, 1: DC, 50: DC into 50 ohms, its range by number and by its volts) or
-    /// off.
-    pub(super) fn channel(&self, ch: i32, on: Option<(i32, i32, f64)>) -> Result<()> {
+    /// The least and the most volts that can be added to an input so turned on (None: it does not say).
+    pub(super) fn adds(&self, i: &Input) -> Result<Option<(f64, f64)>> {
+        if self.api.series.prefix == "psospa" {
+            return Ok(None);
+        }
+        let what = "asking the middles a range can have";
+        if self.api.series.later {
+            let (mut most, mut least) = (0f64, 0f64);
+            let got = call!(self.api, "GetAnalogueOffsetLimits", self.h => i16, i.range => i32, i.coupling => i32,
+                &mut most => *mut f64, &mut least => *mut f64);
+            self.api.done(what, got)?;
+            return Ok(Some((least, most)));
+        }
+        let coupling = if self.api.series.prefix == OLD_6000 {
+            i.coupling.min(2)
+        } else {
+            i.coupling
+        };
+        let (mut most, mut least) = (0f32, 0f32);
+        let got = call!(self.api, "GetAnalogueOffset", self.h => i16, i.range => i32, coupling => i32,
+            &mut most => *mut f32, &mut least => *mut f32);
+        self.api.done(what, got)?;
+        Ok(Some((least as f64, most as f64)))
+    }
+    /// An analog input on or off.
+    pub(super) fn channel(&self, ch: i32, on: Option<Input>) -> Result<()> {
         let what = || {
             format!(
                 "turning {} {}",
@@ -590,44 +641,61 @@ impl Unit {
                 if on.is_some() { "on" } else { "off" }
             )
         };
+        let off = Input {
+            coupling: 1,
+            range: 8,
+            volts: 5.0,
+            add: 0.0,
+            limited: None,
+        };
+        let Input {
+            coupling,
+            range,
+            volts,
+            add,
+            limited,
+        } = on.unwrap_or(off);
         if self.first() {
-            let (coupling, range, _) = on.unwrap_or((1, 8, 5.0));
             let got = first!(self.api, "_set_channel", self.h => i16, ch as i16 => i16, on.is_some() as i16 => i16,
                 coupling as i16 => i16, range as i16 => i16);
             return self.well(&what(), got);
         }
         if self.api.series.later {
-            let got = match on {
-                None => call!(self.api, "SetChannelOff", self.h => i16, ch => i32),
-                // (0 V of offset, its whole bandwidth)
-                Some((coupling, _, volts)) if self.api.series.prefix == "psospa" => {
-                    let nv = (volts * 1e9).round() as i64;
-                    call!(self.api, "SetChannelOn", self.h => i16, ch => i32, coupling => i32, -nv => i64, nv => i64,
-                        X1_NV => i32, 0.0 => f64, 0 => i32)
-                }
-                Some((coupling, range, _)) => {
-                    call!(self.api, "SetChannelOn", self.h => i16, ch => i32, coupling => i32, range => i32,
-                        0.0 => f64, 0 => i32)
-                }
+            // (0: its whole bandwidth)
+            let band = if limited == Some(true) { 20_000_000 } else { 0 };
+            let got = if on.is_none() {
+                call!(self.api, "SetChannelOff", self.h => i16, ch => i32)
+            } else if self.api.series.prefix == "psospa" {
+                let nv = (volts * 1e9).round() as i64;
+                call!(self.api, "SetChannelOn", self.h => i16, ch => i32, coupling => i32, -nv => i64, nv => i64,
+                    X1_NV => i32, add => f64, band => i32)
+            } else {
+                call!(self.api, "SetChannelOn", self.h => i16, ch => i32, coupling => i32, range => i32,
+                    add => f64, band => i32)
             };
             return self.api.done(&what(), got);
         }
-        let (coupling, range, _) = on.unwrap_or((1, 8, 5.0));
         let on16 = on.is_some() as i16;
         let got = match self.api.series.prefix {
             OLD_4000 => call!(self.api, "SetChannel", self.h => i16, ch => i32, on16 => i16, coupling as i16 => i16,
                 range => i32),
             // (its number of 50 ohms: 2; its whole bandwidth)
             OLD_6000 => call!(self.api, "SetChannel", self.h => i16, ch => i32, on16 => i16, coupling.min(2) => i32,
-                range => i32, 0.0 => f32, 0 => i32),
+                range => i32, add as f32 => f32, 0 => i32),
             _ => call!(self.api, "SetChannel", self.h => i16, ch => i32, on16 => i16, coupling => i32, range => i32,
-                0.0 => f32),
+                add as f32 => f32),
         };
         if on.is_none() {
             // (C and D of one on USB power alone cannot even be turned off)
             return Ok(());
         }
-        self.api.done(&what(), got)
+        self.api.done(&what(), got)?;
+        let Some(limited) = limited else { return Ok(()) };
+        let got = call!(self.api, "SetBandwidthFilter", self.h => i16, ch => i32, limited as i32 => i32);
+        if limited {
+            self.api.done("limiting its bandwidth", got)?;
+        }
+        Ok(())
     }
     /// Eight digital lines on (the volts between 0 and 1) or off.
     pub(super) fn port(&self, port: i32, on: Option<f64>) -> Result<()> {

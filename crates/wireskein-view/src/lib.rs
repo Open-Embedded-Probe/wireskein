@@ -117,6 +117,7 @@ pub mod text;
 pub mod text_checks;
 pub mod text_findings;
 pub mod text_more;
+pub mod text_options;
 pub mod text_range;
 pub mod text_ribbon;
 pub mod text_setup;

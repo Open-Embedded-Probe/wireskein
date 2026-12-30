@@ -275,6 +275,8 @@ wireskein capture --source picoscope: --analog V=A --rate 10M --samples 2k --tri
 | Models | By their numbers: 2104 to 2208, 3204 to 3206, 3224, 3424, 3425 and every later 3000, 4223 to 4227, 4262, 4423, 4424 and the 4000A but the 4444, the 5000 of letters (5242A and on), 6402 to 6407 and the 6000E. PicoSDK has a library for each generation, and `picoscope:` finds the right one itself |
 | Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, and 100 and 200 on some; not every model has every one). A 6407 has ±0.1 V alone. A voltage past the range is cut there, and the command line says so after the capture |
 | Probe | 1x. `?probe=10` for a 10x probe on every input, `?probe_A=10` for one on that input (1, 10, 20, 100, 1000). The voltages are recorded, and a trigger's volts given, as they are at the probe's tip. The range stays the input's own: ±5 V is ±50 V at the tip of a 10x probe. For a 3.3 V or 5 V signal `?probe=10&range=1` (±10 V at the tip) is finer |
+| Middle of the range | 0 V. `?offset=1.65` moves every input's range to lie around another voltage, `?offset_A=1.65` one input's. For a signal of 0 to 3.3 V, `?range=2&offset=1.65` takes -0.35 to 3.65 V, 2.5 times as finely as the ±5 V range. The voltages are recorded as they really are all the same. With a probe it is the voltage at the tip. How far the middle can go depends on the range and the model; past that the capture is refused with what it can be. Not on the 4000 series without an A, nor on a 2104 to 2205A, 3204 to 3206, 3224, 3424 or 3425 |
+| Bandwidth limit | `?bandwidth_limit` turns on the scope's own filter, which takes out what is faster than 20 MHz: the fine noise on a bus's signals. Leave it off to look at how fast an edge is, or at ringing. On a 5000, 3400, 3000D, 3000E and 6000E |
 | Coupling | DC. `?coupling=ac` takes out the steady part. On a 3000E, a 6000 and a 6000E `?coupling=dc50` is DC into 50 Ω (up to ±5 V on a 6000; a 6407 has nothing else) |
 | Bits a value | What the model has (8, or 12 to 16 on the high-resolution ones). On some, more with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 (on two inputs) and 16 (on one), a 6000E 10 and 12, a 3000E 10 |
 | Threshold (logic lines) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
@@ -288,7 +290,7 @@ Samples a stream lost are reported. PicoSDK tells little of them, so WireSkein c
 
 One with four inputs (a 3405D) may have no `C` and `D` on USB power alone: connect the power supply that came with it to use all four.
 
-In the app the scope is in the list of devices, and the range, the probe, the coupling and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
+In the app the scope is in the list of devices, and the range and its middle, the probe, the coupling, the bandwidth limit and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
 
 **How far it is checked**: against stand-in libraries made from the published programmer's guides (for the 3000E, whose guide could not be had, from [the Python wrappers Pico publishes](https://github.com/picotech/pyPicoSDK)), not yet with a real scope or PicoSDK itself.
 

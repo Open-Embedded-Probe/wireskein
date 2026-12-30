@@ -1532,10 +1532,9 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
     ui.strong(t(cx, "cap.options"));
     egui::Grid::new("cap-options").num_columns(3).show(ui, |ui| {
         for o in &f.options {
-            let key = format!("opt.{}", o.key);
-            let label = wireskein_view::text::tr(&key, cx.s.lang);
-            let label = if label == key { o.label.as_str() } else { label };
-            ui.label(label).on_hover_text(&o.help);
+            let said = |words| wireskein_view::text_options::option_words(words, cx.s.lang);
+            let (help, unit) = (said(&o.help), said(&o.unit));
+            ui.label(said(&o.label)).on_hover_text(&*help);
             let set = s.options.get(&o.key);
             let cur = set.unwrap_or(&o.default);
             let put = |v: Value| K::SetOption {
@@ -1549,28 +1548,32 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
                         cmds.push(put(json!(b)));
                     }
                 }
+                // (none given: said so, not shown as the least there is; pressed, a number to change)
+                OptionKind::Int { .. } | OptionKind::Float { .. } if cur.is_null() => {
+                    if ui
+                        .small_button(t(cx, "cap.option_default"))
+                        .on_hover_text(&*help)
+                        .clicked()
+                    {
+                        cmds.push(put(match &o.kind {
+                            OptionKind::Float { min, .. } => json!(min.max(0.0)),
+                            OptionKind::Int { min, .. } => json!((*min).max(0)),
+                            _ => Value::Null,
+                        }));
+                    }
+                }
                 OptionKind::Int { min, max } => {
-                    if cur.is_null() {
-                        if ui
-                            .small_button(t(cx, "cap.option_default"))
-                            .on_hover_text(&o.help)
-                            .clicked()
-                        {
-                            cmds.push(put(json!((*min).max(0))));
-                        }
-                    } else {
-                        let mut n = cur.as_i64().unwrap_or(*min);
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut n)
-                                    .clamp_existing_to_range(false)
-                                    .range(*min..=*max)
-                                    .suffix(format!(" {}", o.unit)),
-                            )
-                            .changed()
-                        {
-                            cmds.push(put(json!(n)));
-                        }
+                    let mut n = cur.as_i64().unwrap_or(*min);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut n)
+                                .clamp_existing_to_range(false)
+                                .range(*min..=*max)
+                                .suffix(format!(" {unit}")),
+                        )
+                        .changed()
+                    {
+                        cmds.push(put(json!(n)));
                     }
                 }
                 OptionKind::Float { min, max } => {
@@ -1580,8 +1583,9 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
                             egui::DragValue::new(&mut x)
                                 .clamp_existing_to_range(false)
                                 .range(*min..=*max)
-                                .speed((max - min) / 1000.0)
-                                .suffix(format!(" {}", o.unit)),
+                                // (a hundredth of what it is, that a wide range does not make it jump)
+                                .speed(((max - min) / 1000.0).min(x.abs().max(1.0) / 100.0))
+                                .suffix(format!(" {unit}")),
                         )
                         .changed()
                     {
@@ -1608,7 +1612,7 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut text)
                             .desired_width(160.0)
-                            .hint_text(&o.unit),
+                            .hint_text(&*unit),
                     );
                     if r.changed() {
                         let v: Vec<Value> = text

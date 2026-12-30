@@ -35,6 +35,9 @@ struct Stand {
     captures: u64,
     room_of: Option<u64>,
     part: u64,
+    /// the volts added to each input, and what its bandwidth is limited to (0: it is not)
+    adds: [f64; INPUTS],
+    bands: [i32; INPUTS],
     /// the test that opened it, by its thread
     by: Option<std::thread::ThreadId>,
 }
@@ -178,7 +181,7 @@ impl Stand {
     fn sample(&self, source: i32, k: i64) -> i16 {
         let volts = |v: f64, ch: usize| {
             let range = RANGES[self.analog[ch].expect("on").1 as usize].1;
-            (v / range).clamp(-1.0, 1.0) * self.full() as f64
+            ((v + self.adds[ch]) / range).clamp(-1.0, 1.0) * self.full() as f64
         };
         match source {
             1 => volts(2.5, 1).round() as i16,
@@ -259,8 +262,35 @@ unsafe extern "system" fn resolution(h: i16, which: i32) -> u32 {
     0
 }
 unsafe extern "system" fn channel(h: i16, ch: i32, on: i16, coupling: i32, range: i32, offset: f32) -> u32 {
-    assert_eq!(offset, 0.0);
-    with(h, |s| s.analog[ch as usize] = (on != 0).then_some((coupling, range)));
+    with(h, |s| {
+        s.analog[ch as usize] = (on != 0).then_some((coupling, range));
+        s.adds[ch as usize] = offset as f64;
+    });
+    0
+}
+/// (as far as 2.5 V with the ranges up to 2 V, 20 V with the others)
+unsafe extern "system" fn adds(h: i16, range: i32, coupling: i32, most: *mut f32, least: *mut f32) -> u32 {
+    assert!((0..14).contains(&range) && matches!(coupling, 0..=2));
+    let far = match with(h, |s| s.variant) {
+        "2206BMSO" => 0.0,
+        _ if range < 8 => 2.5,
+        _ => 20.0,
+    };
+    unsafe { (*most, *least) = (far, -far) };
+    0
+}
+unsafe extern "system" fn adds6(h: i16, range: i32, coupling: i32, most: *mut f64, least: *mut f64) -> u32 {
+    let (mut a, mut b) = (0.0, 0.0);
+    let got = unsafe { adds(h, range, coupling.min(2), &mut a, &mut b) };
+    unsafe { (*most, *least) = (a as f64, b as f64) };
+    got
+}
+unsafe extern "system" fn band(h: i16, ch: i32, band: i32) -> u32 {
+    with(h, |s| {
+        // (the first 3000 of the A API but the 3400 have none)
+        assert!(s.variant != "3206B" && s.analog[ch as usize].is_some());
+        s.bands[ch as usize] = [0, 20_000_000][band as usize];
+    });
     0
 }
 unsafe extern "system" fn port(h: i16, port: i32, on: i16, level: i16) -> u32 {
@@ -662,8 +692,9 @@ unsafe extern "system" fn channel_40(h: i16, ch: i32, on: i16, dc: i16, range: i
     0
 }
 unsafe extern "system" fn channel_60(h: i16, ch: i32, on: i16, kind: i32, range: i32, offset: f32, band: i32) -> u32 {
-    assert_eq!((offset, band), (0.0, 0));
+    assert_eq!(band, 0);
     with(h, |s| {
+        s.adds[ch as usize] = offset as f64;
         if on != 0 && s.variant == "6407" && (kind, range) != (2, 3) {
             return 0x0F;
         }
@@ -771,6 +802,7 @@ fn find_older(series: &str, f: &str) -> Option<*const c_void> {
         ("ps6000", "EnumerateUnits") => at!(enumerate::<OLD6>, I, C, I),
         ("ps6000", "OpenUnit") => at!(open::<OLD6>, I, *const c_char),
         ("ps6000", "SetChannel") => at!(channel_60, i16, i32, i16, i32, i32, f32, i32),
+        ("ps6000", "GetAnalogueOffset") => at!(adds, i16, i32, i32, *mut f32, *mut f32),
         ("ps6000", "GetTimebase2") => at!(timebase_60, i16, u32, u32, *mut f32, i16, *mut u32, u32),
         ("ps6000", "RunBlock") => at!(run_60, i16, u32, u32, u32, i16, *mut i32, u32, V, V),
         ("ps6000", "SetDataBuffer") => at!(room_60, i16, i32, I, u32, i32),
@@ -794,8 +826,10 @@ unsafe extern "system" fn open6(h: *mut i16, serial: *const c_char, resolution: 
     opened(6, h, serial)
 }
 unsafe extern "system" fn channel6(h: i16, ch: i32, coupling: i32, range: i32, offset: f64, band: i32) -> u32 {
-    assert_eq!((offset, band), (0.0, 0));
-    with(h, |s| s.analog[ch as usize] = Some((coupling, range)));
+    with(h, |s| {
+        s.analog[ch as usize] = Some((coupling, range));
+        (s.adds[ch as usize], s.bands[ch as usize]) = (offset, band);
+    });
     0
 }
 unsafe extern "system" fn channel_e3(
@@ -808,9 +842,12 @@ unsafe extern "system" fn channel_e3(
     offset: f64,
     band: i32,
 ) -> u32 {
-    assert_eq!((offset, band, kind, least), (0.0, 0, 1, -most));
+    assert_eq!((kind, least), (1, -most));
     let range = RANGES.iter().position(|r| (r.1 * 1e9).round() as i64 == most).unwrap();
-    with(h, |s| s.analog[ch as usize] = Some((coupling, range as i32)));
+    with(h, |s| {
+        s.analog[ch as usize] = Some((coupling, range as i32));
+        (s.adds[ch as usize], s.bands[ch as usize]) = (offset, band);
+    });
     0
 }
 unsafe extern "system" fn channel_off(h: i16, ch: i32) -> u32 {
@@ -957,6 +994,7 @@ fn find_later(series: &str, f: &str) -> Option<*const c_void> {
     Some(match (series, f) {
         ("psospa", "EnumerateUnits") => at!(enumerate::<E3>, I, C, I),
         ("psospa", "OpenUnit") => at!(open_e3, I, *const c_char, i32, V),
+        ("ps6000a", "GetAnalogueOffsetLimits") => at!(adds6, i16, i32, i32, *mut f64, *mut f64),
         ("psospa", "SetChannelOn") => at!(channel_e3, i16, i32, i32, i64, i64, i32, f64, i32),
         ("psospa", "SetDigitalPortOn") => at!(port_e3, i16, i32, f64),
         ("psospa", "SetDataBuffer") => at!(room_e3, i16, i32, V, i64, i32, u64, u32, i32),
@@ -1179,6 +1217,8 @@ fn find(name: &str) -> Option<*const c_void> {
         (_, "CloseUnit") => at!(close, i16),
         (_, "GetUnitInfo") => at!(info, i16, C, i16, I, u32),
         (_, "SetChannel") => at!(channel, i16, i32, i16, i32, i32, f32),
+        (_, "GetAnalogueOffset") => at!(adds, i16, i32, i32, Ns, Ns),
+        ("ps3000a" | "ps5000a", "SetBandwidthFilter") => at!(band, i16, i32, i32),
         (_, "SetDigitalPort") => at!(port, i16, i32, i16, i16),
         (_, "MaximumValue") => at!(full, i16, I),
         ("ps2000a", "GetTimebase2") => at!(timebase2::<2>, i16, u32, i32, Ns, i16, *mut i32, u32),
@@ -1468,6 +1508,84 @@ fn an_inputs_range_its_coupling_and_its_bits_are_the_addresss_or_the_requests() 
 }
 
 #[test]
+fn the_middle_of_a_range_is_a_voltage_of_its_own_and_the_bandwidth_is_limited() {
+    // -1 V and 2 V in a range of ±2 V around 0.5 V (B: 2.5 V steady, around 0 V)
+    let mut d = device("T5/two?range=2&offset_A=0.5&B=5&bandwidth_limit");
+    let mut r = request(&[], &["A", "B"], 1_000_000, 1000);
+    trigger(&mut r, "A", "rise", Some(1.5));
+    r.pretrigger = Some(100);
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    let s = last("T5/two");
+    assert_eq!((s.adds[0], s.adds[1]), (-0.5, 0.0));
+    assert_eq!(s.bands[..2], [20_000_000; 2]);
+    // (1 V above the middle: half way to the top of the range)
+    assert_eq!(s.simple, Some((0, FULL / 2, 2)));
+    let at = |c: usize, k| volt(&got.channels[c], k);
+    for (is, v) in [(at(0, 0), -1.0), (at(0, 200), 2.0), (at(1, 0), 2.5)] {
+        assert!((is - v).abs() < 2e-4, "{is} {v}");
+    }
+    let probe = &got.meta["probe"];
+    assert_eq!(probe["range_v"], json!({"A": 2.0, "B": 5.0}));
+    assert_eq!(probe["offset_v"], json!({"A": 0.5, "B": 0.0}));
+    assert_eq!(probe["bandwidth_limit_hz"], json!(20_000_000));
+    assert!(got.meta.get("capture_notes").is_none());
+
+    // through a 10x probe it is at the tip, as the range is; past it, said as it is there; a small range's too
+    let mut d = device("T3/four?probe=10");
+    let mut r = request(&[], &["A"], 1_000_000, 1000);
+    r.set_option("range_a", &json!("0.2")).unwrap();
+    r.set_option("offset_a", &json!(1.0)).unwrap();
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    let s = last("T3/four");
+    assert!((s.adds[0] + 0.1).abs() < 1e-6 && s.bands[0] == 0);
+    assert!((volt(&got.channels[0], 0) - 3.0).abs() < 1e-3);
+    let note = got.meta["capture_notes"][0].as_str().unwrap();
+    assert!(
+        note.starts_with("A: went past -1 to 3 V, the range of A with its 10x probe"),
+        "{note}"
+    );
+
+    // the later form's take both with the input
+    for (of, volts) in [
+        ("T6/bare?A=2&offset=0.5&bandwidth_limit", 2.0),
+        ("E3/mso?A=2&offset=0.5&bandwidth_limit=true", 2.0),
+    ] {
+        let r = request(&[], &["A"], 1_000_000, 1000);
+        let got = device(of).capture(&r, &Ctl::new()).unwrap();
+        let s = last(of.split_once('?').unwrap().0);
+        assert_eq!((s.adds[0], s.bands[0]), (-0.5, 20_000_000), "{of}");
+        assert!((volt(&got.channels[0], 0) - volts).abs() < 2e-4, "{of}");
+    }
+
+    // one past what the range allows, one without it, one without the limit
+    let why = |of: &str, set: &[(&str, Value)]| {
+        let mut r = request(&[], &["A"], 1_000_000, 1000);
+        for (k, v) in set {
+            r.set_option(k, v).unwrap();
+        }
+        trigger(&mut r, "A", "rise", Some(9.0));
+        device(of).capture(&r, &Ctl::new()).err().unwrap().to_string()
+    };
+    assert_eq!(
+        why("T5/two?A=2&offset=5", &[]),
+        "picoscope: offset_A=5: with a range of ±2 V its middle can be -2.5 to 2.5 V"
+    );
+    assert!(why("T2/mso?offset=1", &[]).contains("around 0 V"));
+    assert!(why("T5/two?A=2&offset=2", &[]).contains("past the input's range (0 to 4 V)"));
+    let has = |of: &str, k: &str| device(of).caps().unwrap().options.iter().any(|o| o.key == k);
+    assert!(has("T3/four", LIMIT) && has("T5/two", LIMIT) && !has("T3/plain", LIMIT) && !has("T2/mso", LIMIT));
+    assert!(has("T3/plain", "offset_a") && !has("OLD4/four", "offset_a"));
+    for bad in [
+        "T5/two?offset=",
+        "T5/two?offset=x",
+        "T5/two?offset_I=1",
+        "T5/two?bandwidth_limit=5",
+    ] {
+        assert!(pico().open(bad, &Open::new("test")).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn what_it_cannot_take_is_refused_and_a_trigger_that_does_not_come_ends_it() {
     let why = |of: &str, r: &Request| device(of).capture(r, &Ctl::new()).err().unwrap().to_string();
     // more than it takes with both ports on, though the lines are few
@@ -1497,10 +1615,18 @@ fn the_clocks_nearest_setting_is_found_at_any_rate() {
     assert_eq!((s.analog, s.ports.len()), (2, 0));
     s.turn(
         &On {
-            analog: vec![(0, 8)],
+            analog: vec![(
+                0,
+                Input {
+                    coupling: 1,
+                    range: 8,
+                    volts: 5.0,
+                    add: 0.0,
+                    limited: None,
+                },
+            )],
             ports: vec![],
         },
-        1,
         LEVEL,
     )
     .unwrap();

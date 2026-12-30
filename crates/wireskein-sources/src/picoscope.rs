@@ -1,4 +1,4 @@
-//! `picoscope:[SERIAL][?A=2&probe=10&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 3000E, 4000, 4000A, 5000, 6000 or
+//! `picoscope:[SERIAL][?A=2&offset=1.65&probe=10&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 3000E, 4000, 4000A, 5000, 6000 or
 //! 6000E series, through PicoSDK, the maker's library, which the user installs (`api`): its analog inputs `A` to `D` (`H` on one of
 //! eight) and, on one with digital lines (an MSO, a 6000E with its pods), `D0` to `D15`.
 //!
@@ -12,7 +12,7 @@ mod stream;
 use crate::library::samples;
 use crate::scope::rate_of;
 use crate::sigrok::ANALOG_ZERO;
-use api::{Api, Timebase, Trigger, Unit};
+use api::{Api, Input, Timebase, Trigger, Unit};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -61,6 +61,8 @@ const AT_ONCE: usize = 1 << 20;
 /// in whole nanovolts; where rounding that would change the volts (the small ranges), steps of 0.1 µV in 32 bits.
 struct Kept {
     width: u32,
+    /// the value kept of a count of 0, and that of 0 V
+    of_0: i64,
     zero: i64,
     scale_nv: i64,
     /// steps a count
@@ -68,11 +70,18 @@ struct Kept {
 }
 
 impl Kept {
-    fn of(range: f64, full: f64) -> Kept {
+    /// `middle`: the volts at a count of 0.
+    fn of(range: f64, middle: f64, full: f64) -> Kept {
+        let mut k = Kept::around_0(range, full);
+        k.zero -= (middle * 1e9 / k.scale_nv as f64).round() as i64;
+        k
+    }
+    fn around_0(range: f64, full: f64) -> Kept {
         let count_nv = range * 1e9 / full;
         if count_nv >= 5000.0 {
             Kept {
                 width: 16,
+                of_0: 1 << 15,
                 zero: 1 << 15,
                 scale_nv: count_nv.round() as i64,
                 by: 1.0,
@@ -80,6 +89,7 @@ impl Kept {
         } else {
             Kept {
                 width: 32,
+                of_0: ANALOG_ZERO,
                 zero: ANALOG_ZERO,
                 scale_nv: 100,
                 by: count_nv / 100.0,
@@ -88,7 +98,7 @@ impl Kept {
     }
     fn add(&self, from: &[i16], to: &mut Vec<u8>) {
         let (n, of) = (self.width as usize / 8, |v: &i16| {
-            (*v as f64 * self.by).round() as i64 + self.zero
+            (*v as f64 * self.by).round() as i64 + self.of_0
         });
         for v in from {
             to.extend_from_slice(&of(v).to_le_bytes()[..n]);
@@ -125,17 +135,30 @@ fn probe_key(ch: usize) -> String {
     format!("probe_{}", (b'a' + ch as u8) as char)
 }
 
+fn offset_key(ch: usize) -> String {
+    format!("offset_{}", (b'a' + ch as u8) as char)
+}
+
+const LIMIT: &str = "bandwidth_limit";
+/// The most volts the middle of a range is asked for at (a probe's tip has more than its input).
+const MIDDLE: f64 = 100_000.0;
+
 fn parse_address(address: &str) -> Result<Address> {
     let (serial, how) = address.split_once('?').unwrap_or((address, ""));
     let mut set = Map::new();
     let bad = |o: &str, of: &[&str]| Error::Value(format!("picoscope:{address}: {o}: one of {}", of.join(", ")));
     let ranges: Vec<&str> = RANGES.iter().map(|r| r.0).collect();
-    let (mut every, mut probes) = (None, None);
+    let (mut every, mut probes, mut middles) = (None, None, None);
     for o in how.split('&').filter(|o| !o.is_empty()) {
         let (key, v) = o.split_once('=').unwrap_or((o, ""));
         let one = |of: &[&str]| -> Result<Value> {
             let v = v.to_ascii_lowercase();
             of.contains(&v.as_str()).then(|| json!(v)).ok_or_else(|| bad(o, of))
+        };
+        let volts = || -> Result<Value> {
+            let n = v.parse::<f64>().ok().filter(|n| n.abs() <= MIDDLE);
+            n.map(|n| json!(n))
+                .ok_or_else(|| Error::Value(format!("picoscope:{address}: {o}: a voltage")))
         };
         match key {
             "range" => every = Some(one(&ranges)?),
@@ -147,6 +170,19 @@ fn parse_address(address: &str) -> Result<Address> {
                 let ch = key.strip_prefix("probe_").and_then(input).unwrap_or(0);
                 set.insert(probe_key(ch), one(&PROBES)?);
             }
+            "offset" => middles = Some(volts()?),
+            _ if key.strip_prefix("offset_").and_then(input).is_some() => {
+                let ch = key.strip_prefix("offset_").and_then(input).unwrap_or(0);
+                set.insert(offset_key(ch), volts()?);
+            }
+            LIMIT => {
+                let v = if v.is_empty() {
+                    json!("true")
+                } else {
+                    one(&["true", "false"])?
+                };
+                set.insert(LIMIT.into(), json!(v == "true"));
+            }
             "coupling" => {
                 set.insert("coupling".into(), one(&COUPLING.map(|c| c.0))?);
             }
@@ -155,13 +191,18 @@ fn parse_address(address: &str) -> Result<Address> {
             }
             _ => {
                 return Err(Error::Value(format!(
-                    "picoscope:{address}: {o} is not known (range=5: every input's volts, A=0.5: one's; probe=10: a 10x \
-                     probe on every input, probe_A=10: on one; coupling=ac; bits=12)"
+                    "picoscope:{address}: {o} is not known (range=5: every input's volts, A=0.5: one's; offset=1.65: the \
+                     middle of every range, offset_A=1.65: of one; probe=10: a 10x probe on every input, probe_A=10: \
+                     on one; coupling=ac; bandwidth_limit; bits=12)"
                 )));
             }
         }
     }
-    for (key, v) in [(range_key as fn(usize) -> String, every), (probe_key, probes)] {
+    for (key, v) in [
+        (range_key as fn(usize) -> String, every),
+        (probe_key, probes),
+        (offset_key, middles),
+    ] {
         for ch in 0..INPUTS {
             if let Some(v) = &v {
                 set.entry(key(ch)).or_insert_with(|| v.clone());
@@ -292,8 +333,8 @@ fn digital(id: &str) -> Result<usize> {
 
 /// What a capture turns on.
 struct On {
-    /// (the input, its range)
-    analog: Vec<(usize, usize)>,
+    /// (the input, how it is on)
+    analog: Vec<(usize, Input)>,
     ports: Vec<usize>,
 }
 
@@ -318,6 +359,8 @@ struct SetUp {
     ranges: [usize; INPUTS],
     /// what the probe on each divides by
     probes: [f64; INPUTS],
+    /// the volts in the middle of each range, at the probe's tip
+    middles: [f64; INPUTS],
     /// the count its ranges' volts are
     full: f64,
     coupling: String,
@@ -327,11 +370,22 @@ struct SetUp {
 impl SetUp {
     /// How the voltages of an input are kept.
     fn kept(&self, id: &str) -> Kept {
-        Kept::of(self.most(input(id).unwrap_or(0)), self.full)
+        let ch = input(id).unwrap_or(0);
+        Kept::of(self.most(ch), self.middles[ch], self.full)
     }
-    /// The volts an input takes, at its probe's tip.
+    /// The volts an input takes to either side of its range's middle, at its probe's tip.
     fn most(&self, ch: usize) -> f64 {
         RANGES[self.ranges[ch]].1 * self.probes[ch]
+    }
+    /// From where to where that is, in words.
+    fn takes(&self, ch: usize) -> String {
+        let (most, middle) = (self.most(ch), self.middles[ch]);
+        if middle == 0.0 {
+            return format!("±{most} V");
+        }
+        // (as many digits as tell: 1.65 - 2 is -0.35)
+        let round = |v: f64| (v * 1e6).round() / 1e6;
+        format!("{} to {} V", round(middle - most), round(middle + most))
     }
 }
 
@@ -409,6 +463,41 @@ impl Scope {
         })
     }
 
+    /// An input so turned on, checked against what the scope allows.
+    fn turned(&self, ch: usize, set: Input, probe: f64) -> Result<Input> {
+        if set.add == 0.0 {
+            return Ok(set);
+        }
+        let id = (b'A' + ch as u8) as char;
+        let none = || {
+            Err(Error::Value(format!(
+                "picoscope: offset_{id}: this one's ranges are around 0 V"
+            )))
+        };
+        if !self.unit.api.series.offsets() {
+            return none();
+        }
+        let Some((least, most)) = self.unit.adds(&set)? else {
+            return Ok(set);
+        };
+        if least == 0.0 && most == 0.0 {
+            return none();
+        }
+        // (a hair past them is the rounding of theirs)
+        let hair = 1e-6 * set.volts;
+        if set.add < least - hair || set.add > most + hair {
+            let tip = |v: f64| (-v * probe * 1e4).round() / 1e4;
+            return Err(Error::Value(format!(
+                "picoscope: offset_{id}={}: with a range of ±{} V its middle can be {} to {} V",
+                tip(set.add),
+                set.volts * probe,
+                tip(most),
+                tip(least)
+            )));
+        }
+        Ok(set)
+    }
+
     /// Its inputs are of ±0.1 V into 50 ohms, and nothing else.
     fn one_way(&self) -> bool {
         self.variant.starts_with("6407")
@@ -419,8 +508,20 @@ impl Scope {
         let asked = req.and_then(|r| r.options.get(key)).or(self.set.get(key));
         asked.and_then(|v| v.as_str()).unwrap_or(else_).to_string()
     }
+    /// The same of the middle of a range.
+    fn middle(&self, req: Option<&Request>, ch: usize) -> f64 {
+        let key = offset_key(ch);
+        let asked = req.and_then(|r| r.options.get(&key)).or(self.set.get(&key));
+        asked.and_then(|v| v.as_f64()).unwrap_or(0.0)
+    }
+    /// The same of the limit of its bandwidth (None: it has none).
+    fn limited(&self, req: Option<&Request>) -> Option<bool> {
+        let asked = req.and_then(|r| r.options.get(LIMIT)).or(self.set.get(LIMIT));
+        let has = self.unit.api.series.limits(&self.variant);
+        has.then(|| asked.and_then(|v| v.as_bool()).unwrap_or(false))
+    }
 
-    fn turn(&self, on: &On, coupling: i32, level: f64) -> Result<()> {
+    fn turn(&self, on: &On, level: f64) -> Result<()> {
         // (off first: some only go together with fewer others)
         for ch in 0..self.analog {
             if !on.analog.iter().any(|a| a.0 == ch) {
@@ -430,9 +531,8 @@ impl Scope {
         for port in self.ports.iter().filter(|p| !on.ports.contains(p)) {
             self.unit.port(*port as i32, None)?;
         }
-        for &(ch, range) in &on.analog {
-            self.unit
-                .channel(ch as i32, Some((coupling, range as i32, RANGES[range].1)))?;
+        for &(ch, input) in &on.analog {
+            self.unit.channel(ch as i32, Some(input))?;
         }
         for &port in &on.ports {
             self.unit.port(port as i32, Some(level))?;
@@ -572,7 +672,12 @@ impl Scope {
             let v = self.chosen(Some(req), &range_key(ch), RANGE);
             RANGES.iter().position(|r| r.0 == v).unwrap_or(8)
         });
-        let probes = std::array::from_fn(|ch| self.chosen(Some(req), &probe_key(ch), "1").parse().unwrap_or(1.0));
+        let probes: [f64; INPUTS] =
+            std::array::from_fn(|ch| self.chosen(Some(req), &probe_key(ch), "1").parse().unwrap_or(1.0));
+        let middles: [f64; INPUTS] = std::array::from_fn(|ch| self.middle(Some(req), ch));
+        let coupling = self.chosen(Some(req), "coupling", "dc");
+        let by = COUPLING.iter().find(|c| c.0 == coupling).map_or(1, |c| c.1);
+        let limited = self.limited(Some(req));
         let mut on = On {
             analog: vec![],
             ports: vec![],
@@ -580,7 +685,14 @@ impl Scope {
         for (_, id, _) in &req.analog {
             let ch = input(id).ok_or_else(|| Error::Value(format!("picoscope: {id}: no analog input")))?;
             if !on.analog.iter().any(|a| a.0 == ch) {
-                on.analog.push((ch, ranges[ch]));
+                let set = Input {
+                    coupling: by,
+                    range: ranges[ch] as i32,
+                    volts: RANGES[ranges[ch]].1,
+                    add: -middles[ch] / probes[ch],
+                    limited,
+                };
+                on.analog.push((ch, self.turned(ch, set, probes[ch])?));
             }
         }
         for (_, id) in &req.channels {
@@ -599,14 +711,13 @@ impl Scope {
         if !bits_of.is_empty() {
             self.unit.resolution(which)?;
         }
-        let coupling = self.chosen(Some(req), "coupling", "dc");
-        let by = COUPLING.iter().find(|c| c.0 == coupling).map_or(1, |c| c.1);
-        self.turn(&on, by, req.threshold_v.unwrap_or(LEVEL))?;
+        self.turn(&on, req.threshold_v.unwrap_or(LEVEL))?;
         let full = self.unit.full(which)? as f64;
         Ok(SetUp {
             on,
             ranges,
             probes,
+            middles,
             full,
             coupling,
             bits,
@@ -624,12 +735,18 @@ impl Scope {
         }
         if !set.on.analog.is_empty() {
             let each = |of: &dyn Fn(usize) -> f64| -> Value {
-                let one = |a: &(usize, usize)| (((b'A' + a.0 as u8) as char).to_string(), json!(of(a.0)));
+                let one = |a: &(usize, Input)| (((b'A' + a.0 as u8) as char).to_string(), json!(of(a.0)));
                 Value::Object(set.on.analog.iter().map(one).collect())
             };
             facts.insert("range_v".into(), each(&|ch| set.most(ch)));
             if set.on.analog.iter().any(|a| set.probes[a.0] != 1.0) {
                 facts.insert("divided_by".into(), each(&|ch| set.probes[ch]));
+            }
+            if set.on.analog.iter().any(|a| set.middles[a.0] != 0.0) {
+                facts.insert("offset_v".into(), each(&|ch| set.middles[ch]));
+            }
+            if set.on.analog.iter().any(|a| a.1.limited == Some(true)) {
+                facts.insert("bandwidth_limit_hz".into(), json!(20_000_000));
             }
             facts.insert("coupling".into(), json!(set.coupling));
             if !self.unit.api.series.bits.is_empty() {
@@ -644,8 +761,8 @@ impl Scope {
                 let ch = input(id)?;
                 (over >> ch & 1 == 1).then(|| {
                     format!(
-                        "{name}: went past ±{} V, the range of {id}{}, and is cut there",
-                        set.most(ch),
+                        "{name}: went past {}, the range of {id}{}, and is cut there",
+                        set.takes(ch),
                         match set.probes[ch] {
                             1.0 => String::new(),
                             by => format!(" with its {by}x probe"),
@@ -715,8 +832,15 @@ impl Device for Scope {
         let usual = RANGES.iter().position(|r| r.0 == usual).unwrap_or(8);
         let ask = |ports: Vec<usize>| -> Result<(RateLimit, Held)> {
             let lines = ports.len().max(1) * 8;
-            let analog = if ports.is_empty() { vec![(0, usual)] } else { vec![] };
-            self.turn(&On { analog, ports }, by, LEVEL)?;
+            let input = Input {
+                coupling: by,
+                range: usual as i32,
+                volts: RANGES[usual].1,
+                add: 0.0,
+                limited: self.limited(None).map(|_| false),
+            };
+            let analog = if ports.is_empty() { vec![(0, input)] } else { vec![] };
+            self.turn(&On { analog, ports }, LEVEL)?;
             let t = self.fastest(1)?;
             let max_hz = rate_of(t.ns * 1e-9)?.round() as u64;
             let held = Held {
@@ -762,6 +886,20 @@ impl Device for Scope {
                  With a 10x probe it is ten times as much at the probe's tip.",
             ));
         }
+        for ch in (0..self.analog).filter(|_| series.offsets()) {
+            options.push(OptionCap::new(
+                &offset_key(ch),
+                &format!("{} middle of the range", (b'A' + ch as u8) as char),
+                OptionKind::Float {
+                    min: -MIDDLE,
+                    max: MIDDLE,
+                },
+                json!(self.middle(None, ch)),
+                "V",
+                "The voltage in the middle of the range, at the probe's tip: 1.65 V with a range of 2 V takes -0.35 to \
+                 3.65 V, a 3.3 V signal in finer steps than a range of 5 V. How far it goes depends on the range.",
+            ));
+        }
         for ch in 0..self.analog {
             let key = probe_key(ch);
             options.push(choice(
@@ -787,6 +925,16 @@ impl Device for Scope {
                 "dc: the voltage as it is; ac: without its steady part."
             },
         ));
+        if series.limits(&self.variant) {
+            options.push(OptionCap::new(
+                LIMIT,
+                "20 MHz bandwidth limit",
+                OptionKind::Bool,
+                json!(self.limited(None).unwrap_or(false)),
+                "",
+                "The scope's own filter: what is faster than 20 MHz, most of it noise, is left out of the voltages.",
+            ));
+        }
         if !series.bits.is_empty() {
             options.push(choice(
                 "bits",
@@ -918,9 +1066,11 @@ impl Scope {
                     let ch = input(id).unwrap_or(0);
                     let most = set.most(ch);
                     let v = req.trigger_volts.unwrap_or(0.0);
-                    if v.abs() > most {
+                    let from = v - set.middles[ch];
+                    if from.abs() > most {
                         return Err(Error::Value(format!(
-                            "trigger {name}:{kind}:{v}: past the input's range (±{most} V)"
+                            "trigger {name}:{kind}:{v}: past the input's range ({})",
+                            set.takes(ch)
                         )));
                     }
                     let how = ["high", "low", "rise", "fall"].iter().position(|k| k == kind);
@@ -930,7 +1080,7 @@ impl Scope {
                             self.variant
                         )));
                     }
-                    Trigger::Analog(ch as i32, (v / most * full).round() as i16, how.unwrap_or(2) as i32)
+                    Trigger::Analog(ch as i32, (from / most * full).round() as i16, how.unwrap_or(2) as i32)
                 }
             }
         };
