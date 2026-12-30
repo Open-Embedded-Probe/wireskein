@@ -1873,7 +1873,7 @@ def _parser():
                     "(SOURCE<TAB>LABEL; --source KIND narrows) and stop")
     cp.add_argument("--source", default=None, help="oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|"
                          "tty:PATH], a serial port, tcp://HOST:PORT), sigrok:<driver>, saleae:[SERIAL] (Logic 2 "
-                         "running, its automation on), scope:HOST[?read=held] (an oscilloscope on the network, as "
+                         "running, its automation on), scope:HOST[?read=held] or scope:usb (an oscilloscope, as "
                          "it is set), picoscope:[SERIAL][?A=2] (PicoSDK installed; A=2: input A takes +-2 V), "
                          "digilent:[SERIAL][?CH1=2.5] (WaveForms installed; input CH1 takes +-2.5 V), "
                          "ikalogic:[SERIAL][?at=HOST:PORT] (ScanaStudio 6 running), ppk2:[SERIAL][?source_v=3.3] "

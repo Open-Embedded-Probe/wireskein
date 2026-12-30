@@ -1233,7 +1233,7 @@
   {
    "name": "list_devices",
    "title": "Devices to record with (no app)",
-   "description": "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture takes) and label. source: only a kind's (oep, sigrok, saleae, picoscope, digilent, ikalogic, ppk2, demo; an oscilloscope and a meter are not listed: scope:HOST, meter:NAME@PORT). The demo device (demo:...) needs no hardware.",
+   "description": "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture takes) and label. source: only a kind's (oep, sigrok, saleae, scope, picoscope, digilent, ikalogic, ppk2, demo; an oscilloscope on the network and a meter are not listed: scope:HOST, meter:NAME@PORT). The demo device (demo:...) needs no hardware.",
    "inputSchema": {
     "type": "object",
     "properties": {

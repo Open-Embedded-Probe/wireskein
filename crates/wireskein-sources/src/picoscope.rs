@@ -1,5 +1,5 @@
-//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 3000E, 4000A, 5000 or 6000E series,
-//! through PicoSDK, the maker's library, which the user installs (`api`): its analog inputs `A` to `D` (`H` on one of
+//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 3000E, 4000, 4000A, 5000, 6000 or
+//! 6000E series, through PicoSDK, the maker's library, which the user installs (`api`): its analog inputs `A` to `D` (`H` on one of
 //! eight) and, on one with digital lines (an MSO, a 6000E with its pods), `D0` to `D15`.
 //!
 //! A capture is one block: the scope fills its memory around its trigger, and that is read out. Every line is sampled
@@ -45,7 +45,7 @@ const INPUTS: usize = 8;
 const RANGE: &str = "5";
 /// The bits a value has, where they are a setting: which of them, by the series (`Series::bits`).
 const BITS: [&str; 6] = ["8", "10", "12", "14", "15", "16"];
-/// (dc50: into 50 ohms, on those of the later form)
+/// (dc50: into 50 ohms, on those that can: `Series::fifty`)
 const COUPLING: [(&str, i32); 3] = [("ac", 0), ("dc", 1), ("dc50", 50)];
 /// The volts between a digital line's 0 and 1 where none are given: TTL's, which 3.3 V and 5 V lines both cross.
 const LEVEL: f64 = 1.5;
@@ -195,7 +195,7 @@ impl Driver for Pico {
         "picoscope"
     }
     fn about(&self) -> &'static str {
-        "a PicoScope 2000 / 3000 / 4000A / 5000 / 6000E through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
+        "a PicoScope 2000 / 3000 / 4000 / 5000 / 6000 through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
     }
     fn list(&self) -> Result<Vec<Found>> {
         let mut out = vec![];
@@ -269,8 +269,20 @@ struct On {
 }
 
 impl Scope {
-    fn of(unit: Unit, set: Map<String, Value>) -> Result<Scope> {
+    fn of(unit: Unit, mut set: Map<String, Value>) -> Result<Scope> {
         let variant = unit.info(3)?;
+        if variant.starts_with("6407") {
+            // (its inputs are one way only)
+            for (key, one) in (0..4)
+                .map(|ch| (range_key(ch), "0.1"))
+                .chain([("coupling".into(), "dc50")])
+            {
+                if set.get(&key).is_some_and(|v| v != one) {
+                    return Err(Error::Value(format!("picoscope: {key}: a 6407 has {one} alone")));
+                }
+                set.insert(key, json!(one));
+            }
+        }
         if variant.starts_with("4444") {
             return Err(Error::Value(
                 "picoscope: a 4444, whose inputs are what its probes are: not one it can be read from yet".into(),
@@ -305,6 +317,11 @@ impl Scope {
             set,
             room: HashMap::new(),
         })
+    }
+
+    /// Its inputs are of ±0.1 V into 50 ohms, and nothing else.
+    fn one_way(&self) -> bool {
+        self.variant.starts_with("6407")
     }
 
     /// A setting: the request's, the address's, or what it is without either.
@@ -485,12 +502,15 @@ impl Device for Scope {
         // a capture asks for its own
         let series = self.unit.api.series;
         let most = series.widest;
-        let ranges: Vec<String> = RANGES.iter().filter(|r| r.1 <= most).map(|r| r.0.to_string()).collect();
-        let five = RANGES.iter().position(|r| r.0 == RANGE).unwrap_or(8);
+        let one_way = self.one_way();
+        let has = |r: &&(&str, f64)| if one_way { r.0 == "0.1" } else { r.1 <= most };
+        let ranges: Vec<String> = RANGES.iter().filter(has).map(|r| r.0.to_string()).collect();
+        let (usual, by) = if one_way { ("0.1", 50) } else { (RANGE, 1) };
+        let usual = RANGES.iter().position(|r| r.0 == usual).unwrap_or(8);
         let ask = |ports: Vec<usize>| -> Result<(RateLimit, Held)> {
             let lines = ports.len().max(1) * 8;
-            let analog = if ports.is_empty() { vec![(0, five)] } else { vec![] };
-            self.turn(&On { analog, ports }, 1, LEVEL)?;
+            let analog = if ports.is_empty() { vec![(0, usual)] } else { vec![] };
+            self.turn(&On { analog, ports }, by, LEVEL)?;
             let t = self.fastest(1)?;
             let max_hz = rate_of(t.ns * 1e-9)?.round() as u64;
             let held = Held {
@@ -535,14 +555,14 @@ impl Device for Scope {
                 "The volts the input takes to either side of 0; past them it is cut. Not every model has every one.",
             ));
         }
-        let couplings = &COUPLING[..if series.later { 3 } else { 2 }];
+        let couplings = &COUPLING[if one_way { 2 } else { 0 }..if series.fifty() { 3 } else { 2 }];
         options.push(choice(
             "coupling",
             "Coupling".into(),
             couplings.iter().map(|c| c.0.to_string()).collect(),
             self.chosen(None, "coupling", "dc"),
             "",
-            if series.later {
+            if series.fifty() {
                 "dc: the voltage as it is; ac: without its steady part; dc50: as it is, into 50 ohms."
             } else {
                 "dc: the voltage as it is; ac: without its steady part."
@@ -664,7 +684,7 @@ impl Device for Scope {
                         )));
                     }
                     let how = ["high", "low", "rise", "fall"].iter().position(|k| k == kind);
-                    if self.unit.api.series.name == "2200" && !matches!(how, Some(2 | 3)) {
+                    if self.unit.api.series.first() && !matches!(how, Some(2 | 3)) {
                         return Err(Error::Value(format!(
                             "trigger {name}:{kind}: a {} triggers as the voltage rises or falls",
                             self.variant

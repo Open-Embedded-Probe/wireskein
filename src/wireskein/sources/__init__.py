@@ -10,9 +10,9 @@ built-in sources:
                       sigrok:dreamsourcelab-dslogic:conn=1.6)
     saleae:[SERIAL]   a Saleae logic analyzer through Logic 2 with its automation server on (docs/devices.md §7;
                       the Rust core's)
-    scope:HOST        an oscilloscope on the network, as it is set (docs/devices.md §8; the Rust
+    scope:HOST        an oscilloscope on the network (on USB: scope:usb), as it is set (docs/devices.md §8; the Rust
                       core's)
-    picoscope:[SERIAL] a PicoScope 2000 / 3000 / 4000A / 5000 / 6000E through PicoSDK, the maker's library, installed here
+    picoscope:[SERIAL] a PicoScope 2000 / 3000 / 4000 / 5000 / 6000 through PicoSDK, the maker's library, installed here
                       (docs/devices.md §9; the Rust core's)
     digilent:[SERIAL] a Digilent Analog Discovery, Digital Discovery or ADP through WaveForms, installed here
     ikalogic:[SERIAL] an Ikalogic SP209 / SP259 / SP1000G / SQ through ScanaStudio 6, running here

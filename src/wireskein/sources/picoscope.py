@@ -1,4 +1,4 @@
-"""picoscope:[SERIAL][?A=2&coupling=ac&bits=12] - a PicoScope of the 2000, 3000, 4000A, 5000 or 6000E
+"""picoscope:[SERIAL][?A=2&coupling=ac&bits=12] - a PicoScope of the 2000, 3000, 4000, 5000 or 6000
 series, through PicoSDK, the maker's library, installed here (docs/devices.md §9): its inputs A to H as voltages, and
 D0 to D15 of an MSO.
 

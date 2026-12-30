@@ -1,7 +1,8 @@
 //! The connection to a scope: lines of text out, lines and blocks of bytes back. A LeCroy's are put in blocks of its own
 //! (VICP), each after a header of 8 bytes: what it is, a version, a number, a spare one, how long it is.
 
-use super::Address;
+use super::message::{self, Message};
+use super::{Address, Way};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -95,25 +96,55 @@ pub(super) fn number(s: &str) -> Option<f64> {
     Some(v * by).filter(|v| v.is_finite())
 }
 
-/// A rate from the time between samples, which comes as a rounded number: to six places.
+/// A rate from the time between samples, which comes as a rounded number: of one that is short but for a float's last
+/// digits (51.2 ns) its own, else to six places (0.3333333 ns: 3 GHz).
 pub(crate) fn rate_of(interval: f64) -> Result<f64> {
-    let r = 1.0 / interval;
+    let places = |v: f64, n: usize| format!("{v:.n$e}").parse::<f64>().unwrap_or(v);
+    let short = places(interval, 4);
+    let r = if (interval / short - 1.0).abs() < 2e-7 {
+        places(1.0 / short, 11)
+    } else {
+        places(1.0 / interval, 5)
+    };
     if !(r.is_finite() && r > 0.0) {
         return Err(Error::Protocol(format!(
             "the scope gives {interval} s between its samples"
         )));
     }
-    let unit = 10f64.powi(r.log10().floor() as i32 - 5);
-    Ok((r / unit).round() * unit)
+    Ok(r)
+}
+
+/// The most of an answer taken at once: of a stream what comes, of a message as much as there may be.
+const ROOM: [usize; 2] = [1 << 16, if cfg!(test) { 100_000 } else { 4 << 20 }];
+
+/// What carries it.
+enum Wire {
+    /// a stream, and a LeCroy's blocks on it
+    Net(TcpStream, Option<Frames>),
+    Message(Box<dyn Message>),
 }
 
 /// The connection, its answers read as they come.
 pub(super) struct Link {
-    pub(super) to: (String, u16),
-    s: TcpStream,
+    /// where it is, as a message says it
+    name: String,
+    /// (of the network's)
+    pub(super) port: Option<u16>,
+    pub(super) way: Way,
+    wire: Wire,
     got: Vec<u8>,
-    /// (a LeCroy's)
-    frames: Option<Frames>,
+    room: Vec<u8>,
+    /// a question by message whose answer has not come to its end: nothing else is to be read
+    asked: bool,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        // (an answer left half read would be the next program's)
+        if let (true, Wire::Message(m)) = (self.asked, &mut self.wire) {
+            m.clear();
+        }
+    }
 }
 
 fn no_number(query: &str, s: &str) -> Error {
@@ -136,20 +167,34 @@ fn dial(host: &str, port: u16, wait: Duration) -> std::io::Result<TcpStream> {
 
 impl Link {
     /// To the address's port, or to those the makers use (5025 most of them, 5555 RIGOL, 4000 Tektronix, 1861
-    /// LeCroy).
+    /// LeCroy); or to the instrument on USB.
     pub(super) fn to(at: &Address) -> Result<Link> {
+        let link = |port, way, wire| Link {
+            name: at.host.clone(),
+            port,
+            way,
+            wire,
+            got: vec![],
+            room: vec![],
+            asked: false,
+        };
+        let by = match &at.way {
+            Way::Net => None,
+            Way::Usb(serial) => Some(message::one(serial)?.at),
+            Way::Message(by) => Some(by.clone()),
+        };
+        if let Some(by) = by {
+            let m = message::open(&by)?;
+            return Ok(link(None, Way::Message(by), Wire::Message(m)));
+        }
         let ports = at.port.map_or(vec![5025, 5555, 4000, VICP], |p| vec![p]);
         let mut why = String::new();
         for wait in DIAL {
             for port in &ports {
                 match dial(&at.host, *port, wait) {
                     Ok(s) => {
-                        return Ok(Link {
-                            to: (at.host.clone(), *port),
-                            s,
-                            got: vec![],
-                            frames: (at.vicp || *port == VICP).then(Frames::default),
-                        });
+                        let frames = (at.vicp || *port == VICP).then(Frames::default);
+                        return Ok(link(Some(*port), Way::Net, Wire::Net(s, frames)));
                     }
                     Err(e) => why = e.to_string(),
                 }
@@ -164,18 +209,20 @@ impl Link {
     }
     /// Whether it is spoken to by VICP.
     pub(super) fn framed(&self) -> bool {
-        self.frames.is_some()
+        matches!(self.wire, Wire::Net(_, Some(_)))
     }
     fn lost(&self, e: std::io::Error) -> Error {
-        Error::Connection(format!("the scope at {}: {e}", self.to.0))
+        Error::Connection(format!("the scope at {}: {e}", self.name))
     }
     pub(super) fn say(&mut self, command: &str) -> Result<()> {
         let line = format!("{command}\n").into_bytes();
-        let line = match &mut self.frames {
-            Some(f) => f.put(&line),
-            None => line,
+        self.asked = command.contains('?');
+        let sent = match &mut self.wire {
+            Wire::Net(s, Some(f)) => s.write_all(&f.put(&line)),
+            Wire::Net(s, None) => s.write_all(&line),
+            Wire::Message(m) => m.write(&line),
         };
-        self.s.write_all(&line).map_err(|e| self.lost(e))
+        sent.map_err(|e| self.lost(e))
     }
     /// More of what it sends, waited for until `end`: false when nothing came by then.
     fn more(&mut self, end: Instant) -> Result<bool> {
@@ -183,17 +230,36 @@ impl Link {
         if left.is_zero() {
             return Ok(false);
         }
-        self.s.set_read_timeout(Some(left)).map_err(|e| self.lost(e))?;
-        let mut b = [0u8; 1 << 16];
-        match self.s.read(&mut b) {
-            Ok(0) => Err(self.lost(ErrorKind::UnexpectedEof.into())),
-            Ok(n) => {
-                match &mut self.frames {
-                    Some(f) => f.take(&b[..n], &mut self.got).map_err(|e| self.lost(e))?,
-                    None => self.got.extend_from_slice(&b[..n]),
+        let came = match &mut self.wire {
+            Wire::Net(s, frames) => {
+                self.room.resize(ROOM[0], 0);
+                let came = s.set_read_timeout(Some(left)).and_then(|()| s.read(&mut self.room));
+                match (came, frames) {
+                    (Ok(0), _) => Err(ErrorKind::UnexpectedEof.into()),
+                    (Ok(n), Some(f)) => f.take(&self.room[..n], &mut self.got),
+                    (Ok(n), None) => {
+                        self.got.extend_from_slice(&self.room[..n]);
+                        Ok(())
+                    }
+                    (Err(e), _) => Err(e),
                 }
-                Ok(true)
             }
+            // (an instrument asked for more than there is takes it ill)
+            Wire::Message(_) if !self.asked => return Ok(false),
+            Wire::Message(m) => {
+                self.room.resize(ROOM[1], 0);
+                m.read(&mut self.room, left).map(|(n, end)| {
+                    self.got.extend_from_slice(&self.room[..n]);
+                    if end {
+                        // (some end theirs without a newline)
+                        self.got.push(b'\n');
+                        self.asked = false;
+                    }
+                })
+            }
+        };
+        match came {
+            Ok(()) => Ok(true),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(false),
             Err(e) if e.kind() == ErrorKind::Interrupted => Ok(true),
             Err(e) => Err(self.lost(e)),
@@ -219,7 +285,7 @@ impl Link {
     }
     pub(super) fn ask(&mut self, query: &str) -> Result<String> {
         let got = self.answer(query, ANSWER)?;
-        got.ok_or_else(|| Error::Timeout(format!("the scope at {} did not answer {query}", self.to.0)))
+        got.ok_or_else(|| Error::Timeout(format!("the scope at {} did not answer {query}", self.name)))
     }
     pub(super) fn number(&mut self, query: &str) -> Result<f64> {
         let s = self.ask(query)?;
@@ -239,9 +305,22 @@ impl Link {
     pub(super) fn maybe(&mut self, query: &str) -> Result<Option<String>> {
         let got = self.answer(query, MAYBE)?;
         if got.is_none() {
-            self.s = dial(&self.to.0, self.to.1, Duration::from_secs(3)).map_err(|e| self.lost(e))?;
+            let again = match &mut self.wire {
+                Wire::Net(s, frames) => {
+                    let port = self.port.unwrap_or_default();
+                    dial(&self.name, port, Duration::from_secs(3)).map(|new| {
+                        *s = new;
+                        *frames = frames.is_some().then(Frames::default);
+                    })
+                }
+                Wire::Message(m) => {
+                    m.clear();
+                    Ok(())
+                }
+            };
+            again.map_err(|e| self.lost(e))?;
             self.got.clear();
-            self.frames = self.frames.is_some().then(Frames::default);
+            self.asked = false;
         }
         Ok(got)
     }
@@ -266,7 +345,7 @@ impl Link {
         let silent = |l: &Link| {
             Error::Timeout(format!(
                 "the scope at {} did not answer {query}: a model of other commands than this reads?",
-                l.to.0
+                l.name
             ))
         };
         let mut head = None;
@@ -298,7 +377,12 @@ impl Link {
                 let said = String::from_utf8_lossy(&self.got[..words.unwrap_or(0)]).into_owned();
                 self.got.drain(..from + n);
                 // what ends it is a newline or two: anything else, and what was read is not what was thought
-                let end = Instant::now() + Duration::from_millis(10);
+                // (a message's end is known, and waited for)
+                let wait = match self.wire {
+                    Wire::Net(..) => Duration::from_millis(10),
+                    Wire::Message(_) => ANSWER,
+                };
+                let end = Instant::now() + wait;
                 while self.more(end)? {}
                 if self.got.iter().any(|b| !matches!(b, b'\n' | b'\r')) {
                     return Err(Error::Protocol(format!(

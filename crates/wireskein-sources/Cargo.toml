@@ -1,6 +1,6 @@
 [package]
 name = "wireskein-sources"
-description = "WireSkein's built-in kinds of capture device (oep, demo, sigrok through sigrok-cli, saleae through its automation server, scope over the network, picoscope through PicoSDK, digilent through WaveForms, ikalogic through ScanaStudio's server, ppk2 by its serial port, meter by a serial port and its definition, readings of another program), each by its driver (wireskein-capture's interface): a source `<kind>:<address>` opened and captured from"
+description = "WireSkein's built-in kinds of capture device (oep, demo, sigrok through sigrok-cli, saleae through its automation server, scope over the network or on USB, picoscope through PicoSDK, digilent through WaveForms, ikalogic through ScanaStudio's server, ppk2 by its serial port, meter by a serial port and its definition, readings of another program), each by its driver (wireskein-capture's interface): a source `<kind>:<address>` opened and captured from"
 publish = false
 version.workspace = true
 edition.workspace = true

@@ -1,5 +1,5 @@
-//! `scope:HOST[:PORT][?read=held][&by=vicp]` - an oscilloscope over the network, by the commands (SCPI) its maker's programming
-//! manual gives. Each maker's are a file of `scope/`: RIGOL, Siglent (the later ones and those before), Keysight
+//! `scope:HOST[:PORT][?read=held][&by=vicp]`, `scope:usb[:SERIAL]` - an oscilloscope over the network or on USB
+//! (`message`), by the commands (SCPI) its maker's programming manual gives. Each maker's are a file of `scope/`: RIGOL, Siglent (the later ones and those before), Keysight
 //! InfiniiVision, Rohde & Schwarz RTB / RTM, Tektronix, Teledyne LeCroy.
 //!
 //! The scope keeps its own settings: which channels are on, their volts a division, the time base, the memory and the
@@ -11,6 +11,7 @@ mod gwinstek;
 mod keysight;
 mod lecroy;
 mod link;
+mod message;
 mod rigol;
 mod rohde;
 mod siglent;
@@ -83,14 +84,37 @@ fn maker_of(who: &str, model: &str, l: &mut Link) -> Result<Option<&'static dyn 
     })
 }
 
-/// An oscilloscope on the network.
+/// An oscilloscope on the network or on USB.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Scope;
+
+/// What it is reached by.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Way {
+    #[default]
+    Net,
+    /// on USB, of this serial number (empty: the only one there is)
+    Usb(String),
+    /// by messages: VISA's name for it, or the Linux kernel's file
+    Message(String),
+}
+
+/// VISA's name of an instrument: what it is on, a number perhaps, and `::` before the rest.
+fn is_visa(at: &str) -> bool {
+    let on = at
+        .split("::")
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(|c: char| c.is_ascii_digit());
+    let known = ["USB", "TCPIP", "GPIB", "ASRL", "PXI", "VXI", "GPIB-VXI"];
+    at.contains("::") && known.iter().any(|k| on.eq_ignore_ascii_case(k))
+}
 
 /// Where it is, and whether what it holds is wanted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Address {
     pub host: String,
+    pub way: Way,
     pub port: Option<u16>,
     pub held: bool,
     /// its commands are framed by VICP (LeCroy's; its own port's always are)
@@ -112,6 +136,37 @@ pub fn parse_address(address: &str) -> Result<Address> {
             }
         }
     }
+    let at = at.trim();
+    let usb = match at.split_once(':') {
+        _ if at.eq_ignore_ascii_case("usb") => Some(""),
+        Some((on, serial)) if on.eq_ignore_ascii_case("usb") && !is_visa(at) => Some(serial),
+        _ => None,
+    };
+    let way = match usb {
+        Some(serial) => Way::Usb(serial.to_string()),
+        None if is_visa(at) => {
+            let part: Vec<&str> = at.split("::").collect();
+            if let [_, host, port, last] = part[..]
+                && last.eq_ignore_ascii_case("SOCKET")
+            {
+                return Err(Error::Value(format!(
+                    "scope:{address}: give that as scope:{host}:{port}"
+                )));
+            }
+            Way::Message(at.to_string())
+        }
+        None if at.starts_with("/dev/") => Way::Message(at.to_string()),
+        None => Way::Net,
+    };
+    if way != Way::Net {
+        return Ok(Address {
+            host: at.to_string(),
+            way,
+            port: None,
+            held,
+            vicp: false,
+        });
+    }
     let (host, port) = match at.rsplit_once(':') {
         // (an IPv6 address is in brackets when a port follows)
         Some((h, p)) if !h.contains(':') || h.ends_with(']') => {
@@ -124,11 +179,17 @@ pub fn parse_address(address: &str) -> Result<Address> {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']').to_string();
     if host.is_empty() {
         return Err(Error::Value(
-            "scope: give its address on the network, as scope:192.168.1.50 (its own menu shows it)".into(),
+            "scope: give its address on the network, as scope:192.168.1.50 (its own menu shows it), or scope:usb for one on USB".into(),
         ));
     }
     let vicp = vicp || port == Some(link::VICP);
-    Ok(Address { host, port, held, vicp })
+    Ok(Address {
+        host,
+        way,
+        port,
+        held,
+        vicp,
+    })
 }
 
 /// What the scope is set to now.
@@ -207,10 +268,24 @@ impl Driver for Scope {
         "scope"
     }
     fn about(&self) -> &'static str {
-        "an oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy, GW Instek): scope:HOST, scope:HOST?read=held for what it holds now"
+        "an oscilloscope on the network or on USB (RIGOL, Siglent, Keysight, R&S, Tektronix, LeCroy, GW Instek): scope:HOST, scope:usb, scope:HOST?read=held for what it holds now"
     }
+    /// Those on USB: what is on the network is not looked for.
     fn list(&self) -> Result<Vec<Found>> {
-        Ok(vec![])
+        let found = |t: message::There| {
+            let mut facts = Map::new();
+            facts.insert("driver".into(), json!("scope"));
+            facts.insert("serial".into(), json!(t.serial));
+            Found {
+                source: match &*t.serial {
+                    "" => format!("scope:{}", t.at),
+                    s => format!("scope:usb:{s}"),
+                },
+                label: format!("{} {}", t.what, t.serial).trim().to_string(),
+                facts,
+            }
+        };
+        Ok(message::there().into_iter().map(found).collect())
     }
     fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
         Ok(Box::new(find(address)?))
@@ -232,7 +307,8 @@ fn find(address: &str) -> Result<ScopeDevice> {
     };
     Ok(ScopeDevice {
         at: Address {
-            port: Some(l.to.1),
+            port: l.port,
+            way: l.way.clone(),
             vicp: l.framed(),
             ..at
         },

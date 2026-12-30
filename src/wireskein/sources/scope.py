@@ -1,5 +1,5 @@
-"""scope:HOST[:PORT][?read=held] - an oscilloscope on the network (docs/devices.md §8 has the makers): one
-acquisition with the scope's own settings and trigger, read out of its memory; read=held: what it holds already. The
+"""scope:HOST[:PORT][?read=held], scope:usb[:SERIAL] - an oscilloscope on the network or on USB (docs/devices.md §8
+has the makers): one acquisition with the scope's own settings and trigger, read out of its memory; read=held: what it holds already. The
 lines are CH1, ... and, on one with logic lines, D0, ...
 
 It has no Python implementation: it is the Rust driver's (wireskein_sources::scope, in wireskein._core), whether or not

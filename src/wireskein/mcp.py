@@ -1610,7 +1610,7 @@ TOOLS: dict[str, dict] = {
     "list_devices": _tool(
         "Devices to record with (no app)",
         "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture "
-        "takes) and label. source: only a kind's (oep, sigrok, saleae, picoscope, digilent, ikalogic, ppk2, demo; an oscilloscope and a meter are not listed: scope:HOST, meter:NAME@PORT). The demo device (demo:...) needs no hardware.",
+        "takes) and label. source: only a kind's (oep, sigrok, saleae, scope, picoscope, digilent, ikalogic, ppk2, demo; an oscilloscope on the network and a meter are not listed: scope:HOST, meter:NAME@PORT). The demo device (demo:...) needs no hardware.",
         _obj({"source": {"type": "string", "description": "A kind: oep, sigrok, saleae, picoscope, digilent, ikalogic, ppk2, demo."},
               "timeout": {"type": "number", "default": 60}}, [], tab=False),
         Server.t_list_devices, {"readOnlyHint": True, "openWorldHint": True}),

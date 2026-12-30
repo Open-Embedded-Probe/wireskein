@@ -111,8 +111,8 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
 | Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Tried with the server's simulated devices, not yet on a real one |
 | Saleae Logic MSO | `saleae:` | the vendor's server without a window (§7); Logic 2 does not take it. Tried against a stand-in only |
-| Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz, Tektronix and Teledyne LeCroy (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
-| PicoScope 2000 (the 2204A and 2205A too), 3000, 3000E, 4000A, 5000 and 6000E series; not the 4444 | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides and Pico's open Python wrappers. Not yet tried on a scope |
+| Oscilloscopes on the network or on USB, of RIGOL, Siglent, Keysight, Rohde & Schwarz, Tektronix and Teledyne LeCroy (the series: §8) | `scope:` | On USB a VISA library, or Linux's own driver (§8). Written from their programming manuals. Not yet tried on a scope |
+| PicoScope 2000, 3000, 3000E, 4000, 4000A, 5000, 6000 and 6000E series, those from before the A API too; not the 4444, 5203 and 5204 | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides and Pico's open Python wrappers. Not yet tried on a scope |
 | Digilent Analog Discovery 1 / 2 / 3, Digital Discovery, Analog Discovery Pro (ADP3000 series and others) | `digilent:` | WaveForms installed (§10). Written from its library's header and Digilent's published examples. Not yet tried on a device |
 | Ikalogic SP209, SP259, SP1000G and the SQ series | `ikalogic:` | ScanaStudio 6, or its server, running (§11). Written from the protocol the maker publishes. Not yet tried with the server or a device |
 | Nordic Power Profiler Kit II | `ppk2:` | none (§12). The current a board draws, with eight digital lines. Nordic does not publish its commands; written from what open programs do. Not yet tried on a device |
@@ -134,10 +134,10 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 
 | Device | What is published | For a driver |
 | --- | --- | --- |
-| PicoScope 4444, and the older 3000, 4000, 5200 and 6400 (before the A API) | PicoSDK | an API for each series, added to `picoscope:` one by one |
+| PicoScope 4444, 5203 and 5204 | PicoSDK | a 4444's inputs are what its probes are. The guide of the 5203 and 5204 is no longer given out: what their values are out of is not known for sure |
 | ADALM2000 | libm2k (LGPL) | it is for C++ and Python only, with nothing to call from C; what libiio alone would need (names of its devices and settings, how samples become volts) is not documented |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
-| Other oscilloscopes (such as R&S's RTO and MXO, Keysight's Infiniium), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
+| Other oscilloscopes (such as R&S's RTO and MXO, Keysight's Infiniium) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one; the manuals of these three could not be had without signing in |
 
 ### 6.3 No direct way found
 
@@ -191,17 +191,32 @@ wireskein capture --source "saleae:SERIAL?range_v=5&offset_v=1.65" --channels SC
 
 **How far it is checked**: the MSO against a stand-in made from the published interface only. The others against Saleae's own server without a window (2.4.51), with the devices it simulates: a Logic 8, a Pro 8 and a Pro 16, one-shots, triggers with samples before them, streams, voltages, thresholds and the refusal of a rate. Not yet with Logic 2 or a real device. If something goes wrong, please report the message it shows.
 
-## 8. Oscilloscopes on the network
+## 8. Oscilloscopes, on the network or on USB
 
-`scope:` (`crates/wireskein-sources/src/scope.rs`) reads an oscilloscope over the network, by the commands (SCPI) in its maker's programming manual. The scope keeps its own settings: turn on the channels and set the volts per division, the time base, the memory and the trigger on the scope itself, as you would without a computer. WireSkein then starts one acquisition and reads it out of the scope's memory.
+`scope:` (`crates/wireskein-sources/src/scope.rs`) reads an oscilloscope over the network or USB, by the commands (SCPI) in its maker's programming manual. The scope keeps its own settings: turn on the channels and set the volts per division, the time base, the memory and the trigger on the scope itself, as you would without a computer. WireSkein then starts one acquisition and reads it out of the scope's memory.
 
 ```bash
 wireskein capture --source scope:192.168.1.50 -o wave.wireskein              # one new acquisition, every line that is on
 wireskein capture --source "scope:192.168.1.50?read=held" -o wave.wireskein  # what the scope holds now
 wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wireskein
+wireskein capture --source scope:usb -o wave.wireskein                       # the one on USB
 ```
 
-The address is the one the scope's own network menu shows. In the app, type the source (`scope:192.168.1.50`) as the device.
+**On the network**, the address is the one the scope's own network menu shows. In the app, type the source (`scope:192.168.1.50`) as the device.
+
+**On USB**, connect the scope's USB device port (the square one at the back; not the one for memory sticks). `scope:usb` is the scope when it is the only instrument there, `scope:usb:SERIAL` one of several; `wireskein capture --list --source scope` lists them, and the app has them in its list of devices. The list has every instrument that speaks USB's class for them (USBTMC), a power supply too; what is not a scope this reads is refused when opened. What carries the commands:
+
+| | |
+| --- | --- |
+| Windows, macOS | a VISA library, which the makers of instruments give out: NI-VISA, Keysight's IO Libraries, R&S VISA or the like. One in a place of its own: its file in the environment variable `WIRESKEIN_VISA` |
+| Linux | nothing to install: the kernel's driver, `usbtmc`. The files it makes (`/dev/usbtmc0`) are for root alone until a rule gives them to the user at the computer (below). A VISA library is used too, where one is installed |
+
+```
+# /etc/udev/rules.d/60-usbtmc.rules, then: sudo udevadm control --reload, and plug the scope in again
+SUBSYSTEM=="usbmisc", KERNEL=="usbtmc*", TAG+="uaccess"
+```
+
+VISA's own names work as well, for what only it reaches (GPIB, say): `scope:GPIB0::7::INSTR`.
 
 | | |
 | --- | --- |
@@ -210,7 +225,7 @@ The address is the one the scope's own network menu shows. In the app, type the 
 | Trigger | The one set on the scope; `--timeout` says how long to wait for it. Its place is kept in the recording |
 | Afterwards | The scope is left stopped, with the recording still in it |
 | Voltages | 8 bits; every bit of a Siglent of more than 8 bits, of an R&S, of a LeCroy and of a Tektronix 4, 5 or 6 Series; what a GW Instek gives (25 steps to a division) |
-| Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix), then 1861 (LeCroy); another as `scope:HOST:PORT`. A LeCroy on a port other than its own (through a tunnel) needs `?by=vicp`; a GW Instek's is the one set on it, and is always written |
+| Port (network) | 5025, then 5555 (RIGOL), then 4000 (Tektronix), then 1861 (LeCroy); another as `scope:HOST:PORT`. A LeCroy on a port other than its own (through a tunnel) needs `?by=vicp`; a GW Instek's is the one set on it, and is always written |
 
 The scopes it knows:
 
@@ -243,13 +258,14 @@ wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 5
 | | |
 | --- | --- |
 | Lines | `A` to `D` (`H` on a scope of eight) as voltages (`--analog`), and `D0` to `D15` of an MSO as logic (`--channels`). On a 6000E these are the lines of its MSO pods: `D0` to `D7` are 1D0 to 1D7, `D8` to `D15` are 2D0 to 2D7. One clock samples them all, so their times agree |
-| Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, and 100 and 200 on a 4000A; not every model has every one). A voltage past the range is cut there, and the command line says so after the capture |
-| Coupling | DC. `?coupling=ac` takes out the steady part. On a 3000E and a 6000E `?coupling=dc50` is DC into 50 Ω |
-| Bits a value | 8, and 12 on a 4000A. More with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 and 16, a 6000E 10 and 12, a 3000E 10 |
+| Models | By their numbers: 2104 to 2208, 3204 to 3206, 3224, 3424, 3425 and every later 3000, 4223 to 4227, 4262, 4423, 4424 and the 4000A but the 4444, the 5000 of letters (5242A and on), 6402 to 6407 and the 6000E. PicoSDK has a library for each generation, and `picoscope:` finds the right one itself |
+| Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, and 100 and 200 on some; not every model has every one). A 6407 has ±0.1 V alone. A voltage past the range is cut there, and the command line says so after the capture |
+| Coupling | DC. `?coupling=ac` takes out the steady part. On a 3000E, a 6000 and a 6000E `?coupling=dc50` is DC into 50 Ω (up to ±5 V on a 6000; a 6407 has nothing else) |
+| Bits a value | What the model has (8, or 12 to 16 on the high-resolution ones). On some, more with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 and 16, a 6000E 10 and 12, a 3000E 10 |
 | Threshold (logic lines) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
 | Rate | The nearest of the scope's own clock settings, said after the capture. The more lines are on, the lower the limit |
 | Length | What the scope's memory holds; more is refused with how many it does. A 2204A or 2205A holds only thousands of samples, the others millions. Streaming to the computer is not there yet |
-| Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line. A 2204A or 2205A triggers on edges only |
+| Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line. The 2104 to 2205A, 3204 to 3206, 3224, 3424 and 3425 trigger on edges only |
 
 In the app the scope is in the list of devices, and the range, the coupling and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
 

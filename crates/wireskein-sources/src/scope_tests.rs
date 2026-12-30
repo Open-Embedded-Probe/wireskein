@@ -12,6 +12,8 @@ mod croy;
 mod gw;
 #[path = "scope/more_tests.rs"]
 mod more;
+#[path = "scope/usb_tests.rs"]
+pub(super) mod usb;
 
 #[derive(Default)]
 struct Stand {
@@ -242,6 +244,7 @@ fn an_address_is_a_host_a_port_and_what_to_read() {
     let of = |s: &str| parse_address(s).unwrap();
     let at = |host: &str, port, held| Address {
         host: host.into(),
+        way: Way::Net,
         port,
         held,
         vicp: port == Some(1861),
@@ -256,6 +259,19 @@ fn an_address_is_a_host_a_port_and_what_to_read() {
         ..at("h", Some(9000), true)
     };
     assert_eq!(of("h:9000?read=held&by=vicp"), other);
+    for (s, way) in [
+        ("usb", Way::Usb("".into())),
+        ("usb:DS1ZA1?read=held", Way::Usb("DS1ZA1".into())),
+        (
+            "USB0::0x1AB1::0x04CE::DS1ZA1::INSTR",
+            Way::Message("USB0::0x1AB1::0x04CE::DS1ZA1::INSTR".into()),
+        ),
+        ("/dev/usbtmc0", Way::Message("/dev/usbtmc0".into())),
+        ("usb.local", Way::Net),
+    ] {
+        let a = of(s);
+        assert_eq!((a.way, a.held, a.port), (way, s.contains("held"), None), "{s}");
+    }
     for bad in ["", "?read=held", "h:0", "h:x", "h?read=all"] {
         assert!(parse_address(bad).is_err(), "{bad}");
     }
@@ -283,6 +299,9 @@ fn numbers_are_read_as_a_scope_writes_them() {
     // a time between samples told in single precision
     assert_eq!(rate_of(2e-10f32 as f64).unwrap(), 5e9);
     assert_eq!(rate_of(8e-10f32 as f64).unwrap(), 1.25e9);
+    // (one the rate of is long, and one long itself)
+    assert_eq!(rate_of(51.2f32 as f64 * 1e-9).unwrap(), 19_531_250.0);
+    assert_eq!(rate_of(3.333333e-10).unwrap(), 3e9);
     assert!(rate_of(0.0).is_err());
     assert_eq!(["DS1054Z", "SDS1202X HD", "DHO5108", "MSO"].map(channels), [4, 2, 8, 4]);
 }

@@ -1,6 +1,6 @@
 //! The functions of PicoSDK, the maker's library, which the user installs: one library a series, all of the same
 //! functions under their own prefix (`ps3000aRunBlock`), some with an argument more or less. Written from the
-//! programmer's guides of each series' A API, and for the 3000E, whose guide is not to be had, from the maker's open
+//! programmer's guides of each series, and for the 3000E, whose guide is not to be had, from the maker's open
 //! Python wrappers (pyPicoSDK); nothing of the library is in WireSkein.
 
 use crate::library::{Of, load};
@@ -30,7 +30,7 @@ pub(super) struct Series {
 
 const FIVE: [(&str, i32); 5] = [("8", 0), ("12", 1), ("14", 2), ("15", 3), ("16", 4)];
 
-pub(super) const SERIES: [Series; 7] = [
+pub(super) const SERIES: [Series; 10] = [
     Series {
         prefix: "ps2000a",
         name: "2000",
@@ -94,11 +94,54 @@ pub(super) const SERIES: [Series; 7] = [
         widest: 20.0,
         later: false,
     },
+    Series {
+        prefix: FIRST_3000,
+        name: "3000 (first)",
+        oversample: true,
+        bits: &[],
+        power: false,
+        widest: 200.0,
+        later: false,
+    },
+    Series {
+        prefix: OLD_4000,
+        name: "4000",
+        oversample: true,
+        bits: &[],
+        power: false,
+        widest: 100.0,
+        later: false,
+    },
+    Series {
+        prefix: OLD_6000,
+        name: "6000",
+        oversample: true,
+        bits: &[],
+        power: false,
+        widest: 20.0,
+        later: false,
+    },
 ];
 
 /// The library of the 2204A and 2205A (and the 2104 to 2205 before them), older than the A API: functions of its own
 /// (`first`), without the numbers of what went wrong.
 const FIRST: &str = "ps2000";
+/// The same functions, for the first of the 3000: 3204 to 3206, 3224, 3424 and 3425.
+const FIRST_3000: &str = "ps3000";
+/// The forms between those and the A API's: 4223 to 4227, 4262, 4423 and 4424; 6402 to 6404 and 6407, of any letter.
+const OLD_4000: &str = "ps4000";
+const OLD_6000: &str = "ps6000";
+
+impl Series {
+    /// Of the first form.
+    pub(super) fn first(&self) -> bool {
+        matches!(self.prefix, FIRST | FIRST_3000)
+    }
+    /// Its inputs can be of 50 ohms.
+    pub(super) fn fifty(&self) -> bool {
+        self.later || self.prefix == OLD_6000
+    }
+}
 
 /// What the calls answer with (PicoStatus.h).
 const OK: u32 = 0;
@@ -190,7 +233,7 @@ impl Api {
 
     /// The serial numbers of those connected and not open in any program.
     pub(super) fn connected(self: &Arc<Api>) -> Result<Vec<String>> {
-        if self.series.prefix == FIRST {
+        if self.series.first() {
             // (they are not told of without opening them)
             return self.each_first()?.iter().map(|u| u.info(4)).collect();
         }
@@ -209,7 +252,7 @@ impl Api {
 
     /// The scope of this serial number, or the first there is (None: none).
     pub(super) fn open(self: &Arc<Api>, serial: &str) -> Result<Option<Unit>> {
-        if self.series.prefix == FIRST {
+        if self.series.first() {
             for unit in self.each_first()? {
                 if serial.is_empty() || unit.info(4)? == serial {
                     return Ok(Some(unit));
@@ -229,6 +272,9 @@ impl Api {
             call!(self, "OpenUnit", &mut h => *mut i16, name => *const c_char, 0 => i32, null_mut() => *mut c_void)
         } else if !self.series.bits.is_empty() {
             call!(self, "OpenUnit", &mut h => *mut i16, name => *const c_char, 0 => i32)
+        } else if self.series.prefix == OLD_4000 {
+            // (its OpenUnit takes the first there is)
+            call!(self, "OpenUnitEx", &mut h => *mut i16, name => *const c_char)
         } else {
             call!(self, "OpenUnit", &mut h => *mut i16, name => *const c_char)
         };
@@ -254,7 +300,7 @@ impl Api {
         Unit {
             api: self.clone(),
             h,
-            to: Cell::new([0; 2]),
+            to: Cell::new([0; 4]),
         }
     }
     /// The first library's, all that are there: opened one after the other.
@@ -287,8 +333,8 @@ fn text(b: &[u8]) -> String {
 pub(super) struct Unit {
     pub(super) api: Arc<Api>,
     h: i16,
-    /// Where the first library's two inputs go (`buffer`), which it is told as they are read
-    to: Cell<[usize; 2]>,
+    /// Where the first form's inputs go (`buffer`), which it is told as they are read
+    to: Cell<[usize; 4]>,
 }
 
 impl Drop for Unit {
@@ -317,7 +363,7 @@ pub(super) struct Timebase {
 
 impl Unit {
     fn first(&self) -> bool {
-        self.api.series.prefix == FIRST
+        self.api.series.first()
     }
     /// The first library's answer: 0 is no.
     fn well(&self, what: &str, got: i16) -> Result<()> {
@@ -387,8 +433,16 @@ impl Unit {
             return self.api.done(&what(), got);
         }
         let (coupling, range, _) = on.unwrap_or((1, 8, 5.0));
-        let got = call!(self.api, "SetChannel", self.h => i16, ch => i32, on.is_some() as i16 => i16,
-            coupling => i32, range => i32, 0.0 => f32);
+        let on16 = on.is_some() as i16;
+        let got = match self.api.series.prefix {
+            OLD_4000 => call!(self.api, "SetChannel", self.h => i16, ch => i32, on16 => i16, coupling as i16 => i16,
+                range => i32),
+            // (its number of 50 ohms: 2; its whole bandwidth)
+            OLD_6000 => call!(self.api, "SetChannel", self.h => i16, ch => i32, on16 => i16, coupling.min(2) => i32,
+                range => i32, 0.0 => f32, 0 => i32),
+            _ => call!(self.api, "SetChannel", self.h => i16, ch => i32, on16 => i16, coupling => i32, range => i32,
+                0.0 => f32),
+        };
         if on.is_none() {
             // (C and D of one on USB power alone cannot even be turned off)
             return Ok(());
@@ -424,6 +478,13 @@ impl Unit {
     pub(super) fn full(&self, bits: i32) -> Result<i16> {
         if self.first() {
             return Ok(i16::MAX);
+        }
+        // (constants of theirs: no function tells them)
+        match self.api.series.prefix {
+            OLD_4000 if self.info(3)?.starts_with("4262") => return Ok(32767),
+            OLD_4000 => return Ok(32764),
+            OLD_6000 => return Ok(32512),
+            _ => {}
         }
         let (mut least, mut v) = (0i16, 0i16);
         let got = if self.api.series.later {
@@ -463,9 +524,19 @@ impl Unit {
                     &mut ns => *mut f64, &mut most => *mut u64, 0 => u64);
                 return Ok((got, ns, most));
             }
+            if self.api.series.prefix == OLD_6000 {
+                let (mut ns, mut most) = (0f32, 0u32);
+                let got = call!(self.api, "GetTimebase2", self.h => i16, n => u32,
+                    samples.min(u32::MAX as u64) as u32 => u32, &mut ns => *mut f32, 0 => i16,
+                    &mut most => *mut u32, 0 => u32);
+                return Ok((got, ns as f64, most as u64));
+            }
             let samples = samples.min(i32::MAX as u64) as i32;
             let (mut ns, mut most) = (0f32, 0i32);
-            let got = if self.api.series.oversample {
+            let got = if self.api.series.prefix == OLD_4000 {
+                call!(self.api, "GetTimebase2", self.h => i16, n => u32, samples => i32, &mut ns => *mut f32,
+                    0 => i16, &mut most => *mut i32, 0 => u16)
+            } else if self.api.series.oversample {
                 call!(self.api, "GetTimebase2", self.h => i16, n => u32, samples => i32, &mut ns => *mut f32,
                     0 => i16, &mut most => *mut i32, 0 => u32)
             } else {
@@ -590,8 +661,17 @@ impl Unit {
             return self.api.done("starting it", got);
         }
         let mut ms = 0i32;
+        if self.api.series.prefix == OLD_6000 {
+            let got = call!(self.api, "RunBlock", self.h => i16, before as u32 => u32, after as u32 => u32,
+                timebase => u32, 0 => i16, &mut ms => *mut i32, 0 => u32, null_mut() => *mut c_void,
+                null_mut() => *mut c_void);
+            return self.api.done("starting it", got);
+        }
         let (before, after) = (before as i32, after as i32);
-        let got = if self.api.series.oversample {
+        let got = if self.api.series.prefix == OLD_4000 {
+            call!(self.api, "RunBlock", self.h => i16, before => i32, after => i32, timebase => u32, 0 => i16,
+                &mut ms => *mut i32, 0 => u16, null_mut() => *mut c_void, null_mut() => *mut c_void)
+        } else if self.api.series.oversample {
             call!(self.api, "RunBlock", self.h => i16, before => i32, after => i32, timebase => u32, 0 => i16,
                 &mut ms => *mut i32, 0 => u32, null_mut() => *mut c_void, null_mut() => *mut c_void)
         } else {
@@ -629,7 +709,7 @@ impl Unit {
         let at = if to.is_empty() { null_mut() } else { to.as_mut_ptr() };
         if self.first() {
             let mut all = self.to.get();
-            all[source as usize & 1] = at as usize;
+            all[source as usize & 3] = at as usize;
             self.to.set(all);
             return Ok(());
         }
@@ -647,8 +727,15 @@ impl Unit {
             };
             return self.api.done("giving it room for its samples", got);
         }
-        let got = call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
-            to.len() as i32 => i32, 0 => u32, 0 => i32);
+        // (as they are, of its one segment)
+        let got = match self.api.series.prefix {
+            OLD_4000 => call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
+                to.len() as i32 => i32),
+            OLD_6000 => call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
+                to.len() as u32 => u32, 0 => i32),
+            _ => call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
+                to.len() as i32 => i32, 0 => u32, 0 => i32),
+        };
         self.api.done("giving it room for its samples", got)
     }
     /// Samples from `from` on into the buffers: how many, and which analog inputs went past their range (a bit each).
@@ -658,11 +745,10 @@ impl Unit {
             if from > 0 {
                 return Ok((0, 0));
             }
-            let ([a, b], mut over) = (self.to.get().map(|p| p as *mut i16), 0i16);
-            let no = null_mut::<i16>();
+            let ([a, b, c, d], mut over) = (self.to.get().map(|p| p as *mut i16), 0i16);
             // (the one that answers with 32 bits)
-            let got = call!(self.api, "_get_values", self.h => i16, a => *mut i16, b => *mut i16, no => *mut i16,
-                no => *mut i16, &mut over => *mut i16, n as i32 => i32) as i32;
+            let got = call!(self.api, "_get_values", self.h => i16, a => *mut i16, b => *mut i16, c => *mut i16,
+                d => *mut i16, &mut over => *mut i16, n as i32 => i32) as i32;
             self.well("reading it", (got > 0) as i16)?;
             return Ok((got as usize, over));
         }
@@ -674,8 +760,13 @@ impl Unit {
             return Ok((n as usize, over));
         }
         let (mut n, mut over) = (n as u32, 0i16);
-        let got = call!(self.api, "GetValues", self.h => i16, from as u32 => u32, &mut n => *mut u32, 1 => u32,
-            0 => i32, 0 => u32, &mut over => *mut i16);
+        let got = if self.api.series.prefix == OLD_4000 {
+            call!(self.api, "GetValues", self.h => i16, from as u32 => u32, &mut n => *mut u32, 1 => u32,
+                0 => i16, 0 => u16, &mut over => *mut i16)
+        } else {
+            call!(self.api, "GetValues", self.h => i16, from as u32 => u32, &mut n => *mut u32, 1 => u32,
+                0 => i32, 0 => u32, &mut over => *mut i16)
+        };
         self.api.done("reading it", got)?;
         Ok((n as usize, over))
     }

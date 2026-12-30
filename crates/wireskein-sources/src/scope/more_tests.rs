@@ -408,3 +408,14 @@ fn a_model_whose_commands_are_others_is_refused() {
     let e = find(&at).err().unwrap().to_string();
     assert!(e.contains("MSO70404C") && e.contains("MDO3000"), "{e}");
 }
+
+/// Each of them on the network and on USB: its serial number, its address.
+pub(super) fn on_usb() -> Vec<(&'static str, String)> {
+    let of = |of: Of| {
+        let serial: &str = format!("ON-USB-{of:?}").leak();
+        let (o, at) = other(Other::new(of));
+        usb::plug(serial, move |q| o.answer(q));
+        (serial, at)
+    };
+    ALL.into_iter().map(of).collect()
+}
