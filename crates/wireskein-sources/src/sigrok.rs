@@ -1323,7 +1323,7 @@ impl SigrokDevice {
 /// The samples of the short capture that says how many bytes one takes.
 const UNIT_SAMPLES: u64 = 1000;
 /// A loss's words when the device's link went (`ended_by: link`), before what sigrok-cli says.
-const LINK_LOST: &str = "the device's USB connection was lost; ";
+pub(crate) const LINK_LOST: &str = "the device's USB connection was lost; ";
 /// How long a stream asked to stop may take: by its key, then by an interrupt, seconds (then killed).
 const STOP_S: (f64, f64) = (2.0, 4.0);
 

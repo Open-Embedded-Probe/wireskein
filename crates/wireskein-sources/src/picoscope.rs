@@ -1,6 +1,6 @@
-//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 4000A or 5000 series, through
-//! PicoSDK, the maker's library, which the user installs (`api`): its analog inputs `A` to `D` (`H` on one of eight) and, on one with digital lines (an
-//! MSO), `D0` to `D15`.
+//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 3000E, 4000A, 5000 or 6000E series,
+//! through PicoSDK, the maker's library, which the user installs (`api`): its analog inputs `A` to `D` (`H` on one of
+//! eight) and, on one with digital lines (an MSO, a 6000E with its pods), `D0` to `D15`.
 //!
 //! A capture is one block: the scope fills its memory around its trigger, and that is read out. Every line is sampled
 //! by one clock, so a voltage and a level of the same sample were there together.
@@ -43,9 +43,10 @@ const RANGES: [(&str, f64); 14] = [
 /// The most analog inputs one has.
 const INPUTS: usize = 8;
 const RANGE: &str = "5";
-/// The bits a value has, on a 5000 (in the library's order).
-const BITS: [&str; 5] = ["8", "12", "14", "15", "16"];
-const COUPLING: [&str; 2] = ["ac", "dc"];
+/// The bits a value has, where they are a setting: which of them, by the series (`Series::bits`).
+const BITS: [&str; 6] = ["8", "10", "12", "14", "15", "16"];
+/// (dc50: into 50 ohms, on those of the later form)
+const COUPLING: [(&str, i32); 3] = [("ac", 0), ("dc", 1), ("dc50", 50)];
 /// The volts between a digital line's 0 and 1 where none are given: TTL's, which 3.3 V and 5 V lines both cross.
 const LEVEL: f64 = 1.5;
 /// Samples read at a time (a multiple of 8).
@@ -133,7 +134,7 @@ fn parse_address(address: &str) -> Result<Address> {
                 set.insert(range_key(input(key).unwrap_or(0)), one(&ranges)?);
             }
             "coupling" => {
-                set.insert("coupling".into(), one(&COUPLING)?);
+                set.insert("coupling".into(), one(&COUPLING.map(|c| c.0))?);
             }
             "bits" => {
                 set.insert("bits".into(), one(&BITS)?);
@@ -161,6 +162,7 @@ fn parse_address(address: &str) -> Result<Address> {
 fn inputs(variant: &str) -> (usize, usize) {
     let digits: Vec<char> = variant.chars().filter(|c| c.is_ascii_digit()).collect();
     let analog = match digits.get(1) {
+        Some('1') => 1,
         Some('8') => 8,
         Some('4') => 4,
         _ => 2,
@@ -181,7 +183,8 @@ struct Scope {
     serial: String,
     library: String,
     analog: usize,
-    logic: usize,
+    /// its digital lines, by eights
+    ports: Vec<usize>,
     set: Map<String, Value>,
     /// Where the library writes samples, by the input: kept as long as the scope is open, as it may write there.
     room: HashMap<i32, Vec<i16>>,
@@ -192,7 +195,7 @@ impl Driver for Pico {
         "picoscope"
     }
     fn about(&self) -> &'static str {
-        "a PicoScope 2000 / 3000 / 4000A / 5000 through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
+        "a PicoScope 2000 / 3000 / 4000A / 5000 / 6000E through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
     }
     fn list(&self) -> Result<Vec<Found>> {
         let mut out = vec![];
@@ -274,13 +277,31 @@ impl Scope {
             ));
         }
         let (analog, logic) = inputs(&variant);
+        let ports = if unit.api.series.later {
+            // (those whose pod is there: they can be turned on)
+            let there = |p: &usize| unit.port(*p as i32, Some(LEVEL)).is_ok() && unit.port(*p as i32, None).is_ok();
+            (0..2).filter(there).collect()
+        } else {
+            (0..logic / 8).collect()
+        };
+        let known = unit.api.series.bits;
+        if let Some(b) = set.get("bits").and_then(|b| b.as_str()).filter(|b| *b != "8")
+            && !known.iter().any(|k| k.0 == b)
+        {
+            let of: Vec<&str> = known.iter().map(|k| k.0).collect();
+            return Err(Error::Value(if of.is_empty() {
+                format!("picoscope: bits={b}: a {variant} has no such setting")
+            } else {
+                format!("picoscope: bits={b}: a {variant} takes one of {}", of.join(", "))
+            }));
+        }
         Ok(Scope {
             serial: unit.info(4)?,
             library: unit.info(0)?,
             unit,
             variant,
             analog,
-            logic,
+            ports,
             set,
             room: HashMap::new(),
         })
@@ -299,13 +320,12 @@ impl Scope {
                 self.unit.channel(ch as i32, None)?;
             }
         }
-        for port in 0..self.logic / 8 {
-            if !on.ports.contains(&port) {
-                self.unit.port(port as i32, None)?;
-            }
+        for port in self.ports.iter().filter(|p| !on.ports.contains(p)) {
+            self.unit.port(*port as i32, None)?;
         }
         for &(ch, range) in &on.analog {
-            self.unit.channel(ch as i32, Some((coupling, range as i32)))?;
+            self.unit
+                .channel(ch as i32, Some((coupling, range as i32, RANGES[range].1)))?;
         }
         for &port in &on.ports {
             self.unit.port(port as i32, Some(level))?;
@@ -339,29 +359,26 @@ impl Scope {
         if below.ns >= want {
             return Ok(below);
         }
-        // the first setting as slow as asked, or slower: past it by doubling, then between
+        // the first setting as slow as asked, or slower: past it by doubling (or past the last there is), then between
+        let slow = || Error::Value(format!("{hz} Hz: slower than the PicoScope's clock goes"));
         let mut step = 1u32;
-        let mut above = loop {
+        let (mut past, mut above) = loop {
             let n = below.n.saturating_add(step);
             match at(n)? {
-                Some(t) if t.ns >= want => break t,
-                Some(t) => below = t,
-                None => {
-                    return Err(Error::Value(format!("{hz} Hz: slower than the PicoScope's clock goes")));
-                }
-            }
-            if n == u32::MAX {
-                return Err(Error::Value(format!("{hz} Hz: slower than the PicoScope's clock goes")));
+                Some(t) if t.ns < want && n < u32::MAX => below = t,
+                Some(t) if t.ns < want => return Err(slow()),
+                got => break (n, got),
             }
             step = step.saturating_mul(2);
         };
-        while above.n - below.n > 1 {
-            match at(below.n + (above.n - below.n) / 2)? {
-                Some(t) if t.ns >= want => above = t,
-                Some(t) => below = t,
-                None => break,
+        while past - below.n > 1 {
+            let n = below.n + (past - below.n) / 2;
+            match at(n)? {
+                Some(t) if t.ns < want => below = t,
+                got => (above, past) = (got, n),
             }
         }
+        let above = above.ok_or_else(slow)?;
         Ok(if want / below.ns < above.ns / want {
             below
         } else {
@@ -374,14 +391,14 @@ impl Scope {
         for (source, room) in &mut self.room {
             if !of.contains(source) {
                 // SAFETY: an empty one takes the room back
-                unsafe { self.unit.buffer(*source, &mut []) }.ok();
+                unsafe { self.unit.buffer(*source, &mut [], false) }.ok();
             }
             debug_assert_eq!(room.len(), AT_ONCE);
         }
-        for source in of {
+        for (k, source) in of.iter().enumerate() {
             let room = self.room.entry(*source).or_insert_with(|| vec![0; AT_ONCE]);
             // SAFETY: the room is made once, never grown, and dropped after the scope is closed (`unit` before it)
-            unsafe { self.unit.buffer(*source, &mut room[..len]) }?;
+            unsafe { self.unit.buffer(*source, &mut room[..len], k == 0) }?;
         }
         Ok(())
     }
@@ -466,11 +483,8 @@ impl Device for Scope {
     fn caps(&mut self) -> Result<Caps> {
         // the fastest and the longest there is, asked of it with the fewest lines on; with more it takes less, which
         // a capture asks for its own
-        let most = if self.unit.api.series.prefix == "ps4000a" {
-            200.0
-        } else {
-            50.0
-        };
+        let series = self.unit.api.series;
+        let most = series.widest;
         let ranges: Vec<String> = RANGES.iter().filter(|r| r.1 <= most).map(|r| r.0.to_string()).collect();
         let five = RANGES.iter().position(|r| r.0 == RANGE).unwrap_or(8);
         let ask = |ports: Vec<usize>| -> Result<(RateLimit, Held)> {
@@ -489,12 +503,12 @@ impl Device for Scope {
             };
             Ok((RateLimit { lines, max_hz }, held))
         };
-        if self.unit.api.series.resolution {
-            self.unit.resolution(0)?;
+        if !series.bits.is_empty() {
+            self.unit.resolution(series.bits[0].1)?;
         }
-        let mut both = vec![ask(if self.logic > 0 { vec![0] } else { vec![] })?];
-        if self.logic > 0 {
-            both.push(ask(vec![0, 1])?);
+        let mut both = vec![ask(self.ports.iter().copied().take(1).collect())?];
+        if self.ports.len() > 1 {
+            both.push(ask(self.ports.clone())?);
         }
         let choice = |key: &str, label: String, of: Vec<String>, default: String, unit: &str, help: &str| {
             OptionCap::new(key, &label, OptionKind::Choice(of), json!(default), unit, help)
@@ -521,28 +535,39 @@ impl Device for Scope {
                 "The volts the input takes to either side of 0; past them it is cut. Not every model has every one.",
             ));
         }
-        let own = |of: &[&str]| of.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let couplings = &COUPLING[..if series.later { 3 } else { 2 }];
         options.push(choice(
             "coupling",
             "Coupling".into(),
-            own(&COUPLING),
+            couplings.iter().map(|c| c.0.to_string()).collect(),
             self.chosen(None, "coupling", "dc"),
             "",
-            "dc: the voltage as it is; ac: without its steady part.",
+            if series.later {
+                "dc: the voltage as it is; ac: without its steady part; dc50: as it is, into 50 ohms."
+            } else {
+                "dc: the voltage as it is; ac: without its steady part."
+            },
         ));
-        if self.unit.api.series.resolution {
+        if !series.bits.is_empty() {
             options.push(choice(
                 "bits",
                 "Bits a value".into(),
-                own(&BITS),
+                series.bits.iter().map(|b| b.0.to_string()).collect(),
                 self.chosen(None, "bits", "8"),
                 "",
-                "More bits: a finer voltage, at a lower rate; 15 takes two inputs, 16 one.",
+                if series.later {
+                    "More bits: a finer voltage, at a lower rate and with fewer inputs at once."
+                } else {
+                    "More bits: a finer voltage, at a lower rate; 15 takes two inputs, 16 one."
+                },
             ));
         }
         let line = |id: String, analog| LineCap { id, analog };
         Ok(Caps {
-            lines: (0..self.logic)
+            lines: self
+                .ports
+                .iter()
+                .flat_map(|p| p * 8..p * 8 + 8)
                 .map(|d| line(format!("D{d}"), false))
                 .chain((0..self.analog).map(|c| line(((b'A' + c as u8) as char).to_string(), true)))
                 .collect(),
@@ -554,7 +579,7 @@ impl Device for Scope {
             }),
             modes: vec![Mode::OneShot],
             triggers: ["rise", "fall", "both", "high", "low"].map(String::from).to_vec(),
-            thresholds: if self.logic > 0 {
+            thresholds: if !self.ports.is_empty() {
                 Thresholds::Range {
                     min: -5.0,
                     max: 5.0,
@@ -593,13 +618,19 @@ impl Device for Scope {
             }
         }
         let fine = self.chosen(Some(req), "bits", "8");
-        if self.unit.api.series.resolution {
-            let which = BITS.iter().position(|b| *b == fine).unwrap_or(0);
-            self.unit.resolution(which as i32)?;
+        let bits_of = self.unit.api.series.bits;
+        let which = bits_of
+            .iter()
+            .find(|b| b.0 == fine)
+            .or(bits_of.first())
+            .map_or(0, |b| b.1);
+        if !bits_of.is_empty() {
+            self.unit.resolution(which)?;
         }
         let coupling = self.chosen(Some(req), "coupling", "dc");
-        self.turn(&on, (coupling == "dc") as i32, req.threshold_v.unwrap_or(LEVEL))?;
-        let full = self.unit.full()? as f64;
+        let by = COUPLING.iter().find(|c| c.0 == coupling).map_or(1, |c| c.1);
+        self.turn(&on, by, req.threshold_v.unwrap_or(LEVEL))?;
+        let full = self.unit.full(which)? as f64;
 
         let clock = self.nearest(req.rate_hz, req.samples)?;
         if req.samples > clock.most {
@@ -633,16 +664,22 @@ impl Device for Scope {
                         )));
                     }
                     let how = ["high", "low", "rise", "fall"].iter().position(|k| k == kind);
+                    if self.unit.api.series.name == "2200" && !matches!(how, Some(2 | 3)) {
+                        return Err(Error::Value(format!(
+                            "trigger {name}:{kind}: a {} triggers as the voltage rises or falls",
+                            self.variant
+                        )));
+                    }
                     Trigger::Analog(ch as i32, (v / most * full).round() as i16, how.unwrap_or(2) as i32)
                 }
             }
         };
-        self.unit.trigger(trigger, self.logic > 0)?;
         let n = req.samples;
         let before = match trigger {
             Trigger::None => 0,
             _ => req.pretrigger.unwrap_or(0).min(n - 1),
         };
+        self.unit.trigger(trigger, !self.ports.is_empty(), (before, n))?;
         self.unit.run(before, n - before, clock.n)?;
         self.taken(n as f64 / hz, req, ctl)?;
 
@@ -711,7 +748,7 @@ impl Device for Scope {
             let of = |a: &(usize, usize)| (((b'A' + a.0 as u8) as char).to_string(), json!(RANGES[a.1].1));
             facts.insert("range_v".into(), Value::Object(on.analog.iter().map(of).collect()));
             facts.insert("coupling".into(), json!(coupling));
-            if self.unit.api.series.resolution {
+            if !bits_of.is_empty() {
                 facts.insert("bits".into(), json!(fine.parse::<u32>().unwrap_or(8)));
             }
         }

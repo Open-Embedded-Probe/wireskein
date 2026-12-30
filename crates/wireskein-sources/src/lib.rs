@@ -9,7 +9,9 @@
 //! # Ok::<(), wireskein_capture::Error>(())
 //! ```
 
+pub mod digilent;
 mod grpc;
+mod library;
 pub mod picoscope;
 pub mod saleae;
 pub mod scope;
@@ -19,7 +21,8 @@ pub use wireskein_capture::{Acquired, Ctl, Error, Open, Registry, Request, Resul
 
 /// Every built-in kind: `demo` (no hardware), `oep` (an OEP probe), `sigrok` (a device sigrok supports, through
 /// the sigrok-cli programs known now: [`sigrok::tools`]), `saleae` (a Saleae device, through Logic 2's automation), `scope` (an
-/// oscilloscope on the network), `picoscope` (a PicoScope, through the maker's library).
+/// oscilloscope on the network), `picoscope` (a PicoScope, through the maker's library), `digilent`
+/// (an Analog Discovery and its kin, through the maker's library).
 pub fn builtin() -> Registry {
     Registry::new()
         .with(Box::new(wireskein_capture::demo::Demo))
@@ -28,6 +31,7 @@ pub fn builtin() -> Registry {
         .with(Box::new(saleae::Saleae::default()))
         .with(Box::new(scope::Scope))
         .with(Box::new(picoscope::Pico::default()))
+        .with(Box::new(digilent::Digilent::default()))
 }
 
 /// One capture from `source` (`<kind>:<address>`), held as `owner`.

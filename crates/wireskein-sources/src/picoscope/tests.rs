@@ -2,8 +2,9 @@
 //! scopes whose serial numbers say what they are. Every input has a square wave of 1000 samples a period, its edge at
 //! the trigger; D9 is steady high, B steady at 2.5 V.
 
-use super::api::{Of, SERIES};
+use super::api::SERIES;
 use super::*;
+use crate::library::Of;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
 
@@ -14,6 +15,8 @@ struct Stand {
     analog: [Option<(i32, i32)>; INPUTS],
     ports: [Option<i16>; 2],
     resolution: i32,
+    /// the oldest library's: where the block starts, in percent of it
+    delay: f32,
     /// SetSimpleTrigger's: its input, its level, its direction
     simple: Option<(i32, i16, i32)>,
     digital: Option<(i32, i32)>,
@@ -28,11 +31,15 @@ struct Stand {
 }
 
 static STANDS: Mutex<Vec<Stand>> = Mutex::new(vec![]);
+/// The 3000E: a library of its own
+const E3: u8 = 13;
+/// The library before the A API
+const OLD: u8 = 22;
 const FULL: i16 = 32512;
 const MEMORY: i32 = 4_000_000;
 
 /// (serial, series, variant): the first of a series is what a scope of no name is
-const THERE: [(&str, u8, &str); 11] = [
+const THERE: [(&str, u8, &str); 16] = [
     ("T2/mso", 2, "2206BMSO"),
     ("T3/first", 3, "3206DMSO"),
     ("T3/never", 3, "3206DMSO"),
@@ -44,6 +51,11 @@ const THERE: [(&str, u8, &str); 11] = [
     ("T4/probes", 4, "4444"),
     ("T5/mso", 5, "5444DMSO"),
     ("T5/bits", 5, "5444DMSO"),
+    ("T6/pods", 6, "6425E"),
+    ("T6/bare", 6, "6824E"),
+    ("E3/mso", E3, "3418E MSO"),
+    ("OLD/1", OLD, "2204A"),
+    ("OLD/2", OLD, "2205A"),
 ];
 
 fn with<T>(h: i16, f: impl FnOnce(&mut Stand) -> T) -> T {
@@ -64,6 +76,20 @@ impl Stand {
     fn ns(&self, series: u8, n: u32) -> Option<f64> {
         if series == 4 {
             return Some(12.5 * (n as f64 + 1.0));
+        }
+        if matches!(series, 6 | E3) {
+            let first = if self.resolution > 0 {
+                2
+            } else {
+                self.on().clamp(1, 3) as u32 - 1
+            };
+            return (n >= first).then(|| {
+                if n < 5 {
+                    0.2 * (1u32 << n) as f64
+                } else {
+                    6.4 * (n - 4) as f64
+                }
+            });
         }
         let first = if self.resolution >= 2 {
             3
@@ -331,7 +357,319 @@ unsafe extern "system" fn values(
 macro_rules! at {
     ($f:expr, $($t:ty),+) => { $f as unsafe extern "system" fn($($t),+) -> u32 as *const c_void };
 }
+
+/// The later form's functions.
+unsafe extern "system" fn open_e3(h: *mut i16, serial: *const c_char, resolution: i32, power: *mut c_void) -> u32 {
+    assert!(resolution == 0 && power.is_null());
+    opened(E3, h, serial)
+}
+unsafe extern "system" fn open6(h: *mut i16, serial: *const c_char, resolution: i32) -> u32 {
+    assert_eq!(resolution, 0);
+    opened(6, h, serial)
+}
+unsafe extern "system" fn channel6(h: i16, ch: i32, coupling: i32, range: i32, offset: f64, band: i32) -> u32 {
+    assert_eq!((offset, band), (0.0, 0));
+    with(h, |s| s.analog[ch as usize] = Some((coupling, range)));
+    0
+}
+unsafe extern "system" fn channel_e3(
+    h: i16,
+    ch: i32,
+    coupling: i32,
+    least: i64,
+    most: i64,
+    kind: i32,
+    offset: f64,
+    band: i32,
+) -> u32 {
+    assert_eq!((offset, band, kind, least), (0.0, 0, 1, -most));
+    let range = RANGES.iter().position(|r| (r.1 * 1e9).round() as i64 == most).unwrap();
+    with(h, |s| s.analog[ch as usize] = Some((coupling, range as i32)));
+    0
+}
+unsafe extern "system" fn channel_off(h: i16, ch: i32) -> u32 {
+    with(h, |s| s.analog[ch as usize] = None);
+    0
+}
+unsafe extern "system" fn port6(h: i16, port: i32, each: *const i16, n: i16, hysteresis: i32) -> u32 {
+    let each = unsafe { std::slice::from_raw_parts(each, n as usize) };
+    assert!(n == 8 && hysteresis == 2 && each.iter().all(|e| *e == each[0]));
+    with(h, |s| {
+        if s.serial == "T6/bare" {
+            return 0x10;
+        }
+        s.ports[port as usize - 0x80] = Some(each[0]);
+        0
+    })
+}
+unsafe extern "system" fn port_e3(h: i16, port: i32, volts: f64) -> u32 {
+    with(h, |s| {
+        s.ports[port as usize - 0x80] = Some((volts * 1000.0).round() as i16)
+    });
+    0
+}
+unsafe extern "system" fn port_off(h: i16, port: i32) -> u32 {
+    with(h, |s| s.ports[port as usize - 0x80] = None);
+    0
+}
+unsafe extern "system" fn limits(h: i16, bits: i32, least: *mut i16, most: *mut i16) -> u32 {
+    with(h, |s| assert_eq!(bits, s.resolution));
+    unsafe { (*least, *most) = (-FULL, FULL) };
+    0
+}
+unsafe extern "system" fn timebase6(h: i16, n: u32, samples: u64, ns: *mut f64, most: *mut u64, segment: u64) -> u32 {
+    assert_eq!(segment, 0);
+    with(h, |s| {
+        let Some(t) = s.ns(6, n) else { return 0x0E };
+        // (past what 31 bits count)
+        let holds = (4u64 << 30) / s.on().next_power_of_two() as u64;
+        unsafe { (*ns, *most) = (t, holds) };
+        if samples > holds { 0x1D } else { 0 }
+    })
+}
+unsafe extern "system" fn simple6(h: i16, on: i16, source: i32, level: i16, how: i32, delay: u64, auto: u32) -> u32 {
+    unsafe { simple(h, on, source, level, how, delay as u32, auto as i16) }
+}
+unsafe extern "system" fn conditions6(h: i16, of: *const [i32; 2], n: i16, how: i32) -> u32 {
+    let of = unsafe { of.read_unaligned() };
+    with(h, |s| {
+        assert_eq!((n, how, of[1]), (1, 3, 1));
+        // (which port: its line comes next)
+        s.digital = Some(((of[0] - 0x80) * 8, 0));
+        s.condition = true;
+    });
+    0
+}
+unsafe extern "system" fn directions6(h: i16, port: i32, of: *const [i32; 2], n: i16) -> u32 {
+    let d = (n > 0).then(|| unsafe { of.read_unaligned() });
+    with(h, |s| match d {
+        None => s.digital = None,
+        Some(d) => {
+            assert_eq!(s.digital.unwrap().0, (port - 0x80) * 8);
+            s.digital = Some(((port - 0x80) * 8 + d[0], d[1]));
+        }
+    });
+    0
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn run6(
+    h: i16,
+    before: u64,
+    after: u64,
+    n: u32,
+    ms: *mut f64,
+    segment: u64,
+    call: *mut c_void,
+    with: *mut c_void,
+) -> u32 {
+    assert!(segment == 0 && call.is_null() && with.is_null());
+    unsafe { *ms = 1.0 };
+    ran(h, before as i32, after as i32, n)
+}
+// (the library's own arguments)
+#[allow(clippy::too_many_arguments)]
+fn room6(h: i16, source: i32, to: *mut c_void, len: i64, kind: i32, segment: u64, mode: u32, action: i32) -> u32 {
+    assert_eq!((kind, segment, mode), (1, 0, 0x8000_0000));
+    with(h, |s| {
+        if action & 1 == 1 {
+            s.rooms.clear();
+        }
+        assert_eq!(action & 2, 2);
+        s.rooms.insert(source, (to as usize, len as i32));
+    });
+    0
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn room_6000(
+    h: i16,
+    source: i32,
+    to: *mut c_void,
+    len: i32,
+    kind: i32,
+    segment: u64,
+    mode: u32,
+    action: i32,
+) -> u32 {
+    room6(h, source, to, len as i64, kind, segment, mode, action)
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn room_e3(
+    h: i16,
+    source: i32,
+    to: *mut c_void,
+    len: i64,
+    kind: i32,
+    segment: u64,
+    mode: u32,
+    action: i32,
+) -> u32 {
+    room6(h, source, to, len, kind, segment, mode, action)
+}
+unsafe extern "system" fn values6(
+    h: i16,
+    from: u64,
+    n: *mut u64,
+    ratio: u64,
+    mode: u32,
+    segment: u64,
+    over: *mut i16,
+) -> u32 {
+    assert_eq!((ratio, mode, segment), (1, 0x8000_0000, 0));
+    unsafe {
+        let mut some = *n as u32;
+        let got = values(h, from as u32, &mut some, 1, 0, 0, over);
+        *n = some as u64;
+        got
+    }
+}
+fn find_later(series: &str, f: &str) -> Option<*const c_void> {
+    type I = *mut i16;
+    type C = *mut c_char;
+    type V = *mut c_void;
+    Some(match (series, f) {
+        ("psospa", "EnumerateUnits") => at!(enumerate::<E3>, I, C, I),
+        ("psospa", "OpenUnit") => at!(open_e3, I, *const c_char, i32, V),
+        ("psospa", "SetChannelOn") => at!(channel_e3, i16, i32, i32, i64, i64, i32, f64, i32),
+        ("psospa", "SetDigitalPortOn") => at!(port_e3, i16, i32, f64),
+        ("psospa", "SetDataBuffer") => at!(room_e3, i16, i32, V, i64, i32, u64, u32, i32),
+        (_, "EnumerateUnits") => at!(enumerate::<6>, I, C, I),
+        (_, "OpenUnit") => at!(open6, I, *const c_char, i32),
+        (_, "SetChannelOn") => at!(channel6, i16, i32, i32, i32, f64, i32),
+        (_, "SetDigitalPortOn") => at!(port6, i16, i32, *const i16, i16, i32),
+        (_, "SetDataBuffer") => at!(room_6000, i16, i32, V, i32, i32, u64, u32, i32),
+        (_, "CloseUnit") => at!(close, i16),
+        (_, "GetUnitInfo") => at!(info, i16, C, i16, I, u32),
+        (_, "SetDeviceResolution") => at!(resolution, i16, i32),
+        (_, "SetChannelOff") => at!(channel_off, i16, i32),
+        (_, "SetDigitalPortOff") => at!(port_off, i16, i32),
+        (_, "GetAdcLimits") => at!(limits, i16, i32, I, I),
+        (_, "GetTimebase") => at!(timebase6, i16, u32, u64, *mut f64, *mut u64, u64),
+        (_, "SetSimpleTrigger") => at!(simple6, i16, i16, i32, i16, i32, u64, u32),
+        (_, "SetTriggerChannelConditions") => at!(conditions6, i16, *const [i32; 2], i16, i32),
+        (_, "SetTriggerDigitalPortProperties") => at!(directions6, i16, i32, *const [i32; 2], i16),
+        (_, "RunBlock") => at!(run6, i16, u64, u64, u32, *mut f64, u64, V, V),
+        (_, "IsReady") => at!(ready, i16, I),
+        (_, "Stop") => at!(stop, i16),
+        (_, "GetValues") => at!(values6, i16, u64, *mut u64, u64, u32, u64, I),
+        _ => return None,
+    })
+}
+
+/// The oldest library's functions: 0 is no.
+unsafe extern "system" fn old_open() -> i16 {
+    // (the next that is not open)
+    let next = {
+        let all = STANDS.lock().unwrap_or_else(|e| e.into_inner());
+        let open = |s: &str| all.iter().any(|o| o.serial == s && !o.closed);
+        THERE.iter().find(|t| t.1 == OLD && !open(t.0)).map(|t| t.0)
+    };
+    let Some(serial) = next else { return 0 };
+    let (mut h, name) = (0i16, std::ffi::CString::new(serial).unwrap());
+    opened(OLD, &mut h, name.as_ptr());
+    h
+}
+unsafe extern "system" fn old_close(h: i16) -> i16 {
+    unsafe { close(h) };
+    1
+}
+unsafe extern "system" fn old_info(h: i16, to: *mut c_char, len: i16, line: i16) -> i16 {
+    let mut need = 0;
+    unsafe { info(h, to, len, &mut need, line as u32) };
+    need
+}
+unsafe extern "system" fn old_channel(h: i16, ch: i16, on: i16, dc: i16, range: i16) -> i16 {
+    unsafe { channel(h, ch as i32, on, dc as i32, range as i32, 0.0) };
+    (ch < 2 && (1..=10).contains(&range)) as i16
+}
+unsafe extern "system" fn old_timebase(
+    h: i16,
+    n: i16,
+    samples: i32,
+    ns: *mut i32,
+    units: *mut i16,
+    oversample: i16,
+    most: *mut i32,
+) -> i16 {
+    assert_eq!(oversample, 1);
+    with(h, |s| {
+        let holds = 8000 / s.on() as i32;
+        if n > 22 || n == 0 && s.on() > 1 || samples > holds {
+            return 0;
+        }
+        unsafe { (*ns, *units, *most) = (10 << n, 2, holds) };
+        1
+    })
+}
+unsafe extern "system" fn old_trigger(h: i16, source: i16, level: i16, how: i16, delay: f32, auto: i16) -> i16 {
+    assert_eq!(auto, 0);
+    with(h, |s| {
+        s.simple = (source != 5).then_some((source as i32, level, how as i32 + 2));
+        s.delay = delay;
+    });
+    1
+}
+unsafe extern "system" fn old_run(h: i16, n: i32, timebase: i16, oversample: i16, ms: *mut i32) -> i16 {
+    assert_eq!(oversample, 1);
+    unsafe { *ms = 1 };
+    let before = with(h, |s| (-s.delay * n as f32 / 100.0) as i32);
+    ran(h, before, n - before, timebase as u32);
+    1
+}
+unsafe extern "system" fn old_ready(h: i16) -> i16 {
+    let mut r = 0;
+    unsafe { ready(h, &mut r) };
+    r
+}
+unsafe extern "system" fn old_stop(h: i16) -> i16 {
+    unsafe { stop(h) };
+    1
+}
+unsafe extern "system" fn old_values(
+    h: i16,
+    a: *mut i16,
+    b: *mut i16,
+    c: *mut i16,
+    d: *mut i16,
+    over: *mut i16,
+    n: i32,
+) -> i32 {
+    assert!(c.is_null() && d.is_null());
+    with(h, |s| {
+        s.rooms.clear();
+        for (ch, to) in [a, b].into_iter().enumerate().filter(|(ch, _)| s.analog[*ch].is_some()) {
+            s.rooms.insert(ch as i32, (to as usize, n));
+        }
+    });
+    let mut some = n as u32;
+    unsafe { values(h, 0, &mut some, 1, 0, 0, over) };
+    some as i32
+}
+
 fn find(name: &str) -> Option<*const c_void> {
+    if let Some(f) = name.strip_prefix("ps2000_") {
+        type I = *mut i16;
+        macro_rules! old {
+            ($f:expr, ($($t:ty),*) -> $r:ty) => { $f as unsafe extern "system" fn($($t),*) -> $r as *const c_void };
+        }
+        return Some(match f {
+            "open_unit" => old!(old_open, () -> i16),
+            "close_unit" => old!(old_close, (i16) -> i16),
+            "get_unit_info" => old!(old_info, (i16, *mut c_char, i16, i16) -> i16),
+            "set_channel" => old!(old_channel, (i16, i16, i16, i16, i16) -> i16),
+            "get_timebase" => old!(old_timebase, (i16, i16, i32, *mut i32, I, i16, *mut i32) -> i16),
+            "set_trigger2" => old!(old_trigger, (i16, i16, i16, i16, f32, i16) -> i16),
+            "run_block" => old!(old_run, (i16, i32, i16, i16, *mut i32) -> i16),
+            "ready" => old!(old_ready, (i16) -> i16),
+            "stop" => old!(old_stop, (i16) -> i16),
+            "get_values" => old!(old_values, (i16, I, I, I, I, I, i32) -> i32),
+            _ => return None,
+        });
+    }
+    for later in ["psospa", "ps6000a"] {
+        if let Some(f) = name.strip_prefix(later) {
+            return find_later(later, f);
+        }
+    }
     let (series, f) = name.split_at("ps3000a".len());
     type Ns = *mut f32;
     type I = *mut i16;
@@ -379,7 +717,15 @@ fn stands() -> Vec<Arc<Api>> {
             of: Of::StandIn(find),
         })
     };
-    SERIES.iter().map(api).collect()
+    // (the oldest are told of only by opening them: only their own test does)
+    SERIES.iter().filter(|s| s.name != "2200").map(api).collect()
+}
+fn old_stands() -> Vec<Arc<Api>> {
+    let series = SERIES.iter().find(|s| s.name == "2200").unwrap();
+    vec![Arc::new(Api {
+        series,
+        of: Of::StandIn(find),
+    })]
 }
 fn pico() -> Pico {
     Pico { libraries: stands }
@@ -416,7 +762,7 @@ fn volt(c: &Chan, k: usize) -> f64 {
 #[test]
 fn those_connected_are_listed_by_their_serial_numbers() {
     let all = pico().list().unwrap();
-    assert_eq!(all.len(), THERE.len());
+    assert_eq!(all.len(), THERE.iter().filter(|t| t.1 != OLD).count());
     assert_eq!(
         (&*all[0].source, &*all[0].label),
         ("picoscope:T2/mso", "PicoScope 2000 series T2/mso")
@@ -427,7 +773,7 @@ fn those_connected_are_listed_by_their_serial_numbers() {
     assert!(why.contains("PicoSDK is not installed"), "{why}");
     let why = pico().open("X/1", &Open::new("test")).err().unwrap().to_string();
     assert!(
-        why.contains("no PicoScope X/1 of the 2000 / 3000 / 4000A / 5000 series"),
+        why.contains("no PicoScope X/1 of the 2000 / 3000 / 4000A / 5000 / 6000E / 3000E series"),
         "{why}"
     );
 }
@@ -606,7 +952,7 @@ fn what_it_cannot_take_is_refused_and_a_trigger_that_does_not_come_ends_it() {
 fn the_clocks_nearest_setting_is_found_at_any_rate() {
     let unit = stands()[1].open("T3/plain").unwrap().unwrap();
     let s = Scope::of(unit, Map::new()).unwrap();
-    assert_eq!((s.analog, s.logic), (2, 0));
+    assert_eq!((s.analog, s.ports.len()), (2, 0));
     s.turn(
         &On {
             analog: vec![(0, 8)],
@@ -655,4 +1001,89 @@ fn one_of_eight_inputs_takes_its_last_and_its_widest_range() {
     assert_eq!(last("T4/eight").analog[7], Some((1, 13)));
     let why = pico().open("T4/probes", &Open::new("test")).err().unwrap().to_string();
     assert!(why.contains("4444"), "{why}");
+}
+
+#[test]
+fn the_later_series_are_called_in_their_own_form() {
+    for (of, volts, model) in [
+        ("T6/pods", 6144, "PicoScope 6425E"),
+        ("E3/mso", 1500, "PicoScope 3418E MSO"),
+    ] {
+        let mut d = device(of);
+        assert_eq!(d.facts()["model"], json!(model));
+        let c = d.caps().unwrap();
+        assert_eq!(c.lines.len(), 20, "{of}");
+        assert_eq!(c.memory.as_ref().unwrap().limits[0].max_hz, 5_000_000_000);
+        // (more than 31 bits count)
+        assert_eq!(c.memory.as_ref().unwrap().held[0].samples, 4 << 30);
+        let mut r = request(&["D0", "D9"], &["A", "B"], 156_250_000, 3000);
+        trigger(&mut r, "D9", "fall", None);
+        r.pretrigger = Some(700);
+        r.set_option("coupling", &json!("dc50")).unwrap();
+        r.set_option("range_b", &json!("20")).unwrap();
+        r.set_option("bits", &json!("10")).unwrap();
+        let got = d.capture(&r, &Ctl::new()).unwrap();
+        assert_eq!(
+            (got.tick_hz, got.meta["trigger_tick"].as_i64()),
+            ((156_250_000, 1), Some(700))
+        );
+        let c = &got.channels;
+        assert_eq!([bit(&c[0], 699), bit(&c[0], 700), bit(&c[1], 5)], [1, 0, 1]);
+        assert!((volt(&c[2], 699) - 2.0).abs() < 2e-4 && (volt(&c[3], 9) - 2.5).abs() < 1e-3);
+        let s = last(of);
+        assert_eq!((s.digital, s.condition, s.simple), (Some((9, 4)), true, None));
+        assert_eq!((s.ports, s.resolution), ([Some(volts); 2], 10));
+        assert_eq!(
+            (s.analog[0], s.analog[1], s.analog[2]),
+            (Some((50, 8)), Some((50, 10)), None)
+        );
+
+        // on a voltage, of fewer lines: nothing of the last is left
+        let mut r = request(&[], &["C"], 1_000_000, 1000);
+        trigger(&mut r, "C", "rise", Some(1.0));
+        r.pretrigger = Some(10);
+        let got = d.capture(&r, &Ctl::new()).unwrap();
+        assert!(volt(&got.channels[0], 9) < -0.9 && volt(&got.channels[0], 10) > 1.9);
+        let s = last(of);
+        assert_eq!((s.digital, s.simple), (None, Some((2, 6502, 2))));
+        assert_eq!(
+            (s.rooms.keys().copied().collect::<Vec<_>>(), s.ports),
+            (vec![2], [None; 2])
+        );
+    }
+    // one of eight inputs, without its pods
+    let c = device("T6/bare").caps().unwrap();
+    assert_eq!((c.lines.len(), c.thresholds), (8, Thresholds::Fixed));
+    let why = |a: &str| pico().open(a, &Open::new("test")).err().unwrap().to_string();
+    assert!(why("E3/mso?bits=12").contains("takes one of 8, 10"));
+    assert!(why("T3/plain?bits=12").contains("no such setting"));
+}
+
+#[test]
+fn a_2204a_is_called_by_the_library_before_the_a_api() {
+    // (the second of two: the first is opened to see which it is, and closed again)
+    let old = Pico { libraries: old_stands };
+    let all: Vec<String> = old.list().unwrap().into_iter().map(|f| f.label).collect();
+    assert_eq!(all, ["PicoScope 2200 series OLD/1", "PicoScope 2200 series OLD/2"]);
+    let mut d = old.open("OLD/2?range=2", &Open::new("test")).unwrap();
+    let c = d.caps().unwrap();
+    assert_eq!((c.lines.len(), c.options.len()), (2, 4));
+    assert_eq!(c.memory.as_ref().unwrap().limits[0].max_hz, 100_000_000);
+    let mut r = request(&[], &["A", "B"], 1_000_000, 3000);
+    trigger(&mut r, "A", "fall", Some(1.0));
+    r.pretrigger = Some(777);
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    // (of 10 ns doubled again and again, 1.28 us nearer than 0.64)
+    assert_eq!((got.tick_hz, got.samples), ((781_250, 1), Some(3000)));
+    let v = |k| volt(&got.channels[0], k);
+    assert!(v(776) > 1.9 && v(777) < -0.9, "{} {}", v(776), v(777));
+    assert_eq!(got.meta["capture_notes"].as_array().unwrap().len(), 2);
+    let s = last("OLD/2");
+    assert_eq!((s.simple, s.analog[1]), (Some((0, 16384, 3)), Some((1, 7))));
+    let mut why = |r: &Request| d.capture(r, &Ctl::new()).err().unwrap().to_string();
+    assert!(why(&request(&[], &["A", "B"], 1_000_000, 5000)).contains("keeps 4000 with these lines"));
+    assert!(why(&request(&[], &["A"], 1, 100)).contains("slower than the PicoScope's clock goes"));
+    let mut r = request(&[], &["A"], 1_000_000, 100);
+    trigger(&mut r, "A", "high", Some(1.0));
+    assert!(why(&r).contains("a 2205A triggers as the voltage rises or falls"));
 }

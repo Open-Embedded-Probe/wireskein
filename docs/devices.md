@@ -102,7 +102,7 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes and PicoScopes are checked: §7 to §9). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes and Digilent's are checked: §7 to §10). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
@@ -110,8 +110,9 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | --- | --- | --- |
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
 | Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Tried with the server's simulated devices, not yet on a real one |
-| Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz and Tektronix (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
-| PicoScope 2000, 3000, 4000A and 5000 series (those of the A API; not the 4444) | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides. Not yet tried on a scope |
+| Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz, Tektronix and Teledyne LeCroy (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
+| PicoScope 2000 (the 2204A and 2205A too), 3000, 3000E, 4000A, 5000 and 6000E series; not the 4444 | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides and Pico's open Python wrappers. Not yet tried on a scope |
+| Digilent Analog Discovery 1 / 2 / 3, Digital Discovery, Analog Discovery Pro (ADP3000 series and others) | `digilent:` | WaveForms installed (§10). Written from its library's header and Digilent's published examples. Not yet tried on a device |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -129,9 +130,8 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 
 | Device | What is published | For a driver |
 | --- | --- | --- |
-| Digilent Analog Discovery 2 / 3, Digital Discovery, ADP3000 series | WaveForms SDK (`dwf`) | the user's installed copy is loaded. Continuous capture is about 1-10 MS/s, so mostly captures into its memory |
 | Saleae Logic MSO | the same server as §7, its captures set another way | the server alone, not Logic 2 |
-| PicoScope 4444, 6000E and the other newer series | PicoSDK | an API for each series, added to `picoscope:` one by one |
+| PicoScope 4444, and the older 3000, 4000, 5200 and 6400 (before the A API) | PicoSDK | an API for each series, added to `picoscope:` one by one |
 | Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
 | ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
@@ -191,8 +191,8 @@ The address is the one the scope's own network menu shows. In the app, type the 
 | Rate and length | The scope's. Leave `--rate` and `--samples` out and its own are used, and said. `--samples` keeps only so many from the start |
 | Trigger | The one set on the scope; `--timeout` says how long to wait for it. Its place is kept in the recording |
 | Afterwards | The scope is left stopped, with the recording still in it |
-| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, and of an R&S |
-| Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix); another as `scope:HOST:PORT` |
+| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, of an R&S and of a LeCroy |
+| Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix), then 1861 (LeCroy); another as `scope:HOST:PORT`. A LeCroy on a port other than its own (through a tunnel) needs `?by=vicp` |
 
 The scopes it knows:
 
@@ -203,6 +203,7 @@ The scopes it knows:
 | Keysight | InfiniiVision: 1000 X-, 2000 X-, 3000 X- and 4000 X-Series | the normal time mode (no zoom, no roll), and an acquisition other than peak detect |
 | Rohde & Schwarz | RTB2000, RTM3000 | an acquisition without an envelope. What its screen shows is read, every sample of it |
 | Tektronix | 2 Series MSO, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is |
+| Teledyne LeCroy | WaveSurfer, HDO, WaveRunner, WavePro and WaveMaster with the MAUI screen | set its remote control to *TCP/IP (VICP)*, real time sampling, and no sequence mode. Its logic lines cannot be read: save those to a file. It must have triggered once as it is set now. The T3DSO, WaveJet and WaveAce series are not known |
 
 Any other is refused with what it says it is: save its recording to a file and open that ([formats](app.md)).
 
@@ -222,15 +223,40 @@ wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 5
 
 | | |
 | --- | --- |
-| Lines | `A` to `D` (`H` on a scope of eight) as voltages (`--analog`), and `D0` to `D15` of an MSO as logic (`--channels`). One clock samples them all, so their times agree |
+| Lines | `A` to `D` (`H` on a scope of eight) as voltages (`--analog`), and `D0` to `D15` of an MSO as logic (`--channels`). On a 6000E these are the lines of its MSO pods: `D0` to `D7` are 1D0 to 1D7, `D8` to `D15` are 2D0 to 2D7. One clock samples them all, so their times agree |
 | Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, and 100 and 200 on a 4000A; not every model has every one). A voltage past the range is cut there, and the command line says so after the capture |
-| Coupling | DC. `?coupling=ac` takes out the steady part |
-| Bits a value | 8, and 12 on a 4000A. A 5000 takes more with `?bits=12` (12, 14, 15, 16), at a lower rate and with fewer inputs at once |
-| Threshold (MSO) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
+| Coupling | DC. `?coupling=ac` takes out the steady part. On a 3000E and a 6000E `?coupling=dc50` is DC into 50 Ω |
+| Bits a value | 8, and 12 on a 4000A. More with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 and 16, a 6000E 10 and 12, a 3000E 10 |
+| Threshold (logic lines) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
 | Rate | The nearest of the scope's own clock settings, said after the capture. The more lines are on, the lower the limit |
-| Length | What the scope's memory holds; more is refused with how many it does. Streaming to the computer is not there yet |
-| Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line |
+| Length | What the scope's memory holds; more is refused with how many it does. A 2204A or 2205A holds only thousands of samples, the others millions. Streaming to the computer is not there yet |
+| Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line. A 2204A or 2205A triggers on edges only |
 
 In the app the scope is in the list of devices, and the range, the coupling and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
 
-**How far it is checked**: against a stand-in library made from the published programmer's guides, not yet with a real scope or PicoSDK itself. Please compare the first recording with what the PicoScope application shows.
+**How far it is checked**: against stand-in libraries made from the published programmer's guides (for the 3000E, whose guide could not be had, from [the Python wrappers Pico publishes](https://github.com/picotech/pyPicoSDK)), not yet with a real scope or PicoSDK itself. Please compare the first recording with what the PicoScope application shows.
+
+## 10. Digilent, through WaveForms
+
+`digilent:` (`crates/wireskein-sources/src/digilent.rs`) captures from an Analog Discovery, a Digital Discovery or an Analog Discovery Pro by calling `dwf`, the library that is installed with Digilent's WaveForms. Install [WaveForms](https://digilent.com/shop/software/digilent-waveforms/) first (the 64-bit one, as WireSkein is). WaveForms need not run; while it does it holds the device, so close it before a capture.
+
+```bash
+wireskein capture --list --source digilent
+wireskein capture --source digilent: --channels SCL=D0,SDA=D1 --rate 10M --samples 4096 --trigger SDA:fall --pretrigger 200 -o i2c.wireskein
+wireskein capture --source "digilent:?CH1=2.5" --channels TX=D0 --analog TX_V=CH1 --rate 5M --samples 4096 -o tx.wireskein
+wireskein capture --source digilent: --channels TX=D0,RX=D1 --rate 1M --mode stream --duration 10 -o uart.wireskein
+```
+
+| | |
+| --- | --- |
+| Lines | `D0` to `D15` as logic (`--channels`): DIO0 to DIO15 on the device. On a Digital Discovery, `D0` to `D23` are DIN0 to DIN23 and `D24` to `D31` are DIO24 to DIO31. `CH1`, `CH2`, ... as voltages (`--analog`) |
+| Range | The widest the device has: ±25 V on an Analog Discovery 2. `?range=2.5` changes every input's, `?CH1=2.5` one input's (volts to either side of 0). ±2.5 V is finer, but cuts a 3.3 V signal; the command line says so after the capture |
+| Threshold | The device's own: there is none to set |
+| Rate | A whole division of the device's clock (100 MHz on an Analog Discovery 2), the nearest to the rate asked for. A Digital Discovery takes 800 MS/s with `D0` to `D7`, 400 MS/s up to `D15`, 200 MS/s up to `D31` |
+| Length of a one-shot | What the device's memory holds. It can share its memory out in several ways, and WireSkein picks one that holds the capture. More is refused with how many it holds |
+| Stream | `--mode stream`, logic lines only: as long as the disk has room. What gets through depends on the computer and USB, some MS/s. Samples the computer was too late for are reported as lost |
+| Trigger | One line's edge or level, or an edge of a voltage with its volts: `--trigger TX_V:rise:1.5`. Lines and voltages of one capture have the same trigger. `--pretrigger` keeps samples before it. A stream starts at once |
+
+In the app the device is in the list of devices, and the ranges are among *The device's settings*. Where the library is in a place of its own, give its directory or its file in the environment variable `WIRESKEIN_DWF`.
+
+**How far it is checked**: against a stand-in library made from the library's header and Digilent's published examples, not yet with a real device or WaveForms itself. Please compare the first recording with what WaveForms shows.

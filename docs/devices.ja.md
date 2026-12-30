@@ -102,7 +102,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope については §7〜§9）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent については §7〜§10）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
@@ -110,8 +110,9 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | --- | --- | --- |
 | OEP プローブ（ESP32-P4、CH32H417 など） | `oep:` | なし |
 | Saleae Logic 8、Pro 8、Pro 16 | `saleae:` | 自動化サーバーを有効にした Logic 2 か、画面のない公式サーバーを動かしておく（§7）。サーバーの模擬デバイスで確認済み。実機ではまだ試していない |
-| LAN につないだ RIGOL、Siglent、Keysight、Rohde & Schwarz、Tektronix のオシロスコープ（対応するシリーズは §8） | `scope:` | プログラミングマニュアルに沿って作ったもの。実機ではまだ試していない |
-| PicoScope 2000 / 3000 / 4000A / 5000 シリーズ（A API のもの。4444 を除く） | `picoscope:` | メーカーの PicoSDK を入れておく（§9）。公開されているプログラマーズガイドに沿って作ったもの。実機ではまだ試していない |
+| LAN につないだ RIGOL、Siglent、Keysight、Rohde & Schwarz、Tektronix、Teledyne LeCroy のオシロスコープ（対応するシリーズは §8） | `scope:` | プログラミングマニュアルに沿って作ったもの。実機ではまだ試していない |
+| PicoScope 2000（2204A、2205A も）/ 3000 / 3000E / 4000A / 5000 / 6000E シリーズ。4444 を除く | `picoscope:` | メーカーの PicoSDK を入れておく（§9）。公開されているプログラマーズガイドと、Pico が公開している Python 用ラッパーに沿って作ったもの。実機ではまだ試していない |
+| Digilent Analog Discovery（初代 / 2 / 3）、Digital Discovery、Analog Discovery Pro（ADP3000 系など） | `digilent:` | WaveForms を入れておく（§10）。ライブラリーのヘッダーファイルと、Digilent が公開しているサンプルに沿って作ったもの。実機ではまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
 | Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
@@ -129,9 +130,8 @@ DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれ�
 
 | 機種 | 公開されている手段 | ドライバーを作るときの注意 |
 | --- | --- | --- |
-| Digilent Analog Discovery 2 / 3、Digital Discovery、ADP3000 系 | WaveForms SDK（`dwf`） | 利用者が入れたものを読み込む。連続取り込みは 1〜10 MS/s 程度なので、メモリーに貯める形が主になる |
 | Saleae Logic MSO | §7 と同じサーバー。取り込みの設定のしかたが違う | 画面のない公式サーバーだけが対応し、Logic 2 からは使えない |
-| PicoScope 4444、6000E と、ほかの新しいシリーズ | PicoSDK | シリーズごとに API が違うので、`picoscope:` に 1 つずつ足していく |
+| PicoScope 4444 と、A API より前の古い 3000 / 4000 / 5200 / 6400 | PicoSDK | シリーズごとに API が違うので、`picoscope:` に 1 つずつ足していく |
 | Ikalogic SP259、SP1000G 系、SE254 | ScanaStudio SDK（画面は不要） | サーバー本体は利用者が入れる。変化の時刻で受け取れる |
 | ADALM2000 | libm2k（LGPL） | 途切れずに取れるレートは不明 |
 | Acute TravelLogic など | メーカーの SDK か、起動中のアプリへの gRPC | 生のデータで受け取れるかは未確認 |
@@ -191,8 +191,8 @@ wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wi
 | レートと長さ | オシロスコープの設定のとおり。`--rate` と `--samples` を省くと、その値を使い、使った値を表示します。`--samples` を付けると、先頭からその数だけを残します |
 | トリガー | オシロスコープに設定したもの。待つ時間は `--timeout` で決めます。トリガーの位置は記録に残ります |
 | 終わったあと | オシロスコープは止まったままで、波形も残っています |
-| 電圧の細かさ | 8 ビット。8 ビットを超える Siglent と、R&S は、すべてのビットを読みます |
-| ポート | 5025、5555（RIGOL）、4000（Tektronix）の順に試します。ほかは `scope:ホスト:ポート` |
+| 電圧の細かさ | 8 ビット。8 ビットを超える Siglent と、R&S、LeCroy は、すべてのビットを読みます |
+| ポート | 5025、5555（RIGOL）、4000（Tektronix）、1861（LeCroy）の順に試します。ほかは `scope:ホスト:ポート`。LeCroy を 1861 以外のポートで使うとき（トンネル経由など）は `?by=vicp` を付けます |
 
 対応するオシロスコープ:
 
@@ -203,6 +203,7 @@ wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wi
 | Keysight | InfiniiVision の 1000 X、2000 X、3000 X、4000 X シリーズ | 時間軸は通常のモード（ズームやロールでない）、取り込みはピーク検出以外にする |
 | Rohde & Schwarz | RTB2000、RTM3000 | 取り込みをエンベロープ以外にする。画面に出ている範囲を、サンプルを間引かずに読みます |
 | Tektronix | 2 Series MSO、3 Series MDO、MDO3000、MDO4000、MSO / DPO4000B | ネットワークの設定で *Socket Server* をオンにし、プロトコルを *None* にする。2 Series は、デジタルチャンネルがオンなら、ロジック入力は 16 本すべてオンとして扱います |
+| Teledyne LeCroy | MAUI の画面を持つ WaveSurfer、HDO、WaveRunner、WavePro、WaveMaster | リモート制御を *TCP/IP (VICP)* にし、サンプリングはリアルタイム、シーケンスモードはオフにする。ロジック入力は読めないので、ファイルに保存して開きます。いまの設定で一度トリガーがかかっている必要があります。T3DSO、WaveJet、WaveAce シリーズには対応していません |
 
 これ以外の機種は、機種名を表示して断ります。波形をファイルに保存して開いてください（[読める形式](app.ja.md)）。
 
@@ -222,15 +223,40 @@ wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 5
 
 | | |
 | --- | --- |
-| チャンネル | `A`〜`D`（8 入力の機種は `H` まで）は電圧として（`--analog`）、MSO の `D0`〜`D15` はロジックとして（`--channels`）取ります。両方を同じクロックで取るので、時刻がそろいます |
+| チャンネル | `A`〜`D`（8 入力の機種は `H` まで）は電圧として（`--analog`）、MSO の `D0`〜`D15` はロジックとして（`--channels`）取ります。6000E では MSO ポッドの線で、`D0`〜`D7` が 1D0〜1D7、`D8`〜`D15` が 2D0〜2D7 です。両方を同じクロックで取るので、時刻がそろいます |
 | レンジ | 既定は ±5 V です。`?range=10` で全部、`?A=0.5` でそのチャンネルだけを変えます（0.01、0.02、0.05、0.1、0.2、0.5、1、2、5、10、20、50。4000A は 100 と 200 も。機種によって使えないものがあります）。レンジを超えた電圧はそこで切れます。コマンドラインでは、取り込みの後にそう表示します |
-| 結合 | 直流まで取る DC です。`?coupling=ac` で交流だけにします |
-| 値のビット数 | 8 ビット、4000A は 12 ビットです。5000 シリーズは `?bits=12`（12、14、15、16）で細かくできます。その分、レートは下がり、同時に使えるチャンネルも減ります |
-| しきい値（MSO） | `--threshold` に -5〜5 V。省くと 1.5 V で、3.3 V と 5 V のどちらのロジックでも使えます |
+| 結合 | 直流まで取る DC です。`?coupling=ac` で交流だけにします。3000E と 6000E では、`?coupling=dc50` で 50 Ω の入力にもできます |
+| 値のビット数 | 8 ビット、4000A は 12 ビットです。`?bits=12` のように書くと細かくできます（5000 は 12、14、15、16、6000E は 10 と 12、3000E は 10）。その分、レートは下がり、同時に使えるチャンネルも減ります |
+| しきい値（ロジックの線） | `--threshold` に -5〜5 V。省くと 1.5 V で、3.3 V と 5 V のどちらのロジックでも使えます |
 | レート | 機器が持つクロックのうち、指定にいちばん近いもの。実際の値は取り込みの後に表示します。上限は、使うチャンネルの数で下がります |
-| 長さ | 機器のメモリーに入るだけ。入らなければ、入る数を示して断ります。PC へ送りながら取り続けるモードには、まだ対応していません |
-| トリガー | 線 1 本のエッジかレベル。電圧のチャンネルでは `--trigger A:rise:1.5` のように電圧も書きます。`--pretrigger` でその前も残します。3000 シリーズの MSO でロジックの線をトリガーにできるのは、3000D だけです |
+| 長さ | 機器のメモリーに入るだけ。入らなければ、入る数を示して断ります。2204A と 2205A は数千サンプルしか入りません。ほかは百万サンプル以上入ります。PC へ送りながら取り続けるモードには、まだ対応していません |
+| トリガー | 線 1 本のエッジかレベル。電圧のチャンネルでは `--trigger A:rise:1.5` のように電圧も書きます。`--pretrigger` でその前も残します。3000 シリーズの MSO でロジックの線をトリガーにできるのは、3000D だけです。2204A と 2205A のトリガーはエッジだけです |
 
 アプリでは、デバイスの一覧に出ます。レンジ、結合、ビット数は「デバイスの設定」で選べます。PicoSDK を標準と違う場所に入れたときは、そのライブラリーがあるフォルダを環境変数 `WIRESKEIN_PICOSDK` に書きます。
 
-**確認の範囲**: 公開されているプログラマーズガイドから作った代役のライブラリーで試験しています。実機と本物の PicoSDK では、まだ試していません。最初の 1 回は、PicoScope のアプリで見た波形と見比べてください。
+**確認の範囲**: 公開されているプログラマーズガイドから作った代役のライブラリーで試験しています（3000E はガイドが手に入らなかったので、[Pico が公開している Python 用ラッパー](https://github.com/picotech/pyPicoSDK)から作りました）。実機と本物の PicoSDK では、まだ試していません。最初の 1 回は、PicoScope のアプリで見た波形と見比べてください。
+
+## 10. Digilent（WaveForms を通して）
+
+`digilent:`（`crates/wireskein-sources/src/digilent.rs`）は、Analog Discovery、Digital Discovery、Analog Discovery Pro から取り込みます。Digilent の WaveForms と一緒に入るライブラリー `dwf` を呼び出して使うので、先に [WaveForms](https://digilent.com/shop/software/digilent-waveforms/) を入れてください（WireSkein と同じ 64 ビット版）。WaveForms は起動しなくて構いません。起動しているとそちらがデバイスを使うので、閉じてから取り込みます。
+
+```bash
+wireskein capture --list --source digilent
+wireskein capture --source digilent: --channels SCL=D0,SDA=D1 --rate 10M --samples 4096 --trigger SDA:fall --pretrigger 200 -o i2c.wireskein
+wireskein capture --source "digilent:?CH1=2.5" --channels TX=D0 --analog TX_V=CH1 --rate 5M --samples 4096 -o tx.wireskein
+wireskein capture --source digilent: --channels TX=D0,RX=D1 --rate 1M --mode stream --duration 10 -o uart.wireskein
+```
+
+| | |
+| --- | --- |
+| チャンネル | `D0`〜`D15` はロジックとして（`--channels`）取ります。デバイスの DIO0〜DIO15 です。Digital Discovery では、`D0`〜`D23` が DIN0〜DIN23、`D24`〜`D31` が DIO24〜DIO31 です。`CH1`、`CH2` などは電圧として（`--analog`）取ります |
+| レンジ | 既定は、デバイスでいちばん広いもの（Analog Discovery 2 では ±25 V）です。`?range=2.5` で全部、`?CH1=2.5` でそのチャンネルだけを変えます（0 V から片側の電圧）。±2.5 V にすると細かく取れますが、3.3 V の信号は途中で切れます。切れたときは、コマンドラインが取り込みの後にそう表示します |
+| しきい値 | デバイスで決まっていて、変えられません |
+| レート | デバイスのクロック（Analog Discovery 2 では 100 MHz）を整数で割った値のうち、指定にいちばん近いもの。Digital Discovery は、`D0`〜`D7` だけなら 800 MS/s、`D15` までなら 400 MS/s、`D31` までなら 200 MS/s です |
+| ワンショットの長さ | デバイスのメモリーに入るだけ。メモリーの分け方が何通りかあるので、WireSkein が入るものを選びます。入らなければ、入る数を示して断ります |
+| ストリーム | `--mode stream` で、ロジックだけを、ディスクに空きがある限り取り続けます。通るレートは PC と USB しだいで、数 MS/s です。PC が間に合わずに失われたサンプルは、欠損として知らせます |
+| トリガー | 線 1 本のエッジかレベル。電圧のチャンネルではエッジだけで、`--trigger TX_V:rise:1.5` のように電圧も書きます。ロジックと電圧を一緒に取るときも、トリガーは共通です。`--pretrigger` でその前も残します。ストリームはすぐに始まります |
+
+アプリでは、デバイスの一覧に出ます。レンジは「デバイスの設定」で選べます。ライブラリーが標準と違う場所にあるときは、そのフォルダかファイルを環境変数 `WIRESKEIN_DWF` に書きます。
+
+**確認の範囲**: ライブラリーのヘッダーファイルと Digilent の公開サンプルから作った、代役のライブラリーで試験しています。実機と本物の WaveForms では、まだ試していません。最初の 1 回は、WaveForms で見た波形と見比べてください。

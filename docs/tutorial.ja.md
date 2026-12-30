@@ -93,8 +93,9 @@
 | WeAct Studio の Logic Analyzer V2（チップは CH32H417） | 同じく OEP のファームウェアを書いて使います | 16 本まで、最大 200 MS/s |
 | 市販のロジアナ | [sigrok](https://sigrok.org/) の `sigrok-cli` を入れると、sigrok が対応する機材（安価な 8ch の FX2 のボードなど）が一覧に出ます。機種によっては追加の準備が要るので、[機種別の表](devices.ja.md#6-機種別-直接取り込めるか)で確かめてください | FX2 のボードなら 8 本で 24 MS/s ほど |
 | Saleae のロジアナ | Logic 2 を動かし、その自動化サーバーを有効にしておくと一覧に出ます（[使い方](devices.ja.md#7-saleae公式の自動化サーバー経由)） | Logic 2 で選べる範囲 |
-| LAN につないだオシロスコープ | RIGOL、Siglent、Keysight、R&S、Tektronix は、デバイスとして `scope:` とアドレスを入力します（[使い方](devices.ja.md#8-lan-につないだオシロスコープ)）。ほかの機種は、波形をファイルに保存して開きます | オシロスコープの設定のとおり |
-| PicoScope | 2000、3000、4000A、5000 シリーズ。メーカーの PicoSDK を入れておくと、デバイスの一覧に出ます（[使い方](devices.ja.md#9-picoscopepicosdk-を通して)） | 機種と、使うチャンネルの数による |
+| LAN につないだオシロスコープ | RIGOL、Siglent、Keysight、R&S、Tektronix、LeCroy は、デバイスとして `scope:` とアドレスを入力します（[使い方](devices.ja.md#8-lan-につないだオシロスコープ)）。ほかの機種は、波形をファイルに保存して開きます | オシロスコープの設定のとおり |
+| PicoScope | 2000、3000、4000A、5000、6000E シリーズ。メーカーの PicoSDK を入れておくと、デバイスの一覧に出ます（[使い方](devices.ja.md#9-picoscopepicosdk-を通して)） | 機種と、使うチャンネルの数による |
+| Digilent の Analog Discovery、Digital Discovery | Digilent の WaveForms を入れておくと、デバイスの一覧に出ます（[使い方](devices.ja.md#10-digilentwaveforms-を通して)） | Analog Discovery 2 なら、短い取り込みで 100 MS/s、長い取り込みで数 MS/s |
 | オシロスコープなど、ほかの機材 | そのソフトで取って CSV などで保存し、WireSkein で開きます | 機材による |
 
 - OEP のファームウェアを書いたボードを、**OEP プローブ**と呼びます。アナログの入力があるボードなら、電圧も一緒に記録できます。

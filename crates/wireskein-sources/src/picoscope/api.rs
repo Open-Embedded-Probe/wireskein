@@ -1,8 +1,10 @@
 //! The functions of PicoSDK, the maker's library, which the user installs: one library a series, all of the same
 //! functions under their own prefix (`ps3000aRunBlock`), some with an argument more or less. Written from the
-//! programmer's guides of each series' A API; nothing of the library is in WireSkein.
+//! programmer's guides of each series' A API, and for the 3000E, whose guide is not to be had, from the maker's open
+//! Python wrappers (pyPicoSDK); nothing of the library is in WireSkein.
 
-use libloading::Library;
+use crate::library::{Of, load};
+use std::cell::Cell;
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
 use std::ptr::null_mut;
@@ -16,42 +18,87 @@ pub(super) struct Series {
     pub(super) name: &'static str,
     /// GetTimebase2 and RunBlock have an `oversample` argument (not used)
     oversample: bool,
-    /// OpenUnit has the resolution, which is a setting (8 to 16 bits)
-    pub(super) resolution: bool,
+    /// The bits a value has, where they are a setting, each with its number (the first: as it is opened)
+    pub(super) bits: &'static [(&'static str, i32)],
     /// ChangePowerSource is there: a scope that runs on USB alone asks for it
     power: bool,
+    /// The volts of its widest range
+    pub(super) widest: f64,
+    /// Of the later form (`PicoDeviceEnums.h`): inputs turned on and off by functions of their own, 64-bit counts
+    pub(super) later: bool,
 }
 
-pub(super) const SERIES: [Series; 4] = [
+const FIVE: [(&str, i32); 5] = [("8", 0), ("12", 1), ("14", 2), ("15", 3), ("16", 4)];
+
+pub(super) const SERIES: [Series; 7] = [
     Series {
         prefix: "ps2000a",
         name: "2000",
         oversample: true,
-        resolution: false,
+        bits: &[],
         power: false,
+        widest: 50.0,
+        later: false,
     },
     Series {
         prefix: "ps3000a",
         name: "3000",
         oversample: true,
-        resolution: false,
+        bits: &[],
         power: true,
+        widest: 50.0,
+        later: false,
     },
     Series {
         prefix: "ps4000a",
         name: "4000A",
         oversample: false,
-        resolution: false,
+        bits: &[],
         power: true,
+        widest: 200.0,
+        later: false,
     },
     Series {
         prefix: "ps5000a",
         name: "5000",
         oversample: false,
-        resolution: true,
+        bits: &FIVE,
         power: true,
+        widest: 50.0,
+        later: false,
+    },
+    Series {
+        prefix: "ps6000a",
+        name: "6000E",
+        oversample: false,
+        bits: &[("8", 0), ("10", 10), ("12", 1)],
+        power: false,
+        widest: 20.0,
+        later: true,
+    },
+    Series {
+        prefix: "psospa",
+        name: "3000E",
+        oversample: false,
+        bits: &[("8", 0), ("10", 10)],
+        power: false,
+        widest: 20.0,
+        later: true,
+    },
+    Series {
+        prefix: FIRST,
+        name: "2200",
+        oversample: true,
+        bits: &[],
+        power: false,
+        widest: 20.0,
+        later: false,
     },
 ];
+
+/// The library of the 2204A and 2205A (and the 2104 to 2205 before them), older than the A API: functions of its own
+/// (`first`), without the numbers of what went wrong.
+const FIRST: &str = "ps2000";
 
 /// What the calls answer with (PicoStatus.h).
 const OK: u32 = 0;
@@ -83,13 +130,6 @@ fn status(code: u32) -> String {
     format!("status 0x{code:X}: {what}")
 }
 
-/// Where the functions are found: the library, or (tests) a stand-in's.
-pub(super) enum Of {
-    Library(Library),
-    #[cfg(test)]
-    StandIn(fn(&str) -> Option<*const c_void>),
-}
-
 /// A series' functions.
 pub(super) struct Api {
     pub(super) series: &'static Series,
@@ -109,25 +149,39 @@ macro_rules! call {
     }};
 }
 
+/// A function of the first library's.
+macro_rules! first {
+    ($api:expr, $name:literal, $($arg:expr => $ty:ty),* $(,)?) => {{
+        let at = $api.function($name)?;
+        // SAFETY: as `call!`'s
+        unsafe {
+            let f: unsafe extern "system" fn($($ty),*) -> i16 = std::mem::transmute(at);
+            f($($arg),*)
+        }
+    }};
+}
+
 /// A digital line's part in the trigger, and an input's: as the library reads them, packed.
 #[repr(C, packed)]
 struct Pair(i32, i32);
 
 const CLEAR_AND_ADD: i32 = 3;
 const DIGITAL_PORT: i32 = 0x80;
+/// The later form's: samples as they are, of 16 bits, at 1 to 1.
+const RAW: u32 = 0x8000_0000;
+const INT16: i32 = 1;
+/// A range given in nanovolts, at the input itself.
+const X1_NV: i32 = 1;
+/// The volts a 6000E's digital threshold goes to.
+const PORT_VOLTS: f64 = 8.0;
+const HYSTERESIS_100MV: i32 = 2;
 /// The parts of a trigger's conditions, in the 2000's and 3000's form: A, B, C, D, external, aux, pulse width, digital.
 const CONDITIONS: usize = 8;
 
 impl Api {
     fn function(&self, name: &str) -> Result<*const c_void> {
         let name = format!("{}{name}", self.series.prefix);
-        let at = match &self.of {
-            // SAFETY: only the address is taken
-            Of::Library(l) => unsafe { l.get::<*const c_void>(name.as_bytes()) }.ok().map(|s| *s),
-            #[cfg(test)]
-            Of::StandIn(find) => find(&name),
-        };
-        at.filter(|p| !p.is_null()).ok_or_else(|| {
+        self.of.at(&name).ok_or_else(|| {
             Error::Runtime(format!(
                 "picoscope: the PicoSDK installed here has no {name}: a newer one is needed"
             ))
@@ -135,7 +189,11 @@ impl Api {
     }
 
     /// The serial numbers of those connected and not open in any program.
-    pub(super) fn connected(&self) -> Result<Vec<String>> {
+    pub(super) fn connected(self: &Arc<Api>) -> Result<Vec<String>> {
+        if self.series.prefix == FIRST {
+            // (they are not told of without opening them)
+            return self.each_first()?.iter().map(|u| u.info(4)).collect();
+        }
         let (mut count, mut b) = (0i16, vec![0u8; 4096]);
         let mut len = b.len() as i16;
         let got = call!(self, "EnumerateUnits",
@@ -151,6 +209,14 @@ impl Api {
 
     /// The scope of this serial number, or the first there is (None: none).
     pub(super) fn open(self: &Arc<Api>, serial: &str) -> Result<Option<Unit>> {
+        if self.series.prefix == FIRST {
+            for unit in self.each_first()? {
+                if serial.is_empty() || unit.info(4)? == serial {
+                    return Ok(Some(unit));
+                }
+            }
+            return Ok(None);
+        }
         let name = std::ffi::CString::new(serial).map_err(|_| Error::Value("picoscope: a serial number".into()))?;
         let name = if serial.is_empty() {
             std::ptr::null()
@@ -158,7 +224,10 @@ impl Api {
             name.as_ptr()
         };
         let mut h = 0i16;
-        let got = if self.series.resolution {
+        let got = if self.series.prefix == "psospa" {
+            // (what it says of its power is not asked for)
+            call!(self, "OpenUnit", &mut h => *mut i16, name => *const c_char, 0 => i32, null_mut() => *mut c_void)
+        } else if !self.series.bits.is_empty() {
             call!(self, "OpenUnit", &mut h => *mut i16, name => *const c_char, 0 => i32)
         } else {
             call!(self, "OpenUnit", &mut h => *mut i16, name => *const c_char)
@@ -170,15 +239,35 @@ impl Api {
             self.done("opening it", got)?;
             return Err(Error::Connection("picoscope: it could not be opened".into()));
         }
-        let unit = Unit { api: self.clone(), h };
+        let unit = self.unit(h);
         // (one on USB power, or not on USB 3: open once that is said to be all right)
         if self.series.power && matches!(got, NO_POWER_SUPPLY | NOT_USB3) {
             let got = call!(self, "ChangePowerSource", h => i16, got => u32);
             self.done("starting it on USB power", got)?;
-        } else {
+        } else if !(self.series.later && got == NOT_USB3) {
             self.done("opening it", got)?;
         }
         Ok(Some(unit))
+    }
+
+    fn unit(self: &Arc<Api>, h: i16) -> Unit {
+        Unit {
+            api: self.clone(),
+            h,
+            to: Cell::new([0; 2]),
+        }
+    }
+    /// The first library's, all that are there: opened one after the other.
+    fn each_first(self: &Arc<Api>) -> Result<Vec<Unit>> {
+        let mut all = vec![];
+        while all.len() < 64 {
+            let h = first!(self, "_open_unit",);
+            if h <= 0 {
+                break;
+            }
+            all.push(self.unit(h));
+        }
+        Ok(all)
     }
 
     fn done(&self, what: &str, code: u32) -> Result<()> {
@@ -198,6 +287,8 @@ fn text(b: &[u8]) -> String {
 pub(super) struct Unit {
     pub(super) api: Arc<Api>,
     h: i16,
+    /// Where the first library's two inputs go (`buffer`), which it is told as they are read
+    to: Cell<[usize; 2]>,
 }
 
 impl Drop for Unit {
@@ -225,49 +316,121 @@ pub(super) struct Timebase {
 }
 
 impl Unit {
+    fn first(&self) -> bool {
+        self.api.series.prefix == FIRST
+    }
+    /// The first library's answer: 0 is no.
+    fn well(&self, what: &str, got: i16) -> Result<()> {
+        if got != 0 {
+            return Ok(());
+        }
+        let code = self.info(6).unwrap_or_default();
+        Err(Error::Runtime(format!(
+            "the PicoScope: {what}: it says no (its error code: {code})"
+        )))
+    }
     fn close(&self) -> Result<()> {
+        if self.first() {
+            return self.well("closing it", first!(self.api, "_close_unit", self.h => i16));
+        }
         let got = call!(self.api, "CloseUnit", self.h => i16);
         self.api.done("closing it", got)
     }
     /// What it says of itself: its variant (`3206DMSO`: 3), its serial number (4), the library's version (0).
     pub(super) fn info(&self, which: u32) -> Result<String> {
         let (mut b, mut need) = (vec![0u8; 256], 0i16);
+        if self.first() {
+            first!(self.api, "_get_unit_info", self.h => i16, b.as_mut_ptr().cast() => *mut c_char,
+                b.len() as i16 => i16, which as i16 => i16);
+            return Ok(text(&b));
+        }
         let got = call!(self.api, "GetUnitInfo", self.h => i16, b.as_mut_ptr().cast() => *mut c_char,
             b.len() as i16 => i16, &mut need => *mut i16, which => u32);
         self.api.done("asking what it is", got)?;
         Ok(text(&b))
     }
-    /// 0: 8 bits, 1: 12, 2: 14, 3: 15, 4: 16.
+    /// The bits a value has, by their number (`Series::bits`).
     pub(super) fn resolution(&self, which: i32) -> Result<()> {
         let got = call!(self.api, "SetDeviceResolution", self.h => i16, which => i32);
         self.api.done("setting its resolution", got)
     }
-    /// An analog input on (its coupling 0: AC, 1: DC, and its range by number) or off.
-    pub(super) fn channel(&self, ch: i32, on: Option<(i32, i32)>) -> Result<()> {
-        let (coupling, range) = on.unwrap_or((1, 8));
+    /// An analog input on (its coupling 0: AC, 1: DC, 50: DC into 50 ohms, its range by number and by its volts) or
+    /// off.
+    pub(super) fn channel(&self, ch: i32, on: Option<(i32, i32, f64)>) -> Result<()> {
+        let what = || {
+            format!(
+                "turning {} {}",
+                (b'A' + ch as u8) as char,
+                if on.is_some() { "on" } else { "off" }
+            )
+        };
+        if self.first() {
+            let (coupling, range, _) = on.unwrap_or((1, 8, 5.0));
+            let got = first!(self.api, "_set_channel", self.h => i16, ch as i16 => i16, on.is_some() as i16 => i16,
+                coupling as i16 => i16, range as i16 => i16);
+            return self.well(&what(), got);
+        }
+        if self.api.series.later {
+            let got = match on {
+                None => call!(self.api, "SetChannelOff", self.h => i16, ch => i32),
+                // (0 V of offset, its whole bandwidth)
+                Some((coupling, _, volts)) if self.api.series.prefix == "psospa" => {
+                    let nv = (volts * 1e9).round() as i64;
+                    call!(self.api, "SetChannelOn", self.h => i16, ch => i32, coupling => i32, -nv => i64, nv => i64,
+                        X1_NV => i32, 0.0 => f64, 0 => i32)
+                }
+                Some((coupling, range, _)) => {
+                    call!(self.api, "SetChannelOn", self.h => i16, ch => i32, coupling => i32, range => i32,
+                        0.0 => f64, 0 => i32)
+                }
+            };
+            return self.api.done(&what(), got);
+        }
+        let (coupling, range, _) = on.unwrap_or((1, 8, 5.0));
         let got = call!(self.api, "SetChannel", self.h => i16, ch => i32, on.is_some() as i16 => i16,
             coupling => i32, range => i32, 0.0 => f32);
         if on.is_none() {
             // (C and D of one on USB power alone cannot even be turned off)
             return Ok(());
         }
-        self.api.done(&format!("turning {} on", (b'A' + ch as u8) as char), got)
+        self.api.done(&what(), got)
     }
     /// Eight digital lines on (the volts between 0 and 1) or off.
     pub(super) fn port(&self, port: i32, on: Option<f64>) -> Result<()> {
-        let level = (on.unwrap_or(0.0) / 5.0 * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
-        let got = call!(self.api, "SetDigitalPort", self.h => i16, DIGITAL_PORT + port => i32,
-            on.is_some() as i16 => i16, level => i16);
+        let (at, count) = (DIGITAL_PORT + port, |most: f64| {
+            (on.unwrap_or(0.0) / most * 32767.0).round().clamp(-32767.0, 32767.0) as i16
+        });
+        let got = match on {
+            _ if !self.api.series.later => call!(self.api, "SetDigitalPort", self.h => i16, at => i32,
+                on.is_some() as i16 => i16, count(5.0) => i16),
+            None => call!(self.api, "SetDigitalPortOff", self.h => i16, at => i32),
+            // (a 3000E takes the volts, one for the eight; a 6000E each line's own, in counts)
+            Some(volts) if self.api.series.prefix == "psospa" => {
+                call!(self.api, "SetDigitalPortOn", self.h => i16, at => i32, volts => f64)
+            }
+            Some(_) => {
+                let each = [count(PORT_VOLTS); 8];
+                call!(self.api, "SetDigitalPortOn", self.h => i16, at => i32, each.as_ptr() => *const i16, 8 => i16,
+                    HYSTERESIS_100MV => i32)
+            }
+        };
         let lines = format!("D{}-D{}", port * 8, port * 8 + 7);
         self.api.done(
             &format!("turning {lines} {}", if on.is_some() { "on" } else { "off" }),
             got,
         )
     }
-    /// The count its range's volts are.
-    pub(super) fn full(&self) -> Result<i16> {
-        let mut v = 0i16;
-        let got = call!(self.api, "MaximumValue", self.h => i16, &mut v => *mut i16);
+    /// The count its range's volts are, with values of these bits (their number).
+    pub(super) fn full(&self, bits: i32) -> Result<i16> {
+        if self.first() {
+            return Ok(i16::MAX);
+        }
+        let (mut least, mut v) = (0i16, 0i16);
+        let got = if self.api.series.later {
+            call!(self.api, "GetAdcLimits", self.h => i16, bits => i32, &mut least => *mut i16, &mut v => *mut i16)
+        } else {
+            call!(self.api, "MaximumValue", self.h => i16, &mut v => *mut i16)
+        };
         self.api.done("asking its full scale", got)?;
         if v <= 0 {
             return Err(Error::Protocol(format!("the PicoScope says its full scale is {v}")));
@@ -276,7 +439,31 @@ impl Unit {
     }
     /// A setting of its clock (None: not one it takes with the inputs that are on).
     pub(super) fn timebase(&self, n: u32, samples: u64) -> Result<Option<Timebase>> {
-        let ask = |samples: i32| -> Result<(u32, f32, i32)> {
+        if self.first() {
+            let Ok(n16) = i16::try_from(n) else { return Ok(None) };
+            let (mut ns, mut units, mut most) = (0i32, 0i16, 0i32);
+            // (as many as asked for, or what it holds: a count past that is no)
+            for samples in [samples.min(i32::MAX as u64) as i32, 1] {
+                let got = first!(self.api, "_get_timebase", self.h => i16, n16 => i16, samples => i32,
+                    &mut ns => *mut i32, &mut units => *mut i16, 1 => i16, &mut most => *mut i32);
+                if got != 0 && ns > 0 {
+                    return Ok(Some(Timebase {
+                        n,
+                        ns: ns as f64,
+                        most: most.max(0) as u64,
+                    }));
+                }
+            }
+            return Ok(None);
+        }
+        let ask = |samples: u64| -> Result<(u32, f64, u64)> {
+            if self.api.series.later {
+                let (mut ns, mut most) = (0f64, 0u64);
+                let got = call!(self.api, "GetTimebase", self.h => i16, n => u32, samples => u64,
+                    &mut ns => *mut f64, &mut most => *mut u64, 0 => u64);
+                return Ok((got, ns, most));
+            }
+            let samples = samples.min(i32::MAX as u64) as i32;
             let (mut ns, mut most) = (0f32, 0i32);
             let got = if self.api.series.oversample {
                 call!(self.api, "GetTimebase2", self.h => i16, n => u32, samples => i32, &mut ns => *mut f32,
@@ -285,9 +472,9 @@ impl Unit {
                 call!(self.api, "GetTimebase2", self.h => i16, n => u32, samples => i32, &mut ns => *mut f32,
                     &mut most => *mut i32, 0 => u32)
             };
-            Ok((got, ns, most))
+            Ok((got, ns as f64, most.max(0) as u64))
         };
-        let mut got = ask(samples.min(i32::MAX as u64) as i32)?;
+        let mut got = ask(samples)?;
         if got.0 == TOO_MANY_SAMPLES {
             // (what it does hold)
             got = ask(1)?;
@@ -304,15 +491,57 @@ impl Unit {
         }
         Ok(Some(Timebase {
             n,
-            ns: got.1 as f64,
-            most: got.2.max(0) as u64,
+            ns: got.1,
+            most: got.2,
         }))
     }
-    pub(super) fn trigger(&self, t: Trigger, digital: bool) -> Result<()> {
+    /// The later form's: a port is among the trigger's conditions, and has its lines' directions.
+    fn later_trigger(&self, t: Trigger, simple: (i16, i32, i16, i32), digital: bool) -> Result<()> {
+        if digital {
+            for port in 0..2 {
+                // (no line of it but where one is; a port without its pod does not know the call)
+                call!(self.api, "SetTriggerDigitalPortProperties", self.h => i16, DIGITAL_PORT + port => i32,
+                    std::ptr::null() => *const Pair, 0 => i16);
+            }
+        }
+        let (on, source, level, how) = simple;
+        // (0 us: it waits for its trigger without an end)
+        let got = call!(self.api, "SetSimpleTrigger", self.h => i16, on => i16, source => i32, level => i16,
+            how => i32, 0 => u64, 0 => u32);
+        self.api.done("setting its trigger", got)?;
+        let Trigger::Digital(line, how) = t else { return Ok(()) };
+        let port = DIGITAL_PORT + line / 8;
+        let got = call!(self.api, "SetTriggerChannelConditions", self.h => i16, &Pair(port, 1) => *const Pair,
+            1 => i16, CLEAR_AND_ADD => i32);
+        self.api.done("a trigger on a digital line", got)?;
+        let got = call!(self.api, "SetTriggerDigitalPortProperties", self.h => i16, port => i32,
+            &Pair(line % 8, how) => *const Pair, 1 => i16);
+        self.api.done("a trigger on a digital line", got)
+    }
+    /// `at`: the samples before the trigger, and all of them.
+    pub(super) fn trigger(&self, t: Trigger, digital: bool, at: (u64, u64)) -> Result<()> {
         let (on, source, level, how) = match t {
             Trigger::Analog(source, level, how) => (1, source, level, how),
             _ => (0, 0, 0, 0),
         };
+        if self.first() {
+            // (its two directions; 5: no input)
+            let (source, how) = if on == 1 {
+                (source as i16, (how == 3) as i16)
+            } else {
+                (5, 0)
+            };
+            // where the block starts from the trigger, in percent of it (a hair before a sample, that none be missed
+            // by its rounding)
+            let before = if at.0 == 0 { 0.0 } else { at.0 as f64 + 0.01 };
+            let delay = (-100.0 * before / at.1.max(1) as f64) as f32;
+            let got = first!(self.api, "_set_trigger2", self.h => i16, source => i16, level => i16, how => i16,
+                delay => f32, 0 => i16);
+            return self.well("setting its trigger", got);
+        }
+        if self.api.series.later {
+            return self.later_trigger(t, (on, source, level, how), digital);
+        }
         // (0 ms: it waits for its trigger without an end)
         let got = call!(self.api, "SetSimpleTrigger", self.h => i16, on => i16, source => i32, level => i16,
             how => i32, 0 => u32, 0 => i16);
@@ -330,7 +559,7 @@ impl Unit {
             return Ok(());
         }
         self.api.done("a trigger on a digital line", got)?;
-        let got = if self.api.series.resolution {
+        let got = if !self.api.series.bits.is_empty() {
             // (a port is the source: line 8 is the first of the second)
             let Trigger::Digital(line, _) = t else { unreachable!() };
             let of = Pair(DIGITAL_PORT + line / 8, 1);
@@ -348,6 +577,18 @@ impl Unit {
         self.api.done("a trigger on a digital line", got)
     }
     pub(super) fn run(&self, before: u64, after: u64, timebase: u32) -> Result<()> {
+        if self.first() {
+            let mut ms = 0i32;
+            let got = first!(self.api, "_run_block", self.h => i16, (before + after) as i32 => i32,
+                timebase as i16 => i16, 1 => i16, &mut ms => *mut i32);
+            return self.well("starting it", got);
+        }
+        if self.api.series.later {
+            let mut ms = 0f64;
+            let got = call!(self.api, "RunBlock", self.h => i16, before => u64, after => u64, timebase => u32,
+                &mut ms => *mut f64, 0 => u64, null_mut() => *mut c_void, null_mut() => *mut c_void);
+            return self.api.done("starting it", got);
+        }
         let mut ms = 0i32;
         let (before, after) = (before as i32, after as i32);
         let got = if self.api.series.oversample {
@@ -360,27 +601,78 @@ impl Unit {
         self.api.done("starting it", got)
     }
     pub(super) fn ready(&self) -> Result<bool> {
+        if self.first() {
+            let got = first!(self.api, "_ready", self.h => i16);
+            if got < 0 {
+                return Err(Error::Connection("the PicoScope: it is not there any more".into()));
+            }
+            return Ok(got > 0);
+        }
         let mut r = 0i16;
         let got = call!(self.api, "IsReady", self.h => i16, &mut r => *mut i16);
         self.api.done("waiting for it", got)?;
         Ok(r != 0)
     }
     pub(super) fn stop(&self) -> Result<()> {
+        if self.first() {
+            return self.well("stopping it", first!(self.api, "_stop", self.h => i16));
+        }
         let got = call!(self.api, "Stop", self.h => i16);
         self.api.done("stopping it", got)
     }
-    /// Where an input's samples are to go (`source`: 0 on: A on, 0x80 on: the digital lines by eights).
+    /// Where an input's samples are to go (`source`: 0 on: A on, 0x80 on: the digital lines by eights; `first`: the
+    /// first of a capture's, which on the later form takes back all there was before).
     ///
     /// # Safety
     /// `to` stays where it is, of its length, until it is taken back (an empty one given) or the scope is closed.
-    pub(super) unsafe fn buffer(&self, source: i32, to: &mut [i16]) -> Result<()> {
+    pub(super) unsafe fn buffer(&self, source: i32, to: &mut [i16], first: bool) -> Result<()> {
         let at = if to.is_empty() { null_mut() } else { to.as_mut_ptr() };
+        if self.first() {
+            let mut all = self.to.get();
+            all[source as usize & 1] = at as usize;
+            self.to.set(all);
+            return Ok(());
+        }
+        if self.api.series.later {
+            if to.is_empty() {
+                return Ok(());
+            }
+            let action = if first { CLEAR_AND_ADD } else { 2 };
+            let got = if self.api.series.prefix == "psospa" {
+                call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at.cast() => *mut c_void,
+                    to.len() as i64 => i64, INT16 => i32, 0 => u64, RAW => u32, action => i32)
+            } else {
+                call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at.cast() => *mut c_void,
+                    to.len() as i32 => i32, INT16 => i32, 0 => u64, RAW => u32, action => i32)
+            };
+            return self.api.done("giving it room for its samples", got);
+        }
         let got = call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
             to.len() as i32 => i32, 0 => u32, 0 => i32);
         self.api.done("giving it room for its samples", got)
     }
     /// Samples from `from` on into the buffers: how many, and which analog inputs went past their range (a bit each).
     pub(super) fn values(&self, from: u64, n: usize) -> Result<(usize, i16)> {
+        if self.first() {
+            // (its memory is read whole, at once)
+            if from > 0 {
+                return Ok((0, 0));
+            }
+            let ([a, b], mut over) = (self.to.get().map(|p| p as *mut i16), 0i16);
+            let no = null_mut::<i16>();
+            // (the one that answers with 32 bits)
+            let got = call!(self.api, "_get_values", self.h => i16, a => *mut i16, b => *mut i16, no => *mut i16,
+                no => *mut i16, &mut over => *mut i16, n as i32 => i32) as i32;
+            self.well("reading it", (got > 0) as i16)?;
+            return Ok((got as usize, over));
+        }
+        if self.api.series.later {
+            let (mut n, mut over) = (n as u64, 0i16);
+            let got = call!(self.api, "GetValues", self.h => i16, from => u64, &mut n => *mut u64, 1 => u64,
+                RAW => u32, 0 => u64, &mut over => *mut i16);
+            self.api.done("reading it", got)?;
+            return Ok((n as usize, over));
+        }
         let (mut n, mut over) = (n as u32, 0i16);
         let got = call!(self.api, "GetValues", self.h => i16, from as u32 => u32, &mut n => *mut u32, 1 => u32,
             0 => i32, 0 => u32, &mut over => *mut i16);
@@ -421,44 +713,13 @@ fn places(prefix: &str) -> Vec<PathBuf> {
     out
 }
 
-fn load(prefix: &str) -> Option<Library> {
-    places(prefix).into_iter().find_map(|p| {
-        if p.is_absolute() && !p.exists() {
-            return None;
-        }
-        // SAFETY: the maker's library, as the user installed it
-        #[cfg(windows)]
-        let got = unsafe {
-            use libloading::os::windows as w;
-            // (with those it needs beside it)
-            let beside = if p.is_absolute() {
-                w::LOAD_WITH_ALTERED_SEARCH_PATH
-            } else {
-                0
-            };
-            w::Library::load_with_flags(&p, beside).map(Library::from)
-        };
-        #[cfg(not(windows))]
-        let got = unsafe {
-            // (one it needs, from beside it: found by its name once it is loaded, and kept so)
-            if p.is_absolute()
-                && let Ok(l) = Library::new(p.with_file_name(libloading::library_filename("picoipp")))
-            {
-                std::mem::forget(l);
-            }
-            Library::new(&p)
-        };
-        got.ok()
-    })
-}
-
 /// The libraries installed here, each loaded once and kept.
 pub(super) fn installed() -> Vec<Arc<Api>> {
     static KEPT: Mutex<Vec<Arc<Api>>> = Mutex::new(vec![]);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     for series in &SERIES {
         if !kept.iter().any(|a| a.series == series)
-            && let Some(l) = load(series.prefix)
+            && let Some(l) = load(places(series.prefix), Some("picoipp"))
         {
             kept.push(Arc::new(Api {
                 series,

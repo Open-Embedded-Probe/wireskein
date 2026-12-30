@@ -1233,13 +1233,13 @@
   {
    "name": "list_devices",
    "title": "Devices to record with (no app)",
-   "description": "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture takes) and label. source: only a kind's (oep, sigrok, saleae, picoscope, demo; an oscilloscope is not listed: scope:HOST). The demo device (demo:...) needs no hardware.",
+   "description": "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture takes) and label. source: only a kind's (oep, sigrok, saleae, picoscope, digilent, demo; an oscilloscope is not listed: scope:HOST). The demo device (demo:...) needs no hardware.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "source": {
       "type": "string",
-      "description": "A kind: oep, sigrok, saleae, picoscope, demo."
+      "description": "A kind: oep, sigrok, saleae, picoscope, digilent, demo."
      },
      "timeout": {
       "type": "number",
