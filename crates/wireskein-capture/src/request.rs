@@ -349,13 +349,6 @@ impl Request {
                 }
             }
         }
-        if self.mode == Mode::Repeat
-            && !self.analog.is_empty()
-            && self.segments.is_some_and(|s| s >= 1)
-            && self.samples > 0
-        {
-            return Err(Refused::new(Field::Lines, "repeat: logic channels only"));
-        }
         match self.mode {
             Mode::Repeat if !self.segments.is_some_and(|s| s >= 1) || self.samples == 0 => {
                 return Err(Refused::new(

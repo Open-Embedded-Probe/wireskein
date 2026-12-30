@@ -7,13 +7,13 @@
 //! | A1, A2 | I2C's SCL and SDA, pulled up: they rise slowly (a time constant of 1 µs) and fall fast |
 //! | A3 | a sine of 1 kHz: a voltage that is no digital signal |
 //!
-//! with some millivolts of noise. One-shot, from its memory, taken at once (no thread, no clock): the same device in
-//! the browser ([`crate::demo_now`]) and in the desktop app ([`crate::demo`]).
+//! with some millivolts of noise. One-shot or repeat, from its memory, taken at once (no thread, no clock): the same
+//! device in the browser ([`crate::demo_now`]) and in the desktop app ([`crate::demo`]).
 
 use crate::demo_buses::{SCENE_NS, lines};
 use crate::driver::{Caps, Ctl, Device, Found, Hold, LineCap, MemoryCaps, RateLimit};
 use crate::error::{Error, Result};
-use crate::parts::{Acquired, AnalogChan, Chan};
+use crate::parts::{Acquired, AnalogChan, Chan, Part};
 use crate::ratio::Ratio;
 use crate::request::{Mode, Request};
 use serde_json::{Map, Value, json};
@@ -168,7 +168,8 @@ impl Volts {
                 pretrigger: true,
                 ..MemoryCaps::default()
             }),
-            modes: vec![Mode::OneShot],
+            modes: vec![Mode::OneShot, Mode::Repeat],
+            repeats_analog: true,
             ..Caps::default()
         }
     }
@@ -222,14 +223,66 @@ impl Device for Volts {
         if ctl.stopped() {
             return Err(Error::Runtime("demo: stopped".into()));
         }
+        let n = req.samples;
         let pre = req.pretrigger.unwrap_or(0);
-        let first = match &req.trigger {
-            None => 0,
+        // where a take whose samples may be from `from` on starts
+        let starts = |from: u64| match &req.trigger {
+            None => Ok(from),
             Some((name, kind)) => {
                 let id = &req.analog.iter().find(|(n, _, _)| n == name).expect("checked").1;
-                self.trigger(id, kind, req.trigger_volts.unwrap_or(0.0), req.rate_hz, pre)? - pre
+                let at = self.trigger(id, kind, req.trigger_volts.unwrap_or(0.0), req.rate_hz, from + pre)?;
+                Ok::<u64, Error>(at - pre)
             }
         };
+        let mut meta = Map::new();
+        let pc: Map<String, Value> = req.analog.iter().map(|(n, id, _)| (n.clone(), json!(id))).collect();
+        meta.insert("probe_channels".into(), Value::Object(pc));
+        meta.insert("probe".into(), Value::Object(self.facts()));
+        let mut got = Acquired {
+            tick_hz: (req.rate_hz, 1),
+            channels: vec![],
+            meta,
+            parts: None,
+            lost: vec![],
+            layout: "timeline".into(),
+            temp_dir: None,
+            samples: Some(n),
+        };
+        if req.mode != Mode::Repeat {
+            got.channels = self.samples(req, starts(0)?)?;
+            return Ok(got);
+        }
+        // one take after another, the time between them (a re-arming) as long as one
+        let (mut parts, mut from) = (vec![], 0);
+        for _ in 0..req.segments.unwrap_or(1) {
+            let first = starts(from)?;
+            from = first + 2 * n;
+            let mut meta = Map::new();
+            if req.trigger.is_some() {
+                meta.insert("trigger_tick".into(), json!(pre));
+            }
+            parts.push(Part {
+                channels: self.samples(req, first)?,
+                meta,
+                tick0: Some(first as i64),
+                samples: Some(n),
+            });
+        }
+        if req.trigger.is_some() {
+            got.layout = "segments".into();
+        }
+        got.channels = parts[0].channels.clone();
+        (got.parts, got.samples) = (Some(parts), None);
+        Ok(got)
+    }
+    fn close(self: Box<Self>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl Volts {
+    /// The samples of the lines asked for, from `first` on.
+    fn samples(&self, req: &Request, first: u64) -> Result<Vec<Chan>> {
         let n = req.samples;
         let mut channels = vec![];
         for (name, id, _) in &req.analog {
@@ -254,23 +307,7 @@ impl Device for Volts {
                 acquisition: [("pin".to_string(), json!(id))].into_iter().collect(),
             })));
         }
-        let mut meta = Map::new();
-        let pc: Map<String, Value> = req.analog.iter().map(|(n, id, _)| (n.clone(), json!(id))).collect();
-        meta.insert("probe_channels".into(), Value::Object(pc));
-        meta.insert("probe".into(), Value::Object(self.facts()));
-        Ok(Acquired {
-            tick_hz: (req.rate_hz, 1),
-            channels,
-            meta,
-            parts: None,
-            lost: vec![],
-            layout: "timeline".into(),
-            temp_dir: None,
-            samples: Some(n),
-        })
-    }
-    fn close(self: Box<Self>) -> Result<()> {
-        Ok(())
+        Ok(channels)
     }
 }
 
@@ -321,6 +358,27 @@ mod tests {
         assert!(sda[99] > 1.65 && sda[100] <= 1.65);
         r.trigger_volts = Some(4.0);
         assert!(d.capture(&r, &Ctl::new()).is_err());
+    }
+
+    #[test]
+    fn a_repeat_is_a_part_at_each_trigger() {
+        let mut d = open(NAME).unwrap().unwrap();
+        let mut r = request(&["A2"], 1000);
+        (r.mode, r.segments) = (Mode::Repeat, Some(3));
+        let got = d.capture(&r, &Ctl::new()).unwrap();
+        let at = |a: &Acquired| -> Vec<_> { a.parts.iter().flatten().map(|p| p.tick0.unwrap()).collect() };
+        assert_eq!((&*got.layout, at(&got)), ("timeline", vec![0, 2000, 4000]));
+        r.trigger = Some(("A2".into(), "fall".into()));
+        r.trigger_volts = Some(1.65);
+        r.pretrigger = Some(100);
+        let got = d.capture(&r, &Ctl::new()).unwrap();
+        let first = at(&got);
+        assert!(got.layout == "segments" && first[1] >= first[0] + 2000 && first[2] >= first[1] + 2000);
+        for p in got.parts.unwrap() {
+            let Chan::Analog(c) = &p.channels[0] else { panic!() };
+            let v = |k: usize| u16::from_le_bytes([c.data[2 * k], c.data[2 * k + 1]]) as f64 * 1e-3;
+            assert!(p.meta["trigger_tick"] == 100 && v(99) > 1.65 && v(100) <= 1.65);
+        }
     }
 
     #[test]

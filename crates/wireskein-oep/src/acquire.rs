@@ -2755,6 +2755,14 @@ fn session(
             }
         };
     }
+    if req.mode == Mode::Repeat && !req.analog.is_empty() {
+        return (
+            hst,
+            Err(Error::Value(
+                "repeat: an OEP probe takes logic lines only, no analog one".into(),
+            )),
+        );
+    }
     let clock_before = hst.clock_best(4).ok();
     let probe = probe_info(&mut hst, Some(boot_id), addr);
     let lines: Vec<String> = req.channels.iter().map(|(_, c)| c.clone()).collect();

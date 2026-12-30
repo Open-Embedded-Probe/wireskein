@@ -155,6 +155,23 @@ def test_the_demo_device_needs_its_name_only(cli, tmp_path, source, told, held):
 
 
 @pytest.mark.parametrize("cli", CLIS)
+def test_voltages_are_repeated_where_the_device_does(cli, tmp_path):
+    """--mode repeat with an analog channel: a part at each trigger."""
+    out = tmp_path / "a.wireskein"
+    how = ("--rate", "5M", "--samples", "1k", "--mode", "repeat", "--segments", "3")
+    code, _, err = run(cli, "capture", "--source", "demo:analog", "--analog", "SDA=A2", *how,
+                       "--trigger", "SDA:fall:1.65", "--pretrigger", "100", "-o", out)
+    assert code == 0, err
+    import zipfile
+    with zipfile.ZipFile(out) as z:
+        head = json.loads(z.read("capture.json"))
+    assert head["layout"] == "segments"
+    assert [(p["ticks"], p["meta"]["trigger_tick"]) for p in head["parts"]] == [(1000, 100)] * 3
+    first = [p["tick0"] for p in head["parts"]]
+    assert first[0] + 1000 < first[1] < first[2] - 1000
+
+
+@pytest.mark.parametrize("cli", CLIS)
 @pytest.mark.skipif(sys.platform == "win32", reason="a Ctrl-C sent to one program is POSIX's")
 def test_ctrl_c_ends_a_capture_with_what_was_taken(cli, tmp_path):
     """The first Ctrl-C ends a capture as its stop does: a stream written up to there, a wait for a trigger that never

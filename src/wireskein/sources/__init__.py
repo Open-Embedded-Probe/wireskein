@@ -129,8 +129,6 @@ class Request:
         if self.mode == "repeat":
             if not (self.segments and self.segments >= 1) or not self.samples:
                 raise ValueError("repeat needs samples and segments (how many acquisitions, 1 or more)")
-            if self.analog:
-                raise ValueError("repeat: logic channels only (an analog track in repeat is not done yet)")
         elif self.segments is not None:
             raise ValueError("segments is for repeat only")
         if self.soft_trigger is not None:

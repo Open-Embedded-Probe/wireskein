@@ -32,6 +32,7 @@ fn caps() -> Caps {
             ..Default::default()
         }),
         modes: vec![Mode::OneShot, Mode::Repeat],
+        repeats_analog: false,
         triggers: vec!["rise".into()],
         thresholds: Thresholds::Range {
             min: 0.0,
@@ -114,6 +115,19 @@ fn each_reason_on_its_field_and_the_same_text_as_check() {
         assert_eq!(refused.to_string(), refused.reason);
     }
     assert!(c.check_field(&req()).is_ok());
+    // an analog line in a repeat: of the devices that say they take it
+    let mut c = c;
+    c.lines.push(LineCap {
+        id: "A0".into(),
+        analog: true,
+    });
+    let mut r = req();
+    r.analog = vec![("V".into(), "A0".into(), None)];
+    assert!(c.check_field(&r).is_ok());
+    (r.mode, r.segments) = (Mode::Repeat, Some(3));
+    assert_eq!(c.check_field(&r).unwrap_err().field, Field::Lines);
+    c.repeats_analog = true;
+    assert!(c.check_field(&r).is_ok());
     // a stream without its duration: the request's own check, on Length
     let mut r = req();
     r.mode = Mode::Stream;

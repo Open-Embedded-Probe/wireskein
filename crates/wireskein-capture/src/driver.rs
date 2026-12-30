@@ -356,6 +356,8 @@ pub struct Caps {
     pub stream: Option<StreamCaps>,
     pub memory: Option<MemoryCaps>,
     pub modes: Vec<Mode>,
+    /// its analog lines too are taken in mode repeat (else: logic lines alone)
+    pub repeats_analog: bool,
     /// trigger kinds on a logic line (empty: none)
     pub triggers: Vec<String>,
     pub thresholds: Thresholds,
@@ -532,6 +534,12 @@ impl Caps {
             return Err(Refused::new(
                 Field::Mode,
                 format!("mode {}: this device does {}", req.mode.name(), can.join(", ")),
+            ));
+        }
+        if req.mode == Mode::Repeat && !req.analog.is_empty() && !self.repeats_analog {
+            return Err(Refused::new(
+                Field::Lines,
+                "repeat: this device takes logic lines only, no analog one",
             ));
         }
         let stream = req.mode == Mode::Stream;

@@ -114,7 +114,7 @@ impl Scope {
         }
         self.unit.trigger(Trigger::None, !self.ports.is_empty(), (0, 1))?;
         let len = (req.rate_hz as usize).clamp(ROOM.0, ROOM.1);
-        self.rooms(&sources, len)?;
+        self.rooms(&sources, len, 0)?;
         ctl.starting();
         let ns = match self.unit.stream(1e9 / req.rate_hz as f64, len, &sources) {
             Ok(ns) => ns,

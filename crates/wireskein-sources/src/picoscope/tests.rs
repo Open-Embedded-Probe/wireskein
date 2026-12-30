@@ -30,6 +30,11 @@ struct Stand {
     powered: Option<u32>,
     closed: bool,
     stream: Option<Stream>,
+    /// how many parts its memory is in, how many it is to take, which one there is room for and which is read
+    parts: u64,
+    captures: u64,
+    room_of: Option<u64>,
+    part: u64,
 }
 
 /// A stream that runs: as many samples as the time that went by makes.
@@ -59,7 +64,7 @@ const FULL: i16 = 32512;
 const MEMORY: i32 = 4_000_000;
 
 /// (serial, series, variant): the first of a series is what a scope of no name is
-const THERE: [(&str, u8, &str); 25] = [
+const THERE: [(&str, u8, &str); 32] = [
     ("T2/mso", 2, "2206BMSO"),
     ("T3/first", 3, "3206DMSO"),
     ("T3/never", 3, "3206DMSO"),
@@ -85,6 +90,13 @@ const THERE: [(&str, u8, &str); 25] = [
     ("T3/fails", 3, "3206DMSO"),
     ("T3/silent", 3, "3206DMSO"),
     ("T5/stream", 5, "5444DMSO"),
+    ("T5/goes", 5, "5444DMSO"),
+    ("T5/two", 5, "5243A"),
+    ("T3/four", 3, "3405DMSO"),
+    ("T3/few", 3, "3405D"),
+    ("T6/parts", 6, "6425E"),
+    ("OLD4/parts", OLD4, "4424"),
+    ("OLD6/parts", OLD6, "6404D"),
 ];
 
 fn with<T>(h: i16, f: impl FnOnce(&mut Stand) -> T) -> T {
@@ -161,7 +173,11 @@ impl Stand {
         };
         match source {
             1 => volts(2.5, 1).round() as i16,
-            0 | 2..=7 => volts(if self.square(k) { 2.0 } else { -1.0 }, source as usize).round() as i16,
+            // (lower in each part than in the one before)
+            0 | 2..=7 => {
+                let high = 2.0 - 0.1 * self.part as f64;
+                volts(if self.square(k) { high } else { -1.0 }, source as usize).round() as i16
+            }
             // (the upper eight bits are no one's)
             0x80 => 0x5500 | if self.square(k) { 0x01 } else { 0 },
             0x81 => 0x5500 | 0x02 | if self.square(k) { 0x01 } else { 0 },
@@ -192,6 +208,8 @@ fn opened(series: u8, h: *mut i16, serial: *const c_char) -> u32 {
         variant: t.2,
         // (those there are, on as they are when it is opened)
         analog: std::array::from_fn(|ch| (ch < inputs(t.2).0).then_some((1, 8))),
+        parts: 1,
+        captures: 1,
         ..Stand::default()
     });
     unsafe { *h = all.len() as i16 };
@@ -246,7 +264,7 @@ unsafe extern "system" fn full(h: i16, to: *mut i16) -> u32 {
 fn timebase(series: u8, h: i16, n: u32, samples: i32, ns: *mut f32, most: *mut i32) -> u32 {
     with(h, |s| {
         let Some(t) = s.ns(series, n) else { return 0x0E };
-        let holds = MEMORY / s.on().next_power_of_two() as i32;
+        let holds = MEMORY / s.on().next_power_of_two() as i32 / s.parts as i32;
         unsafe { (*ns, *most) = (t as f32, holds) };
         if samples > holds { 0x1D } else { 0 }
     })
@@ -348,7 +366,8 @@ unsafe extern "system" fn run5(
 unsafe extern "system" fn ready(h: i16, to: *mut i16) -> u32 {
     let r = with(h, |s| {
         s.polls += 1;
-        s.polls > 2 && s.serial != "T3/never"
+        assert!(s.captures <= s.parts);
+        s.polls > 2 && s.serial != "T3/never" && !(s.serial == "T3/few" && s.captures > 2)
     });
     unsafe { *to = r as i16 };
     0
@@ -358,8 +377,10 @@ unsafe extern "system" fn stop(h: i16) -> u32 {
     0
 }
 unsafe extern "system" fn room(h: i16, source: i32, to: *mut i16, len: i32, segment: u32, mode: i32) -> u32 {
-    assert_eq!((segment, mode, to.is_null()), (0, 0, len == 0));
+    assert_eq!((mode, to.is_null()), (0, len == 0));
     with(h, |s| {
+        assert!((segment as u64) < s.parts);
+        s.room_of = Some(segment as u64);
         s.rooms.insert(source, (to as usize, len));
         s.rooms.retain(|_, r| r.1 > 0);
     });
@@ -374,8 +395,12 @@ unsafe extern "system" fn values(
     segment: u32,
     over: *mut i16,
 ) -> u32 {
-    assert_eq!((ratio, mode, segment), (1, 0, 0));
-    let s = with(h, |s| s.clone());
+    assert_eq!((ratio, mode), (1, 0));
+    let s = with(h, |s| {
+        s.part = segment as u64;
+        assert!(s.part < s.captures && s.room_of.is_none_or(|r| r == s.part));
+        s.clone()
+    });
     let (before, after, _) = s.block.unwrap();
     let there = (before + after) as u32 - from;
     let give = unsafe { *n }.min(there).min(if s.serial == "T3/long" {
@@ -395,6 +420,89 @@ unsafe extern "system" fn values(
     }
     unsafe { (*n, *over) = (give, past) };
     0
+}
+
+/// Its memory in parts, one taken at each trigger.
+unsafe extern "system" fn segments(h: i16, n: u32, most: *mut i32) -> u32 {
+    with(h, |s| {
+        if n > 1000 {
+            return 0x1E;
+        }
+        (s.parts, s.room_of) = (n as u64, None);
+        unsafe { *most = MEMORY / n as i32 };
+        0
+    })
+}
+unsafe extern "system" fn segments_40(h: i16, n: u16, most: *mut i32) -> u32 {
+    unsafe { segments(h, n as u32, most) }
+}
+unsafe extern "system" fn segments6(h: i16, n: u64, most: *mut u64) -> u32 {
+    let mut some = 0;
+    let got = unsafe { segments(h, n as u32, &mut some) };
+    unsafe { *most = (4 << 30) / n };
+    got
+}
+unsafe extern "system" fn captures(h: i16, n: u32) -> u32 {
+    with(h, |s| s.captures = n as u64);
+    0
+}
+unsafe extern "system" fn captures_40(h: i16, n: u16) -> u32 {
+    unsafe { captures(h, n as u32) }
+}
+unsafe extern "system" fn captures6(h: i16, n: u64) -> u32 {
+    unsafe { captures(h, n as u32) }
+}
+/// (one that waits for a trigger that does not come has two)
+fn count(h: i16) -> u64 {
+    with(h, |s| {
+        if s.serial == "T3/few" {
+            s.captures.min(2)
+        } else {
+            s.captures
+        }
+    })
+}
+unsafe extern "system" fn filled(h: i16, n: *mut u32) -> u32 {
+    unsafe { *n = count(h) as u32 };
+    0
+}
+unsafe extern "system" fn filled_40(h: i16, n: *mut u16) -> u32 {
+    unsafe { *n = count(h) as u16 };
+    0
+}
+unsafe extern "system" fn filled6(h: i16, n: *mut u64) -> u32 {
+    unsafe { *n = count(h) };
+    0
+}
+/// Each trigger 777 samples later after the end of the part before it than the one before was, by a counter that
+/// comes round after the first.
+fn time_of(h: i16, k: u64, bits: u32) -> u64 {
+    let n = with(h, |s| s.block.map_or(0, |b| b.0 + b.1)) as u64;
+    ((1u64 << bits) - 100 + k * n + 777 * k * (k + 1) / 2) & ((1 << bits) - 1)
+}
+unsafe extern "system" fn infos(h: i16, to: *mut c_void, from: u32, last: u32) -> u32 {
+    // (of the 3000 only the 3207 tells)
+    if with(h, |s| s.variant.starts_with('3')) {
+        return 0x15F;
+    }
+    assert_eq!(from, 0);
+    let to = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, 32 * (last as usize + 1)) };
+    for (k, one) in to.chunks_mut(32).enumerate() {
+        one[..4].copy_from_slice(&(if k == 0 { 0x0100_0000u32 } else { 0 }).to_le_bytes());
+        one[4..8].copy_from_slice(&(k as u32).to_le_bytes());
+        one[24..].copy_from_slice(&time_of(h, k as u64, 48).to_le_bytes());
+    }
+    0
+}
+unsafe extern "system" fn infos6(h: i16, to: *mut c_void, from: u64, n: u64) -> u32 {
+    assert_eq!(from, 0);
+    let to = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, 48 * n as usize) };
+    for (k, one) in to.chunks_mut(48).enumerate() {
+        one[..4].copy_from_slice(&(if k == 0 { 0x0300_0001u32 } else { 0x0200_0001 }).to_le_bytes());
+        one[4..12].copy_from_slice(&(k as u64).to_le_bytes());
+        one[40..].copy_from_slice(&time_of(h, k as u64, 56).to_le_bytes());
+    }
+    0x0200_0001
 }
 
 /// The samples since it was last asked, in the rooms: where they start and how many. `None`: it failed.
@@ -609,10 +717,14 @@ unsafe extern "system" fn run_60(
     unsafe { run(h, before as i32, after as i32, n, oversample, ms, segment, call, with) }
 }
 unsafe extern "system" fn room_40(h: i16, source: i32, to: *mut i16, len: i32) -> u32 {
-    unsafe { room(h, source, to, len, 0, 0) }
+    let got = unsafe { room(h, source, to, len, 0, 0) };
+    with(h, |s| s.room_of = None);
+    got
 }
 unsafe extern "system" fn room_60(h: i16, source: i32, to: *mut i16, len: u32, mode: i32) -> u32 {
-    unsafe { room(h, source, to, len as i32, 0, mode) }
+    let got = unsafe { room(h, source, to, len as i32, 0, mode) };
+    with(h, |s| s.room_of = None);
+    got
 }
 unsafe extern "system" fn values_40(
     h: i16,
@@ -639,6 +751,12 @@ fn find_older(series: &str, f: &str) -> Option<*const c_void> {
         ("ps4000", "RunStreaming") => at!(run_stream_40, i16, *mut u32, i32, u32, u32, i16, u32, u32),
         ("ps6000", "RunStreaming") => at!(run_stream, i16, *mut u32, i32, u32, u32, i16, u32, i32, u32),
         (_, "GetStreamingLatestValues") => at!(latest, i16, Call, V),
+        ("ps4000", "MemorySegments") => at!(segments_40, i16, u16, *mut i32),
+        ("ps4000", "SetNoOfCaptures") => at!(captures_40, i16, u16),
+        ("ps4000", "GetNoOfCaptures") => at!(filled_40, i16, *mut u16),
+        ("ps6000", "MemorySegments") => at!(segments, i16, u32, *mut i32),
+        ("ps6000", "SetNoOfCaptures") => at!(captures, i16, u32),
+        ("ps6000", "GetNoOfCaptures") => at!(filled, i16, *mut u32),
         ("ps4000", "GetValues") => at!(values_40, i16, u32, *mut u32, u32, i16, u16, I),
         ("ps6000", "EnumerateUnits") => at!(enumerate::<OLD6>, I, C, I),
         ("ps6000", "OpenUnit") => at!(open::<OLD6>, I, *const c_char),
@@ -720,7 +838,7 @@ unsafe extern "system" fn timebase6(h: i16, n: u32, samples: u64, ns: *mut f64, 
     with(h, |s| {
         let Some(t) = s.ns(6, n) else { return 0x0E };
         // (past what 31 bits count)
-        let holds = (4u64 << 30) / s.on().next_power_of_two() as u64;
+        let holds = (4u64 << 30) / s.on().next_power_of_two() as u64 / s.parts;
         unsafe { (*ns, *most) = (t, holds) };
         if samples > holds { 0x1D } else { 0 }
     })
@@ -767,8 +885,10 @@ unsafe extern "system" fn run6(
 // (the library's own arguments)
 #[allow(clippy::too_many_arguments)]
 fn room6(h: i16, source: i32, to: *mut c_void, len: i64, kind: i32, segment: u64, mode: u32, action: i32) -> u32 {
-    assert_eq!((kind, segment, mode), (1, 0, 0x8000_0000));
+    assert_eq!((kind, mode), (1, 0x8000_0000));
     with(h, |s| {
+        assert!(segment < s.parts);
+        s.room_of = Some(segment);
         if action & 1 == 1 {
             s.rooms.clear();
         }
@@ -812,10 +932,10 @@ unsafe extern "system" fn values6(
     segment: u64,
     over: *mut i16,
 ) -> u32 {
-    assert_eq!((ratio, mode, segment), (1, 0x8000_0000, 0));
+    assert_eq!((ratio, mode), (1, 0x8000_0000));
     unsafe {
         let mut some = *n as u32;
-        let got = values(h, from as u32, &mut some, 1, 0, 0, over);
+        let got = values(h, from as u32, &mut some, 1, 0, segment as u32, over);
         *n = some as u64;
         got
     }
@@ -850,6 +970,10 @@ fn find_later(series: &str, f: &str) -> Option<*const c_void> {
         (_, "Stop") => at!(stop, i16),
         (_, "RunStreaming") => at!(run_stream6, i16, *mut f64, i32, u64, u64, i16, u64, u32),
         (_, "GetStreamingLatestValues") => at!(latest6, i16, V, u64, V),
+        (_, "MemorySegments") => at!(segments6, i16, u64, *mut u64),
+        (_, "SetNoOfCaptures") => at!(captures6, i16, u64),
+        (_, "GetNoOfCaptures") => at!(filled6, i16, *mut u64),
+        (_, "GetTriggerInfo") => at!(infos6, i16, V, u64, u64),
         (_, "GetValues") => at!(values6, i16, u64, *mut u64, u64, u32, u64, I),
         _ => return None,
     })
@@ -1061,6 +1185,10 @@ fn find(name: &str) -> Option<*const c_void> {
         (_, "IsReady") => at!(ready, i16, I),
         (_, "Stop") => at!(stop, i16),
         (_, "SetDataBuffer") => at!(room, i16, i32, I, i32, u32, i32),
+        (_, "MemorySegments") => at!(segments, i16, u32, *mut i32),
+        (_, "SetNoOfCaptures") => at!(captures, i16, u32),
+        (_, "GetNoOfCaptures") => at!(filled, i16, *mut u32),
+        ("ps3000a" | "ps5000a", "GetTriggerInfoBulk") => at!(infos, i16, V, u32, u32),
         (_, "GetValues") => at!(values, i16, u32, *mut u32, u32, i32, u32, I),
         (_, "RunStreaming") => at!(run_stream, i16, *mut u32, i32, u32, u32, i16, u32, i32, u32),
         (_, "GetStreamingLatestValues") => at!(latest, i16, Call, V),
@@ -1156,7 +1284,10 @@ fn lines_and_voltages_come_by_one_clock_with_the_trigger_where_it_was() {
     );
     assert_eq!(
         m.held.iter().map(|h| h.samples).collect::<Vec<_>>(),
-        [4_000_000, 4_000_000, 2_000_000, 2_000_000]
+        // (one block, or several; with a trigger, or without)
+        [
+            4_000_000, 4_000_000, 4_000_000, 4_000_000, 2_000_000, 2_000_000, 2_000_000, 2_000_000
+        ]
     );
 
     let mut r = request(&["D0", "D9"], &["A", "B"], 10_000_000, 5000);
@@ -1278,9 +1409,31 @@ fn an_inputs_range_its_coupling_and_its_bits_are_the_addresss_or_the_requests() 
             "B: went past ±2 V, the range of B, and is cut there"
         ]
     );
-    for bad in ["T5/bits?A=3", "T5/bits?bits=9", "T5/bits?I=5", "T5/bits?coupling=50"] {
+    for bad in [
+        "T5/bits?A=3",
+        "T5/bits?bits=9",
+        "T5/bits?I=5",
+        "T5/bits?coupling=50",
+        "T5/bits?probe=3",
+    ] {
         assert!(pico().open(bad, &Open::new("test")).is_err(), "{bad}");
     }
+    // through a 10x probe on B: what is at its tip, the trigger's volts too
+    let mut d = device("T5/bits?B=1&probe_B=10&probe=1");
+    let mut r = request(&[], &["A", "B"], 1_000_000, 1000);
+    trigger(&mut r, "B", "rise", Some(5.0));
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    // (the input itself has 2.5 V, more than its range of 1 V)
+    assert!((volt(&got.channels[1], 0) - 10.0).abs() < 1e-3 && (volt(&got.channels[0], 0) - 2.0).abs() < 1e-3);
+    assert_eq!(last("T5/bits").simple, Some((1, FULL / 2, 2)));
+    let probe = &got.meta["probe"];
+    assert_eq!(probe["range_v"], json!({"A": 5.0, "B": 10.0}));
+    assert_eq!(probe["divided_by"], json!({"A": 1.0, "B": 10.0}));
+    let note = got.meta["capture_notes"][0].as_str().unwrap();
+    assert_eq!(
+        note,
+        "B: went past ±10 V, the range of B with its 10x probe, and is cut there"
+    );
     let why = |r: &Request| device("T3/over").capture(r, &Ctl::new()).err().unwrap().to_string();
     let mut r = request(&[], &["A"], 1_000_000, 1000);
     trigger(&mut r, "A", "rise", Some(6.0));
@@ -1432,7 +1585,7 @@ fn a_2204a_is_called_by_the_library_before_the_a_api() {
     assert_eq!(all, ["PicoScope 2200 series OLD/1", "PicoScope 2200 series OLD/2"]);
     let mut d = old.open("OLD/2?range=2", &Open::new("test")).unwrap();
     let c = d.caps().unwrap();
-    assert_eq!((c.lines.len(), c.options.len()), (2, 4));
+    assert_eq!((c.lines.len(), c.options.len()), (2, 6));
     assert_eq!(c.memory.as_ref().unwrap().limits[0].max_hz, 100_000_000);
     let mut r = request(&[], &["A", "B"], 1_000_000, 3000);
     trigger(&mut r, "A", "fall", Some(1.0));
@@ -1451,6 +1604,8 @@ fn a_2204a_is_called_by_the_library_before_the_a_api() {
     let mut r = request(&[], &["A"], 1_000_000, 100);
     trigger(&mut r, "A", "high", Some(1.0));
     assert!(why(&r).contains("a 2205A triggers as the voltage rises or falls"));
+    // (its memory is not divided)
+    assert!(why(&repeat(&[], &["A"], 100, 2)).contains("mode repeat"));
 
     // a stream of it: where samples are marked as lost it is cut, and the voltages after are where they were
     let mut r = stream(&[], &["A", "B"], 1_000_000, 0.4);
@@ -1534,6 +1689,98 @@ fn the_first_3000_is_called_as_a_2204a_is_with_all_four_inputs() {
     assert_eq!(last("OLD3/1").simple.map(|s| (s.0, s.2)), Some((3, 2)));
 }
 
+fn repeat(logic: &[&str], analog: &[&str], n: u64, parts: u64) -> Request {
+    let mut r = request(logic, analog, 1_000_000, n);
+    (r.mode, r.segments) = (Mode::Repeat, Some(parts));
+    r
+}
+
+#[test]
+fn a_repeat_takes_lines_and_voltages_at_each_trigger() {
+    // (the scope, the lines it has, and whether it tells when its triggers came)
+    let of: [(&str, &[&str], bool); 5] = [
+        ("T5/two", &[], true),
+        ("T3/four", &["D0", "D9"], false),
+        ("T6/parts", &["D0"], true),
+        ("OLD4/parts", &[], false),
+        ("OLD6/parts", &[], false),
+    ];
+    for (of, logic, tells) in of {
+        let mut d = device(of);
+        assert!(d.caps().unwrap().modes.contains(&Mode::Repeat));
+        let mut r = repeat(logic, &["A"], 2000, 5);
+        trigger(&mut r, "A", "rise", Some(0.5));
+        r.pretrigger = Some(300);
+        let got = d.capture(&r, &Ctl::new()).unwrap();
+        assert!(got.lost.is_empty() && got.layout == "segments", "{of}");
+        let parts = got.parts.unwrap();
+        assert_eq!(parts.len(), 5, "{of}");
+        for (k, p) in parts.iter().enumerate() {
+            assert_eq!((p.samples, p.meta["trigger_tick"].as_i64()), (Some(2000), Some(300)));
+            let a = p.channels.last().unwrap();
+            let high = 2.0 - 0.1 * k as f64;
+            assert!(volt(a, 299) < -0.99 && (volt(a, 300) - high).abs() < 1e-3, "{of} {k}");
+            if !logic.is_empty() {
+                assert_eq!([bit(&p.channels[0], 299), bit(&p.channels[0], 300)], [0, 1], "{of} {k}");
+            }
+            let k = k as i64;
+            assert_eq!(p.tick0, tells.then_some(2000 * k + 777 * k * (k + 1) / 2), "{of}");
+        }
+        let said = got.meta.get("capture_notes").map_or(String::new(), |n| n.to_string());
+        assert_eq!(said.contains("this scope does not tell"), !tells, "{of}: {said}");
+        // its memory is whole again
+        let s = last(of);
+        assert_eq!((s.parts, s.captures), (1, 1), "{of}");
+        let got = d.capture(&request(&[], &["A"], 1_000_000, 100), &Ctl::new()).unwrap();
+        assert_eq!((got.samples, got.parts.is_none()), (Some(100), true));
+    }
+}
+
+#[test]
+fn a_repeat_keeps_what_it_took_before_its_triggers_ended() {
+    let mut d = device("T3/few");
+    let mut r = repeat(&[], &["A"], 1000, 6);
+    trigger(&mut r, "A", "rise", Some(0.5));
+    r.timeout_s = 0.3;
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!(got.parts.as_ref().unwrap().len(), 2);
+    let l = &got.lost[0];
+    assert!(
+        l.stopped && l.after_part == 1 && l.reason.ends_with("2 of 6 acquisitions"),
+        "{l:?}"
+    );
+    // stopped by the user: no loss
+    r.timeout_s = 100.0;
+    let ctl = Ctl::new();
+    let c = ctl.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        c.stop();
+    });
+    let got = d.capture(&r, &ctl).unwrap();
+    t.join().unwrap();
+    assert!(got.lost.is_empty() && got.parts.as_ref().unwrap().len() == 2);
+    assert!(got.meta["capture_notes"].to_string().contains("stopped after 2 of 6"));
+    // without a trigger, one after another
+    let got = d.capture(&repeat(&[], &["A", "B"], 100, 2), &Ctl::new()).unwrap();
+    assert!(
+        got.parts
+            .unwrap()
+            .iter()
+            .all(|p| p.meta.is_empty() && p.tick0.is_none())
+    );
+    // more than it holds, and more than it takes in a row
+    let why = |r: Request, d: &mut Box<dyn Device>| d.capture(&r, &Ctl::new()).unwrap_err().to_string();
+    let e = why(repeat(&[], &["A"], 1_000_000, 8), &mut d);
+    assert!(
+        e.contains("keeps 500000 with these lines in each of 8 acquisitions"),
+        "{e}"
+    );
+    let e = why(repeat(&[], &["A"], 10, 2000), &mut d);
+    assert!(e.contains("more parts than its memory is divided into"), "{e}");
+    assert_eq!(last("T3/few").parts, 1);
+}
+
 fn stream(logic: &[&str], analog: &[&str], hz: u64, s: f64) -> Request {
     let mut r = request(logic, analog, hz, 0);
     r.mode = Mode::Stream;
@@ -1585,8 +1832,8 @@ fn whole(got: &Acquired) -> u64 {
 #[test]
 fn a_stream_brings_lines_and_voltages_together_in_each_form_of_the_call() {
     for (of, logic, analog, hz) in [
-        ("T5/stream", &["D0", "D9"][..], &["A", "B"][..], 2_000_000u64),
-        ("T5/stream", &["D0"], &[], 1_000_000),
+        ("T5/goes", &["D0", "D9"][..], &["A", "B"][..], 2_000_000u64),
+        ("T5/goes", &["D0"], &[], 1_000_000),
         ("T3/plain", &[], &["A", "B"], 500_000),
         ("T6/pods", &["D9", "D0"], &["B", "A"], 1_000_000),
         ("E3/mso", &["D0"], &["C"], 400_000),

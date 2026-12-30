@@ -193,6 +193,7 @@ fn status(code: u32) -> String {
         0x14 => "its stream failed",
         0x1C => "its stream's buffer is full",
         TOO_MANY_SAMPLES => "more samples than its memory holds",
+        0x1E => "more parts than its memory is divided into",
         0x25 => "it holds no samples",
         BUSY => "it is busy with a call",
         INVALID_INTERVAL => "a sampling rate it does not stream at with these lines",
@@ -961,7 +962,7 @@ impl Unit {
             for source in sources {
                 if let Some(room) = rooms.get_mut(source) {
                     // SAFETY: as `Scope::rooms` gave it
-                    unsafe { self.buffer(*source, room, false) }?;
+                    unsafe { self.buffer(*source, room, false, 0) }?;
                 }
             }
         }
@@ -990,11 +991,12 @@ impl Unit {
         self.api.done("stopping it", got)
     }
     /// Where an input's samples are to go (`source`: 0 on: A on, 0x80 on: the digital lines by eights; `first`: the
-    /// first of a capture's, which on the later form takes back all there was before).
+    /// first of a capture's, which on the later form takes back all there was before), those of a part of its memory
+    /// (`parts`).
     ///
     /// # Safety
     /// `to` stays where it is, of its length, until it is taken back (an empty one given) or the scope is closed.
-    pub(super) unsafe fn buffer(&self, source: i32, to: &mut [i16], first: bool) -> Result<()> {
+    pub(super) unsafe fn buffer(&self, source: i32, to: &mut [i16], first: bool, part: u64) -> Result<()> {
         let at = if to.is_empty() { null_mut() } else { to.as_mut_ptr() };
         if self.first() {
             let mut all = self.to.get();
@@ -1009,26 +1011,27 @@ impl Unit {
             let action = if first { CLEAR_AND_ADD } else { 2 };
             let got = if self.api.series.prefix == "psospa" {
                 call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at.cast() => *mut c_void,
-                    to.len() as i64 => i64, INT16 => i32, 0 => u64, RAW => u32, action => i32)
+                    to.len() as i64 => i64, INT16 => i32, part => u64, RAW => u32, action => i32)
             } else {
                 call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at.cast() => *mut c_void,
-                    to.len() as i32 => i32, INT16 => i32, 0 => u64, RAW => u32, action => i32)
+                    to.len() as i32 => i32, INT16 => i32, part => u64, RAW => u32, action => i32)
             };
             return self.api.done("giving it room for its samples", got);
         }
-        // (as they are, of its one segment)
+        // (as they are; the older two have one place for every part's)
         let got = match self.api.series.prefix {
             OLD_4000 => call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
                 to.len() as i32 => i32),
             OLD_6000 => call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
                 to.len() as u32 => u32, 0 => i32),
             _ => call!(self.api, "SetDataBuffer", self.h => i16, source => i32, at => *mut i16,
-                to.len() as i32 => i32, 0 => u32, 0 => i32),
+                to.len() as i32 => i32, part as u32 => u32, 0 => i32),
         };
         self.api.done("giving it room for its samples", got)
     }
-    /// Samples from `from` on into the buffers: how many, and which analog inputs went past their range (a bit each).
-    pub(super) fn values(&self, from: u64, n: usize) -> Result<(usize, i16)> {
+    /// Samples of a part from `from` on into the buffers: how many, and which analog inputs went past their range (a
+    /// bit each).
+    pub(super) fn values(&self, part: u64, from: u64, n: usize) -> Result<(usize, i16)> {
         if self.first() {
             // (its memory is read whole, at once)
             if from > 0 {
@@ -1044,20 +1047,102 @@ impl Unit {
         if self.api.series.later {
             let (mut n, mut over) = (n as u64, 0i16);
             let got = call!(self.api, "GetValues", self.h => i16, from => u64, &mut n => *mut u64, 1 => u64,
-                RAW => u32, 0 => u64, &mut over => *mut i16);
+                RAW => u32, part => u64, &mut over => *mut i16);
             self.api.done("reading it", got)?;
             return Ok((n as usize, over));
         }
         let (mut n, mut over) = (n as u32, 0i16);
         let got = if self.api.series.prefix == OLD_4000 {
             call!(self.api, "GetValues", self.h => i16, from as u32 => u32, &mut n => *mut u32, 1 => u32,
-                0 => i16, 0 => u16, &mut over => *mut i16)
+                0 => i16, part as u16 => u16, &mut over => *mut i16)
         } else {
             call!(self.api, "GetValues", self.h => i16, from as u32 => u32, &mut n => *mut u32, 1 => u32,
-                0 => i32, 0 => u32, &mut over => *mut i16)
+                0 => i32, part as u32 => u32, &mut over => *mut i16)
         };
         self.api.done("reading it", got)?;
         Ok((n as usize, over))
+    }
+    /// Its memory in so many parts, each filled at a trigger of its own once it runs (1: whole, as it is opened).
+    pub(super) fn parts(&self, n: u64) -> Result<()> {
+        if self.first() {
+            return Ok(());
+        }
+        // (the old 4000 counts them in 16 bits)
+        let old = self.api.series.prefix == OLD_4000;
+        let n32 = u32::try_from(n)
+            .ok()
+            .filter(|n| !old || *n <= u16::MAX as u32)
+            .ok_or_else(|| Error::Value(format!("{n} acquisitions: more than the PicoScope takes in a row")))?;
+        let (mut most, mut most32) = (0u64, 0u32);
+        let got = if self.api.series.later {
+            call!(self.api, "MemorySegments", self.h => i16, n => u64, &mut most => *mut u64)
+        } else if old {
+            call!(self.api, "MemorySegments", self.h => i16, n32 as u16 => u16, &mut most32 => *mut u32)
+        } else {
+            call!(self.api, "MemorySegments", self.h => i16, n32 => u32, &mut most32 => *mut u32)
+        };
+        self.api.done("dividing its memory", got)?;
+        let got = if self.api.series.later {
+            call!(self.api, "SetNoOfCaptures", self.h => i16, n => u64)
+        } else if old {
+            call!(self.api, "SetNoOfCaptures", self.h => i16, n32 as u16 => u16)
+        } else {
+            call!(self.api, "SetNoOfCaptures", self.h => i16, n32 => u32)
+        };
+        self.api.done("how many acquisitions it takes", got)
+    }
+    /// How many of its parts are taken.
+    pub(super) fn filled(&self) -> Result<u64> {
+        let (mut n, mut n32) = (0u64, 0u32);
+        let got = if self.api.series.later {
+            call!(self.api, "GetNoOfCaptures", self.h => i16, &mut n => *mut u64)
+        } else {
+            // (the old 4000 fills 16 bits of them)
+            call!(self.api, "GetNoOfCaptures", self.h => i16, &mut n32 => *mut u32)
+        };
+        self.api.done("how many it took", got)?;
+        Ok(n + n32 as u64)
+    }
+    /// Where the trigger of each of its first `n` parts was, in samples from the first's. `None`: it does not tell
+    /// (of the 3000 only the 3207 does; the 2000, 4000 and first 6000 none).
+    pub(super) fn trigger_times(&self, n: u64) -> Option<Vec<u64>> {
+        let (later, name) = match self.api.series.prefix {
+            "ps3000a" | "ps5000a" => (false, "GetTriggerInfoBulk"),
+            _ if self.api.series.later => (true, "GetTriggerInfo"),
+            _ => return None,
+        };
+        // the structures as they are declared, without room between their fields: how long one is, and where its
+        // status (32 bits), its part's number and its count of samples are
+        let (size, number, count, bits) = if later { (48, 4, 40, 56) } else { (32, 4, 24, 48) };
+        // (a library that did leave room would need no more than this)
+        let mut b = vec![0u8; n as usize * (size + 16)];
+        let ask = |b: &mut [u8]| -> Result<u32> {
+            Ok(if later {
+                call!(self.api, "GetTriggerInfo", self.h => i16, b.as_mut_ptr().cast() => *mut c_void, 0 => u64,
+                    n => u64)
+            } else {
+                call!(self.api, "GetTriggerInfoBulk", self.h => i16, b.as_mut_ptr().cast() => *mut c_void, 0 => u32,
+                    n as u32 - 1 => u32)
+            })
+        };
+        self.api.function(name).ok()?;
+        // (each one's status says more than the whole's)
+        ask(&mut b).ok()?;
+        let u32_at = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
+        let u64_at = |at: usize| Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
+        let mut all = vec![0u64];
+        for k in 1..n as usize {
+            let at = k * size;
+            // (0x02000000 with a number under 0x100: where between two samples it was is not known, nor asked for;
+            // 0x01000000: this one's time has no relation to the one's before it)
+            let known = matches!(u32_at(at)?, OK | 0x0200_0000..0x0200_0100);
+            if !known || u32_at(at + number)? as usize != k {
+                return None;
+            }
+            let since = u64_at(at + count)?.wrapping_sub(u64_at(at - size + count)?) & ((1 << bits) - 1);
+            all.push(all[k - 1].checked_add(since)?);
+        }
+        Some(all)
     }
 }
 
