@@ -2,9 +2,12 @@
 //! over TCP: a square wave of 1 kHz on channel 1 and on D0, 2.5 V steady on channel 2, D9 high.
 
 use super::*;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};
+
+#[path = "scope/more_tests.rs"]
+mod more;
 
 #[derive(Default)]
 struct Stand {
@@ -50,7 +53,7 @@ impl Stand {
         let head = |n: u64| format!("#9{n:09}").into_bytes();
         if !self.siglent {
             let (from, to) = (self.number(":WAVeform:STARt") - 1, self.number(":WAVeform:STOP"));
-            assert!(to - from <= RIGOL_PIECE && to <= POINTS);
+            assert!(to - from <= rigol::PIECE && to <= POINTS);
             let of = |k: u64| match source.as_str() {
                 // (0.04 V a step, 0 V at 100 + 28)
                 "CHANnel1" => 128 + if high(k) { 75 } else { 0 },
@@ -154,19 +157,18 @@ impl Stand {
     }
 }
 
-/// A stand-in on a port of its own: its address.
-fn stand(st: Stand) -> (Arc<Stand>, String) {
-    let st = Arc::new(st);
+/// What answers on a port of its own: its address.
+fn serve(answer: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> String {
+    let answer = Arc::new(answer);
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = l.local_addr().unwrap().port();
-    let of = st.clone();
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
-            let of = of.clone();
+            let answer = answer.clone();
             std::thread::spawn(move || {
                 let mut out = s.try_clone().unwrap();
                 for q in BufReader::new(s).lines().map_while(std::result::Result::ok) {
-                    if let Some(a) = of.answer(&q)
+                    if let Some(a) = answer(&q)
                         && out.write_all(&a).is_err()
                     {
                         return;
@@ -175,7 +177,13 @@ fn stand(st: Stand) -> (Arc<Stand>, String) {
             });
         }
     });
-    (st, format!("127.0.0.1:{port}"))
+    format!("127.0.0.1:{port}")
+}
+
+fn stand(st: Stand) -> (Arc<Stand>, String) {
+    let st = Arc::new(st);
+    let of = st.clone();
+    (st, serve(move |q| of.answer(q)))
 }
 
 fn siglent_one(fine: bool) -> Stand {
@@ -251,6 +259,11 @@ fn numbers_are_read_as_a_scope_writes_them() {
         ("6.00E-02", 0.06),
         ("-5", -5.0),
         ("12k", 12e3),
+        ("28Mpts", 28e6),
+        ("7.00E+05pts", 7e5),
+        ("500us", 500e-6),
+        ("20.0ms", 0.02),
+        ("5.00E-04S", 5e-4),
     ];
     for (s, v) in all {
         assert_eq!(number(s), Some(v), "{s}");

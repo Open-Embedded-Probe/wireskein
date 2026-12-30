@@ -1,17 +1,24 @@
 //! `scope:HOST[:PORT][?read=held]` - an oscilloscope over the network, by the commands (SCPI) its maker's programming
-//! manual gives: RIGOL's (DS1000Z, MSO5000, DHO800/900 and those of the same commands) and Siglent's (SDS800X HD,
-//! SDS1000X HD, SDS2000X Plus / HD and later).
+//! manual gives. Each maker's are a file of `scope/`: RIGOL, Siglent (the later ones and those before), Keysight
+//! InfiniiVision, Rohde & Schwarz RTB / RTM, Tektronix.
 //!
 //! The scope keeps its own settings: which channels are on, their volts a division, the time base, the memory and the
 //! trigger are set on it, and what WireSkein asks for follows (`settled`: its lines, rate and length, for what the
 //! user leaves out). A capture is one acquisition (`SINGLE`), read out of its memory once it has stopped;
 //! `?read=held` takes what it holds already, stopping it if it runs.
 
+mod keysight;
+mod link;
+mod rigol;
+mod rohde;
+mod siglent;
+mod siglent_x;
+mod tektronix;
+
 use crate::saleae::volts;
+use link::{ANSWER, Link, number, rate_of};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 use wireskein_capture::driver::{
     Caps, Ctl, Device, Driver, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
@@ -21,21 +28,51 @@ use wireskein_capture::parts::{Chan, Data, Loss};
 use wireskein_capture::{Acquired, Error, Mode, Request, Result};
 use wireskein_io::waves::{Of, Wave};
 
-/// How long an answer is waited for: one every model gives, and one only some do (then the connection is made anew,
-/// so that a late answer is not taken for the next one's).
-const ANSWER: Duration = Duration::from_secs(5);
-const MAYBE: Duration = Duration::from_millis(800);
-/// The most points read at a time (a DS1000Z's limit; the others take more).
-const RIGOL_PIECE: u64 = 250_000;
-/// The scope's screen is this many divisions wide (all of the models of these commands but Siglent's handhelds).
+/// The scope's screen is this many divisions wide, where its commands do not say.
 const DIVISIONS: f64 = 10.0;
 const LOGIC: usize = 16;
 
-/// Whose commands it speaks.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Maker {
-    Rigol,
-    Siglent,
+/// Whose scopes can be read, as a message says it.
+const KNOWN: &str = "RIGOL, Siglent, Keysight InfiniiVision, Rohde & Schwarz RTB / RTM, \
+                     Tektronix 2 Series / 3 Series MDO / MDO3000 / MDO4000";
+
+/// What the scopes of one kind of commands are told and asked.
+trait Maker: Sync {
+    fn name(&self) -> &'static str;
+    fn state(&self, l: &mut Link, model: &str) -> Result<State>;
+    /// One acquisition started, with the trigger set on it.
+    fn single(&self, l: &mut Link) -> Result<()>;
+    fn stop(&self, l: &mut Link) -> Result<()>;
+    fn stopped(&self, l: &mut Link) -> Result<bool>;
+    /// What is said once before its lines are read, and what of its settings they cannot be read with.
+    fn ready(&self, _l: &mut Link) -> Result<()> {
+        Ok(())
+    }
+    /// A line out of its memory, which is to have `n` samples of it.
+    fn read(&self, l: &mut Link, id: &str, n: u64, pods: &mut Pods, told: &mut Told) -> Result<Line>;
+}
+
+/// The commands the scope that says it is `who` knows, by its maker and its model.
+fn maker_of(who: &str, model: &str, l: &mut Link) -> Result<Option<&'static dyn Maker>> {
+    let maker = who.to_ascii_uppercase();
+    Ok(if maker.contains("RIGOL") {
+        Some(&rigol::Rigol)
+    } else if maker.contains("SIGLENT") {
+        let later = l.maybe(":ACQuire:SRATe?")?.and_then(|x| number(&x)).is_some();
+        if later {
+            Some(&siglent::Siglent)
+        } else {
+            siglent_x::is_one(model).then_some(&siglent_x::SiglentX as _)
+        }
+    } else if maker.contains("KEYSIGHT") || maker.contains("AGILENT") {
+        keysight::is_one(model).then_some(&keysight::Keysight as _)
+    } else if maker.contains("ROHDE") {
+        rohde::is_one(model).then_some(&rohde::Rohde as _)
+    } else if maker.contains("TEKTRONIX") {
+        tektronix::of(model).map(|t| t as _)
+    } else {
+        None
+    })
 }
 
 /// An oscilloscope on the network.
@@ -82,192 +119,6 @@ pub fn parse_address(address: &str) -> Result<Address> {
     Ok(Address { host, port, held })
 }
 
-/// A number as a scope writes it: `1.00E+09`, `10M`, `1.00GSa/s`.
-fn number(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let is_part = |(k, c): &(usize, char)| {
-        let after_e = *k > 0 && matches!(s.as_bytes()[k - 1], b'e' | b'E');
-        c.is_ascii_digit() || *c == '.' || matches!(c, 'e' | 'E') || matches!(c, '+' | '-') && (*k == 0 || after_e)
-    };
-    let end = s.char_indices().take_while(is_part).last().map_or(0, |(k, _)| k + 1);
-    let v: f64 = s[..end].parse().ok()?;
-    let by = match s[end..].trim_start().chars().next() {
-        Some('k' | 'K') => 1e3,
-        Some('M') => 1e6,
-        Some('G') => 1e9,
-        _ => 1.0,
-    };
-    Some(v * by).filter(|v| v.is_finite())
-}
-
-/// A rate from the time between samples, which comes as a rounded number: to six places.
-fn rate_of(interval: f64) -> Result<f64> {
-    let r = 1.0 / interval;
-    if !(r.is_finite() && r > 0.0) {
-        return Err(Error::Protocol(format!(
-            "the scope gives {interval} s between its samples"
-        )));
-    }
-    let unit = 10f64.powi(r.log10().floor() as i32 - 5);
-    Ok((r / unit).round() * unit)
-}
-
-/// The connection, its answers read as they come.
-struct Link {
-    to: (String, u16),
-    s: TcpStream,
-    got: Vec<u8>,
-}
-
-fn dial(host: &str, port: u16, wait: Duration) -> std::io::Result<TcpStream> {
-    let mut last = std::io::Error::new(ErrorKind::NotFound, "no address of that name");
-    for at in (host, port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&at, wait) {
-            Ok(s) => {
-                let _ = s.set_nodelay(true);
-                return Ok(s);
-            }
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
-}
-
-impl Link {
-    /// To the address's port, or to those the makers use (Siglent's 5025, RIGOL's 5555).
-    fn to(at: &Address) -> Result<Link> {
-        let ports = at.port.map_or(vec![5025, 5555], |p| vec![p]);
-        let mut why = String::new();
-        for port in &ports {
-            match dial(&at.host, *port, Duration::from_secs(3)) {
-                Ok(s) => {
-                    return Ok(Link {
-                        to: (at.host.clone(), *port),
-                        s,
-                        got: vec![],
-                    });
-                }
-                Err(e) => why = e.to_string(),
-            }
-        }
-        let ports: Vec<String> = ports.iter().map(|p| p.to_string()).collect();
-        Err(Error::Connection(format!(
-            "scope:{}: no answer on port {} ({why}): is it on the network, with its LAN control on?",
-            at.host,
-            ports.join(" or ")
-        )))
-    }
-    fn lost(&self, e: std::io::Error) -> Error {
-        Error::Connection(format!("the scope at {}: {e}", self.to.0))
-    }
-    fn say(&mut self, command: &str) -> Result<()> {
-        let line = format!("{command}\n");
-        self.s.write_all(line.as_bytes()).map_err(|e| self.lost(e))
-    }
-    /// More of what it sends, waited for until `end`: false when nothing came by then.
-    fn more(&mut self, end: Instant) -> Result<bool> {
-        let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(false);
-        }
-        self.s.set_read_timeout(Some(left)).map_err(|e| self.lost(e))?;
-        let mut b = [0u8; 1 << 16];
-        match self.s.read(&mut b) {
-            Ok(0) => Err(self.lost(ErrorKind::UnexpectedEof.into())),
-            Ok(n) => {
-                self.got.extend_from_slice(&b[..n]);
-                Ok(true)
-            }
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(false),
-            Err(e) if e.kind() == ErrorKind::Interrupted => Ok(true),
-            Err(e) => Err(self.lost(e)),
-        }
-    }
-    /// The answer of a line to `query`; None: none came in `wait`.
-    fn answer(&mut self, query: &str, wait: Duration) -> Result<Option<String>> {
-        self.say(query)?;
-        let end = Instant::now() + wait;
-        loop {
-            // (a block's end may leave a newline of its own)
-            while self.got.first().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
-                self.got.remove(0);
-            }
-            if let Some(k) = self.got.iter().position(|b| *b == b'\n') {
-                let line: Vec<u8> = self.got.drain(..=k).collect();
-                return Ok(Some(String::from_utf8_lossy(&line).trim().to_string()));
-            }
-            if !self.more(end)? {
-                return Ok(None);
-            }
-        }
-    }
-    fn ask(&mut self, query: &str) -> Result<String> {
-        let got = self.answer(query, ANSWER)?;
-        got.ok_or_else(|| Error::Timeout(format!("the scope at {} did not answer {query}", self.to.0)))
-    }
-    fn number(&mut self, query: &str) -> Result<f64> {
-        let s = self.ask(query)?;
-        number(&s).ok_or_else(|| Error::Protocol(format!("the scope answers {query} with {s:?}, no number")))
-    }
-    /// An answer only some models give (None: it stays silent, and the connection is made anew).
-    fn maybe(&mut self, query: &str) -> Result<Option<String>> {
-        let got = self.answer(query, MAYBE)?;
-        if got.is_none() {
-            self.s = dial(&self.to.0, self.to.1, Duration::from_secs(3)).map_err(|e| self.lost(e))?;
-            self.got.clear();
-        }
-        Ok(got)
-    }
-    /// A block (`#9000001000` and its bytes): how many there are is `bytes` of the number in its header, which some
-    /// give in points.
-    fn block(&mut self, query: &str, bytes: impl Fn(u64) -> Result<u64>) -> Result<Vec<u8>> {
-        self.say(query)?;
-        let silent = |l: &Link| {
-            Error::Timeout(format!(
-                "the scope at {} did not answer {query}: a model of other commands than this reads?",
-                l.to.0
-            ))
-        };
-        let mut head = None;
-        loop {
-            if head.is_none()
-                && let Some(k) = self.got.iter().position(|b| *b == b'#')
-                && let Some(digits) = self.got.get(k + 1).map(|d| d.wrapping_sub(b'0') as usize)
-            {
-                if !(1..=9).contains(&digits) {
-                    return Err(Error::Protocol(format!(
-                        "the scope answers {query} with no block of data"
-                    )));
-                }
-                if let Some(n) = self.got.get(k + 2..k + 2 + digits) {
-                    let n = std::str::from_utf8(n).ok().and_then(|n| n.trim().parse().ok());
-                    let n = n.ok_or_else(|| Error::Protocol(format!("{query}: a block of no length")))?;
-                    head = Some((k + 2 + digits, bytes(n)? as usize));
-                }
-            }
-            if let Some((from, n)) = head
-                && self.got.len() > from + n
-            {
-                let data = self.got[from..from + n].to_vec();
-                self.got.drain(..from + n);
-                // what ends it is a newline or two: anything else, and what was read is not what was thought
-                let end = Instant::now() + Duration::from_millis(10);
-                while self.more(end)? {}
-                if self.got.iter().any(|b| !matches!(b, b'\n' | b'\r')) {
-                    return Err(Error::Protocol(format!(
-                        "the scope sends more for {query} than the {n} bytes expected"
-                    )));
-                }
-                self.got.clear();
-                return Ok(data);
-            }
-            if !self.more(Instant::now() + ANSWER)? {
-                return Err(silent(self));
-            }
-        }
-    }
-}
-
 /// What the scope is set to now.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct State {
@@ -276,6 +127,40 @@ struct State {
     /// samples a second and how many it keeps, of the analog channels and of the logic lines (None: none on)
     analog: Option<(f64, u64)>,
     logic: Option<(f64, u64)>,
+}
+
+impl State {
+    /// The analog channels that are on, of `count`, each asked by `ask`.
+    fn analog_on(
+        &mut self,
+        l: &mut Link,
+        count: usize,
+        ask: impl Fn(&mut Link, usize) -> Result<String>,
+    ) -> Result<()> {
+        for n in 1..=count {
+            if is_on(&ask(l, n)?) {
+                self.on.push(format!("CH{n}"));
+            }
+        }
+        Ok(())
+    }
+    /// The same of the logic lines, where the first one's answer says that there are any: whether one is on.
+    fn logic_on(&mut self, l: &mut Link, ask: impl Fn(&mut Link, usize) -> Result<Option<String>>) -> Result<bool> {
+        let mut any = false;
+        for d in 0..LOGIC {
+            let Some(on) = ask(l, d)? else { break };
+            if is_on(&on) {
+                self.on.push(format!("D{d}"));
+                any = true;
+            }
+        }
+        Ok(any)
+    }
+}
+
+/// A logic line's number; None: an analog channel.
+fn logic_line(id: &str) -> Option<usize> {
+    id.strip_prefix('D').and_then(|d| d.parse().ok())
 }
 
 /// The analog channels a model has: its number's last digit (DS1054Z, SDS824X HD: 4).
@@ -298,7 +183,7 @@ fn is_on(s: &str) -> bool {
 
 struct ScopeDevice {
     at: Address,
-    maker: Maker,
+    maker: &'static dyn Maker,
     model: String,
     serial: String,
     firmware: String,
@@ -309,7 +194,7 @@ impl Driver for Scope {
         "scope"
     }
     fn about(&self) -> &'static str {
-        "a RIGOL or Siglent oscilloscope on the network: scope:HOST, scope:HOST?read=held for what it holds now"
+        "an oscilloscope on the network (RIGOL, Siglent, Keysight, R&S, Tektronix): scope:HOST, scope:HOST?read=held for what it holds now"
     }
     fn list(&self) -> Result<Vec<Found>> {
         Ok(vec![])
@@ -324,25 +209,21 @@ fn find(address: &str) -> Result<ScopeDevice> {
     let mut l = Link::to(&at)?;
     let who = l.ask("*IDN?")?;
     let mut of = who.split(',').map(|x| x.trim().to_string());
-    let maker = of.next().unwrap_or_default().to_ascii_uppercase();
-    let maker = if maker.contains("RIGOL") {
-        Maker::Rigol
-    } else if maker.contains("SIGLENT") {
-        Maker::Siglent
-    } else {
+    let mut next = || of.next().unwrap_or_default();
+    let (maker, model) = (next(), next());
+    let Some(maker) = maker_of(&maker, &model, &mut l)? else {
         return Err(Error::Value(format!(
-            "scope:{}: it is {who:?}, and only RIGOL's and Siglent's commands are known (save its recording as a file and open that)",
+            "scope:{}: it is {who:?}, whose commands are not known (known: {KNOWN}); save its recording as a file and open that",
             at.host
         )));
     };
-    let mut next = || of.next().unwrap_or_default();
     Ok(ScopeDevice {
         at: Address {
             port: Some(l.to.1),
             ..at
         },
         maker,
-        model: next(),
+        model,
         serial: next(),
         firmware: next(),
     })
@@ -387,65 +268,14 @@ impl ScopeDevice {
     }
 
     fn state(&self, l: &mut Link) -> Result<State> {
-        let mut s = State::default();
-        for n in 1..=channels(&self.model) {
-            let on = match self.maker {
-                Maker::Rigol => l.ask(&format!(":CHANnel{n}:DISPlay?"))?,
-                Maker::Siglent => l.ask(&format!(":CHANnel{n}:SWITch?"))?,
-            };
-            if is_on(&on) {
-                s.on.push(format!("CH{n}"));
-            }
-        }
-        let rate = l.number(":ACQuire:SRATe?")?;
-        let any = !s.on.is_empty();
-        match self.maker {
-            Maker::Rigol => {
-                let deep = l.ask(":ACQuire:MDEPth?")?;
-                let n = match number(&deep) {
-                    Some(n) => n,
-                    // (AUTO: as long as the screen)
-                    None => rate * l.number(":TIMebase:SCALe?")? * DIVISIONS,
-                };
-                let of = (rate, n.round() as u64);
-                s.analog = any.then_some(of);
-                if l.maybe(":LA:STATe?")?.is_some_and(|x| is_on(&x)) {
-                    s.on.extend((0..LOGIC).map(|d| format!("D{d}")));
-                    s.logic = Some(of);
-                }
-            }
-            Maker::Siglent => {
-                let n = l.number(":ACQuire:POINts?")?;
-                s.analog = any.then_some((rate, n.round() as u64));
-                if l.maybe(":DIGital?")?.is_some_and(|x| is_on(&x)) {
-                    for d in 0..LOGIC {
-                        if is_on(&l.ask(&format!(":DIGital:D{d}?"))?) {
-                            s.on.push(format!("D{d}"));
-                        }
-                    }
-                    let of = (
-                        l.number(":DIGital:SRATe?")?,
-                        l.number(":DIGital:POINts?")?.round() as u64,
-                    );
-                    s.logic = Some(of);
-                }
-            }
-        }
-        Ok(s)
-    }
-
-    fn stopped(&self, l: &mut Link) -> Result<bool> {
-        Ok(l.ask(":TRIGger:STATus?")?.eq_ignore_ascii_case("stop"))
+        self.maker.state(l, &self.model)
     }
 
     /// Stopped, and known to be (a connection closed on the command's heels may lose it).
     fn stop(&self, l: &mut Link) -> Result<()> {
-        l.say(match self.maker {
-            Maker::Rigol => ":STOP",
-            Maker::Siglent => ":TRIGger:STOP",
-        })?;
+        self.maker.stop(l)?;
         let t0 = Instant::now();
-        while !self.stopped(l)? {
+        while !self.maker.stopped(l)? {
             if t0.elapsed() > ANSWER {
                 return Err(Error::Timeout(format!("the scope at {} does not stop", self.at.host)));
             }
@@ -458,22 +288,19 @@ impl ScopeDevice {
     fn acquire(&self, l: &mut Link, seconds: f64, req: &Request, ctl: &Ctl) -> Result<()> {
         let t0 = Instant::now();
         if self.at.held {
-            if !self.stopped(l)? {
+            if !self.maker.stopped(l)? {
                 self.stop(l)?;
             }
             return Ok(());
         }
-        l.say(match self.maker {
-            Maker::Rigol => ":SINGle",
-            Maker::Siglent => ":TRIGger:MODE SINGle",
-        })?;
+        self.maker.single(l)?;
         // it was stopped before, perhaps: a stop counts once it has been seen to run, or has had the time to
         let settle = 0.5 + seconds;
         let mut ran = false;
         loop {
             std::thread::sleep(Duration::from_millis(50));
             let el = t0.elapsed().as_secs_f64();
-            if !self.stopped(l)? {
+            if !self.maker.stopped(l)? {
                 ran = true;
             } else if ran || el > settle {
                 return Ok(());
@@ -505,10 +332,71 @@ impl ScopeDevice {
 struct Line {
     first: f64,
     rate: f64,
+    /// (NaN: the scope says that it took none there)
     volts: Vec<f64>,
     levels: Vec<u8>,
     /// how many the scope was to have
     of: u64,
+}
+
+impl Line {
+    fn volts(first: f64, rate: f64, volts: Vec<f64>, of: u64) -> Line {
+        Line {
+            first,
+            rate,
+            volts,
+            levels: vec![],
+            of,
+        }
+    }
+    fn levels(first: f64, rate: f64, levels: Vec<u8>, of: u64) -> Line {
+        Line {
+            first,
+            rate,
+            volts: vec![],
+            levels,
+            of,
+        }
+    }
+    /// The samples it says it did not take, each made the one before it: how many.
+    fn fill(&mut self) -> usize {
+        let mut last = self.volts.iter().copied().find(|v| v.is_finite()).unwrap_or(0.0);
+        let mut none = 0;
+        for v in &mut self.volts {
+            if v.is_finite() {
+                last = *v;
+            } else {
+                (*v, none) = (last, none + 1);
+            }
+        }
+        none
+    }
+}
+
+/// Eight logic lines as they come together, a bit each in a sample's byte.
+struct Pod {
+    first: f64,
+    rate: f64,
+    b: Vec<u8>,
+    of: u64,
+}
+
+/// Those read already.
+#[derive(Default)]
+struct Pods(HashMap<usize, Pod>);
+
+impl Pods {
+    /// Line `d` of its pod, once that is read.
+    fn line(&self, d: usize) -> Option<Line> {
+        let p = self.0.get(&(d / 8))?;
+        let levels = p.b.iter().map(|x| x >> (d % 8) & 1).collect();
+        Some(Line::levels(p.first, p.rate, levels, p.of))
+    }
+    /// The pod line `d` is of, kept for its others: the line.
+    fn add(&mut self, d: usize, pod: Pod) -> Line {
+        self.0.insert(d / 8, pod);
+        self.line(d).expect("the pod just read")
+    }
 }
 
 /// What reading tells as it goes.
@@ -539,174 +427,11 @@ impl Told<'_> {
     }
 }
 
-/// A RIGOL's line out of its memory. `groups`: the logic lines' bytes read already, eight lines together.
-fn rigol(
-    l: &mut Link,
-    id: &str,
-    n: u64,
-    groups: &mut HashMap<usize, (f64, f64, Vec<u8>)>,
-    told: &mut Told,
-) -> Result<Line> {
-    let logic: Option<usize> = id.strip_prefix('D').and_then(|d| d.parse().ok());
-    if let Some((first, rate, b)) = logic.and_then(|d| groups.get(&(d / 8))) {
-        return Ok(Line {
-            first: *first,
-            rate: *rate,
-            volts: vec![],
-            levels: b.iter().map(|x| x >> (logic.unwrap_or(0) % 8) & 1).collect(),
-            of: n,
-        });
-    }
-    let source = id.replace("CH", "CHANnel");
-    for c in [
-        format!(":WAVeform:SOURce {source}"),
-        ":WAVeform:MODE RAW".into(),
-        ":WAVeform:FORMat BYTE".into(),
-    ] {
-        l.say(&c)?;
-    }
-    let words = l.ask(":WAVeform:PREamble?")?;
-    let p: Vec<f64> = words.split(',').filter_map(number).collect();
-    let &[_, _, _, _, dx, x0, xref, dy, y0, yref] = &p[..] else {
-        return Err(Error::Protocol(format!(
-            "the scope's :WAVeform:PREamble? is not of ten numbers: {words}"
-        )));
-    };
-    let mut b: Vec<u8> = vec![];
-    while (b.len() as u64) < n {
-        let at = b.len() as u64;
-        l.say(&format!(":WAVeform:STARt {}", at + 1))?;
-        l.say(&format!(":WAVeform:STOP {}", (at + RIGOL_PIECE).min(n)))?;
-        let got = l.block(":WAVeform:DATA?", Ok)?;
-        if got.is_empty() {
-            break;
-        }
-        told.on(got.len())?;
-        b.extend(got);
-    }
-    b.truncate(n as usize);
-    let (first, rate) = (x0 + xref * dx, rate_of(dx)?);
-    Ok(match logic {
-        Some(d) => {
-            let levels = b.iter().map(|x| x >> (d % 8) & 1).collect();
-            groups.insert(d / 8, (first, rate, b));
-            Line {
-                first,
-                rate,
-                volts: vec![],
-                levels,
-                of: n,
-            }
-        }
-        None => Line {
-            first,
-            rate,
-            volts: b.iter().map(|x| (*x as f64 - y0 - yref) * dy).collect(),
-            levels: vec![],
-            of: n,
-        },
-    })
-}
-
-/// A Siglent's line out of its memory.
-fn siglent(l: &mut Link, id: &str, n: u64, told: &mut Told) -> Result<Line> {
-    let logic = id.starts_with('D');
-    l.say(&format!(":WAVeform:SOURce {}", id.replace("CH", "C")))?;
-    l.say(":WAVeform:INTerval 1")?;
-    l.say(":WAVeform:STARt 0")?;
-    if !logic {
-        l.say(":WAVeform:WIDTh BYTE")?;
-    }
-    let described = |l: &mut Link| -> Result<Vec<u8>> {
-        let d = l.block(":WAVeform:PREamble?", Ok)?;
-        if d.len() < 346 || !d.starts_with(b"WAVEDESC") {
-            return Err(Error::Protocol("the scope's :WAVeform:PREamble? is no WAVEDESC".into()));
-        }
-        Ok(d)
-    };
-    let mut d = described(l)?;
-    let f32_at = |d: &[u8], k: usize| f32::from_le_bytes(d[k..k + 4].try_into().expect("4 bytes")) as f64;
-    let i16_at = |d: &[u8], k: usize| i16::from_le_bytes(d[k..k + 2].try_into().expect("2 bytes"));
-    let (gain, offset, per_div) = (f32_at(&d, 156), f32_at(&d, 160), f32_at(&d, 164));
-    let (dx, probe) = (f32_at(&d, 176), f32_at(&d, 328));
-    let delay = f64::from_le_bytes(d[180..188].try_into().expect("8 bytes"));
-    let wide = !logic && i16_at(&d, 172) > 8;
-    if wide {
-        l.say(":WAVeform:WIDTh WORD")?;
-        d = described(l)?;
-    }
-    let high_first = i16_at(&d, 34) == 1;
-    let screen = l.number(":TIMebase:SCALe?")? * DIVISIONS;
-    let piece = (l.number(":WAVeform:MAXPoint?")? as u64 / 8 * 8).max(8);
-    let mut line = Line {
-        first: delay - screen / 2.0,
-        rate: rate_of(dx)?,
-        volts: vec![],
-        levels: vec![],
-        of: n,
-    };
-    let (gain, offset) = (gain * probe / per_div, offset * probe);
-    let mut at = 0;
-    while at < n {
-        let points = piece.min(n - at);
-        l.say(&format!(":WAVeform:STARt {at}"))?;
-        l.say(&format!(":WAVeform:POINt {points}"))?;
-        // (its header counts points or bytes: fewer than asked for is what there is)
-        let size = |points: u64| {
-            if logic {
-                points.div_ceil(8)
-            } else {
-                points * (1 + wide as u64)
-            }
-        };
-        let whole = size(points);
-        let b = l.block(":WAVeform:DATA?", |said| {
-            Ok(if said == points || said == whole {
-                whole
-            } else if said < whole {
-                size(said).min(whole)
-            } else {
-                return Err(Error::Protocol(format!(
-                    "the scope sends {said} for the {points} samples asked for"
-                )));
-            })
-        })?;
-        if b.is_empty() {
-            break;
-        }
-        told.on(b.len())?;
-        if logic {
-            let bits = b.iter().flat_map(|x| (0..8).map(move |k| x >> k & 1));
-            line.levels.extend(bits.take(points as usize));
-        } else if wide {
-            line.volts.extend(b.as_chunks::<2>().0.iter().map(|w| {
-                let code = if high_first {
-                    i16::from_be_bytes(*w)
-                } else {
-                    i16::from_le_bytes(*w)
-                };
-                code as f64 * gain - offset
-            }));
-        } else {
-            line.volts.extend(b.iter().map(|x| *x as i8 as f64 * gain - offset));
-        }
-        if (b.len() as u64) < whole {
-            break;
-        }
-        at += points;
-    }
-    Ok(line)
-}
-
 impl Device for ScopeDevice {
     fn facts(&self) -> Map<String, Value> {
-        let maker = match self.maker {
-            Maker::Rigol => "RIGOL",
-            Maker::Siglent => "Siglent",
-        };
         let mut m = Map::new();
         m.insert("driver".into(), json!("scope"));
-        m.insert("model".into(), json!(format!("{maker} {}", self.model)));
+        m.insert("model".into(), json!(format!("{} {}", self.maker.name(), self.model)));
         m.insert("serial".into(), json!(self.serial));
         m.insert("firmware".into(), json!(self.firmware));
         m
@@ -771,6 +496,7 @@ impl Device for ScopeDevice {
         self.acquire(&mut l, own as f64 / rate, req, ctl)?;
         // (the memory may be as long as the trigger left it: asked again)
         let s = if self.at.held { s } else { self.state(&mut l)? };
+        self.maker.ready(&mut l)?;
         let points = |id: &str| {
             let of = if id.starts_with('D') { s.logic } else { s.analog };
             of.map(|o| o.1)
@@ -788,13 +514,10 @@ impl Device for ScopeDevice {
             bytes: 0,
             of,
         };
-        let mut groups = HashMap::new();
+        let mut pods = Pods::default();
         let mut read = |l: &mut Link, id: &str| -> Result<Line> {
             let n = points(id)?;
-            let got = match self.maker {
-                Maker::Rigol => rigol(l, id, n, &mut groups, &mut told)?,
-                Maker::Siglent => siglent(l, id, n, &mut told)?,
-            };
+            let got = self.maker.read(l, id, n, &mut pods, &mut told)?;
             if got.volts.is_empty() && got.levels.is_empty() {
                 return Err(Error::Runtime(format!("the scope holds nothing for {id}")));
             }
@@ -805,7 +528,11 @@ impl Device for ScopeDevice {
         let mut short: Vec<String> = vec![];
         let mut clock: Option<(f64, f64, u64)> = None;
         for (k, (name, id)) in logic.iter().chain(&analog).enumerate() {
-            let line = read(&mut l, id)?;
+            let mut line = read(&mut l, id)?;
+            let none = line.fill();
+            if none > 0 {
+                short.push(format!("{id}: {none} samples not taken"));
+            }
             let have = line.levels.len().max(line.volts.len()) as u64;
             let (first, tick, n) = *clock.get_or_insert_with(|| {
                 let want = req.samples as f64 / req.rate_hz.max(1) as f64 * line.rate;

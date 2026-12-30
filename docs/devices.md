@@ -110,7 +110,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | --- | --- | --- |
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
 | Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Not yet tried on a device |
-| Oscilloscopes on the network: RIGOL (DS1000Z / MSO1000Z, MSO5000, DHO800 / 900), Siglent (SDS800X HD, SDS1000X HD, SDS2000X Plus / HD and later) | `scope:` | Written from their programming manuals (§8). Not yet tried on a scope |
+| Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz and Tektronix (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -134,7 +134,7 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
 | ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
-| Other oscilloscopes: Siglent SDS1000X-E, Keysight 2000X / 3000T, Tektronix 2 / 3 Series, R&S RTB / RTM; and any of them over USB (USBTMC) | SCPI in their programming manuals; sigrok 0.7.2 takes the Siglent SDS1000 and R&S too | each maker's commands differ, and are added to `scope:` one by one |
+| Other oscilloscopes (Teledyne LeCroy, GW Instek, the larger series of the makers in §8), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
 
 ### 6.3 No direct way found
 
@@ -174,7 +174,7 @@ wireskein capture --source saleae: --channels SCL=D0,SDA=D1 --rate 10M --samples
 
 ## 8. Oscilloscopes on the network
 
-`scope:` (`crates/wireskein-sources/src/scope.rs`) reads a RIGOL or a Siglent oscilloscope over the network, by the commands (SCPI) in its maker's programming manual. The scope keeps its own settings: turn on the channels and set the volts per division, the time base, the memory and the trigger on the scope itself, as you would without a computer. WireSkein then starts one acquisition and reads it out of the scope's memory.
+`scope:` (`crates/wireskein-sources/src/scope.rs`) reads an oscilloscope over the network, by the commands (SCPI) in its maker's programming manual. The scope keeps its own settings: turn on the channels and set the volts per division, the time base, the memory and the trigger on the scope itself, as you would without a computer. WireSkein then starts one acquisition and reads it out of the scope's memory.
 
 ```bash
 wireskein capture --source scope:192.168.1.50 -o wave.wireskein              # one new acquisition, every line that is on
@@ -190,9 +190,21 @@ The address is the one the scope's own network menu shows. In the app, type the 
 | Rate and length | The scope's. Leave `--rate` and `--samples` out and its own are used, and said. `--samples` keeps only so many from the start |
 | Trigger | The one set on the scope; `--timeout` says how long to wait for it. Its place is kept in the recording |
 | Afterwards | The scope is left stopped, with the recording still in it |
-| Voltages | 8 bits from a RIGOL. A Siglent of more than 8 bits gives all of them |
-| Port | 5025, then 5555; another as `scope:HOST:PORT` |
+| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, and of an R&S |
+| Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix); another as `scope:HOST:PORT` |
+
+The scopes it knows:
+
+| Maker | Series | Notes |
+| --- | --- | --- |
+| RIGOL | DS1000Z / MSO1000Z, MSO5000, DHO800 / 900 | all 16 logic lines count as on when its logic analyzer is |
+| Siglent | SDS800X HD, SDS1000X HD, SDS2000X Plus / HD and later; before them SDS1000X-E, SDS1000X, SDS2000X, SDS2000X-E | none |
+| Keysight | InfiniiVision: 1000 X-, 2000 X-, 3000 X- and 4000 X-Series | the normal time mode (no zoom, no roll), and an acquisition other than peak detect |
+| Rohde & Schwarz | RTB2000, RTM3000 | an acquisition without an envelope. What its screen shows is read, every sample of it |
+| Tektronix | 2 Series MSO, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is |
+
+Any other is refused with what it says it is: save its recording to a file and open that ([formats](app.md)).
 
 A bus on analog channels is read as from any recording of voltages: the threshold is found from the samples.
 
-**How far it is checked**: against stand-ins made from the manuals (RIGOL's MSO1000Z / DS1000Z, MSO5000 and DHO800 / 900; Siglent's guide EN11F), not yet on a real scope. If what it sends is not what the manual says, the capture fails with a message rather than giving a wrong waveform where that can be told. Please compare the first recording with the scope's screen.
+**How far it is checked**: against stand-ins made from the programming manuals of these series, not yet on a real scope. If what it sends is not what the manual says, the capture fails with a message rather than giving a wrong waveform where that can be told. Please compare the first recording with the scope's screen.

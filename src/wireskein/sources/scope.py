@@ -1,6 +1,6 @@
-"""scope:HOST[:PORT][?read=held] - a RIGOL or Siglent oscilloscope on the network (docs/devices.md §8): one acquisition
-with the scope's own settings and trigger, read out of its memory; read=held: what it holds already. The lines are CH1, ...
-and, on one with logic lines, D0, ...
+"""scope:HOST[:PORT][?read=held] - an oscilloscope on the network (docs/devices.md §8 has the makers): one
+acquisition with the scope's own settings and trigger, read out of its memory; read=held: what it holds already. The
+lines are CH1, ... and, on one with logic lines, D0, ...
 
 It has no Python implementation: it is the Rust driver's (wireskein_sources::scope, in wireskein._core), whether or not
 WIRESKEIN_RUST is set.
