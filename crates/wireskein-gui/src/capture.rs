@@ -1601,13 +1601,14 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
                 }
                 OptionKind::Float { min, max } => {
                     let mut x = cur.as_f64().unwrap_or(*min);
+                    // (a hundredth of what it is, that a wide range does not make it jump)
+                    let speed = ((max - min) / 1000.0).min(x.abs().max(1.0) / 100.0);
                     if ui
                         .add(
                             egui::DragValue::new(&mut x)
                                 .clamp_existing_to_range(false)
                                 .range(*min..=*max)
-                                // (a hundredth of what it is, that a wide range does not make it jump)
-                                .speed(((max - min) / 1000.0).min(x.abs().max(1.0) / 100.0))
+                                .speed(speed)
                                 .suffix(format!(" {unit}")),
                         )
                         .changed()
