@@ -1024,8 +1024,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.volts", "at", "電圧"),
     ("cap.options", "The device's settings", "デバイスの設定"),
     ("cap.option_default", "default", "既定"),
-    // the request's own settings a device may declare (`Caps::options`): their names in both languages; a device's
-    // own settings keep the label it gives
+    // the request's own settings a device may declare (`Caps::options`): their names in both languages, and those
+    // of WireSkein's own drivers; any other keeps the label its device gives
     ("opt.arm_now", "Arm at once", "すぐにアーム"),
     ("opt.timeout_s", "Trigger timeout", "トリガーのタイムアウト"),
     ("opt.glitch_filter_ns", "Glitch filter", "グリッチフィルター"),
@@ -1033,6 +1033,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("opt.fast", "UART link speeds", "UART リンクの速度"),
     ("opt.analog_rate_hz", "Analog rate", "アナログのサンプリングレート"),
     ("opt.analog_samples", "Analog samples", "アナログのサンプル数"),
+    ("opt.buffer_mb", "Buffer", "バッファー"),
     ("cap.no_rate", "Give a rate", "サンプリングレートを指定してください"),
     ("cap.no_length", "Give a length", "取り込み長を指定してください"),
     (

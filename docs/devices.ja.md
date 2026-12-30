@@ -102,16 +102,17 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae については §7）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
 | 機種 | 使うもの | 注意 |
 | --- | --- | --- |
 | OEP プローブ（ESP32-P4、CH32H417 など） | `oep:` | なし |
+| Saleae Logic 8、Pro 8、Pro 16 | `saleae:` | 自動化サーバーを有効にした Logic 2 か、画面のない公式サーバーを動かしておく（§7）。実機ではまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
-| Saleae Logic Pro 16 | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
+| Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
 | DSLogic の初代、Pro、Basic、旧 Plus | 同上 | sigrok のスクリプトでファイルを取得する |
 | Hantek 4032L、Sysclk LWLA / SLA5032、ASIX SIGMA、ZeroPlus LAP-C、Ikalogic ScanaPLUS、ChronoVu LA8 / LA16、LeCroy LogicStudio | 同上 | Sysclk と LeCroy はメーカーのソフトからファイルを取り出す（LWLA1034 は不要） |
 | SUMP を話すもの: Openbench Logic Sniffer、Bus Pirate 5 / 6、ESP32 や RP2040 の SUMP 対応ファームウェア | 同上（`ols` ドライバー、`conn=` にシリアルポート） | Openbench の 200 MHz と圧縮は使えない |
@@ -120,14 +121,14 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | Kingst LA1010 / 1016 / 2016 / 5016 / 5032 | 開発版（nightly）の sigrok-cli をパスで足す | ファームウェアを Linux 版の KingstVIS から取り出す。LA1010 の低いレートと LA5016 の 500 MHz は、うまく動かないという報告がある |
 | sigrok-pico（Raspberry Pi Pico）、GreatFET | 開発版の sigrok-cli をパスで足す | Pico は専用のファームウェアを書く |
 
-Saleae Logic Pro 8 と DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれば同じ形で使えます。
+DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれば同じ形で使えます。
 
 ### 6.2 まだ取り込めないが、公開された手段があるもの
 
 | 機種 | 公開されている手段 | ドライバーを作るときの注意 |
 | --- | --- | --- |
-| Saleae Logic 8 / Pro 8 / Pro 16 / MSO | 公式の自動化サーバー（`logic2-automation`、画面は不要）。gRPC の定義は Apache-2.0 | サーバー本体は再配布できず、利用者が入れる。記録は CSV かバイナリのファイルで受け取る。模擬デバイスがあり、実機なしで試せる |
 | Digilent Analog Discovery 2 / 3、Digital Discovery、ADP3000 系 | WaveForms SDK（`dwf`） | 利用者が入れたものを読み込む。連続取り込みは 1〜10 MS/s 程度なので、メモリーに貯める形が主になる |
+| Saleae Logic MSO | §7 と同じサーバー。取り込みの設定のしかたが違う | 画面のない公式サーバーだけが対応し、Logic 2 からは使えない |
 | PicoScope の MSO | PicoSDK | 再配布できる。シリーズごとに API が違う |
 | Ikalogic SP259、SP1000G 系、SE254 | ScanaStudio SDK（画面は不要） | サーバー本体は利用者が入れる。変化の時刻で受け取れる |
 | ADALM2000 | libm2k（LGPL） | 途切れずに取れるレートは不明 |
@@ -143,3 +144,29 @@ Saleae Logic Pro 8 と DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を�
 | GW Instek と LeCroy のデジタルの線 | アナログだけなら SCPI で読める |
 
 ファイルから開くだけなら、機種によらず [アプリの使い方](app.ja.md#4-記録を開く) の形式が使えます。
+
+## 7. Saleae（公式の自動化サーバー経由）
+
+`saleae:`（`crates/wireskein-sources/src/saleae.rs`）は、Saleae が公開している自動化サーバーを通して、Saleae のロジックアナライザーから取り込みます。Saleae が Apache-2.0 で公開しているインターフェースの定義に沿って gRPC で指示し、サーバーが書き出したバイナリのファイルを読みます。Saleae のソフトは WireSkein に含まれず、WireSkein がサーバーを起動することもありません。同じパソコンで、次のどちらかを動かしておいてください。
+
+- **Logic 2**: 設定（Preferences）を開き、いちばん下の自動化サーバーを有効にします（`--automation` を付けて起動しても同じです）。
+- **画面のないサーバー**: `pip install logic2-automation` で入れ、その中の `logic_automation_server` を動かします。
+
+デバイスは `saleae:シリアル番号` として一覧に出ます。`saleae:` だけなら、最初の 1 台を使います。
+
+```bash
+wireskein capture --list --source saleae
+wireskein capture --source saleae: --channels SCL=D0,SDA=D1 --rate 10M --samples 1M --trigger SDA:fall -o i2c.wireskein
+```
+
+| | |
+| --- | --- |
+| チャンネル | `D0`〜。電圧として取るなら `A0`〜（`--analog V=A0 --analog-rate 1M`） |
+| レート | 選んだチャンネルに対して Saleae のソフトが用意しているものだけ。ほかの値では取り込みを断られ、Saleae 側のメッセージがそのまま出ます |
+| トリガー | デジタルの線の `rise` か `fall`。トリガーの前も残せます。すぐに探し始めるので、早く来たときは前の部分が短くなります |
+| しきい値（Pro） | `--threshold` に 0.6、0.9、1.65。Saleae の設定の 1.2 V、1.8 V、3.3 V にあたります |
+| ストリーム | `--mode stream --duration 10s`。サンプルは終わってからまとめて届くので、取り込み中の波形の表示とソフトウェアトリガーは使えません |
+| メモリー | 取り込み中のサンプルは Saleae のソフトの中に貯まります。バッファーがいっぱいになると、長さを決めた取り込みはそこで終わり、止めるまでの取り込みは始めの部分が消えます。どちらも失敗として扱い、そう表示します。バッファーの大きさは、アプリの「デバイスの設定」の「バッファー」で変えられます |
+| ポート | 10430。変えるときは `saleae:シリアル番号?port=N` か `WIRESKEIN_SALEAE_PORT` |
+
+**確認の範囲**: 公開された定義から作った代役のサーバーで試験しています。Saleae の実際のサーバーと実機では、まだ試していません。うまく動かないときは、表示されたメッセージを添えて報告してください。

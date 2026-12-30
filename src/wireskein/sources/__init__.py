@@ -8,6 +8,8 @@ built-in sources:
                       opens it: oep://UNIT_ID[?via=ROUTE], a serial port, tcp://HOST:PORT
     sigrok:<driver>   a device sigrok supports, through sigrok-cli (e.g. sigrok:fx2lafw, sigrok:demo,
                       sigrok:dreamsourcelab-dslogic:conn=1.6)
+    saleae:[SERIAL]   a Saleae logic analyzer through Logic 2 with its automation server on (docs/devices.md §7;
+                      the Rust core's)
     demo:<options>    the demo device: a counter (or demo:buses: UART, I2C and SPI) sent as packed samples, with no hardware (wireskein-capture's demo,
                       so it needs the Rust core, wireskein._core, built into the wheel), e.g. demo:counter?lines=16,
                       demo:?type=memory (docs/devices.md)
@@ -32,7 +34,8 @@ from .. import _fileformat as fileformat
 
 __all__ = ["Request", "Result", "capture", "run"]
 
-BUILTIN = {"oep": "wireskein.sources.oep", "sigrok": "wireskein.sources.sigrok", "demo": "wireskein.sources.demo"}
+BUILTIN = {"oep": "wireskein.sources.oep", "sigrok": "wireskein.sources.sigrok", "demo": "wireskein.sources.demo",
+           "saleae": "wireskein.sources.saleae"}
 TRIGGERS = ("rise", "fall", "both", "high", "low")
 ANALOG_TRIGGERS = ("rise", "fall", "high", "low")   # crossing up / down, staying above / below a voltage
 

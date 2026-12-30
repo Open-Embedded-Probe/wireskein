@@ -92,6 +92,7 @@
 | **ESP32-P4 のボード**（最初の 1 台に） | [Open Embedded Probe](https://github.com/Open-Embedded-Probe/oep-spec)（OEP）のファームウェアを書きます。USB でつなぐだけで、デバイスの一覧に出ます | 16 本で 20 MS/s、8 本で 40 MS/s、2 本で 160 MS/s |
 | WeAct Studio の Logic Analyzer V2（チップは CH32H417） | 同じく OEP のファームウェアを書いて使います | 16 本まで、最大 200 MS/s |
 | 市販のロジアナ | [sigrok](https://sigrok.org/) の `sigrok-cli` を入れると、sigrok が対応する機材（安価な 8ch の FX2 のボードなど）が一覧に出ます。機種によっては追加の準備が要るので、[機種別の表](devices.ja.md#6-機種別-直接取り込めるか)で確かめてください | FX2 のボードなら 8 本で 24 MS/s ほど |
+| Saleae のロジアナ | Logic 2 を動かし、その自動化サーバーを有効にしておくと一覧に出ます（[使い方](devices.ja.md#7-saleae公式の自動化サーバー経由)） | Logic 2 で選べる範囲 |
 | オシロスコープなど、ほかの機材 | そのソフトで取って CSV などで保存し、WireSkein で開きます | 機材による |
 
 - OEP のファームウェアを書いたボードを、**OEP プローブ**と呼びます。アナログの入力があるボードなら、電圧も一緒に記録できます。

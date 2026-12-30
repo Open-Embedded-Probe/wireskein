@@ -43,7 +43,7 @@ const SHOW_S: u64 = 30;
 /// what opening a device may take beyond its samples (a firmware sent, its USB device found again), seconds
 const OPEN_S: f64 = 10.0;
 /// The raw value of 0 V in an analog line sigrok gives (µV, unsigned 32 bits: half way).
-const ANALOG_ZERO: i64 = 1 << 31;
+pub(crate) const ANALOG_ZERO: i64 = 1 << 31;
 const TRIGGER: [(&str, &str); 5] = [("rise", "r"), ("fall", "f"), ("both", "e"), ("high", "1"), ("low", "0")];
 
 /// A sigrok-cli program: the name a source chooses it by, and where it is.

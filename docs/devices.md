@@ -102,16 +102,17 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes. "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (Saleae's: §7). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
 | Device | Through | Notes |
 | --- | --- | --- |
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
+| Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Not yet tried on a device |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
-| Saleae Logic Pro 16 | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
+| Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
 | DSLogic (first), Pro, Basic, the older Plus | the same | files fetched by sigrok's script |
 | Hantek 4032L, Sysclk LWLA / SLA5032, ASIX SIGMA, ZeroPlus LAP-C, Ikalogic ScanaPLUS, ChronoVu LA8 / LA16, LeCroy LogicStudio | the same | Sysclk and LeCroy: files extracted from the vendor's software (not for the LWLA1034) |
 | What speaks SUMP: Openbench Logic Sniffer, Bus Pirate 5 / 6, SUMP firmware on an ESP32 or RP2040 | the same (driver `ols`, the serial port as `conn=`) | not the Openbench's 200 MHz mode, nor its compression |
@@ -120,14 +121,14 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | Kingst LA1010 / 1016 / 2016 / 5016 / 5032 | a nightly sigrok-cli, added by its path | firmware extracted from KingstVIS for Linux. Trouble is reported with the LA1010 at low rates and the LA5016 at 500 MHz |
 | sigrok-pico (Raspberry Pi Pico), GreatFET | a nightly sigrok-cli, added by its path | the Pico needs that firmware |
 
-Saleae Logic Pro 8 and DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one builds oneself.
+DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one builds oneself.
 
 ### 6.2 Not yet, but by something published
 
 | Device | What is published | For a driver |
 | --- | --- | --- |
-| Saleae Logic 8 / Pro 8 / Pro 16 / MSO | the vendor's automation server (`logic2-automation`, no GUI needed); its gRPC definition is Apache-2.0 | the server may not be redistributed: the user installs it. Records come as CSV or binary files. A simulated device allows work without hardware |
 | Digilent Analog Discovery 2 / 3, Digital Discovery, ADP3000 series | WaveForms SDK (`dwf`) | the user's installed copy is loaded. Continuous capture is about 1-10 MS/s, so mostly captures into its memory |
+| Saleae Logic MSO | the same server as §7, its captures set another way | the server alone, not Logic 2 |
 | PicoScope MSO models | PicoSDK | may be redistributed; an API for each series |
 | Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
 | ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
@@ -143,3 +144,29 @@ Saleae Logic Pro 8 and DSLogic U3Pro16 / U3Pro32 work the same way with a commun
 | The digital lines of GW Instek and LeCroy scopes | their analog channels can be read by SCPI |
 
 A file saved by any of them opens if it is in one of [the forms the app reads](app.md#4-opening-a-recording).
+
+## 7. Saleae, through its automation server
+
+`saleae:` (`crates/wireskein-sources/src/saleae.rs`) captures from a Saleae logic analyzer through the server Saleae publishes for this: WireSkein asks it over gRPC, by the interface definition Saleae publishes under Apache-2.0, and reads the binary files it writes. Nothing of Saleae's comes with WireSkein, and WireSkein does not start the server. Have one of these running on the same computer:
+
+- **Logic 2**: open its preferences and turn on the automation server at the bottom (or start it with `--automation`);
+- **the server without a window**: `pip install logic2-automation`, then run the `logic_automation_server` in it.
+
+The device then shows in the list as `saleae:SERIAL`; `saleae:` alone takes the first one.
+
+```bash
+wireskein capture --list --source saleae
+wireskein capture --source saleae: --channels SCL=D0,SDA=D1 --rate 10M --samples 1M --trigger SDA:fall -o i2c.wireskein
+```
+
+| | |
+| --- | --- |
+| Lines | `D0`... and, as voltages, `A0`... (`--analog V=A0 --analog-rate 1M`) |
+| Rate | Only the rates Saleae's software offers for the lines chosen. With another, the capture is refused and Saleae's own message is shown |
+| Trigger | `rise` or `fall` on a logic line, with samples kept before it. It is looked for at once, so one that comes early has fewer before it |
+| Threshold (Pro) | `--threshold` 0.6, 0.9 or 1.65: Saleae's 1.2 V, 1.8 V and 3.3 V settings |
+| Stream | `--mode stream --duration 10s`. The samples come once it has ended, so there is no live view and no software trigger |
+| Memory | The samples are kept in Saleae's software while it captures. When its buffer fills, a capture of a set length ends there, and one that runs until stopped loses its beginning. Either way the capture counts as a failure and says so. The app sets the buffer's size (*Buffer*, in the device's settings) |
+| Port | 10430, or `saleae:SERIAL?port=N`, or `WIRESKEIN_SALEAE_PORT` |
+
+**How far it is checked**: against a stand-in server made from the published definition, not yet against Saleae's own server or a device. If something goes wrong, please report the message it shows.

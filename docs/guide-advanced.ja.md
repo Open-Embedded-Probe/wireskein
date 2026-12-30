@@ -107,6 +107,7 @@ exit 1
 | --- | --- | --- |
 | `oep:oep://UNIT_ID`（`?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH` も可。シリアルポート、`tcp://HOST:PORT` でも可） | OEP プローブ | プローブのチャンネル名（`GPIO47`）か、ポートの線のラベル（`x035.scl`） |
 | `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`。アナログのチャンネルは `--channels` に入れても `--analog` でもよい） |
+| `saleae:`、`saleae:シリアル番号` | Saleae の Logic 8、Pro 8、Pro 16。自動化サーバーを有効にした Logic 2 を通す（[使い方](devices.ja.md#7-saleae公式の自動化サーバー経由)） | `D0`〜。`--analog` で `A0`〜 |
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 | `demo:analog` | デモデバイスの電圧（実機なし） | `A0` … `A3`（`--analog` で指定） |
 
