@@ -227,7 +227,7 @@ WireSkein は取り込みデータを読み手に必要な形に変換するの�
 | チェック | 内容 |
 | --- | --- |
 | `square(pin, freq_hz, duty, freq_rel, duty_abs, jitter_max, outliers_max, grid_abs_s)` | 時間窓全体で規則正しい方形波。すべての完全な周期が `freq_rel`（相対値）の内に、その High 時間が `duty_abs`（周期に対する絶対値）の内に入ること。外れてよい周期は `outliers_max` 個まで（既定 0）。`jitter_max` は周期のばらつきの上限（相対値）。サンプリングレートによる分解能は自動で加える。`grid_abs_s`: すべての立ち上がりエッジが、最初の立ち上がりエッジから周期がちょうど `1 / freq_hz` の理想的な格子から、この値以内にあること（波形と取り込みのクロック源が同じとき。1 サンプルは `1 / rate`）。測定値: `grid_max_s`、およびいちばん合う周期に対する `grid_fit_max_s` / `grid_fit_period_s` |
-| `becomes(pin, level=v)` / `becomes(pin, freq_hz= か period_s=, duty= か high_s=, high_abs_s か high_rel, irregular_max, irregular_min, min_periods, within_s)` | 信号線が時間窓の終わりにある状態（レベル、または波形）にあり、時間窓の前の状態から高々 1 回の変化でそこへ移ったこと（§3.2）。`change_s`、`irregular_pulses` を測る |
+| `becomes(pin, level=v)` / `becomes(pin, freq_hz= か period_s=, duty= か high_s=, freq_rel, duty_abs, high_abs_s か high_rel, irregular_max, irregular_min, min_periods, within_s)` | 信号線が時間窓の終わりにある状態（レベル、または波形）にあり、時間窓の前の状態から高々 1 回の変化でそこへ移ったこと（§3.2）。`change_s`、`irregular_pulses` を測る |
 | `trim(チェック, head_s, tail_s, head_periods=, tail_periods=)` | 任意のチェックを、時間窓の両端を除いて判定する（§3.2） |
 | `protocol(name, bus, roles, messages, checks_failed_max, baud)` | バス上のユーザー定義のプロトコル（[プロトコルの追加](protocols.ja.md)）。メッセージを順に、指定したキーで比べ、そのプロトコルのチェックも見る |
 | `level(pin, value)` | 時間窓のあいだずっと一定 |
@@ -243,7 +243,7 @@ WireSkein は取り込みデータを読み手に必要な形に変換するの�
 | `skew(a, b, delay_abs_s, delay_s, edge)` | 一緒に変わる 2 本の信号線（パターン、並列の出力）のずれ。a のどのエッジにも、`delay_s` ± `delay_abs_s` の位置に同じ向きの b のエッジがあること。相手のないエッジは NG。ただし区間の両端の近く（a のエッジのいちばん狭い間隔の半分以内。相手が区間のすぐ外にあるかもしれない）は数えない。`edge` が `"rise"` / `"fall"` ならその向きだけ（1 つのタイマーの、デューティ比の違う 2 本の出力） |
 | `dead_time(hi, lo, dead_min_s, dead_max_s, active, allow_overlap, hi_to_lo_min_s, hi_to_lo_max_s, lo_to_hi_min_s, lo_to_hi_max_s)` | ハーフブリッジの 2 本の出力（`active` でオン）。片方がオフになってから他方がオンになるまでが、毎回 `dead_min_s`〜`dead_max_s`。非対称なデッドタイム用に向きごとの限度もある: `hi_to_lo_*` は `hi` がオフになってから `lo` がオンになるまで、`lo_to_hi_*` は `lo` がオフになってから `hi` がオンになるまで（両方の種類の限度が効く）。両方がオン（貫通）は、`allow_overlap` がなければ NG。`got` は向きごと（`hi_to_lo`、`lo_to_hi`） |
 | `i2c_timing(scl, sda, mode, limits)` | UM10204 の個々のタイミング（§4.4） |
-| `rgb_led(pin, data, t0h_min_s, t0h_max_s, t1h_min_s, t1h_max_s, period_min_s, period_max_s, reset_min_s)` | WS2812 の類の信号線（§4.6）。リセットで区切ったフレームごとのバイト（送った順の 16 進）、T0H、T1H、ビット周期、リセットの長さ |
+| `rgb_led(pin, data, t0h_min_s, t0h_max_s, t1h_min_s, t1h_max_s, period_min_s, period_max_s, reset_min_s, latch_safe_s)` | WS2812 の類の信号線（§4.6）。リセットで区切ったフレームごとのバイト（送った順の 16 進）、T0H、T1H、ビット周期、リセットの長さ |
 | `onewire(pin, data, presence, speed)` | 1-Wire の信号線（§4.6）。各リセットの後のバイト、プレゼンスパルス、リセット・プレゼンス・スロット・Low の時間 |
 | `ir(pin, frames, carrier_hz, carrier_rel, timing_rel, protocol)` | 実験的。赤外線リモコンの信号線（§4.6）。NEC のフレーム（アドレス、コマンド、リピート）、コマンドとその反転、キャリアの周波数、マークとスペースの長さ |
 | `can(pin, bitrate, frames, bitrate_rel, idle, ack, errors, sample_point)` | クラシック CAN（§4.7）。受信ノードと同じように読む。エッジから測ったビットレート、フレーム（識別子、データ、リモート）、ACK スロット、スタッフ / フォーム / CRC エラー |
@@ -253,6 +253,8 @@ WireSkein は取り込みデータを読み手に必要な形に変換するの�
 | `spdif(pin, audio, status, status_b, fs_hz, fs_rel, errors_max)` | S/PDIF（§4.7）。サブフレームの並び（A / B が交互、B が 192 フレームごと、パリティ）、チャネルごとのオーディオ、チャネルステータス、フレームレート |
 | `quadrature(a, b, steps, cycles, direction, errors_max)` | 2 相エンコーダー（§4.7）。カウント（ステップか周期）、回転方向、両方の信号線が同時に変わった回数 |
 | `sd_spi(clk, mosi, miso, cs, commands, mode, cs_active, ncr_max_bytes)` | SPI モードの SD カード（§4.8）。コマンドの列（番号、引数、R1、R7 / R3 / R2、データブロック）、NCR 以内の応答、CMD0 と CMD8 の CRC7、カードが送るブロックの CRC16 |
+
+表の引数のほかに、ロジックのチェックは `threshold=`（§4.3）を、通知を見つけるチェック（§4.9 と §4.11 の表）は `notices=` を受け取ります。
 
 チェックに使うピンが取り込みデータにないなど、チェックできなかったものは `unchecked` になります。
 
@@ -292,7 +294,7 @@ uart("PA2", 8_000_000 / 9, parity="even", errors={"parity": 16})          # わ�
 uart("PB0", None)                                                         # 測るだけ
 ```
 
-`rs485(tx, de, baud, ...)` は、TX を `uart` と同じように読み（引数もエラーも同じ）、その前後のドライバーのイネーブル `de`（`de_active` でアクティブ）を見ます。どの文字も、DE がアクティブな期間の中で始まらなければなりません。期間ごとの前の余裕（DE がアクティブになってから最初のスタートビットまで）は `lead_min_s` / `lead_max_s` で、後の余裕（最後のストップビットの終わりから DE が非アクティブになるまで）は `tail_min_s`（既定 0。ストップビットの途中で DE を戻すと、バス上でストップビットが切れる）/ `tail_max_s`（応答のためにどれだけ早くバスが空くか）で制限します。文字のない期間は通知 `empty_de_window` です。測定値は `de_windows`（期間ごとの文字数と前後の余裕）、`de_lead`、`de_tail`、`chars_outside_de` です。
+`rs485(tx, de, baud, ...)` は、TX を `uart` と同じように読み（引数もエラーも同じ）、その前後のドライバーのイネーブル `de`（`de_active` でアクティブ）を見ます。どの文字も、DE がアクティブな期間の中で始まらなければなりません。期間ごとの前の余裕（DE がアクティブになってから最初のスタートビットまで）は `lead_min_s` / `lead_max_s` で、後の余裕（最後のストップビットの終わりから DE が非アクティブになるまで）は `tail_min_s`（既定 0。ストップビットの途中で DE を戻すと、バス上でストップビットが切れる）/ `tail_max_s`（応答のためにどれだけ早くバスが空くか）で制限します。限度が 0 のときは、DE の変化と文字の端が同じサンプルに見えるものも合格です。UART のハードウェアが DE を動かし、余裕を設定していない場合に、そう見えます。文字のない期間は通知 `empty_de_window` です。測定値は `de_windows`（期間ごとの文字数と前後の余裕）、`de_lead`、`de_tail`、`chars_outside_de` です。
 
 ```python
 rs485("PA2", "PA1", 115200, lead_min_s=1e-6, tail_max_s=1 / 115200)
@@ -372,7 +374,7 @@ ir("PB1", [{"addr": 0x04, "cmd": 0x08}, {"repeat": True}], carrier_hz=38e3)
 
 ### 4.7 LIN、CAN、I2S、S/PDIF、2 相エンコーダー
 
-- **`lin`**: 信号線は High でアイドルになります。`baud` で 11 ビット以上の Low がブレーク、その後の High がデリミタです。次のブレークか、2 文字分より長い休止までの文字（8N1）が、sync、保護された識別子、データ、チェックサム（最後の文字）です。各フレームのビット時間は、スレーブが同期するのと同じように sync フィールド（0x55。5 つの立ち下がりエッジが 8 ビット分にわたる）から測り、その速さで文字を読みます。ブレークは `break_min_bits`（既定 13。LIN 2.x のマスターの下限）以上、デリミタは 1 ビット以上でなければなりません。`checksum="auto"` なら、診断用の 0x3C / 0x3D はクラシックチェックサム、それ以外はエンハンストチェックサムです。
+- **`lin`**: 信号線は High でアイドルになります。`baud` で 11 ビット以上の Low がブレーク、その後の High がデリミタです。次のブレークか、2 文字分より長い休止までの文字（8N1）が、sync、保護された識別子、データ、チェックサム（最後の文字）です。各フレームのビット時間は、スレーブが同期するのと同じように sync フィールド（0x55。5 つの立ち下がりエッジが 8 ビット分にわたる）から測り、その速さで文字を読みます。ブレークは `break_min_bits`（既定 13。LIN 2.x のマスターの下限）以上、デリミタは 1 ビット以上でなければなりません。どちらも、そのフレーム自身のビット時間で数えます。UART はブレークをビット単位で出すので、不足が 4 分の 1 ビット以内なら足りているとみなします（ちょうど 13 ビットのブレークは合格）。`checksum="auto"` なら、診断用の 0x3C / 0x3D はクラシックチェックサム、それ以外はエンハンストチェックサムです。
 - **`can`**: バスのレベルを表す 1 本の信号線で、レセシブが `idle` です（コントローラーの RX か、トランシーバーの RXD。コントローラーの TX だけでは ACK がないので `ack=False`）。受信ノードと同じように、11 ビットのレセシブ（フレームの終わりの後は 3 ビット）の後のドミナントのエッジでフレームを開始し、各ビットをその `sample_point` でサンプリングし、レセシブからドミナントへのエッジごとに再同期します。フレームの開始から CRC の終わりまでのあいだに同じ値のビットが 6 つ続けばスタッフエラー、CRC デリミタ・ACK デリミタ・フレームの終わりがドミナントならフォームエラー、CRC が合わなければ CRC エラーです。いずれも NG です。わざとエラーを起こすテストでは、種類ごとに期待する数をちょうどの値で書きます: `errors={"stuff": 1}`。エラーの後は 11 ビットのレセシブ（エラーフレームのデリミタとインターミッション）を待つので、再送されたフレームは読めます。フレームの中のエラーフラグは、スタッフエラー（6 ビットのドミナント）として読みます。`frames` は正常なフレームを順に比べます（`ext` は指定がなければ id が 0x7FF を超えるかどうかで決まり、`rtr` はリモートフレーム）。ビットレートは、レセシブからドミナントへのエッジの間隔から求めます（トランシーバーのループ遅延は打ち消されます）。ほかに `error_flags`（6 ビット以上続くドミナント）、`unacked`、`errors_at` も測ります。
 - **`i2s`**: SD と WS を BCLK の立ち上がりエッジで読みます。WS が変わるまでの立ち上がりエッジが 1 チャネル（スロット）です。`format` が `"i2s"`（Philips）なら WS が変わった 1 BCLK 後に MSB、`"left"` なら変わったところに MSB、`"right"` ならスロットの最後のビットでワードが終わります（`bits` が必要）。ワードは 2 の補数で、MSB からです。左チャネルは `"i2s"` では WS が Low、それ以外では High です（異なるデバイスには `left_ws`）。`samples` は、読んだフレームの中に連続して見つかれば OK です（時間窓は音声の途中から始まるため）。BCLK が Low のあいだに WS と SD が変化した割合も出力します（判定はしません）。
 - **`spdif`**: 1 本の信号線の S/PDIF（IEC 60958）で、1 フレーム 128 ハーフセルのバイフェーズマーク符号です。サブフレームは順番どおりでなければなりません: チャネル A（プリアンブル B か M）と B（W）が交互で、抜けがなく、B が 192 フレームごと、どのパリティも偶数。この並びの崩れは `errors_max` 個まで許します（それぞれ時刻付きでレポートします）。`audio={"A": v, "B": v}`: そのチャネルのどのサブフレームも `v`（読んだままの 24 ビット。補助の 4 ビットとオーディオの 20 ビットで、LSB から）を運ぶこと。リストなら、その並びが連続して見つかること。`status`: チャネル A のチャネルステータス。どの完全なブロックでも、先頭 32 フレームの C ビットを整数にしたもの（ビット k がフレーム k。B は `status_b`、既定は同じ値）。`fs_hz`: `fs_rel` の範囲でのフレームレート。サンプリングレートと比べる長さはハーフセルです（§4.11）。
@@ -427,7 +429,7 @@ sd_spi("PA5", "PA7", "PA6", "PA4", [{"cmd": 0, "r1": 0x01}, {"cmd": 8, "arg": 0x
 | `rs485` | `empty_de_window` | DE がアクティブなのに中に文字がない（`length_ticks`）。`rs485` は `uart` の通知も見つける |
 | `can` | `bitrate_near_limit` | ビットレートが `bitrate_rel` の範囲内だが、その半分より大きくずれている（`value`: 誤差、`limit`） |
 | `can` | `overload` | オーバーロードフレーム。フレームの終わりの最後のビットか、インターミッションでドミナント |
-| すべてのチェック | `under_rate` | チェックが見る長さが 5 サンプルに満たないか、グリッチフィルターの幅以内。そこで読み取ったものは確かではない（§4.11。`what`、`t_s`、`interval_s`、`samples`、`whole`、`least_rate_hz`、`best_rate_hz`、`glitch_filter_s`） |
+| §4.11 の表のチェック | `under_rate` | チェックが見る長さが 5 サンプルに満たないか、グリッチフィルターの幅以内。そこで読み取ったものは確かではない（§4.11。`what`、`t_s`、`interval_s`、`samples`、`whole`、`least_rate_hz`、`best_rate_hz`、`glitch_filter_s`） |
 
 ### 4.10 チェックのない規則
 
@@ -453,6 +455,7 @@ sd_spi("PA5", "PA7", "PA6", "PA4", [{"cmd": 0, "r1": 0x01}, {"cmd": 8, "arg": 0x
 | `spi`、`sd_spi`、`qspi` | SCK の短い方の半周期 | `setup_min_s`、`hold_min_s` |
 | `uart`、`rs485`、`lin`、`can` | 1 ビット | |
 | `i2s` | BCLK の短い方の半周期 | |
+| `spdif` | ハーフセル（1 フレームの 128 分の 1） | |
 | `square` | 波形の短い方の半周期（`freq_hz` と `duty` から） | |
 | `pulses` | パルスの短い方の半周期 | |
 | `i2c_timing` | | モードと `limits` の各限度 |

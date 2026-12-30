@@ -129,3 +129,28 @@ def test_a_spike_in_the_middle_of_scl_low_is_no_clock():
     scl.times = sorted(scl.times + [mid, mid + 20e-9])
     ok, got, why, found = judge(capture(100e6, scl, sda, end))
     assert ok is True, why
+
+
+def test_every_check_that_tells_under_rate_takes_a_limit_on_it():
+    import inspect
+    from wireskein import runlog, verify
+    src = inspect.getsource(verify._lengths)
+    for kind in verify.CHECKS:
+        if f'"{kind}"' in src:
+            assert "notices" in inspect.signature(getattr(runlog, kind)).parameters, kind
+        for told in verify.NOTICES.get(kind, {}):
+            assert "notices" in inspect.signature(getattr(runlog, kind)).parameters, (kind, told)
+
+
+def test_a_check_of_limits_shows_the_shortest_it_looks_at(tmp_path):
+    from wireskein.runlog import Recorder, i2c_timing
+    from wireskein.verify import lines, verify
+    scl, sda, end = waves()
+    cap = capture(50e6, scl, sda, end)
+    level = sum((c.level_at(np.arange(cap.n_samples)).astype(np.uint8) << k) for k, c in enumerate(cap.channels))
+    rec = Recorder(tmp_path / "run")
+    with rec.section(1, "t", expect=[i2c_timing("SCL", "SDA", "standard")]):
+        rec.capture(rec.armed(), 50e6, interleaved=level.astype(np.uint8).tobytes(), names=["SCL", "SDA"])
+    rec.close()
+    said, = lines(verify(tmp_path / "run"), ok=True)
+    assert "[t_su_dat min 250 ns: 12.5 samples of 20 ns]" in said, said

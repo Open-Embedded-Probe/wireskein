@@ -2,10 +2,10 @@
 //! the others.
 
 use crate::cap::{Cap, Ch};
-use crate::checks::{Out, V, limit_of, out, si, times, verdicts};
+use crate::checks::{Out, V, argmin, limit_of, not_before, out, si, times, verdicts};
 use crate::j::{J, py_eq, py_str};
 use crate::jd;
-use crate::pyfmt::round_n;
+use crate::pyfmt::{g, round_n};
 use crate::timing::{judge, percentile};
 
 pub fn run(kind: &str, cap: &Cap, x: &J) -> Out {
@@ -614,9 +614,11 @@ fn check_rs485(cap: &Cap, x: &J) -> Out {
     let chars: Vec<(f64, f64)> = rx.frames.iter().map(|f| (f.0 as f64, f.0 as f64 + span)).collect();
     let mut inside: Vec<Vec<(f64, f64)>> = vec![vec![]; win.len()];
     let mut outside = vec![];
+    let res = tx.step.max(de.step);
     for &(c0, c1) in &chars {
-        let k = win.partition_point(|w| (w.0 as f64) <= c0) as isize - 1;
-        if k >= 0 && (win[k as usize].0 as f64) <= c0 && c0 < win[k as usize].1 as f64 {
+        // DE and the start bit in one sample: with it
+        let k = win.partition_point(|w| (w.0 as f64) <= c0 + res as f64) as isize - 1;
+        if k >= 0 && c0 < win[k as usize].1 as f64 {
             inside[k as usize].push((c0, c1));
         } else {
             outside.push(c0);
@@ -685,27 +687,20 @@ fn check_rs485(cap: &Cap, x: &J) -> Out {
             ),
         ));
     }
-    let res = tx.step.max(de.step);
     let lim = |k: &str, d: Option<f64>| if x.has(k) { x.get(k).f() } else { d };
-    if !leads.is_empty() {
-        parts.extend(limit_of(
-            "DE lead",
-            &leads,
-            res,
-            lim("lead_min_s", Some(0.0)),
-            lim("lead_max_s", None),
-            cap.rate,
-        ));
-    }
-    if !tails.is_empty() {
-        parts.extend(limit_of(
-            "DE tail",
-            &tails,
-            res,
-            lim("tail_min_s", Some(0.0)),
-            lim("tail_max_s", None),
-            cap.rate,
-        ));
+    // a tail: from a bit time read
+    for (name, times, slack) in [("lead", &leads, res as f64), ("tail", &tails, 2.0 * res as f64)] {
+        if times.is_empty() {
+            continue;
+        }
+        let mut lo = lim(&format!("{name}_min_s"), Some(0.0));
+        let name_de = format!("DE {name}");
+        if lo == Some(0.0) {
+            parts.push(not_before(&name_de, times, slack, cap.rate));
+            lo = None;
+        }
+        let hi = lim(&format!("{name}_max_s"), None);
+        parts.extend(limit_of(&name_de, times, res, lo, hi, cap.rate));
     }
     if ok == V::Measured && parts.iter().all(|p| p.0 != Some(false)) {
         return (V::Measured, got, why);
@@ -1303,11 +1298,17 @@ fn check_lin(cap: &Cap, x: &J) -> Out {
             fr.push(f);
         }
     }
+    // a length in the frame's own bits (its sync field's)
+    let own = |k: &str| -> Vec<f64> {
+        fr.iter()
+            .map(|f| f.get(k).f().unwrap() / f.get("bit_ticks").f().unwrap())
+            .collect()
+    };
     let got = jd! {
     "frames" => fr.iter().map(|f| jd! {"id" => f.get("id"), "data" => f.get("data")}).collect::<Vec<_>>(),
     "baud" => fr.iter().map(|f| J::from(rate / f.get("bit_ticks").f().unwrap())).collect::<Vec<_>>(),
-    "break_bits" => fr.iter().map(|f| J::from(f.get("break").f().unwrap() / u0)).collect::<Vec<_>>(),
-    "delimiter_bits" => fr.iter().map(|f| J::from(f.get("delimiter").f().unwrap() / u0)).collect::<Vec<_>>(),
+    "break_bits" => own("break").iter().map(|&n| J::from(n)).collect::<Vec<_>>(),
+    "delimiter_bits" => own("delimiter").iter().map(|&n| J::from(n)).collect::<Vec<_>>(),
     "checksum_model" => fr.iter().map(|f| f.get("checksum_model").clone()).collect::<Vec<_>>()};
     if fr.is_empty() {
         return out(V::Ng, got, "no LIN frame (a break and two characters)");
@@ -1366,20 +1367,25 @@ fn check_lin(cap: &Cap, x: &J) -> Out {
         }
     }
     let res = ch.step;
-    let pairs = |k: &str| -> Vec<(f64, f64)> {
-        fr.iter()
-            .map(|f| (f.get("t").f().unwrap(), f.get(k).f().unwrap()))
-            .collect()
-    };
-    parts.extend(limit_of("break", &pairs("break"), res, Some(bmin / baud), None, rate));
-    parts.extend(limit_of(
-        "break delimiter",
-        &pairs("delimiter"),
-        res,
-        Some(1.0 / baud),
-        None,
-        rate,
-    ));
+    // A length a UART counts in whole bits: one a quarter of a bit short of the count, or less than the samples tell,
+    // has it (edges move by that much on a bus; no UART sends 12.8 bits) (`_bits_of`).
+    for (name, key, least) in [("break", "break", bmin), ("break delimiter", "delimiter", 1.0)] {
+        let n = own(key);
+        let k = argmin(n.iter().copied());
+        let margin = f64::max(
+            0.25,
+            res as f64 * (1.0 + n[k] / 8.0) / fr[k].get("bit_ticks").f().unwrap(),
+        );
+        parts.push((
+            Some(n[k] >= least - margin),
+            format!(
+                "{name} {} bits < {} at {}",
+                g(n[k], 4),
+                g(least, 4),
+                si(fr[k].get("t").f().unwrap() / rate)
+            ),
+        ));
+    }
     if let Some(br) = x.get("baud_rel").f() {
         for f in &fr {
             let bt = f.get("bit_ticks").f().unwrap();

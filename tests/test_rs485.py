@@ -2,6 +2,7 @@
 an encoder written here, apart from the reader."""
 
 import numpy as np
+import pytest
 
 from wireskein._engine.model import Capture, Channel
 from wireskein.runlog import rs485
@@ -61,6 +62,18 @@ def test_de_released_inside_the_last_stop_bit_is_ng():
     cap = bus([(DATA, 5e-6, -0.5 * BT)])
     ok, got, why = check_rs485(cap, rs485("TX", "DE", BAUD))
     assert ok is False and "DE tail" in why, (why, got)
+
+
+@pytest.mark.parametrize("off", [0, 0.3, 0.5, 0.7])
+def test_a_uart_that_switches_de_with_its_first_and_last_edge_is_in_order(off):
+    # the driver enable of a UART's own with no time set before or after: 0 is allowed, and is one sample here
+    cap = bus([(DATA, 0, 0), (b"ok", 0, 0)], idle_s=300e-6 + off / RATE)
+    ok, got, why = check_rs485(cap, rs485("TX", "DE", BAUD))
+    assert ok is True and got["chars_outside_de"] == 0, (why, got)
+    de = cap.channel("DE")
+    late = Capture(cap.rate, cap.n_samples, [cap.channel("TX"), Channel("DE", 0, de.edges + np.array([1, 0, 1, 0]))])
+    ok, got, why = check_rs485(late, rs485("TX", "DE", BAUD))       # the probe's channels a sample apart
+    assert ok is True and got["chars_outside_de"] == 0, (why, got)
 
 
 def test_de_released_late_and_a_short_lead():

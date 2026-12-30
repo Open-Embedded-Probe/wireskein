@@ -405,15 +405,18 @@ def _share(duty: float | None) -> None:
         raise ValueError(f"duty: a share from 0 to 1 (0.5 for 50 %), not {duty!r}")
 
 
-def _t(x: dict, threshold) -> dict:
+def _t(x: dict, threshold, notices: dict | None = None) -> dict:
+    """A check with what any check may have when given: the volts to read an analog line at, and limits on notices."""
     if threshold is not None:
         x["threshold"] = list(threshold) if isinstance(threshold, (list, tuple)) else float(threshold)
+    if notices is not None:
+        x["notices"] = dict(notices)
     return x
 
 
 def square(pin: str, freq_hz: float, duty: float | None = None, freq_rel: float = 0.02, duty_abs: float = 0.01,
            jitter_max: float | None = None, outliers_max: int = 0, grid_abs_s: float | None = None,
-           threshold=None) -> dict:
+           threshold=None, notices: dict | None = None) -> dict:
     """A steady square wave (PWM, tone) through the whole window: every whole period within freq_rel (relative) of
     1 / freq_hz and its high time within duty_abs (absolute, of the period) of duty, at most outliers_max periods
     off; the standard deviation of the periods at most jitter_max of their median (a ratio).
@@ -424,7 +427,7 @@ def square(pin: str, freq_hz: float, duty: float | None = None, freq_rel: float 
     _share(duty)
     return _t({"kind": "square", "pin": pin, "freq_hz": freq_hz, "duty": duty, "freq_rel": freq_rel,
                "duty_abs": duty_abs, "jitter_max": jitter_max, "outliers_max": outliers_max, "grid_abs_s": grid_abs_s},
-              threshold)
+              threshold, notices)
 
 
 def becomes(pin: str, level: int | None = None, *, freq_hz: float | None = None, period_s: float | None = None,
@@ -595,7 +598,7 @@ def dead_time(hi: str, lo: str, dead_min_s: float | None = None, dead_max_s: flo
     return _t(x, threshold)
 
 def i2c_timing(scl: str, sda: str, mode: str | None = "standard", limits: dict | None = None,
-               threshold=None) -> dict:
+               threshold=None, notices: dict | None = None) -> dict:
     """UM10204's times on the bus, every instance against the limits of mode ("standard", "fast", "fast-plus";
     None: only `limits`). limits: {"t_low_min_s": 1.5e-6, "t_vd_dat_max_s": 0.9e-6, "f_scl_max_hz": 400e3, ...}
     replaces that side of the mode's limit of that name (times: t_hd_sta, t_low, t_high, t_su_sta, t_hd_dat,
@@ -603,7 +606,8 @@ def i2c_timing(scl: str, sda: str, mode: str | None = "standard", limits: dict |
     for k in limits or {}:
         if k.rsplit("_", 2)[1:2] not in (["min"], ["max"]):
             raise ValueError(f"limits: {k!r} is not <name>_min_<unit> or <name>_max_<unit>")
-    return _t({"kind": "i2c_timing", "scl": scl, "sda": sda, "mode": mode, "limits": dict(limits or {})}, threshold)
+    return _t({"kind": "i2c_timing", "scl": scl, "sda": sda, "mode": mode, "limits": dict(limits or {})},
+              threshold, notices)
 
 
 def _sent(data: str | None, text: str | None) -> str | None:
@@ -620,7 +624,7 @@ def _sent(data: str | None, text: str | None) -> str | None:
 
 def uart(pin: str, baud: float | None, data: str | None = None, baud_rel: float = 0.03, idle: int = 1, bits: int = 8,
          parity: str = "none", stop: float = 1, errors: dict | None = None, threshold=None,
-         text: str | None = None) -> dict:
+         text: str | None = None, notices: dict | None = None) -> dict:
     """The bit time measured from the edges must be within baud_rel (relative)
     of baud; pass the rate the transmitter should really produce (e.g. F_CPU /
     BRR), not the nominal one. data: expected bytes (b"..." or as hex), or text: the same as text
@@ -632,19 +636,20 @@ def uart(pin: str, baud: float | None, data: str | None = None, baud_rel: float 
     baud=None measures only: the bit time is found from the edges and the result
     is "measured" (not a failure) with the measured values, unless data / errors / idle fail."""
     return _t({"kind": "uart", "pin": pin, "baud": baud, "data": _sent(data, text), "baud_rel": baud_rel, "idle": idle, "bits": bits,
-               "parity": parity, "stop": stop, "errors": dict(errors) if errors is not None else None}, threshold)
+               "parity": parity, "stop": stop, "errors": dict(errors) if errors is not None else None},
+              threshold, notices)
 
 
 def pulses(pin: str, count: int | None = None, period_s: float | None = None, period_rel: float = 0.05,
            width_min_s: float | None = None, width_max_s: float | None = None, level: int = 1,
-           threshold=None) -> dict:
+           threshold=None, notices: dict | None = None) -> dict:
     """Rising edges counted, optional period (TOGGLE / MILLIS style tests); period_rel is relative.
 
     With width_min_s / width_max_s, the pulses at `level` that start and end inside the window: each as wide as
     that, and count (when given) is how many of them (a watchdog's reset pulse: count=1). A pulse cut by the window's
     edge is no whole pulse and fails. Measured: widths_s."""
     return _t({"kind": "pulses", "pin": pin, "count": count, "period_s": period_s, "period_rel": period_rel,
-               "width_min_s": width_min_s, "width_max_s": width_max_s, "level": level}, threshold)
+               "width_min_s": width_min_s, "width_max_s": width_max_s, "level": level}, threshold, notices)
 
 
 def rgb_led(pin: str, data=None, t0h_min_s: float | None = 0.25e-6, t0h_max_s: float | None = 0.55e-6,
@@ -682,13 +687,13 @@ def ir(pin: str, frames: list[dict] | None = None, carrier_hz: float | None = No
 
 
 def lin(pin: str, baud: float, frames: list[dict] | None = None, baud_rel: float | None = 0.02,
-        break_min_bits: float = 13, checksum: str = "auto", threshold=None) -> dict:
+        break_min_bits: float = 13, checksum: str = "auto", threshold=None, notices: dict | None = None) -> dict:
     """LIN frames [{"id": 0x10, "data": "01020304"}] in order; every frame's sync 0x55, identifier parity, framing
     and checksum ("enhanced", "classic", or "auto": classic for the diagnostic ids 0x3C / 0x3D, else enhanced);
     every break at least break_min_bits and its delimiter at least one bit at baud; each frame's baud from its
     sync field within baud_rel (relative; None: not checked)."""
     return _t({"kind": "lin", "pin": pin, "baud": baud, "frames": frames, "baud_rel": baud_rel,
-               "break_min_bits": break_min_bits, "checksum": checksum}, threshold)
+               "break_min_bits": break_min_bits, "checksum": checksum}, threshold, notices)
 
 
 def can(pin: str, bitrate: float | None, frames: list[dict] | None = None, bitrate_rel: float = 0.01, idle: int = 1,
@@ -724,7 +729,8 @@ def rs485(tx: str, de: str, baud: float | None, data: str | None = None, baud_re
 
 
 def qspi(clk: str, cs: str, io: list[str], transfers: list[list[dict]] | None = None, mode: int = 0,
-         cs_active: int = 0, freq_hz: float | None = None, freq_rel: float = 0.1, threshold=None) -> dict:
+         cs_active: int = 0, freq_hz: float | None = None, freq_rel: float = 0.1, threshold=None,
+         notices: dict | None = None) -> dict:
     """SPI on several data lines (dual, quad, octal: io = [IO0, IO1, ...]) read per window of CS active, each
     window phase by phase: transfers = one list of phases per window, in order; a phase {"width": 4, "hex": "..."}
     (or "bits": n) reads its clocks on io[width-1] .. io[0], the MSB first ("lines": [1] picks them, as a
@@ -732,23 +738,24 @@ def qspi(clk: str, cs: str, io: list[str], transfers: list[list[dict]] | None = 
     window's clocks must be its phases'. mode 0..3 as SPI's (the sampling edge and SCK's idle level). Without
     transfers, each window is read on all the lines."""
     return _t({"kind": "qspi", "clk": clk, "cs": cs, "io": list(io), "transfers": transfers, "mode": mode,
-               "cs_active": cs_active, "freq_hz": freq_hz, "freq_rel": freq_rel}, threshold)
+               "cs_active": cs_active, "freq_hz": freq_hz, "freq_rel": freq_rel}, threshold, notices)
 
 
 def i2s(bclk: str, ws: str, sd: str, format: str = "i2s", bits: int | None = None, fs_hz: float | None = None,
         fs_rel: float = 0.01, samples: list | None = None, slot_bits: int | None = None, left_ws: int | None = None,
-        threshold=None) -> dict:
+        threshold=None, notices: dict | None = None) -> dict:
     """I2S-like audio read on BCLK's rising edges: format "i2s" (Philips), "left" or "right" (-justified); bits,
     the word (default: the slot; needed for "right"); the sample rate (WS) within fs_rel (relative) of fs_hz;
     slot_bits, BCLKs a channel; samples [(left, right), ...] found in a row among the frames read. left_ws: the
     WS level of the left channel when not the format's (i2s 0, else 1). Nothing expected: measured."""
     return _t({"kind": "i2s", "bclk": bclk, "ws": ws, "sd": sd, "format": format, "bits": bits, "fs_hz": fs_hz,
                "fs_rel": fs_rel, "samples": samples and [list(v) for v in samples], "slot_bits": slot_bits,
-               "left_ws": left_ws}, threshold)
+               "left_ws": left_ws}, threshold, notices)
 
 
 def spdif(pin: str, audio: dict | None = None, status: int | None = None, status_b: int | None = None,
-          fs_hz: float | None = None, fs_rel: float = 0.01, errors_max: int = 0, threshold=None) -> dict:
+          fs_hz: float | None = None, fs_rel: float = 0.01, errors_max: int = 0, threshold=None,
+          notices: dict | None = None) -> dict:
     """S/PDIF (IEC 60958) on one line, biphase mark coded: its subframes in order, channel A (preamble B or M) and B
     (W) by turns, B every 192 frames, each subframe's parity even; errors_max of them may break that (a subframe
     out of turn, a block not 192 frames, a parity that fails, a subframe missing between two). audio
@@ -757,7 +764,7 @@ def spdif(pin: str, audio: dict | None = None, status: int | None = None, status
     bits of the first 32 frames of every whole block as an integer (bit k from frame k), status_b channel B's
     (default status); fs_hz: the frame rate within fs_rel (relative). Nothing expected: measured."""
     return _t({"kind": "spdif", "pin": pin, "audio": None if audio is None else dict(audio), "status": status,
-               "status_b": status_b, "fs_hz": fs_hz, "fs_rel": fs_rel, "errors_max": errors_max}, threshold)
+               "status_b": status_b, "fs_hz": fs_hz, "fs_rel": fs_rel, "errors_max": errors_max}, threshold, notices)
 
 
 def quadrature(a: str, b: str, steps: int | None = None, cycles: float | None = None, direction: str | None = None,
@@ -770,14 +777,15 @@ def quadrature(a: str, b: str, steps: int | None = None, cycles: float | None = 
 
 
 def sd_spi(clk: str, mosi: str, miso: str, cs: str | None = None, commands: list[dict] | None = None,
-           mode: int | None = 0, cs_active: int = 0, ncr_max_bytes: int = 8, threshold=None) -> dict:
+           mode: int | None = 0, cs_active: int = 0, ncr_max_bytes: int = 8, threshold=None,
+           notices: dict | None = None) -> dict:
     """SD in SPI mode: commands [{"cmd": 17, "arg": 0, "r1": 0, "data": ["..."]}, {"acmd": 41, ...}] in order,
     each compared on the keys given ("cmd" / "acmd", "arg", "r1", "resp": the R7 / R3 / R2 bytes as hex,
     "data": the blocks as hex); every command answered within ncr_max_bytes bytes, with its end bit, CMD0 and CMD8 with
     a right CRC7, the card's blocks with a right CRC16. mode None: read from the lines."""
     return _t({"kind": "sd_spi", "clk": clk, "mosi": mosi, "miso": miso, "cs": cs,
                "commands": None if commands is None else [_sd_command(c) for c in commands], "mode": mode,
-               "cs_active": cs_active, "ncr_max_bytes": ncr_max_bytes}, threshold)
+               "cs_active": cs_active, "ncr_max_bytes": ncr_max_bytes}, threshold, notices)
 
 
 def _sd_command(c: dict) -> dict:

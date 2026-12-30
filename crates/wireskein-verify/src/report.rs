@@ -767,7 +767,7 @@ fn lengths(cap: &Cap, x: &J, got: &J) -> Vec<(String, f64, bool, Option<&'static
                         if let Some(v) = v
                             && *v != 0.0
                         {
-                            rows.push((format!("{name} {side} {}", crate::checks::si(*v)), *v, false, None));
+                            rows.push((format!("{name} {side}"), *v, false, None));
                         }
                     }
                 }
@@ -986,19 +986,15 @@ pub fn lines(rep: &J, ok: bool, notices: bool) -> Vec<String> {
         };
         let sm = r.get("measured").get("sampling");
         if !sm.get("lengths").list().is_empty() {
-            let key = |v: &J| {
-                if v.get("whole").truthy() || !v.has("whole") {
-                    v.get("samples").f().unwrap_or(0.0)
-                } else {
-                    1e9
-                }
-            };
-            let s = sm
-                .get("lengths")
-                .list()
+            // the shortest it answers on; a check of limits alone (i2c_timing): of those
+            let all = sm.get("lengths").list();
+            let whole = |v: &&J| v.get("whole").truthy() || !v.has("whole");
+            let any = all.iter().any(|v| whole(&v));
+            let s = all
                 .iter()
+                .filter(|v| !any || whole(v))
                 .fold(None::<&J>, |a, v| match a {
-                    Some(a) if key(a) <= key(v) => Some(a),
+                    Some(a) if a.get("samples").f().unwrap_or(0.0) <= v.get("samples").f().unwrap_or(0.0) => Some(a),
                     _ => Some(v),
                 })
                 .unwrap();

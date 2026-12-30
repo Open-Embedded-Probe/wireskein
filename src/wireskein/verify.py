@@ -969,6 +969,22 @@ def _limit_of(name: str, ticks: list[tuple[int, int]], res: int, lo: float | Non
     return out
 
 
+def _not_before(name: str, ticks: list[tuple[int, int]], slack: float, rate: float):
+    """A time that is to be 0 or more: the two ends of 0 in one sample, as a UART that switches DE itself has them, are
+    in order (nothing on the lines says otherwise); more than `slack` ticks the other way round are not."""
+    t, v = min(ticks, key=lambda q: q[1])
+    return v >= -slack, f"{name} {_si(v / rate)} < {_si(0.0)} at {_si(t / rate)}"
+
+
+def _bits_of(name: str, frames: list[dict], key: str, least: float, res: int, rate: float):
+    """A length a UART counts in whole bits, in the frame's own (its sync field's): one a quarter of a bit short of
+    the count, or less than the samples tell, has it (edges move by that much on a bus; no UART sends 12.8 bits)."""
+    n = [f[key] / f["bit_ticks"] for f in frames]
+    k = min(range(len(n)), key=n.__getitem__)
+    margin = max(0.25, res * (1 + n[k] / 8) / frames[k]["bit_ticks"])
+    return n[k] >= least - margin, f"{name} {n[k]:.4g} bits < {least:.4g} at {_si(frames[k]['t'] / rate)}"
+
+
 def _si(s: float) -> str:
     a = abs(s)
     for unit, f in (("s", 1), ("ms", 1e3), ("us", 1e6), ("ns", 1e9)):
@@ -1237,7 +1253,8 @@ def check_lin(cap, x):
     fr = [f for f in r["frames"] if "pid" in f]
     got = {"frames": [{"id": f["id"], "data": f.get("data")} for f in fr],
            "baud": [cap.rate / f["bit_ticks"] for f in fr],
-           "break_bits": [f["break"] / u0 for f in fr], "delimiter_bits": [f["delimiter"] / u0 for f in fr],
+           "break_bits": [f["break"] / f["bit_ticks"] for f in fr],
+           "delimiter_bits": [f["delimiter"] / f["bit_ticks"] for f in fr],
            "checksum_model": [f.get("checksum_model") for f in fr]}
     if not fr:
         return False, got, "no LIN frame (a break and two characters)"
@@ -1262,9 +1279,8 @@ def check_lin(cap, x):
         if bad:
             parts.append((False, f"frame #{i} (id 0x{f['id']:02x}): " + ", ".join(bad)))
     res = ch.step
-    parts += _limit_of("break", [(f["t"], f["break"]) for f in fr], res, x["break_min_bits"] / x["baud"], None,
-                       cap.rate)
-    parts += _limit_of("break delimiter", [(f["t"], f["delimiter"]) for f in fr], res, 1 / x["baud"], None, cap.rate)
+    parts.append(_bits_of("break", fr, "break", x["break_min_bits"], res, cap.rate))
+    parts.append(_bits_of("break delimiter", fr, "delimiter", 1, res, cap.rate))
     if x.get("baud_rel") is not None:
         for f in fr:
             err = f["bit_ticks"] / u0 - 1
@@ -1883,9 +1899,10 @@ def check_rs485(cap, x):
     a_of = np.array([w[0] for w in win], np.int64)
     inside = {}
     outside = []
+    res = max(tx.step, de.step)
     for c0, c1 in chars:
-        k = int(np.searchsorted(a_of, c0, side="right")) - 1
-        if k >= 0 and win[k][0] <= c0 < win[k][1]:          # its start bit sent (a cut stop bit is the tail's)
+        k = int(np.searchsorted(a_of, c0 + res, side="right")) - 1       # DE and the start bit in one sample: with it
+        if k >= 0 and c0 < win[k][1]:                       # its start bit sent (a cut stop bit is the tail's)
             inside.setdefault(k, []).append((c0, c1))
         else:
             outside.append(c0)
@@ -1909,11 +1926,12 @@ def check_rs485(cap, x):
     parts = [(ok, why)] if ok is not MEASURED else []
     if outside:
         parts.append((False, f"{len(outside)} characters with DE inactive (the first at {_si(outside[0] / cap.rate)})"))
-    res = max(tx.step, de.step)
-    if leads:
-        parts += _limit_of("DE lead", leads, res, x.get("lead_min_s", 0.0), x.get("lead_max_s"), cap.rate)
-    if tails:
-        parts += _limit_of("DE tail", tails, res, x.get("tail_min_s", 0.0), x.get("tail_max_s"), cap.rate)
+    for name, times, slack in (("lead", leads, res), ("tail", tails, 2 * res)):     # a tail: from a bit time read
+        if times:
+            lo = x.get(f"{name}_min_s", 0.0)
+            if lo == 0:
+                parts.append(_not_before(f"DE {name}", times, slack, cap.rate))
+            parts += _limit_of(f"DE {name}", times, res, lo or None, x.get(f"{name}_max_s"), cap.rate)
     if ok is MEASURED and all(v is not False for v, _ in parts):
         return MEASURED, got, why
     v, w = _verdicts(parts)
@@ -2235,6 +2253,8 @@ NOTICES = {
                                "parts need (WS2812B-V5 and the like: 280 us; length_ticks, safe_ticks)"},
     "i2c": {"scl_stretch": "SCL held low longer than its usual low (a target stretching the clock, or the controller "
                            "pausing; length_ticks, usual_ticks)",
+            "same_sample": "SDA changed in the same sample as an SCL edge: which came first is not seen (scl: rise, "
+                           "its setup under a sample; fall, its hold)",
             "bus_glitch": "a pulse on SCL or SDA shorter than spike_max_s, which inputs suppress (line, width_ticks)",
             "clock_restored": "a transaction a clock short, its clock restored where one reading is left: a clock "
                               "clipped shorter than a sample by a slow rise (tick: where it was put)",
@@ -2326,7 +2346,7 @@ def _lengths(cap, x: dict, got: dict) -> list[tuple]:
             if name != "f_scl":
                 for side, v in (("min", lo), ("max", hi)):
                     if v:
-                        rows.append((f"{name} {side} {_si(float(v))}", float(v), False, None))
+                        rows.append((f"{name} {side}", float(v), False, None))
     return rows
 
 
@@ -2856,7 +2876,8 @@ def lines(report: dict, ok: bool = False, notices: bool = False) -> list[str]:
         tail = f"  [{len(ns)} notice{'s' if len(ns) != 1 else ''}]" if ns else ""
         sm = (r.get("measured") or {}).get("sampling") if isinstance(r.get("measured"), dict) else None
         if sm and sm.get("lengths"):                    # how finely it was seen: the shortest length it answers on
-            s = min(sm["lengths"], key=lambda v: v["samples"] if v.get("whole", True) else 1e9)
+            whole = [v for v in sm["lengths"] if v.get("whole", True)]
+            s = min(whole or sm["lengths"], key=lambda v: v["samples"])
             low = f": under {sm['least']}, not sure" if s["samples"] < sm["least"] else ""
             tail = f"  [{s['what']} {_si(s['t_s'])}: {s['samples']:g} samples of {_si(sm['interval_s'])}{low}]" + tail
         out.append(f"{MARKS[r['status']]}  {r['path']}  {r['check']}  {r['capture'] or ''}  {r['reason']}".rstrip() + tail)

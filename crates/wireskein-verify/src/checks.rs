@@ -109,6 +109,16 @@ pub fn limit_of(
     out
 }
 
+/// A time that is to be 0 or more: the two ends of 0 in one sample, as a UART that switches DE itself has them, are in
+/// order (nothing on the lines says otherwise); more than `slack` ticks the other way round are not (`_not_before`).
+pub fn not_before(name: &str, ticks: &[(f64, f64)], slack: f64, rate: f64) -> (Option<bool>, String) {
+    let (t, v) = ticks[argmin(ticks.iter().map(|t| t.1))];
+    (
+        Some(v >= -slack),
+        format!("{name} {} < {} at {}", si(v / rate), si(0.0), si(t / rate)),
+    )
+}
+
 /// The index of the first smallest value (`np.argmin`).
 pub fn argmin(v: impl Iterator<Item = f64>) -> usize {
     let mut best = (0, f64::INFINITY);
@@ -285,7 +295,14 @@ pub fn wrong_keys(kind: &str, x: &J) -> Option<String> {
 pub fn notice_kinds(kind: &str) -> &'static [&'static str] {
     match kind {
         "rgb_led" => &["latch_short"],
-        "i2c" => &["scl_stretch", "bus_glitch", "clock_restored", "clock_lost", "slow_edge"],
+        "i2c" => &[
+            "scl_stretch",
+            "same_sample",
+            "bus_glitch",
+            "clock_restored",
+            "clock_lost",
+            "slow_edge",
+        ],
         "spi" => &["sck_outside_cs", "empty_cs_window", "mode_ambiguous"],
         "uart" => &["baud_near_limit", "glitch", "break"],
         "rs485" => &["baud_near_limit", "glitch", "break", "empty_de_window"],

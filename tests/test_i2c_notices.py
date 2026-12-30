@@ -99,5 +99,6 @@ def test_sda_changing_in_the_same_sample_as_scl_is_told():
     same = [n for n in found if n["kind"] == "same_sample"]
     assert same and same[0]["tick"] == rise and same[0]["scl"] == "rise" and got["same_sample"] == 1
     assert ok is False and "same sample as SCL rose" in why
+    assert "same_sample, first at" in run(bad, notices={"same_sample": "ng"})[2]      # a kind it finds can be limited
     ok, got, _, _ = run(cap)                             # the clean line: none
     assert ok and got["same_sample"] == 0
