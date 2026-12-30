@@ -35,6 +35,8 @@ struct Stand {
     captures: u64,
     room_of: Option<u64>,
     part: u64,
+    /// the test that opened it, by its thread
+    by: Option<std::thread::ThreadId>,
 }
 
 /// A stream that runs: as many samples as the time that went by makes.
@@ -107,7 +109,14 @@ fn with<T>(h: i16, f: impl FnOnce(&mut Stand) -> T) -> T {
 }
 fn last(serial: &str) -> Stand {
     let all = STANDS.lock().unwrap_or_else(|e| e.into_inner());
-    all.iter().rev().find(|s| s.serial == serial).expect("opened").clone()
+    // (another test may have opened a scope of the same name since)
+    let me = Some(std::thread::current().id());
+    let mine = all.iter().rev().filter(|s| s.serial == serial);
+    mine.clone()
+        .find(|s| s.by == me)
+        .or(mine.clone().next())
+        .expect("opened")
+        .clone()
 }
 
 impl Stand {
@@ -205,6 +214,7 @@ fn opened(series: u8, h: *mut i16, serial: *const c_char) -> u32 {
     let mut all = STANDS.lock().unwrap_or_else(|e| e.into_inner());
     all.push(Stand {
         serial: t.0.into(),
+        by: Some(std::thread::current().id()),
         variant: t.2,
         // (those there are, on as they are when it is opened)
         analog: std::array::from_fn(|ch| (ch < inputs(t.2).0).then_some((1, 8))),
