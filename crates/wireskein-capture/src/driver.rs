@@ -360,6 +360,8 @@ pub struct Caps {
     pub repeats_analog: bool,
     /// trigger kinds on a logic line (empty: none)
     pub triggers: Vec<String>,
+    /// It has an input for a trigger alone (`request::EXTERNAL`)
+    pub external: Option<External>,
     pub thresholds: Thresholds,
     /// lines kept reduced over intervals (wireskein.sources.REDUCTIONS: empty for none)
     pub reductions: Vec<String>,
@@ -389,6 +391,30 @@ fn runs(ids: &[String]) -> String {
     out.iter().map(said).collect::<Vec<_>>().join(" ")
 }
 
+/// A trigger's own input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct External {
+    /// Its level is given in volts, so many at most to either side of 0 (None: it has a level of its own)
+    pub volts: Option<f64>,
+}
+
+impl External {
+    fn check(&self, name: &str, kind: &str, volts: Option<f64>) -> std::result::Result<(), String> {
+        match (self.volts, volts) {
+            (Some(_), None) => Err(format!(
+                "trigger {name}:{kind}: give the volts it crosses ({name}:{kind}:1.5)"
+            )),
+            (Some(most), Some(v)) if v.abs() > most => Err(format!(
+                "trigger {name}:{kind}:{v}: this input takes -{most} to {most} V"
+            )),
+            (None, Some(_)) => Err(format!(
+                "trigger {name}:{kind}: this input has a level of its own (no volts)"
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Caps {
     /// How many lines the ones on (by their ids) are to its limits: as many as they are, or up to the last of them
     /// (`from_first`).
@@ -400,6 +426,17 @@ impl Caps {
         on.map(|id| logic.iter().position(|l| *l == id).map_or(1, |k| k + 1))
             .max()
             .unwrap_or(0)
+    }
+    /// A trigger on the external input, where it has one, as it takes it (`Request::external`).
+    fn external_check(&self, req: &Request) -> std::result::Result<(), Refused> {
+        let Some((name, kind)) = req.trigger.as_ref().filter(|_| req.external()) else {
+            return Ok(());
+        };
+        let none = || Err(format!("trigger {name}: this device has no external trigger input"));
+        let got = self
+            .external
+            .map_or_else(none, |e| e.check(name, kind, req.trigger_volts));
+        got.map_err(|why| Refused::new(Field::Trigger, why))
     }
     /// Whether a capture's samples cross the link as they are taken (a stream, or a one-shot of a device with no
     /// memory of its own): a host that is late loses them.
@@ -658,7 +695,8 @@ impl Caps {
                 ));
             }
         }
-        if let Some((_, kind)) = &req.trigger
+        self.external_check(req)?;
+        if let Some((_, kind)) = req.trigger.as_ref().filter(|_| !req.external())
             && req.trigger_volts.is_none()
             && !self.triggers.contains(kind)
         {
@@ -753,6 +791,7 @@ impl Caps {
                                                            "sample_bits": m.sample_bits, "pretrigger": m.pretrigger})),
             "modes": self.modes.iter().map(|m| m.name()).collect::<Vec<_>>(),
             "triggers": self.triggers,
+            "external": self.external.map(|e| json!({"volts": e.volts})),
             "thresholds": match &self.thresholds {
                 Thresholds::Fixed => Value::Null,
                 Thresholds::Steps(s) => json!(s),
@@ -1029,6 +1068,14 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
 
 /// One capture from a device already open, which is closed whatever it ended in (`capture_with`; `req` checked).
 pub fn capture_open(mut dev: Box<dyn Device>, req: &Request, ctl: &Ctl) -> Result<Acquired> {
+    // (a driver that looks for its trigger among the channels would not find this one)
+    if req.external() {
+        let ok = dev.caps().and_then(|c| Ok(c.external_check(req)?));
+        if let Err(e) = ok {
+            let _ = dev.close();
+            return Err(e);
+        }
+    }
     let (req, ctl, soft) = match &req.soft_trigger {
         Some(t) => {
             let mut r = req.clone();

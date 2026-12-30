@@ -332,6 +332,7 @@ impl Options {
             repeats_analog: false,
             // a memory device's in its memory; a stream's one-shot skips to it in what it sends (as DemoNow, the
             // web's: the same kinds either way, so the demo's form has its trigger in both apps)
+            external: None,
             triggers: vec!["rise".into(), "fall".into(), "high".into(), "low".into()],
             thresholds: Thresholds::Range {
                 min: 0.0,

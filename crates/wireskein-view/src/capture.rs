@@ -34,9 +34,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use wireskein_capture::driver::{FirmwareNeed, Stage, Thresholds};
+use wireskein_capture::driver::{External, FirmwareNeed, Stage, Thresholds};
 use wireskein_capture::parts::Acquired;
-use wireskein_capture::request::{Mode, Request};
+use wireskein_capture::request::{EXTERNAL, EXTERNAL_TRIGGERS, Mode, Request};
 use wireskein_capture::together::{Job, Told};
 use wireskein_capture::{Caps, Ctl, Found, Hold, Open, Progress, Registry};
 
@@ -583,6 +583,8 @@ pub struct FormView {
     pub analog: Vec<String>,
     /// trigger kinds on an analog line, at a voltage (empty: none in this mode or on this device)
     pub analog_triggers: Vec<String>,
+    /// the device's own trigger input, in a mode that waits for one
+    pub external: Option<External>,
     /// the device's settings beyond the shared form, as it declares them (drawn as they are: `OptionCap::kind`)
     pub options: Vec<wireskein_capture::OptionCap>,
     /// a software trigger can be chosen (a stream from a device that streams)
@@ -1398,6 +1400,11 @@ pub fn request_of(s: &Settings, caps: Option<&Caps>, lang: Lang) -> Result<Reque
                 req.trigger_volts = Some(s.trigger_volts.ok_or_else(|| p(Field::Trigger, "cap.trigger_volts"))?);
                 n
             }
+            // (the external input: the device says whether it has one, and whether it takes volts)
+            None if t.line == EXTERNAL && !s.lines.iter().any(|l| l.id == EXTERNAL) => {
+                req.trigger_volts = s.trigger_volts;
+                EXTERNAL.into()
+            }
             None => name_of(&t.line).ok_or_else(|| p(Field::Trigger, "cap.trigger_off"))?,
         };
         req.trigger = Some((name, t.kind.clone()));
@@ -1707,6 +1714,7 @@ impl CaptureModel {
                 firmware: vec![],
                 analog: vec![],
                 analog_triggers: vec![],
+                external: None,
                 options: vec![],
                 soft: false,
                 problem: Some(Problem {
@@ -1756,6 +1764,7 @@ impl CaptureModel {
                     .map(|s| s.to_string())
                     .collect()
             },
+            external: c.external.filter(|_| !stream || s.how != How::Hand),
             options: c.options.clone(),
             soft: s.mode == CaptureMode::Stream && c.stream.is_some(),
             problem: self.check(lang).err(),
@@ -1885,8 +1894,11 @@ impl CaptureModel {
         let analog_kind = |t: &Trigger| wireskein_capture::request::ANALOG_TRIGGERS.contains(&t.kind.as_str());
         // a trigger on a line the device has not (an analog one of another device) goes too
         let on_logic = |t: &Trigger| c.lines.iter().any(|l| !l.analog && l.id == t.line);
+        let on_external = |t: &Trigger| t.line == EXTERNAL && !on_logic(t) && c.external.is_some();
         if s.trigger.as_ref().is_some_and(|t| {
-            if on_analog(t) {
+            if on_external(t) {
+                !EXTERNAL_TRIGGERS.contains(&t.kind.as_str())
+            } else if on_analog(t) {
                 !analog_kind(t)
             } else {
                 !on_logic(t) || !c.triggers.contains(&t.kind)
@@ -1894,7 +1906,8 @@ impl CaptureModel {
         }) {
             s.trigger = None;
         }
-        if !s.trigger.as_ref().is_some_and(on_analog) {
+        let volts = |t: &Trigger| on_analog(t) || on_external(t) && c.external.is_some_and(|e| e.volts.is_some());
+        if !s.trigger.as_ref().is_some_and(volts) {
             s.trigger_volts = None;
         }
         // the settings it declares, in their range (else back to the default)
@@ -2208,8 +2221,9 @@ impl CaptureModel {
                 self.settings.segments = n;
             }
             C::SetTrigger(t) => {
-                let one = self.device_for(&self.settings.source);
-                let one = one.is_none_or(|d| d.caps.modes.contains(&Mode::OneShot));
+                let of = self.device_for(&self.settings.source);
+                let one = of.is_none_or(|d| d.caps.modes.contains(&Mode::OneShot));
+                let external = of.and_then(|d| d.caps.external);
                 let s = &mut self.settings;
                 // a stream starts at once: one that waits is a one-shot
                 if t.is_some() && s.mode == CaptureMode::Stream && s.soft.is_none() && one {
@@ -2219,8 +2233,17 @@ impl CaptureModel {
                     }
                 }
                 // on an analog line it is a voltage crossed: the middle of a 3.3 V signal until one is given
-                if s.trigger_volts.is_none() && t.as_ref().is_some_and(|t| s.analog.iter().any(|l| l.id == t.line)) {
+                // (the external input, where it takes volts, the same; where it does not, none)
+                let to_external = t.as_ref().is_some_and(|t| t.line == EXTERNAL) && external.is_some();
+                let volts = if to_external {
+                    external.is_some_and(|e| e.volts.is_some())
+                } else {
+                    t.as_ref().is_some_and(|t| s.analog.iter().any(|l| l.id == t.line))
+                };
+                if volts && s.trigger_volts.is_none() {
                     s.trigger_volts = Some(TRIGGER_VOLTS);
+                } else if to_external && !volts {
+                    s.trigger_volts = None;
                 }
                 s.trigger = t;
             }

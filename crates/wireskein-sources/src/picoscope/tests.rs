@@ -366,7 +366,8 @@ fn ran(h: i16, before: i32, after: i32, n: u32) -> u32 {
             assert!(s.condition && s.ports[d as usize / 8].is_some());
         }
         if let Some((a, _, _)) = s.simple {
-            assert!(s.analog[a as usize].is_some());
+            // (4: its own input)
+            assert!(s.analog[a as usize].is_some() || a == 4 && s.variant.len() == 5);
         }
         (s.block, s.polls) = (Some((before, after, n)), 0);
     });
@@ -1583,6 +1584,29 @@ fn the_middle_of_a_range_is_a_voltage_of_its_own_and_the_bandwidth_is_limited() 
     ] {
         assert!(pico().open(bad, &Open::new("test")).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn a_trigger_on_the_scopes_own_input_takes_no_channel() {
+    let mut d = device("T5/two");
+    let mut r = request(&[], &["A"], 1_000_000, 1000);
+    trigger(&mut r, "EXT", "fall", Some(2.5));
+    r.pretrigger = Some(100);
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    // (half of its 5 V, whatever the inputs' ranges are)
+    assert_eq!(last("T5/two").simple, Some((4, 16384, 3)));
+    assert_eq!((got.channels.len(), &got.meta["trigger_tick"]), (1, &json!(100)));
+    let why = |of: &str, kind: &str, volts| {
+        let mut r = request(&[], &["A"], 1_000_000, 1000);
+        trigger(&mut r, "EXT", kind, volts);
+        let e = r.check().and_then(|()| device(of).capture(&r, &Ctl::new()));
+        e.err().unwrap().to_string()
+    };
+    assert!(why("T5/two", "rise", None).contains("give the volts it crosses (EXT:rise:1.5)"));
+    assert!(why("T5/two", "rise", Some(6.0)).contains("this input takes -5 to 5 V"));
+    assert!(why("T5/two", "high", Some(1.0)).contains("takes rise/fall"));
+    assert!(why("T3/plain", "rise", Some(1.0)).contains("no external trigger input"));
+    assert!(why("T5/bits", "rise", Some(1.0)).contains("no external trigger input"));
 }
 
 #[test]

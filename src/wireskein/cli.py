@@ -956,10 +956,11 @@ def _preset_args(args, st: dict) -> None:
         args.segments = int(st.get("segments") or 2)
     t = st.get("trigger")
     if t and args.mode != "stream":
-        if t["line"] not in name:
+        external = t["line"] == sources.EXTERNAL and all(x["id"] != t["line"] for x in lines + analog)
+        if t["line"] not in name and not external:
             raise ValueError(f"--preset: the trigger's line {t['line']} is not taken")
-        volts = st.get("trigger_volts") if any(x["id"] == t["line"] for x in analog) else None
-        args.trigger = f"{name[t['line']]}:{t['kind']}" + (f":{volts}" if volts is not None else "")
+        volts = st.get("trigger_volts") if external or any(x["id"] == t["line"] for x in analog) else None
+        args.trigger = f"{name.get(t['line'], t['line'])}:{t['kind']}" + (f":{volts}" if volts is not None else "")
         if st.get("pretrigger"):
             args.pretrigger = str(int(st["pretrigger"]))
     if st.get("threshold_v") is not None:
@@ -1920,7 +1921,8 @@ def _parser():
     cp.add_argument("--rate", default=None, help="logic samples per second, e.g. 20M, 500k (analog too unless --analog-rate)")
     cp.add_argument("--samples", default=None, help="logic samples, e.g. 1M, 200000 (analog only: --analog-samples does)")
     cp.add_argument("--trigger", default=None, help="NAME:rise|fall|both|high|low on a logic channel, or "
-                    "NAME:rise|fall|high|low:VOLTS on an analog one (crossing or staying beyond it); with analog channels "
+                    "NAME:rise|fall|high|low:VOLTS on an analog one (crossing or staying beyond it), or "
+                    "EXT:rise|fall[:VOLTS] on the device's own trigger input, where it has one; with analog channels "
                     "every track is cut on the one event (OEP capture-group trigger source). Default: start at once")
     cp.add_argument("--mode", choices=("oneshot", "stream", "repeat"), default=None,
                     help="oneshot (--samples, in the probe's memory), stream (--duration, sent as it is taken: "

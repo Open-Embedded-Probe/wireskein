@@ -158,6 +158,8 @@ def capture(target: str, req: Request) -> Result:
         cmd = [exe, "-d", spec, "--config", f"samplerate={req.rate_hz}", "--samples", str(req.samples),
                "-C", ",".join(cid for _, cid in req.channels), "-O", "srzip", "-o", str(out)]
         if req.trigger:
+            if req.trigger[0] not in ids:
+                raise ValueError(f"trigger {req.trigger[0]}: this device has no external trigger input")
             cmd += ["-t", f"{ids[req.trigger[0]]}={TRIGGER[req.trigger[1]]}", "-w"]
             if req.pretrigger is not None:
                 cmd[4:4] = ["--config", f"captureratio={max(0, min(100, round(100 * req.pretrigger / req.samples)))}"]

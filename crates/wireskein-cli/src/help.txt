@@ -238,7 +238,8 @@ options:
   --samples SAMPLES       logic samples, e.g. 1M, 200000 (analog only: --analog-samples does)
   --trigger TRIGGER       NAME:rise|fall|both|high|low on a logic channel, or
                           NAME:rise|fall|high|low:VOLTS on an analog one (crossing or staying beyond
-                          it); with analog channels every track is cut on the one event (OEP
+                          it), or EXT:rise|fall[:VOLTS] on the device's own trigger input, where it
+                          has one; with analog channels every track is cut on the one event (OEP
                           capture-group trigger source). Default: start at once
   --mode {oneshot,stream,repeat}
                           oneshot (--samples, in the probe's memory), stream (--duration, sent as it

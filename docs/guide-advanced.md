@@ -147,7 +147,7 @@ Name the channels after the target's pins (`TX`, `SCL`): every later step - hint
 | Option | What it does |
 | --- | --- |
 | `--rate`, `--samples` | Samples a second, and how many (`1M`, `100k`). The analysis says when the rate is too low for a bus, and what rate to take (§5.2) |
-| `--trigger NAME:rise\|fall\|both\|high\|low`, `--pretrigger N` | The device's own trigger, and the samples kept before it |
+| `--trigger NAME:rise\|fall\|both\|high\|low`, `--pretrigger N` | The device's own trigger, and the samples kept before it. On a voltage, with its volts (`A:rise:1.5`); `EXT:rise:1.5` is a device's own trigger input, where it has one ([devices](devices.md)) |
 | `--mode oneshot\|stream\|repeat`, `--duration T`, `--segments K` | In the device's memory once; sent as taken for `--duration`; `K` acquisitions of `--samples`, one at each trigger (voltages too on a PicoScope and on `demo:analog`) |
 | `--soft-trigger SPEC --post N\|T` | A trigger the host decides on a stream: a pattern, a width, stages, a UART byte, an I2C address, an SPI word ([capturing](capturing.md) §5) |
 | `--on-loss stop\|continue` | A stream stops at the first loss (default), or goes on to the end. Either way the capture failed |

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wireskein_capture::driver::{
-    Caps, Ctl, Device, Driver, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
+    Caps, Ctl, Device, Driver, External, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
     RateLimit, Stage, StreamCaps, Thresholds,
 };
 use wireskein_capture::parts::{AnalogChan, Chan, Data, Loss, Part};
@@ -988,6 +988,9 @@ impl Device for Scope {
             },
             repeats_analog: true,
             triggers: ["rise", "fall", "both", "high", "low"].map(String::from).to_vec(),
+            external: series.external(&self.variant).then_some(External {
+                volts: Some(api::EXTERNAL_VOLTS),
+            }),
             thresholds: if !self.ports.is_empty() {
                 Thresholds::Range {
                     min: -5.0,
@@ -1061,6 +1064,10 @@ impl Scope {
                 if let Some((_, id)) = req.channels.iter().find(|c| &c.0 == name) {
                     let how = ["low", "high", "rise", "fall", "both"].iter().position(|k| k == kind);
                     Trigger::Digital(digital(id)? as i32, how.unwrap_or(2) as i32 + 1)
+                } else if req.external() {
+                    let v = req.trigger_volts.unwrap_or(0.0) / api::EXTERNAL_VOLTS;
+                    let how = 2 + (kind == "fall") as i32;
+                    Trigger::Analog(api::EXTERNAL_INPUT, (v * i16::MAX as f64).round() as i16, how)
                 } else {
                     let id = req.analog.iter().find(|a| &a.0 == name).map_or("", |a| &a.1);
                     let ch = input(id).unwrap_or(0);

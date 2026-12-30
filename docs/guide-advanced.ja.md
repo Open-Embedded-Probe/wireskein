@@ -147,7 +147,7 @@ link: opened in 0.00 s, read 100.0 KB in 0.10 s (961.5 KB/s)
 | オプション | 働き |
 | --- | --- |
 | `--rate`、`--samples` | 1 秒あたりのサンプル数と、取るサンプル数（`1M`、`100k`）。バスに対してレートが足りないときは、解析がそう伝え、取り込むべきレートを示します（§5.2） |
-| `--trigger NAME:rise\|fall\|both\|high\|low`、`--pretrigger N` | デバイス自身のトリガーと、その前に残すサンプル数 |
+| `--trigger NAME:rise\|fall\|both\|high\|low`、`--pretrigger N` | デバイス自身のトリガーと、その前に残すサンプル数。電圧のチャンネルでは電圧も書きます（`A:rise:1.5`）。`EXT:rise:1.5` は、デバイスのトリガー専用の入力です（ある機種だけ。[デバイス](devices.ja.md)） |
 | `--mode oneshot\|stream\|repeat`、`--duration T`、`--segments K` | デバイスのメモリーに 1 回取る、`--duration` の間取りながら送る、`--samples` を `K` 回取る（トリガーがあれば、そのたびに 1 回。PicoScope と `demo:analog` では電圧も） |
 | `--soft-trigger SPEC --post N\|T` | ストリーミングをホストで判定するトリガー。パターン、幅、段階、UART のバイト、I2C のアドレス、SPI のワード（[上手に取り込むには](capturing.ja.md) §5） |
 | `--on-loss stop\|continue` | ストリーミングを最初の欠落で止める（既定）か、最後まで続けるか。どちらでも取り込みは失敗です |

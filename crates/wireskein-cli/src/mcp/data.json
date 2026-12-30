@@ -1330,7 +1330,7 @@
      },
      "trigger": {
       "type": "string",
-      "description": "NAME:rise|fall|both|high|low, or an analog line's NAME:rise|fall|high|low:VOLTS."
+      "description": "NAME:rise|fall|both|high|low, or an analog line's NAME:rise|fall|high|low:VOLTS, or EXT:rise|fall[:VOLTS] on the device's own trigger input."
      },
      "pretrigger": {
       "type": [

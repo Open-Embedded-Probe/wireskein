@@ -8,6 +8,9 @@ use std::path::PathBuf;
 pub const REDUCTIONS: [&str; 4] = ["sample", "any_high", "any_low", "change_latch"];
 pub const TRIGGERS: [&str; 5] = ["rise", "fall", "both", "high", "low"];
 pub const ANALOG_TRIGGERS: [&str; 4] = ["rise", "fall", "high", "low"];
+/// The name a trigger has on the input a device keeps for it alone (`Caps::external`): not a channel, not recorded.
+pub const EXTERNAL: &str = "EXT";
+pub const EXTERNAL_TRIGGERS: [&str; 2] = ["rise", "fall"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -143,7 +146,7 @@ pub struct Request {
     pub channels: Vec<(String, String)>,
     pub rate_hz: u64,
     pub samples: u64,
-    /// (logic channel, one of TRIGGERS)
+    /// (logic channel, one of TRIGGERS), or (EXTERNAL, one of EXTERNAL_TRIGGERS)
     pub trigger: Option<(String, String)>,
     pub pretrigger: Option<u64>,
     /// trigger_opts arm 0: the trigger looked for at once
@@ -169,7 +172,7 @@ pub struct Request {
     /// analog samples a second (None: `rate_hz`) and how many (None: as long as the logic capture)
     pub analog_rate_hz: Option<u64>,
     pub analog_samples: Option<u64>,
-    /// a trigger on an analog channel: the volts it crosses or stays beyond
+    /// a trigger on an analog channel, or on the external input: the volts it crosses or stays beyond
     pub trigger_volts: Option<f64>,
     /// a device on a UART link (an OEP probe's serial port): the rates its link is raised to for reading back - None:
     /// the client's record of this port and device decides; empty: the boot speed
@@ -300,6 +303,16 @@ impl Request {
         self.analog.iter().map(|(n, _, _)| n.as_str()).collect()
     }
 
+    /// Whether its trigger is on the device's external input (a channel of that name is a channel).
+    pub fn external(&self) -> bool {
+        let mut names = self
+            .channels
+            .iter()
+            .map(|c| &c.0)
+            .chain(self.analog.iter().map(|a| &a.0));
+        self.trigger.as_ref().is_some_and(|t| t.0 == EXTERNAL) && !names.any(|n| n == EXTERNAL)
+    }
+
     /// acquire.Request's checks: Error::Value with the reason when it is refused.
     pub fn check(&self) -> Result<()> {
         self.check_field().map_err(Error::from)
@@ -331,6 +344,16 @@ impl Request {
                             "trigger {name}:{kind}: an analog channel takes {} and the volts it crosses or stays beyond \
                          ({name}:fall:2.9)",
                             ANALOG_TRIGGERS.join("/")
+                        ),
+                    ));
+                }
+            } else if self.external() {
+                if !EXTERNAL_TRIGGERS.contains(&kind.as_str()) {
+                    return Err(Refused::new(
+                        Field::Trigger,
+                        format!(
+                            "trigger {name}:{kind}: the external trigger input takes {}",
+                            EXTERNAL_TRIGGERS.join("/")
                         ),
                     ));
                 }

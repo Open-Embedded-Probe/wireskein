@@ -30,6 +30,10 @@ def test_parsers():
     assert sources.parse_trigger("SDA:fall") == ("SDA", "fall")
     with pytest.raises(ValueError):
         sources.Request([("A", "1")], 1000, 10, trigger=("B", "rise"))
+    # a device's own trigger input: no channel, and an edge of it
+    assert sources.Request([("A", "1")], 1000, 10, trigger=("EXT", "rise", 1.5)).trigger == ("EXT", "rise", 1.5)
+    with pytest.raises(ValueError, match="external trigger input takes rise/fall"):
+        sources.Request([("A", "1")], 1000, 10, trigger=("EXT", "high", 1.5))
     with pytest.raises(ValueError):
         sources.run("nosuch:x", sources.Request([("A", "1")], 1000, 10))
 

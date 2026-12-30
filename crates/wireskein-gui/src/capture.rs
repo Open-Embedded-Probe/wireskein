@@ -12,6 +12,7 @@ use crate::app::{Ctx, Tab};
 use crate::look;
 use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use wireskein_capture::request::{EXTERNAL, EXTERNAL_TRIGGERS};
 use wireskein_view::Session;
 use wireskein_view::capture::{
     CaptureCmd as K, CaptureMode, Field, FormView, Length, Problem, RunState, Settings, SoftForm, SoftWhat, TaskKind,
@@ -735,13 +736,20 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         if hand {
             by_hand(ui, cx, &f, &s, note.as_ref(), cmds);
         }
-        // the trigger, where the device has one: on a logic line, or on an analog line at a voltage
-        if !f.triggers.is_empty() || !f.analog_triggers.is_empty() {
+        // the trigger, where the device has one: on a logic line, on an analog line at a voltage, or on its own input
+        let externals: Vec<String> = EXTERNAL_TRIGGERS.map(String::from).to_vec();
+        if !f.triggers.is_empty() || !f.analog_triggers.is_empty() || f.external.is_some() {
             ui.label(t(cx, "cap.trigger"));
             ui.horizontal(|ui| {
                 let cur = s.trigger.clone();
                 let analog = cur.as_ref().is_some_and(|c| s.analog.iter().any(|l| l.id == c.line));
-                let kinds = if analog { &f.analog_triggers } else { &f.triggers };
+                let external = f.external.filter(|_| cur.as_ref().is_some_and(|c| c.line == EXTERNAL));
+                let kinds = match (external, analog) {
+                    (Some(_), _) => &externals,
+                    (_, true) => &f.analog_triggers,
+                    _ => &f.triggers,
+                };
+                let volts = external.map_or(analog, |e| e.volts.is_some());
                 let shown = match &cur {
                     Some(tr) => s
                         .lines
@@ -749,7 +757,10 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                         .chain(s.analog.iter())
                         .find(|l| l.id == tr.line)
                         .map(|l| format!("{} ({})", l.name, l.id))
-                        .unwrap_or(tr.line.clone()),
+                        .unwrap_or_else(|| match external {
+                            Some(_) => t(cx, "cap.trigger_external").to_string(),
+                            None => tr.line.clone(),
+                        }),
                     None => t(cx, "cap.trigger_none").to_string(),
                 };
                 egui::ComboBox::from_id_salt("cap-trigger-line")
@@ -777,8 +788,20 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                                 })));
                             }
                         }
+                        if f.external.is_some()
+                            && ui
+                                .selectable_label(external.is_some(), t(cx, "cap.trigger_external"))
+                                .on_hover_text(t(cx, "cap.trigger_external_tip"))
+                                .clicked()
+                        {
+                            let falls = cur.as_ref().is_some_and(|x| x.kind == "fall");
+                            cmds.push(K::SetTrigger(Some(Trigger {
+                                line: EXTERNAL.into(),
+                                kind: externals[falls as usize].clone(),
+                            })));
+                        }
                     });
-                if analog {
+                if volts {
                     let mut v = s.trigger_volts.unwrap_or(0.0);
                     if s.trigger_volts.is_none() {
                         cmds.push(K::SetTriggerVolts(Some(v)));

@@ -2536,6 +2536,9 @@ pub fn probe_error(address: &str, e: Error) -> Error {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn capture_at(address: &str, req: &Request, owner: &str) -> Result<Acquired> {
     req.check()?;
+    if req.external() {
+        return Err(Error::Value("an OEP probe has no external trigger input".into()));
+    }
     let addr = address_of(address)?;
     capture_on(&addr, address, req, owner).map_err(|e| probe_error(address, e))
 }

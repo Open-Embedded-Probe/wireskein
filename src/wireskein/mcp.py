@@ -1641,7 +1641,8 @@ TOOLS: dict[str, dict] = {
               "duration": {"type": "string", "description": "stream: how long, \"2s\", \"500ms\"."},
               "segments": {"type": "integer", "minimum": 0},
               "trigger": {"type": "string", "description": "NAME:rise|fall|both|high|low, or an analog line's "
-                                                           "NAME:rise|fall|high|low:VOLTS."},
+                                                           "NAME:rise|fall|high|low:VOLTS, or EXT:rise|fall[:VOLTS] on "
+                                                           "the device's own trigger input."},
               "pretrigger": {"type": ["string", "number"], "description": "Samples kept before the trigger."},
               "soft_trigger": {"type": "string", "description": "A stream's trigger looked for on the host: "
                                "'A=rise,B=1', 'A=fall,pulse(A)>10us', 'uart(RX,115200)=0x55', "

@@ -55,6 +55,8 @@ BUILTIN = {"oep": "wireskein.sources.oep", "sigrok": "wireskein.sources.sigrok",
            "meter": "wireskein.sources.meter", "readings": "wireskein.sources.readings"}
 TRIGGERS = ("rise", "fall", "both", "high", "low")
 ANALOG_TRIGGERS = ("rise", "fall", "high", "low")   # crossing up / down, staying above / below a voltage
+EXTERNAL = "EXT"                             # a trigger on the input a device keeps for it alone: not a channel
+EXTERNAL_TRIGGERS = ("rise", "fall")
 
 
 REDUCTIONS = ("sample", "any_high", "any_low", "change_latch")   # a logic line over intervals of D samples
@@ -118,6 +120,10 @@ class Request:
                 if kind not in ANALOG_TRIGGERS or len(volts) != 1:
                     raise ValueError(f"trigger {name}:{kind}: an analog channel takes {'/'.join(ANALOG_TRIGGERS)} and "
                                      f"the volts it crosses or stays beyond ({name}:fall:2.9)")
+            elif name == EXTERNAL and name not in names:
+                if kind not in EXTERNAL_TRIGGERS:
+                    raise ValueError(f"trigger {name}:{kind}: the external trigger input takes "
+                                     f"{'/'.join(EXTERNAL_TRIGGERS)}")
             elif name not in [n for n, _ in self.channels]:
                 raise ValueError(f"trigger {name}:{kind}: no channel {name} is captured (those that are: {', '.join(names)})")
             elif kind not in TRIGGERS:

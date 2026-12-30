@@ -765,6 +765,25 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
         },
     )
     .unwrap();
+    // a trigger on a device's own input: asked of it as that, and refused by one that has none
+    let mut own = s.capture.settings.clone();
+    own.trigger = Some(Trigger {
+        line: "EXT".into(),
+        kind: "fall".into(),
+    });
+    own.trigger_volts = Some(1.5);
+    let req = wireskein_view::capture::request_of(&own, None, Lang::En).unwrap();
+    assert!(req.external());
+    assert_eq!(req.trigger, Some(("EXT".into(), "fall".into())));
+    assert_eq!(req.trigger_volts, Some(1.5));
+    let caps = &s.capture.device.as_ref().unwrap().caps;
+    let why = wireskein_view::capture::request_of(&own, Some(caps), Lang::En).and_then(|r| {
+        caps.check_field(&r).map_err(|e| wireskein_view::capture::Problem {
+            field: Field::Trigger,
+            text: e.reason,
+        })
+    });
+    assert!(why.unwrap_err().text.contains("no external trigger input"));
     // a trigger on it is a voltage crossed: the middle of a 3.3 V signal until one is given; with none, said
     cap(
         &mut s,

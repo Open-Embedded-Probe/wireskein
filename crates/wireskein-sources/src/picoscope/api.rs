@@ -171,6 +171,18 @@ impl Series {
             _ => self.later,
         }
     }
+    /// This one has an input for a trigger alone (as the guides say: the 2206 to 2208 but the B, the 3000D, the 5000
+    /// without digital lines).
+    pub(super) fn external(&self, variant: &str) -> bool {
+        match self.prefix {
+            "ps2000a" => {
+                ["2206", "2207", "2208"].iter().any(|v| variant.starts_with(v)) && variant.get(4..5) != Some("B")
+            }
+            "ps3000a" => variant.get(4..5) == Some("D"),
+            "ps5000a" => !variant.contains("MSO"),
+            _ => false,
+        }
+    }
     /// The most samples a second it streams with so many inputs on (eight digital lines are one).
     pub(super) fn streams(&self, inputs: usize) -> u64 {
         if self.first() {
@@ -179,6 +191,10 @@ impl Series {
         self.stream / inputs.max(1).next_power_of_two() as u64
     }
 }
+
+/// The trigger's own input as a source, and the volts its counts (15 bits and a sign) go to.
+pub(super) const EXTERNAL_INPUT: i32 = 4;
+pub(super) const EXTERNAL_VOLTS: f64 = 5.0;
 
 /// What the calls answer with (PicoStatus.h).
 const OK: u32 = 0;
@@ -555,7 +571,7 @@ pub(super) struct Input {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Trigger {
     None,
-    /// an analog input, the level in its own counts, and the direction
+    /// an analog input (or `EXTERNAL_INPUT`), the level in its own counts, and the direction
     Analog(i32, i16, i32),
     /// a digital line and its direction
     Digital(i32, i32),

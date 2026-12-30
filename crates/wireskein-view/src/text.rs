@@ -1088,6 +1088,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "同じ名前のチャンネルがあります",
     ),
     (
+        "cap.trigger_external",
+        "The device's trigger input (EXT)",
+        "デバイスのトリガー入力（EXT）",
+    ),
+    (
+        "cap.trigger_external_tip",
+        "A signal on the device's EXT connector starts the capture. It is not recorded, so it takes no channel",
+        "デバイスの EXT に来た信号で取り込みを始めます。記録には残らないので、チャンネルを使いません",
+    ),
+    (
         "cap.trigger_volts",
         "A trigger on an analog line needs its volts",
         "アナログチャンネルのトリガーには電圧の指定が必要です",

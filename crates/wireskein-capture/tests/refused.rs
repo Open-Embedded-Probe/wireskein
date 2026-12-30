@@ -33,6 +33,7 @@ fn caps() -> Caps {
         }),
         modes: vec![Mode::OneShot, Mode::Repeat],
         repeats_analog: false,
+        external: None,
         triggers: vec!["rise".into()],
         thresholds: Thresholds::Range {
             min: 0.0,
