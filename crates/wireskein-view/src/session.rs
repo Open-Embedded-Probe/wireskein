@@ -119,6 +119,8 @@ pub struct Unsaved {
     pub markers: bool,
     /// notes added and in no file yet (`Document::add_note_held`)
     pub notes: bool,
+    /// one captured with it moved in time, and its file does not have it yet (`Document::beside_moved`)
+    pub moved: bool,
 }
 
 /// What waits for the answer about an unsaved recording.
@@ -266,8 +268,13 @@ pub struct Session {
     pub csv_every: Option<f64>,
     /// a second recording beside the main one, aligned in time (`compare`): its lanes under the main one's
     pub reference: Option<crate::compare::Reference>,
-    /// the reference's line under the pointer (`Command::HoverReference`; `hover` holds the tick)
+    /// the recordings captured with one opened from a disk are looked for beside it (`beside::find_beside`; off: a
+    /// recording alone, as a picture or a report of one is made)
+    pub with_beside: bool,
+    /// another recording's line under the pointer (`Command::HoverReference`, `HoverBeside`; `hover` holds the tick)
     pub hover_ref: Option<usize>,
+    /// which recording's it is (`Session::other`)
+    pub hover_of: usize,
     /// the differences of the main recording and the reference, once found (a `JobKind::Compare` job, again each
     /// time either is opened or the reference aligned again; None meanwhile and without a reference)
     pub differences: Option<crate::compare::Differences>,
@@ -424,7 +431,9 @@ impl Session {
             run_sort: None,
             csv_every: None,
             reference: None,
+            with_beside: true,
             hover_ref: None,
+            hover_of: 0,
             differences: None,
             diff_tolerance_s: None,
             diff_pairs: vec![],
@@ -615,8 +624,8 @@ impl Session {
     pub fn hover_pulse(&self) -> Option<Pulse> {
         let (t, line) = self.hover?;
         if let Some(rl) = self.hover_ref {
-            // over the reference: its pulse, its ticks turned into the main one's (`Pulse::reference`)
-            let r = self.reference.as_ref()?;
+            // over another recording: its pulse, its ticks turned into the main one's (`Pulse::reference`)
+            let r = self.other(self.hover_of)?;
             let p = measure::pulse(&r.doc, rl, r.to_ref(t).floor() as Tick)?;
             let m = |x: Option<Tick>| x.map(|x| r.to_main(x as f64).round() as Tick);
             return Some(Pulse {
@@ -646,24 +655,15 @@ impl Session {
     /// The command for the pointer at tick t (of the main recording) and y of a view's lanes: `Hover` over the main
     /// one's lanes, `HoverReference` over the reference's.
     pub fn hover_at(&self, t: f64, y: f32) -> Command {
-        match self.lane_at(y) {
-            Some((lane, _))
-                if matches!(
-                    lane.kind,
-                    LaneKind::RefDigital(_)
-                        | LaneKind::RefAnalog(_)
-                        | LaneKind::RefHeader
-                        | LaneKind::RefAnn { .. }
-                        | LaneKind::RefUnread { .. }
-                ) =>
-            {
-                let line = match lane.kind {
-                    LaneKind::RefDigital(i) => Some(i),
-                    _ => None,
-                };
-                Command::HoverReference { t, line }
-            }
-            l => Command::Hover {
+        let at = self.lane_at(y);
+        let line = match at.as_ref().map(|(l, _)| &l.kind) {
+            Some(LaneKind::RefDigital { line, .. }) => Some(*line),
+            _ => None,
+        };
+        match (at.as_ref().and_then(|(l, _)| l.kind.of()), at) {
+            (Some(0), _) => Command::HoverReference { t, line },
+            (Some(of), _) => Command::HoverBeside { of, t, line },
+            (None, l) => Command::Hover {
                 t,
                 line: l.and_then(|l| l.1),
             },
@@ -745,8 +745,8 @@ impl Session {
         // main tick = offset + scale × the layer's tick
         let (l, offset, scale) = match *kind {
             LaneKind::Ann { claim, layer } => (self.analysis()?.layer(claim, layer)?, 0.0, 1.0),
-            LaneKind::RefAnn { claim, layer } => {
-                let r = self.reference.as_ref()?;
+            LaneKind::RefAnn { of, claim, layer } => {
+                let r = self.other(of)?;
                 (r.doc.analysis.as_ref()?.layer(claim, layer)?, r.offset, r.scale)
             }
             _ => return None,
@@ -1022,9 +1022,10 @@ impl Session {
                 ));
             }
         }
-        if let Some(r) = &self.reference {
-            o.reference = Some(crate::overview::RefOverview::build(r, &fit, o.width));
-        }
+        let others = self
+            .others()
+            .map(|(_, r)| crate::overview::RefOverview::build(r, &fit, o.width));
+        o.reference = others.reduce(|a, b| a.with(b));
         o.ring_kept = self.ring_kept().map(|(a, b)| (fit.x_of(a as f64), fit.x_of(b as f64)));
         // the failures of the measurements' limits, each at least a pixel (many in a pixel: one mark)
         if let Some(t) = self.measures.table.as_ref().filter(|_| self.measures.on) {
@@ -1545,7 +1546,7 @@ impl Session {
     // -----------------------------------------------------------------------------------------------------------
     // jobs
 
-    fn queue(&mut self, mut job: Job) -> JobId {
+    pub(crate) fn queue(&mut self, mut job: Job) -> JobId {
         // a reading asked for takes the place of the one before it, not yet done: were both to run, the one that ends
         // last would be what is shown (a whole recording's, after its range's)
         let reads = |k: JobKind| matches!(k, JobKind::Analysis | JobKind::Decode);
@@ -1677,7 +1678,9 @@ impl Session {
         // the reference's analysis goes to the reference, while it is still that recording
         let out = match out {
             Some(JobOutput::Analysis(a)) if !current => {
-                if let Some(r) = self.reference.as_mut().filter(|r| r.doc.generation == generation) {
+                let beside = self.doc.iter_mut().flat_map(|d| &mut d.beside);
+                let mut others = beside.chain(self.reference.as_mut());
+                if let Some(r) = others.find(|r| r.doc.generation == generation) {
                     if let Some(e) = &a.error {
                         state = JobState::Failed(e.clone());
                     }
@@ -1852,14 +1855,16 @@ impl Session {
         }
     }
 
-    /// A capture's recording opened, and the first taken beside it (`capture::Settings::also`) as the compared one.
+    /// A capture's recording opened, and under it those of the devices taken with it (`capture::Settings::also`).
     fn open_captured(&mut self, c: crate::capture::Captured) {
         self.drop_run();
+        let look = std::mem::replace(&mut self.with_beside, false);
         self.open(c.doc);
+        self.with_beside = look;
         #[cfg(feature = "native")]
-        if let Some(p) = c.beside {
+        for p in c.beside {
             let there = self.recording_at(std::path::Path::new(&p), 0);
-            if let Err(e) = there.and_then(|d| self.open_reference(d)) {
+            if let Err(e) = there.and_then(|d| self.put_beside(d)) {
                 self.push_delivery(Delivery::Failed(e));
             }
         }
@@ -1996,13 +2001,15 @@ impl Session {
         };
         let markers = keeps && d.markers.dirty;
         let notes = keeps && d.notes_dirty;
-        (capture || markers || notes).then(|| Unsaved {
+        let moved = d.beside_moved();
+        (capture || markers || notes || moved).then(|| Unsaved {
             title: d.title.clone(),
             capture,
             new_file: self.asks_path(),
             other_format: !capture && !d.in_wireskein(),
             markers,
             notes,
+            moved,
         })
     }
 
@@ -2193,14 +2200,19 @@ impl Session {
                 let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
                 // (another format would let the markers and notes go: said, and still asked)
                 let kind = crate::document::kind_by_name(std::path::Path::new(p.trim()));
-                if (c.unsaved.markers || c.unsaved.notes) && kind != wireskein_io::Kind::WireSkein {
+                if (c.unsaved.markers || c.unsaved.notes || c.unsaved.moved) && kind != wireskein_io::Kind::WireSkein {
                     return Err(crate::text::tr("save.cannot_hold", self.lang).into());
                 }
                 self.save_captured(p.trim())?;
             }
             Answer::Save { .. } => {
                 // (a capture's: a cut held in memory, given as a file)
-                if c.unsaved.markers || c.unsaved.notes || c.unsaved.capture || c.reason == Reason::Changed {
+                if c.unsaved.markers
+                    || c.unsaved.notes
+                    || c.unsaved.moved
+                    || c.unsaved.capture
+                    || c.reason == Reason::Changed
+                {
                     match self.save_markers(false)? {
                         Some(o) => saved = o,
                         None => {
@@ -2212,9 +2224,13 @@ impl Session {
                             return Ok(Outcome::None);
                         }
                     }
+                    self.save_beside()?;
                 }
             }
-            Answer::Overwrite => saved = self.save_markers(true)?.unwrap_or(Outcome::None),
+            Answer::Overwrite => {
+                saved = self.save_markers(true)?.unwrap_or(Outcome::None);
+                self.save_beside()?;
+            }
             Answer::SaveCopy { path } => saved = self.save_markers_copy(path)?,
         }
         self.confirm = None;
@@ -2337,6 +2353,7 @@ impl Session {
             other_format: false,
             markers: d.markers.dirty,
             notes: d.notes_dirty,
+            moved: d.beside_moved(),
         });
         self.confirm = Some(Confirm {
             unsaved,
@@ -2448,12 +2465,17 @@ impl Session {
     /// edits' journal: `Undo` puts it back, `Redo` the cut again (`undo::Kept::Cut`).
     fn crop(&mut self, a: Tick, b: Tick) -> Result<(), String> {
         let mut doc = self.cut_document(a, b)?;
-        doc.title = format!("{} [{}]", self.doc()?.title, crate::text::tr("range.cut", self.lang));
+        let d = self.doc()?;
+        doc.title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
+        doc.cut_at = d.cut_at + a.min(b).clamp(0, d.n_ticks);
         let state = (self.views.clone(), self.selection, self.cursors);
         self.drop_run();
         // (the journal is kept across this opening: the edits before the cut are undone after its undo)
         let edits = std::mem::take(&mut self.edits);
-        let before = self.open_inner(doc, true);
+        let mut before = self.open_inner(doc, true);
+        if let Some(b) = before.as_mut() {
+            self.bring_beside(b);
+        }
         self.edits = edits;
         if let (Some(before), Some(now)) = (before, self.doc.as_ref()) {
             self.edits.made(
@@ -2824,7 +2846,7 @@ impl Session {
         Ok(())
     }
 
-    fn cancel_where(&mut self, which: impl Fn(JobKind, u64) -> bool) {
+    pub(crate) fn cancel_where(&mut self, which: impl Fn(JobKind, u64) -> bool) {
         for e in &self.entries {
             if which(e.info.kind, e.generation) && matches!(e.info.state, JobState::Pending | JobState::Running) {
                 e.ctl.cancel();
@@ -2850,7 +2872,17 @@ impl Session {
     pub fn open(&mut self, doc: Document) {
         // a cut's recording before is another recording's now: not kept for an undo that cannot come
         self.edits.drop_cuts();
-        let _ = self.open_inner(doc, true);
+        let before = self.open_inner(doc, true);
+        self.find_beside();
+        // (the same part read again: those there before stay where nothing was found)
+        if let (Some(mut b), Some(now)) = (before, self.doc.as_ref())
+            && now.beside.is_empty()
+            && now.same_file(&b)
+            && now.capture_id == b.capture_id
+            && now.part == b.part
+        {
+            self.bring_beside(&mut b);
+        }
     }
 
     /// `open`, its jobs queued or not; the recording before given back.
@@ -3593,8 +3625,8 @@ impl Session {
         }
         let Some(d) = &self.doc else { return t };
         let within = (self.view().vp.tpp * SNAP_PX as f64).ceil().max(1.0) as Tick;
-        if let (Some(rl), Some(r)) = (self.hover_ref, &self.reference) {
-            // over a line of the reference: its nearest edge, on the main one's time
+        if let (Some(rl), Some(r)) = (self.hover_ref, self.other(self.hover_of)) {
+            // over a line of another recording: its nearest edge, on the main one's time
             let rt = r.to_ref(t as f64).round() as Tick;
             let rw = ((within as f64) / r.scale).ceil().max(1.0) as Tick;
             return measure::nearest_edge(&r.doc, Some(rl), rt, rw)
@@ -4080,6 +4112,9 @@ impl Session {
                 let seconds = r.offset_s(hz) + seconds;
                 return self.apply(C::AlignReference(crate::compare::AlignBy::Offset { seconds }));
             }
+            C::ShiftBeside { of, seconds } => self.shift_beside(of, seconds)?,
+            C::HideBesideClaim { of, claim, hidden } => self.hide_beside_claim(of, claim, hidden)?,
+            C::CloseBeside { of } => self.close_beside(of)?,
             C::SaveReferenceAlignment => {
                 let main = self.doc.as_ref().ok_or("no recording open")?;
                 let r = self.reference.as_mut();
@@ -4488,6 +4523,12 @@ impl Session {
             C::HoverReference { t, line } => {
                 self.hover = Some((t, None));
                 self.hover_ref = line.filter(|&i| self.reference.as_ref().is_some_and(|r| i < r.doc.lines.len()));
+                self.hover_of = 0;
+            }
+            C::HoverBeside { of, t, line } => {
+                self.hover = Some((t, None));
+                self.hover_ref = line.filter(|&i| self.other(of).is_some_and(|r| i < r.doc.lines.len()));
+                self.hover_of = of;
             }
             C::HoverEnd => {
                 self.hover = None;
@@ -4755,7 +4796,10 @@ impl Session {
             C::SaveMarkers if self.asks_path() => return Ok(Outcome::Ui(UiAction::SaveRecording)),
             C::SaveMarkers => {
                 return match self.save_markers(false)? {
-                    Some(o) => Ok(o),
+                    Some(o) => {
+                        self.save_beside()?;
+                        Ok(o)
+                    }
                     None => {
                         self.ask_changed(Then::Stay);
                         Ok(Outcome::None)
@@ -5853,6 +5897,17 @@ fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) -> bool 
         r.layout = fit_layout(l, &r.doc);
     }
     digital
+}
+
+/// The same of a recording captured with the main one (`Reference::captured_with`), by its own layout: a voltage that is
+/// a digital signal's is read as one, as the main one's are when it is opened.
+pub(crate) fn derive_own(r: &mut crate::compare::Reference) {
+    let l = r.layout.clone();
+    analog_maps(&l, &mut r.doc);
+    let taken = |k: &str| r.own_derived.iter().any(|x| x.from == k) || l.digital_off.iter().any(|x| x == k);
+    let auto = r.doc.auto_derived(taken);
+    r.own_derived.extend(auto);
+    derive_reference(&l, r);
 }
 
 /// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).

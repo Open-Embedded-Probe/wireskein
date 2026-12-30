@@ -175,7 +175,13 @@ Two devices or more can be captured together, for example to see a board's curre
 2. Choose the device you mainly look at, set it up, and give a `.wireskein` file in *Write to* (*All settings…*, *More settings*).
 3. Below it, in *At the same time*, tick the preset of step 1, and capture.
 
-Each device gets a file of its own: with `run.wireskein`, a PPK2's is `run.ppk2.wireskein` beside it. At the end the main device's recording opens, and that of the first preset is under it as the compared recording (§5.8). The computer's clock has lined them up, which may be off by a few milliseconds to some tens of them. Drag the compared recording's header to put it right, by a peak both have for example. With more devices, *Compare with this one* in the capture settings, below the capture's result, puts another of them there.
+Each device gets a file of its own: with `run.wireskein`, a PPK2's is `run.ppk2.wireskein` beside it. At the end the main device's recording opens, and under it, on the same time axis, every recording captured with it, however many. Each has a band with its name (its header), and zooming and the cursors work across all of them.
+
+- **To put one right**: the computer's clock has lined them up, which may be off by a few milliseconds to some tens of them. Drag the header of the one that is off to the left or right, by a peak both have for example. Each moves on its own. Ctrl+S keeps the place in that recording's file.
+- **To open them later**: open the main device's file (`run.wireskein`), and the others beside it come with it. Leave the files in the same folder.
+- **To put one away**: *Stop showing it*, under its name in the *Results* panel. Its file stays.
+
+No differences are looked for, since each device took lines of its own. To compare two recordings of the same signals, see §5.8.
 
 A preset that streams with no length given ends when the main device does. If one of the devices does not open, none is captured. If one fails on the way, the others' recordings are kept.
 

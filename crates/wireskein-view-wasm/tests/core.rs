@@ -518,7 +518,7 @@ fn a_recording_compared_from_its_bytes() {
     let lanes = c.s.lanes();
     let k = lanes
         .iter()
-        .position(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefDigital(_)))
+        .position(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefDigital { .. }))
         .expect("a line of the reference");
     let top: f32 = lanes.iter().take(k).map(|l| l.height).sum();
     let y = lt + (top + lanes[k].height / 2.0) as f64;
@@ -540,7 +540,7 @@ fn a_recording_compared_from_its_bytes() {
     let lanes = c.s.lanes();
     let k = lanes
         .iter()
-        .position(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefHeader))
+        .position(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefHeader { .. }))
         .expect("the reference's header");
     let top: f32 = lanes.iter().take(k).map(|l| l.height).sum();
     let y = lt + (top + lanes[k].height / 2.0) as f64;

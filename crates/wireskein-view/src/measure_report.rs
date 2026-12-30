@@ -218,6 +218,7 @@ fn over(r: &Request, mut doc: crate::document::Document, (a, b): (crate::Tick, c
     for p in &r.providers {
         s.measures.providers.add(p.clone());
     }
+    s.with_beside = false;
     s.open(doc);
     while s.step_jobs(1 << 14) {}
     if b <= a {

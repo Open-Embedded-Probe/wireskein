@@ -563,11 +563,23 @@ impl Session {
         let out = self.scene_of(&doc, axis, view, char_px);
         self.doc = Some(doc);
         let mut out = out?;
-        // the reference's lanes under the main one's, on the main one's time
+        // the other recordings' lanes under the main one's, on the main one's time
+        let beside = self
+            .doc
+            .as_mut()
+            .map(|d| std::mem::take(&mut d.beside))
+            .unwrap_or_default();
+        for (k, r) in beside.iter().enumerate() {
+            self.reference_lanes(k + 1, r, &mut out, char_px);
+        }
+        if let Some(d) = self.doc.as_mut() {
+            d.beside = beside;
+        }
         if let Some(r) = self.reference.take() {
-            self.reference_lanes(&r, &mut out, char_px);
+            self.reference_lanes(0, &r, &mut out, char_px);
             self.reference = Some(r);
         }
+        name_markers(&mut out.ref_markers, char_px);
         self.tiles.sweep(2);
         let vp = out.viewport;
         let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(0);
@@ -677,9 +689,9 @@ impl Session {
                     }
                 }
                 // the reference's lanes are put under these by `reference_lanes`
-                LaneKind::RefHeader
-                | LaneKind::RefDigital(_)
-                | LaneKind::RefAnalog(_)
+                LaneKind::RefHeader { .. }
+                | LaneKind::RefDigital { .. }
+                | LaneKind::RefAnalog { .. }
                 | LaneKind::RefAnn { .. }
                 | LaneKind::RefUnread { .. } => continue,
                 LaneKind::Unread { claim } => {
@@ -869,64 +881,48 @@ impl Session {
         Some(ChosenShape { x0, x1, lanes: rows })
     }
 
-    /// The reference's header (its title, how it is aligned, where its tick 0 falls), in the session's language.
-    fn reference_header(&self) -> Option<Lane> {
-        let r = self.reference.as_ref()?;
-        Some(header_of(r, self.lang, self.doc.as_ref().map(|d| d.tick_hz)))
-    }
-
-    /// Every lane of a view top to bottom: the main recording's, then the reference's header and lines.
-    pub fn lanes(&self) -> Vec<Lane> {
-        let Some(doc) = self.doc.as_ref() else { return vec![] };
-        let mut v = self.layout.lanes(doc);
-        if let (Some(h), Some(r)) = (self.reference_header(), &self.reference) {
-            v.push(h);
-            v.extend(crate::compare::lanes(r));
-        }
-        if let Some(r) = &self.reference {
-            crate::lane_info::label_made_ref(&mut v, r, &self.layout, self.lang);
-        }
-        let r = self.reference.as_ref().map(|r| &r.doc);
-        let hz = (Some(doc.tick_hz), r.map(|d| d.tick_hz));
-        let r = r.and_then(|d| d.analysis.as_ref());
-        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), r, hz, &self.layout, self.lang);
-        crate::lane_info::label_made(&mut v, doc, &self.layout, self.lang);
+    /// Another recording's lanes, top to bottom: its header (its title, how it is aligned, where its tick 0 falls),
+    /// then its lines and what was read on them, labelled in the session's language.
+    fn other_lanes(&self, of: usize, r: &crate::compare::Reference) -> Vec<Lane> {
+        let mut v = vec![header_of(of, r, self.lang, self.doc.as_ref().map(|d| d.tick_hz))];
+        v.extend(crate::compare::lanes(of, r));
+        let layout = if of == 0 { &self.layout } else { &r.layout };
+        let hz = (None, Some(r.doc.tick_hz));
+        crate::lane_info::label_lanes(&mut v, None, r.doc.analysis.as_ref(), hz, layout, self.lang);
+        crate::lane_info::label_made_ref(&mut v, r, layout, self.lang);
         v
     }
 
-    /// The reference's lanes put under the scene's (its lines read at the reference's view of the same pixels).
-    fn reference_lanes(&mut self, r: &crate::compare::Reference, out: &mut Scene, char_px: f32) {
+    /// Every lane of a view top to bottom: the main recording's, then each other's header and lines.
+    pub fn lanes(&self) -> Vec<Lane> {
+        let Some(doc) = self.doc.as_ref() else { return vec![] };
+        let mut v = self.layout.lanes(doc);
+        let hz = (Some(doc.tick_hz), None);
+        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), None, hz, &self.layout, self.lang);
+        crate::lane_info::label_made(&mut v, doc, &self.layout, self.lang);
+        for (of, r) in self.others() {
+            v.extend(self.other_lanes(of, r));
+        }
+        v
+    }
+
+    /// Another recording's lanes put under the scene's (its lines read at its own view of the same pixels).
+    fn reference_lanes(&mut self, of: usize, r: &crate::compare::Reference, out: &mut Scene, char_px: f32) {
         let rvp = r.viewport(&out.viewport);
         let mut y = out.height;
-        let header = header_of(r, self.lang, self.doc.as_ref().map(|d| d.tick_hz));
-        let h = header.height;
-        out.lanes.push(LaneScene {
-            lane: header,
-            y,
-            content: LaneContent::Group { collapsed: false },
-        });
-        y += h;
-        let mut lanes = crate::compare::lanes(r);
-        crate::lane_info::label_lanes(
-            &mut lanes,
-            None,
-            r.doc.analysis.as_ref(),
-            (None, Some(r.doc.tick_hz)),
-            &self.layout,
-            self.lang,
-        );
-        crate::lane_info::label_made_ref(&mut lanes, r, &self.layout, self.lang);
-        for lane in lanes {
+        for lane in self.other_lanes(of, r) {
             let h = lane.height;
             let content = match lane.kind {
-                LaneKind::RefDigital(i) => {
+                LaneKind::RefHeader { .. } => LaneContent::Group { collapsed: false },
+                LaneKind::RefDigital { line: i, .. } => {
                     LaneContent::Digital(digital_lane(self, r.doc.generation, i, &rvp, &r.doc, 0))
                 }
-                LaneKind::RefAnalog(i) => {
-                    // as the main one's line of the same name: its probe, offset and unit (`analog_maps`), its
-                    // vertical scale
+                LaneKind::RefAnalog { line: i, .. } => {
+                    // the compared one's as the main one's line of the same name: its probe, offset and unit
+                    // (`analog_maps`), its vertical scale; another device's as its own
                     let a = &r.doc.analog[i];
-                    let (min, max) = match self.layout.style(&a.name).and_then(|c| c.range) {
+                    let layout = if of == 0 { &self.layout } else { &r.layout };
+                    let (min, max) = match layout.style(&a.name).and_then(|c| c.range) {
                         Some([lo, hi]) => (lo as f32, hi as f32),
                         None => a.scale(),
                     };
@@ -940,13 +936,13 @@ impl Session {
                 }
                 // its analysis's annotations, read at the reference's view of the same pixels (read only: no hit, no
                 // item chosen)
-                LaneKind::RefAnn { claim, layer } => {
+                LaneKind::RefAnn { claim, layer, .. } => {
                     let Some(l) = r.doc.analysis.as_ref().and_then(|a| a.layer(claim, layer)) else {
                         continue;
                     };
                     ann_content(l, &rvp, char_px, |_| (false, false))
                 }
-                LaneKind::RefUnread { claim } => {
+                LaneKind::RefUnread { claim, .. } => {
                     let Some(u) = r
                         .doc
                         .analysis
@@ -966,27 +962,22 @@ impl Session {
         out.height = y;
         // its markers, on the main one's time (read only: drawn apart from the main one's, never dragged)
         let vp = out.viewport;
-        out.ref_markers = r
-            .doc
-            .markers
-            .iter()
-            .filter_map(|m| {
-                let (a, b) = m.range();
-                let (x0, x1) = (vp.x_of(r.to_main(a as f64)), vp.x_of(r.to_main(b as f64)));
-                (x1 >= 0.0 && x0 <= vp.width).then(|| MarkerShape {
-                    id: m.id,
-                    x0,
-                    x1,
-                    name: m.name.clone(),
-                    color: m.color,
-                    zero: false,
-                    label: String::new(),
-                    label_x: 0.0,
-                    spans: vec![],
-                })
+        let theirs = r.doc.markers.iter().filter_map(|m| {
+            let (a, b) = m.range();
+            let (x0, x1) = (vp.x_of(r.to_main(a as f64)), vp.x_of(r.to_main(b as f64)));
+            (x1 >= 0.0 && x0 <= vp.width).then(|| MarkerShape {
+                id: m.id,
+                x0,
+                x1,
+                name: m.name.clone(),
+                color: m.color,
+                zero: false,
+                label: String::new(),
+                label_x: 0.0,
+                spans: vec![],
             })
-            .collect();
-        name_markers(&mut out.ref_markers, char_px);
+        });
+        out.ref_markers.extend(theirs);
     }
 
     /// What of view `id`'s lanes is out of sight when the frontend shows them `room` high: how many above and
@@ -1185,17 +1176,20 @@ impl Session {
     }
 }
 
-/// A reference's header lane: its title, how it is aligned and where its tick 0 falls on the main one's time
+/// Another recording's header lane: its title, how it is aligned and where its tick 0 falls on the main one's time
 /// (`main_hz`: the main's ticks a second).
-fn header_of(r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Option<f64>) -> Lane {
+fn header_of(of: usize, r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Option<f64>) -> Lane {
+    let what = match of {
+        0 => format!("{} ", crate::text::tr("ref.title", lang)),
+        _ => String::new(),
+    };
     let axis = crate::time::TimeAxis::new(main_hz.unwrap_or(r.doc.tick_hz));
     let sign = if r.offset < 0.0 { "−" } else { "+" };
     Lane {
-        kind: LaneKind::RefHeader,
+        kind: LaneKind::RefHeader { of },
         height: crate::layout::GROUP_H,
         label: format!(
-            "{} {} · {} · {sign}{}",
-            crate::text::tr("ref.title", lang),
+            "{what}{} · {} · {sign}{}",
             r.doc.title,
             crate::text::tr(r.by.text_key(), lang),
             axis.duration(r.offset.abs()),

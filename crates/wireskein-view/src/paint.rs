@@ -1190,7 +1190,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                 }
             }
             // the compared recording's annotations: its claim's verdict from its own analysis
-            (LaneKind::RefAnn { claim, .. }, _) => {
+            (LaneKind::RefAnn { of, claim, .. }, _) => {
                 let name = if l.lane.head {
                     l.lane.label.clone()
                 } else {
@@ -1210,7 +1210,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     );
                 }
                 if l.lane.head
-                    && let Some(cl) = s.reference_analysis().and_then(|an| an.claims.get(*claim))
+                    && let Some(cl) = s.other(*of).and_then(|r| r.doc.analysis.as_ref()?.claims.get(*claim))
                 {
                     let v = verdict(cl.verdict.status());
                     p.with_clip(label_clip, |p| p.rect(3.5, cy - 3.5, 10.5, cy + 3.5, v, 1.0));
@@ -1218,7 +1218,7 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
             }
             (LaneKind::Unread { .. } | LaneKind::RefUnread { .. }, _) => {}
             // the compared recording's header: a rule over its lanes, its title and alignment across the plot
-            (LaneKind::RefHeader, _) => {
+            (LaneKind::RefHeader { .. }, _) => {
                 p.with_clip(lanes_clip, |p| p.rect(0.0, top, w, top + 1.5, theme(pal::ACCENT), 1.0));
                 p.text(
                     plot_l + 4.0,

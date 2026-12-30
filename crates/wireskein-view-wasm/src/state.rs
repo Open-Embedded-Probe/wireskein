@@ -99,12 +99,15 @@ fn measure(s: &Session) -> Value {
     let axis = s.axis();
     let hz = d.tick_hz;
     let pointer = s.hover_pulse().map(|p| {
-        // a line of the compared recording (its index there), or of the main one
+        // a line of another recording (its index there), or of the main one
         let name = if p.reference {
-            s.reference
-                .as_ref()
-                .and_then(|r| r.doc.lines.get(p.line))
-                .map(|l| format!("{} {}", tr(s, "ref.title"), l.name))
+            s.other(s.hover_of).and_then(|r| {
+                let l = r.doc.lines.get(p.line)?;
+                Some(match s.hover_of {
+                    0 => format!("{} {}", tr(s, "ref.title"), l.name),
+                    _ => format!("{} {}", r.doc.title, l.name),
+                })
+            })
         } else {
             d.lines.get(p.line).map(|l| l.name.clone())
         };

@@ -440,7 +440,7 @@ pub struct Settings {
     /// the pass conditions the result is judged by (kept in the recording)
     pub conditions: crate::plan::Conditions,
     /// other devices taken at the same time, each by its preset's name: each into a file of its own beside `save_to`,
-    /// laid onto this one's time by the clock, the first of them opened as the compared recording
+    /// laid onto this one's time by the clock, all of them shown under it
     pub also: Vec<String>,
 }
 
@@ -924,8 +924,8 @@ impl ProgressView {
 pub struct Captured {
     pub doc: Document,
     pub saved: Option<String>,
-    /// the first recording taken beside it (`Settings::also`), for the session to open as the compared one
-    pub beside: Option<String>,
+    /// the recordings taken beside it (`Settings::also`), for the session to show under it
+    pub beside: Vec<String>,
 }
 
 /// How a device taken at the same time went (`Settings::also`).
@@ -1048,7 +1048,7 @@ impl CaptureTask {
                     // what the form asked: the analysis's hints and the pass conditions, as the file keeps them
                     c.doc.view_hints = view.0.clone();
                     c.doc.view_conditions = view.1;
-                    c.beside = beside.iter().find_map(|b| b.path.clone());
+                    c.beside = beside.iter().filter_map(|b| b.path.clone()).collect();
                     c
                 });
                 TaskOut::Captured(kept, beside)
@@ -1178,7 +1178,7 @@ fn kept(
                 Ok(Captured {
                     doc,
                     saved: Some(path.into()),
-                    beside: None,
+                    beside: vec![],
                 })
             }
             #[cfg(not(feature = "native"))]
@@ -1196,7 +1196,7 @@ fn kept(
             Ok(Captured {
                 doc,
                 saved: None,
-                beside: None,
+                beside: vec![],
             })
         }
         None => {
@@ -1204,7 +1204,7 @@ fn kept(
             Ok(Captured {
                 doc,
                 saved: None,
-                beside: None,
+                beside: vec![],
             })
         }
     }

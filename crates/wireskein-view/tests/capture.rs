@@ -1220,11 +1220,13 @@ fn capture_is_greyed_with_why_the_trigger_has_every_line_and_the_demo_is_one_pre
 }
 
 /// Other devices taken at the same time, each a preset: a file of its own beside the main one's, laid onto its time,
-/// the first opened as the compared recording.
+/// every one of them shown under it.
 #[cfg(feature = "native")]
 #[test]
 fn another_device_at_the_same_time() {
     use wireskein_view::compare::AlignBy;
+    use wireskein_view::layout::LaneKind;
+    use wireskein_view::session::Answer;
     let dir = scratch("also");
     let mut s = session();
     let preset = |s: &mut Session, source: &str, name: &str| {
@@ -1235,7 +1237,8 @@ fn another_device_at_the_same_time() {
         cap(s, K::SavePreset(name.into())).unwrap();
     };
     preset(&mut s, "demo:?lines=8&pace=fast", "other");
-    preset(&mut s, "demo:counter?lines=8&chunk=1024&drop=3", "loses");
+    // (at once: it has lost data before the main one ends, which ends it too)
+    preset(&mut s, "demo:counter?lines=8&chunk=1024&drop=3&pace=fast", "loses");
     preset(&mut s, "demo:counter?lines=8&pace=fast", "same");
     let refused = |s: &mut Session, also: &[&str], file: &std::path::Path| {
         cap(s, K::SetSaveTo(file.to_string_lossy().into())).unwrap();
@@ -1277,9 +1280,95 @@ fn another_device_at_the_same_time() {
     assert_eq!(r.beside[1].path, at("run.demo-2.wireskein"));
     assert!(r.beside[1].why.is_some());
     assert_eq!(s.doc.as_ref().unwrap().title, "run.wireskein");
-    let c = s.reference.as_ref().unwrap();
-    assert_eq!((c.doc.title.as_str(), &c.by), ("run.demo.wireskein", &AlignBy::File));
-    assert_eq!(c.doc.n_ticks, 20_000);
+    // (none of them is a compared one, with differences to look for)
+    assert!(s.reference.is_none());
+    let shown = |s: &Session| -> Vec<(String, AlignBy, f64)> {
+        let all = s.doc.iter().flat_map(|d| &d.beside);
+        all.map(|r| (r.doc.title.clone(), r.by.clone(), r.offset)).collect()
+    };
+    let all = shown(&s);
+    let titles: Vec<&str> = all.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(titles, ["run.demo.wireskein", "run.demo-2.wireskein"]);
+    assert!(all.iter().all(|a| a.1 == AlignBy::File));
+    assert_eq!(s.other(1).unwrap().doc.n_ticks, 20_000);
+    let of = |s: &Session| -> Vec<usize> {
+        let lanes = s.lanes();
+        let of = lanes.iter().filter_map(|l| match l.kind {
+            LaneKind::RefHeader { of } => Some(of),
+            _ => None,
+        });
+        of.collect()
+    };
+    assert_eq!(of(&s), [1, 2]);
+    assert!(
+        s.lanes()
+            .iter()
+            .any(|l| matches!(l.kind, LaneKind::RefDigital { of: 2, .. }))
+    );
+
+    // one moved by hand: alone, unsaved, and kept in its file by a save
+    assert!(s.unsaved().is_none());
+    let hz = s.doc.as_ref().unwrap().tick_hz;
+    s.apply(Command::ShiftBeside { of: 2, seconds: 0.001 }).unwrap();
+    let moved = shown(&s);
+    assert_eq!(moved[0], all[0]);
+    assert!((moved[1].2 - all[1].2 - 0.001 * hz).abs() < 1e-6 * hz);
+    assert!(s.unsaved().is_some_and(|u| u.moved && !u.markers));
+    // (gone with the recording cut, and back with it)
+    let n = s.doc.as_ref().unwrap().n_ticks;
+    s.apply(Command::SelectRange { t0: n / 4, t1: n / 2 }).unwrap();
+    s.apply(Command::CropToRange).unwrap();
+    let cut = shown(&s);
+    assert_eq!(cut.len(), 2);
+    assert!((moved[1].2 - cut[1].2 - (n / 4) as f64).abs() < 1e-6);
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(shown(&s), moved);
+    s.apply(Command::SaveMarkers).unwrap();
+    assert!(s.unsaved().is_none());
+
+    // the first's file opened again brings them all, where they were left; one put away stays on the disk
+    let open_run = |s: &mut Session| {
+        s.apply(Command::OpenPath {
+            path: run.to_string_lossy().into(),
+            part: 0,
+        })
+        .map(|_| ())
+    };
+    let mut later = session();
+    later.ask_unsaved = true;
+    open_run(&mut later).unwrap();
+    let there = shown(&later);
+    assert_eq!(there.len(), 2);
+    let by_name = |v: &[(String, AlignBy, f64)], n: &str| v.iter().find(|a| a.0 == n).unwrap().2;
+    for n in titles {
+        assert!((by_name(&there, n) - by_name(&moved, n)).abs() < 1.0, "{n}");
+    }
+    later.apply(Command::CloseBeside { of: 1 }).unwrap();
+    assert_eq!(shown(&later).len(), 1);
+    assert!(later.apply(Command::CloseBeside { of: 2 }).is_err());
+    assert!(dir.join("run.demo.wireskein").exists() && dir.join("run.demo-2.wireskein").exists());
+    // saved also where it is asked before the recording is let go
+    later.apply(Command::ShiftBeside { of: 1, seconds: 0.5 }).unwrap();
+    let left = shown(&later).remove(0);
+    later.apply(Command::Close).unwrap();
+    assert!(later.confirm().is_some());
+    later.apply(Command::Unsaved(Answer::Save { path: None })).unwrap();
+    assert!(later.doc.is_none());
+    open_run(&mut later).unwrap();
+    assert!((by_name(&shown(&later), &left.0) - left.2).abs() < 1.0);
+    // a file of that name aligned to another recording is not one of them, nor is one with no alignment
+    std::fs::copy(&run, dir.join("run.copy.wireskein")).unwrap();
+    std::fs::copy(dir.join("run.demo.wireskein"), dir.join("solo.demo.wireskein")).unwrap();
+    std::fs::copy(dir.join("run.demo-2.wireskein"), dir.join("solo.wireskein")).unwrap();
+    open_run(&mut later).unwrap();
+    assert_eq!(shown(&later).len(), 2);
+    later
+        .apply(Command::OpenPath {
+            path: dir.join("solo.wireskein").to_string_lossy().into(),
+            part: 0,
+        })
+        .unwrap();
+    assert!(shown(&later).is_empty());
 
     // one that does not open: none is taken, and why is said
     cap(&mut s, K::RemovePreset("loses".into())).unwrap();

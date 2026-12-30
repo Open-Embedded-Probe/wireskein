@@ -139,6 +139,7 @@ pub fn file(r: &Request) -> Result<String, String> {
     }
     let mut s = Session::new();
     s.lang = r.lang;
+    s.with_beside = false;
     s.open(doc);
     while s.step_jobs(1 << 14) {}
     if !r.lines.is_empty() {

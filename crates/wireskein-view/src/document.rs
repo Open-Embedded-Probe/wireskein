@@ -132,6 +132,10 @@ pub struct Document {
     pub total_edges: u64,
     /// unique to this opening (jobs made for it tell it apart from a later one)
     pub generation: u64,
+    /// the recordings of the devices captured with it, shown under it (`beside`)
+    pub beside: Vec<crate::compare::Reference>,
+    /// the tick of the recording it was cut from where it begins (0: not cut)
+    pub(crate) cut_at: Tick,
     /// how many times its math or derived lines were made again (`lines_id`)
     pub(crate) remade: u64,
     /// the channel layout kept in the file (`view/layout.json`, wireskein-format §5.5), as the viewer wrote it
@@ -364,6 +368,8 @@ impl Document {
             analysis: None,
             total_edges: total,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            beside: vec![],
+            cut_at: 0,
             remade: 0,
         })
     }
@@ -592,6 +598,8 @@ impl Document {
             analysis: None,
             total_edges: changes,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            beside: vec![],
+            cut_at: 0,
             remade: 0,
             view_layout: None,
             view_hints: None,

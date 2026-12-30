@@ -840,7 +840,7 @@ fn a_recording_compared_under_the_main_one() {
     let r = s.reference.as_ref().expect("the reference open");
     // a made-up recording has no clock: no offset, by hand from there
     assert_eq!(r.by, AlignBy::Offset { seconds: 0.0 });
-    assert!(s.lanes().iter().any(|l| l.kind == LaneKind::RefHeader));
+    assert!(s.lanes().iter().any(|l| l.kind == LaneKind::RefHeader { of: 0 }));
     let n = r.doc.lines.len();
     assert!(n > 0);
     // the pointer over its line, cursors across both, aligned by hand: drawn in both languages

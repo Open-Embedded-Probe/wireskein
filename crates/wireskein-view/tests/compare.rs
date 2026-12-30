@@ -133,9 +133,9 @@ fn a_reference_aligned_by_the_probe_clock_drawn_under_the_main_one() {
     let sc = s.scene(V, 7.0).unwrap();
     assert_eq!(sc.lanes.len(), main_lanes + 3);
     let (hd, q) = (&sc.lanes[main_lanes], &sc.lanes[main_lanes + 1]);
-    assert_eq!(hd.lane.kind, LaneKind::RefHeader);
+    assert_eq!(hd.lane.kind, LaneKind::RefHeader { of: 0 });
     assert!(hd.lane.label.contains("ref.wireskein"), "{}", hd.lane.label);
-    assert_eq!(q.lane.kind, LaneKind::RefDigital(0));
+    assert_eq!(q.lane.kind, LaneKind::RefDigital { of: 0, line: 0 });
     assert!(q.y >= hd.y + hd.lane.height);
     assert!((sc.height - (q.y + 2.0 * q.lane.height)).abs() < 1e-3);
     // the reference's pulse where the main one's ticks 3000..3040 are: 100 ticks a pixel, so pixel 30
@@ -175,7 +175,7 @@ fn the_pointer_and_the_cursors_across_both() {
     let q = sc
         .lanes
         .iter()
-        .find(|l| l.lane.kind == LaneKind::RefDigital(0))
+        .find(|l| l.lane.kind == LaneKind::RefDigital { of: 0, line: 0 })
         .unwrap();
     // the pointer over the reference's line: HoverReference, its pulse on the main one's time
     let cmd = s.hover_at(3010.0, q.y + 2.0);
@@ -820,12 +820,24 @@ fn the_reference_markers_and_analysis_drawn_on_the_main_time() {
     let kinds: Vec<&LaneKind> = sc.lanes.iter().map(|l| &l.lane.kind).collect();
     let first_ref_ann = kinds
         .iter()
-        .position(|k| matches!(k, LaneKind::RefAnn { claim: 0, layer: 0 }))
+        .position(|k| {
+            matches!(
+                k,
+                LaneKind::RefAnn {
+                    of: 0,
+                    claim: 0,
+                    layer: 0
+                }
+            )
+        })
         .expect("its annotations");
     let anchor = s.reference_analysis().unwrap().claims[0].anchor.clone().unwrap();
     let anchor = s.reference.as_ref().unwrap().doc.line_index(&anchor).unwrap();
-    let anchor_lane = kinds.iter().position(|k| **k == LaneKind::RefDigital(anchor)).unwrap();
-    let header = kinds.iter().position(|k| **k == LaneKind::RefHeader).unwrap();
+    let anchor_lane = kinds
+        .iter()
+        .position(|k| **k == LaneKind::RefDigital { of: 0, line: anchor })
+        .unwrap();
+    let header = kinds.iter().position(|k| **k == LaneKind::RefHeader { of: 0 }).unwrap();
     assert!(header < anchor_lane && anchor_lane < first_ref_ann);
     assert!(kinds[..header].iter().all(|k| !matches!(k, LaneKind::RefAnn { .. })));
     // the same item, `off` ticks later on the main time, read only
@@ -836,7 +848,11 @@ fn the_reference_markers_and_analysis_drawn_on_the_main_time() {
         }
     };
     let mine = boxes(&LaneKind::Ann { claim: 0, layer: 0 });
-    let ref_boxes = boxes(&LaneKind::RefAnn { claim: 0, layer: 0 });
+    let ref_boxes = boxes(&LaneKind::RefAnn {
+        of: 0,
+        claim: 0,
+        layer: 0,
+    });
     let a = mine.iter().find(|b| b.row == Some(0)).unwrap();
     let b = ref_boxes.iter().find(|b| b.row == Some(0)).unwrap();
     let shift = (off / vp.tpp) as f32;
@@ -975,7 +991,7 @@ fn a_references_analog_line_shown_as_the_main_ones_of_the_same_name() {
     let lane = sc
         .lanes
         .iter()
-        .find(|l| matches!(l.lane.kind, LaneKind::RefAnalog(_)) && l.lane.label.contains("vbus"))
+        .find(|l| matches!(l.lane.kind, LaneKind::RefAnalog { .. }) && l.lane.label.contains("vbus"))
         .unwrap();
     match &lane.content {
         LaneContent::Analog { min, max, unit, .. } => {
@@ -1040,7 +1056,7 @@ fn a_references_math_lines_the_main_ones_or_its_own() {
         let sc = s.scene(V, 7.0).unwrap();
         sc.lanes
             .iter()
-            .filter(|l| matches!(l.lane.kind, LaneKind::RefAnalog(_)))
+            .filter(|l| matches!(l.lane.kind, LaneKind::RefAnalog { .. }))
             .map(|l| l.lane.label.clone())
             .collect()
     };
@@ -1134,7 +1150,7 @@ fn a_references_threshold_lines_the_main_ones_or_its_own() {
         let sc = s.scene(V, 7.0).unwrap();
         sc.lanes
             .iter()
-            .filter(|l| matches!(l.lane.kind, LaneKind::RefDigital(_)))
+            .filter(|l| matches!(l.lane.kind, LaneKind::RefDigital { .. }))
             .map(|l| l.lane.label.clone())
             .collect()
     };

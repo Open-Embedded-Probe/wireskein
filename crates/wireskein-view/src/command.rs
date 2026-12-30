@@ -259,6 +259,22 @@ pub enum Command {
     ShiftReference {
         seconds: f64,
     },
+    /// a recording captured with the open one (`beside`; `of`: from 1, as `Session::other` calls it) moved by hand, so
+    /// much later than it is now (seconds; below 0: earlier); where it is goes into its file with `SaveMarkers`
+    ShiftBeside {
+        of: usize,
+        seconds: f64,
+    },
+    /// a bus found in it shown on the waveform or not
+    HideBesideClaim {
+        of: usize,
+        claim: usize,
+        hidden: bool,
+    },
+    /// it is shown no more (its file stays)
+    CloseBeside {
+        of: usize,
+    },
     /// how the reference is aligned kept in its file (`attach/alignment.json`), for when both are opened again
     SaveReferenceAlignment,
     /// how long the main recording and the reference may disagree on a line before it is a difference, in seconds
@@ -399,6 +415,12 @@ pub enum Command {
     },
     /// the pointer over the reference recording's lanes at tick t of the main one (over its line `line`, or not)
     HoverReference {
+        t: f64,
+        line: Option<usize>,
+    },
+    /// the same over a recording captured with it (`of`: from 1)
+    HoverBeside {
+        of: usize,
         t: f64,
         line: Option<usize>,
     },

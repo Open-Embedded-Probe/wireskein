@@ -105,6 +105,14 @@ impl Reference {
             derived_own: false,
         }
     }
+    /// One captured with the main recording (`beside`): its lines as its own file has them, a voltage that is a digital
+    /// signal's read as one.
+    pub fn captured_with(doc: Document) -> Reference {
+        let mut r = Reference::new(doc);
+        (r.math_own, r.derived_own) = (true, true);
+        crate::session::derive_own(&mut r);
+        r
+    }
     /// What its threshold lines are made by (`derived_own`): its own file's definitions, else the main one's.
     pub fn derived<'a>(&'a self, main: &'a Layout) -> &'a [crate::derived::Derived] {
         if self.derived_own {
@@ -256,7 +264,7 @@ fn file_alignment(main: &Document, r: &Document) -> Option<(f64, f64, AlignBy)> 
 /// The reference's lines and analog channels as the scene's lanes take them, in its layout's order; under each line
 /// the annotation layers of the reference's claims read on it (its analysis, `Reference::doc`'s), then those of the
 /// claims anchored on no line shown (as `Layout::lanes` puts the main recording's).
-pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
+pub(crate) fn lanes(of: usize, r: &Reference) -> Vec<crate::layout::Lane> {
     use crate::layout::{ANN_H, Lane, LaneKind, RowKey, UNREAD_H};
     let claims = r.doc.analysis.as_ref().map(|a| &a.claims[..]).unwrap_or(&[]);
     let shown = |ci: usize| !r.layout.hidden_claims.contains(&ci);
@@ -265,7 +273,11 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
         let c = &claims[ci];
         for li in 0..c.layers.len().min(r.layout.ann_layers.max(1)) {
             out.push(Lane {
-                kind: LaneKind::RefAnn { claim: ci, layer: li },
+                kind: LaneKind::RefAnn {
+                    of,
+                    claim: ci,
+                    layer: li,
+                },
                 height: ANN_H,
                 label: format!("{} {}", c.protocol, c.layers[li].name),
                 color: ann_color,
@@ -278,7 +290,7 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
         }
         if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
             out.push(Lane {
-                kind: LaneKind::RefUnread { claim: ci },
+                kind: LaneKind::RefUnread { of, claim: ci },
                 height: UNREAD_H,
                 label: String::new(),
                 color: ann_color,
@@ -303,13 +315,13 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
                 .analog
                 .iter()
                 .position(|a| a.name == *key)
-                .map(LaneKind::RefAnalog)
+                .map(|line| LaneKind::RefAnalog { of, line })
         } else {
-            r.doc.line_index(key).map(LaneKind::RefDigital)
+            r.doc.line_index(key).map(|line| LaneKind::RefDigital { of, line })
         };
         let Some(kind) = kind else { continue };
         let line = match kind {
-            LaneKind::RefDigital(i) => Some(i),
+            LaneKind::RefDigital { line, .. } => Some(line),
             _ => None,
         };
         out.push(Lane {

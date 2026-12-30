@@ -214,16 +214,31 @@ pub enum LaneKind {
     Ann { claim: usize, layer: usize },
     /// what a claim's lines did that it did not read
     Unread { claim: usize },
-    /// the reference recording's header (`compare`): its title and how it is aligned
-    RefHeader,
-    /// a digital line of the reference recording: its index there
-    RefDigital(usize),
-    /// an analog channel of the reference recording: its index there
-    RefAnalog(usize),
-    /// a layer of annotations of a claim of the reference's analysis (read only; on the main one's time)
-    RefAnn { claim: usize, layer: usize },
-    /// what a claim of the reference's analysis did not read
-    RefUnread { claim: usize },
+    /// another recording's header (`of`: which, as `Session::other` calls it - 0 the compared one, from 1 those
+    /// captured with the open one): its title and how it is aligned
+    RefHeader { of: usize },
+    /// a digital line of another recording: its index there
+    RefDigital { of: usize, line: usize },
+    /// an analog channel of another recording: its index there
+    RefAnalog { of: usize, line: usize },
+    /// a layer of annotations of a claim of another recording's analysis (read only; on the main one's time)
+    RefAnn { of: usize, claim: usize, layer: usize },
+    /// what a claim of another recording's analysis did not read
+    RefUnread { of: usize, claim: usize },
+}
+
+impl LaneKind {
+    /// The other recording it is of, if it is of one (`Session::other`).
+    pub fn of(&self) -> Option<usize> {
+        match *self {
+            LaneKind::RefHeader { of }
+            | LaneKind::RefDigital { of, .. }
+            | LaneKind::RefAnalog { of, .. }
+            | LaneKind::RefAnn { of, .. }
+            | LaneKind::RefUnread { of, .. } => Some(of),
+            _ => None,
+        }
+    }
 }
 
 /// A lane of a wave view.

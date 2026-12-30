@@ -342,6 +342,8 @@ impl LiveBuild {
             analysis: None,
             total_edges: 0,
             generation: crate::document::next_generation(),
+            beside: vec![],
+            cut_at: 0,
             remade: 0,
             view_layout: None,
             view_hints: None,

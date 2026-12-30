@@ -72,8 +72,8 @@ enum Drag {
     Analog(String, f32),
     /// a callout's box moved, or its arrow pointed elsewhere
     Callout(CalloutId, CalloutPart),
-    /// the compared recording moved in time, by its header
-    Compared,
+    /// another recording (`Session::other`) moved in time, by its header
+    Compared(usize),
     Nothing,
 }
 
@@ -165,7 +165,11 @@ impl WaveInput {
         let (x, y) = (ev.x, ev.y);
         let mut cmds: Vec<Command> = vec![];
         let lane_y = |y: f32| y - a.lanes_top + self.ptr.scroll_y;
-        let on_header = |y: f32| s.lane_at(y).is_some_and(|(l, _)| matches!(l.kind, LaneKind::RefHeader));
+        // (which other recording's header is there: `Session::other`)
+        let header_at = |y: f32| match s.lane_at(y)?.0.kind {
+            LaneKind::RefHeader { of } => Some(of),
+            _ => None,
+        };
         let mm_t = |x: f32| s.overview_fit(a.plot_w()).t_of(x - a.plot_l).clamp(0.0, n as f64);
         match ev.k.as_str() {
             "leave" => {
@@ -183,7 +187,12 @@ impl WaveInput {
                     let cmd = s.hover_at(t, lane_y(y));
                     let same = match &cmd {
                         Command::Hover { line, .. } => s.hover == Some((t, *line)) && s.hover_ref.is_none(),
-                        Command::HoverReference { line, .. } => s.hover == Some((t, None)) && s.hover_ref == *line,
+                        Command::HoverReference { line, .. } => {
+                            s.hover == Some((t, None)) && (s.hover_of, s.hover_ref) == (0, *line)
+                        }
+                        Command::HoverBeside { of, line, .. } => {
+                            s.hover == Some((t, None)) && (s.hover_of, s.hover_ref) == (*of, *line)
+                        }
                         _ => false,
                     };
                     if !same {
@@ -224,10 +233,10 @@ impl WaveInput {
                     });
                 }
                 // the compared recording's header: dragged, it lines the two up
-                if ev.k == "move" && self.drag.is_none() && on_header(lane_y(y)) && a.in_plot(x, y) {
+                if ev.k == "move" && self.drag.is_none() && header_at(lane_y(y)).is_some() && a.in_plot(x, y) {
                     (asked.tip, asked.across) = (Some(wireskein_view::text::tr("ref.drag", s.lang).to_string()), true);
                 }
-                asked.across |= self.drag == Some(Drag::Compared);
+                asked.across |= matches!(self.drag, Some(Drag::Compared(_)));
                 // the overview under the pointer: what it shows, said
                 if ev.k == "move" && a.on_overview(x, y) && y < a.mm_b && self.drag.is_none() {
                     asked.tip = Some(s.overview_tip());
@@ -269,8 +278,11 @@ impl WaveInput {
                             Drag::Overview
                         } else if a.in_plot(px, py) && (b == 2 || shift) {
                             Drag::Select(px - a.plot_l, b == 2)
-                        } else if a.in_plot(px, py) && b == 0 && on_header(lane_y(py)) {
-                            Drag::Compared
+                        } else if a.in_plot(px, py)
+                            && b == 0
+                            && let Some(of) = header_at(lane_y(py))
+                        {
+                            Drag::Compared(of)
                         } else if a.in_plot(px, py) && b == 0 {
                             Drag::Pan
                         } else {
@@ -332,11 +344,14 @@ impl WaveInput {
                                 });
                             }
                         }
-                        Some(Drag::Compared) => {
+                        Some(Drag::Compared(of)) => {
                             let d = x - self.last.0;
                             if let (true, Some(doc)) = (d != 0.0, &s.doc) {
                                 let seconds = (vp.t_of(d) - vp.t_of(0.0)) / doc.tick_hz;
-                                cmds.push(Command::ShiftReference { seconds });
+                                cmds.push(match *of {
+                                    0 => Command::ShiftReference { seconds },
+                                    of => Command::ShiftBeside { of, seconds },
+                                });
                             }
                         }
                         Some(Drag::Pan) => {

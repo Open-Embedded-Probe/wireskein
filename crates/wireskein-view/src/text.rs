@@ -249,6 +249,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("job.verify", "Verify the run", "テスト実行の検証"),
     ("job.compare", "Compare the recordings", "記録の比較"),
     // the recording compared (a reference beside the main one)
+    (
+        "beside.none",
+        "No such recording captured with this one",
+        "同時に取り込んだ記録が見つかりません",
+    ),
+    (
+        "beside.close",
+        "Stop showing it (its file stays)",
+        "表示をやめる（ファイルは残ります）",
+    ),
     ("panel.compare", "Compare", "比較"),
     ("ref.title", "Compared:", "比較対象:"),
     (
@@ -961,8 +971,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "cap.also_tip",
         "Other devices, each kept as a preset, taken together with this one. Each goes into a file of its own beside \
-         this one's, laid onto its time by the clock; the first is opened as the compared recording",
-        "プリセットに保存した別のデバイスを、このデバイスと同時に取り込みます。デバイスごとに別のファイルになり、時刻を合わせて保存します。1 つ目は比較対象として開きます",
+         this one's, laid onto its time by the clock; all are shown under this one's",
+        "プリセットに保存した別のデバイスを、このデバイスと同時に取り込みます。デバイスごとに別のファイルになり、時刻を合わせて保存します。取り込みが終わると、全部が同じ時間軸に並びます",
     ),
     (
         "cap.also_empty",
@@ -980,7 +990,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "このデバイスは、すでに取り込む対象です",
     ),
     ("cap.also_got", "Taken at the same time", "同時に取り込んだデータ"),
-    ("cap.also_compare", "Compare with this one", "これを比較対象にする"),
     ("cap.start", "Start", "開始"),
     ("cap.stop", "Stop", "停止"),
     ("cap.force", "Trigger now", "強制トリガー"),
@@ -1281,6 +1290,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "unsaved.notes",
         "Notes were added and not written back.",
         "メモが追加されていますが、まだファイルに保存されていません。",
+    ),
+    (
+        "unsaved.moved",
+        "A recording captured with it was moved in time, and its file does not have it yet.",
+        "同時に取り込んだ記録の位置が変更されていますが、まだファイルに保存されていません。",
     ),
     // a save that would write over a file another tool changed (`Reason::Changed`)
     (

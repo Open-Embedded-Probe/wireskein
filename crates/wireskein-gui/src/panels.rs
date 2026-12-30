@@ -349,11 +349,13 @@ pub fn measure(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.label(tr(cx, "ui.line"));
                 // a line of the reference's (its index there), or of the main one
                 let name = if p.reference {
-                    cx.s.reference
-                        .as_ref()
-                        .and_then(|r| r.doc.lines.get(p.line))
-                        .map(|l| format!("{} {}", tr(cx, "ref.title"), l.name))
-                        .unwrap_or_default()
+                    let of = cx.s.hover_of;
+                    let at = cx.s.other(of).and_then(|r| Some((r, r.doc.lines.get(p.line)?)));
+                    at.map(|(r, l)| match of {
+                        0 => format!("{} {}", tr(cx, "ref.title"), l.name),
+                        _ => format!("{} {}", r.doc.title, l.name),
+                    })
+                    .unwrap_or_default()
                 } else {
                     d.lines[p.line].name.clone()
                 };
@@ -444,25 +446,32 @@ pub fn measure(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
     }
-    // the compared recording's lines between the same cursors (its own ticks)
-    if let (Some(m), Some(r)) = (cx.s.reference_measure(), cx.s.reference.as_ref()) {
-        ui.label(RichText::new(tr(cx, "ref.between")).strong());
+    // the other recordings' lines between the same cursors (each in its own ticks)
+    for (of, m) in cx.s.other_measures() {
+        let Some(r) = cx.s.other(of).filter(|_| of == 0 || !m.lines.is_empty()) else {
+            continue;
+        };
+        let title: &str = if of == 0 { tr(cx, "ref.between") } else { &r.doc.title };
+        ui.label(RichText::new(title).strong());
         let span = (m.b - m.a).abs().max(1);
-        egui::Grid::new("ref-pair").num_columns(5).striped(true).show(ui, |ui| {
-            for k in ["ui.line", "m.edges", "m.rising", "m.falling", "m.duty"] {
-                ui.strong(tr(cx, k));
-            }
-            ui.end_row();
-            for l in &m.lines {
-                let more = if l.exact { "" } else { "≥" };
-                ui.label(r.doc.lines.get(l.line).map(|x| x.name.as_str()).unwrap_or(""));
-                ui.label(format!("{more}{}", l.edges));
-                ui.label(format!("{more}{}", l.rising));
-                ui.label(format!("{more}{}", l.falling));
-                ui.label(format!("{:.1} %", l.duty(span) * 100.0));
+        egui::Grid::new(("ref-pair", of))
+            .num_columns(5)
+            .striped(true)
+            .show(ui, |ui| {
+                for k in ["ui.line", "m.edges", "m.rising", "m.falling", "m.duty"] {
+                    ui.strong(tr(cx, k));
+                }
                 ui.end_row();
-            }
-        });
+                for l in &m.lines {
+                    let more = if l.exact { "" } else { "≥" };
+                    ui.label(r.doc.lines.get(l.line).map(|x| x.name.as_str()).unwrap_or(""));
+                    ui.label(format!("{more}{}", l.edges));
+                    ui.label(format!("{more}{}", l.rising));
+                    ui.label(format!("{more}{}", l.falling));
+                    ui.label(format!("{:.1} %", l.duty(span) * 100.0));
+                    ui.end_row();
+                }
+            });
     }
     if let Some((a, b)) = cx.s.selection {
         ui.separator();
@@ -1426,14 +1435,30 @@ pub(crate) fn channel_fields(ui: &mut egui::Ui, cx: &mut Ctx, k: &str) {
 }
 
 /// The buses found alone (a dock's "Buses found", the automation API's `panel=claims`): as in the results.
-/// The compared recording's claims (its analysis, a job of its own): read only, but shown on the waveform or not.
+/// The other recordings' claims (`other_claims`): each one captured with the open one, then the compared one's.
 pub(crate) fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let all: Vec<usize> = cx.s.others().map(|(of, _)| of).collect();
+    for of in all {
+        ui.push_id(("other-claims", of), |ui| other_claims(ui, cx, of));
+    }
+}
+
+/// Another recording's claims (its analysis, a job of its own): read only, but shown on the waveform or not.
+fn other_claims(ui: &mut egui::Ui, cx: &mut Ctx, of: usize) {
     let pal = cx.u.pal;
-    let Some(r) = cx.s.reference.as_ref() else { return };
+    let Some(r) = cx.s.other(of) else { return };
     ui.separator();
-    heading(ui, &format!("{} · {}", tr(cx, "ref.claims"), r.doc.title));
+    if of == 0 {
+        heading(ui, &format!("{} · {}", tr(cx, "ref.claims"), r.doc.title));
+    } else {
+        heading(ui, &r.doc.title);
+        if ui.link(tr(cx, "beside.close")).clicked() {
+            cx.run(Command::CloseBeside { of });
+            return;
+        }
+    }
     let Some(a) = r.doc.analysis.as_ref() else {
-        let m = if cx.s.reference_analysing() {
+        let m = if of > 0 || cx.s.reference_analysing() {
             "ref.analysing"
         } else {
             "msg.no_analysis"
@@ -1473,9 +1498,10 @@ pub(crate) fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
             );
             let mut shown = !r.layout.hidden_claims.contains(&i);
             if ui.checkbox(&mut shown, tr(cx, "ui.on_wave")).changed() {
-                cmds.push(Command::HideReferenceClaim {
-                    claim: i,
-                    hidden: !shown,
+                let hidden = !shown;
+                cmds.push(match of {
+                    0 => Command::HideReferenceClaim { claim: i, hidden },
+                    of => Command::HideBesideClaim { of, claim: i, hidden },
                 });
             }
         });

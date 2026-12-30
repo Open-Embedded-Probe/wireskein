@@ -118,6 +118,17 @@ impl RefOverview {
             x1: x1.max(x0 + 1.0),
         }
     }
+
+    /// Several on the same pixels: the busiest of them on each, and all the pixels one of them spans.
+    pub fn with(mut self, o: RefOverview) -> RefOverview {
+        self.density
+            .iter_mut()
+            .zip(&o.density)
+            .for_each(|(a, b)| *a = a.max(*b));
+        self.unknown.iter_mut().zip(&o.unknown).for_each(|(a, b)| *a |= *b);
+        (self.x0, self.x1) = (self.x0.min(o.x0), self.x1.max(o.x1));
+        self
+    }
 }
 
 /// The changes of each line a pixel across the `width` pixels of `fit` (a line of the part each, in their order), and

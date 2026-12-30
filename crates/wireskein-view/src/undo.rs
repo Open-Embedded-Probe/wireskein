@@ -461,7 +461,8 @@ impl Session {
             let edits = std::mem::take(&mut self.edits);
             let now = self.open_inner(st.doc, false);
             self.edits = edits;
-            let now = now.ok_or("no recording open")?;
+            let mut now = now.ok_or("no recording open")?;
+            self.bring_beside(&mut now);
             for v in &mut self.views {
                 if let Some(o) = st.views.iter().find(|o| o.id == v.id) {
                     v.vp = Viewport {

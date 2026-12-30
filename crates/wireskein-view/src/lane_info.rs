@@ -207,7 +207,7 @@ pub fn label_lanes(
         let alone = bus(&l.kind).is_some_and(|b| rows[&b] == 1);
         let (an, claim, layer) = match l.kind {
             LaneKind::Ann { claim, layer } => (a, claim, layer),
-            LaneKind::RefAnn { claim, layer } => (ref_analysis, claim, layer),
+            LaneKind::RefAnn { claim, layer, .. } => (ref_analysis, claim, layer),
             _ => continue,
         };
         let Some(c) = an.and_then(|a| a.claims.get(claim)) else {
@@ -320,10 +320,10 @@ fn label_made_by(
     let mut above: Option<&str> = None;
     for l in lanes {
         match (&l.kind, reference) {
-            (&LaneKind::Analog(i), false) | (&LaneKind::RefAnalog(i), true) => {
+            (&LaneKind::Analog(i), false) | (&LaneKind::RefAnalog { line: i, .. }, true) => {
                 above = doc.analog.get(i).map(|a| a.name.as_str());
             }
-            (&LaneKind::Digital(i), false) | (&LaneKind::RefDigital(i), true) => {
+            (&LaneKind::Digital(i), false) | (&LaneKind::RefDigital { line: i, .. }, true) => {
                 let Some(key) = doc.lines.get(i).map(|x| x.name.as_str()) else {
                     continue;
                 };
@@ -677,10 +677,10 @@ impl crate::Session {
                     None => tip,
                 })
             }
-            LaneKind::RefAnn { claim, layer } => {
-                let r = self.reference.as_ref()?;
+            LaneKind::RefAnn { of, claim, layer } => {
+                let r = self.other(of)?;
                 layer_tip(
-                    self.reference_analysis()?.claims.get(claim)?,
+                    r.doc.analysis.as_ref()?.claims.get(claim)?,
                     layer,
                     Some(r.doc.tick_hz),
                     &self.layout,
@@ -697,7 +697,10 @@ impl crate::Session {
         let (what, t0, t1, st) = self.lane_item(kind, row)?;
         let (a, claim, layer) = match *kind {
             LaneKind::Ann { claim, layer } => (self.analysis(), claim, layer),
-            LaneKind::RefAnn { claim, layer } => (self.reference_analysis(), claim, layer),
+            LaneKind::RefAnn { of, claim, layer } => {
+                let a = self.other(of).and_then(|r| r.doc.analysis.as_ref());
+                (a, claim, layer)
+            }
             _ => return None,
         };
         let axis = self.axis();
