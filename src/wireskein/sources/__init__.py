@@ -12,7 +12,7 @@ built-in sources:
                       the Rust core's)
     scope:HOST        an oscilloscope on the network, as it is set (docs/devices.md §8; the Rust
                       core's)
-    picoscope:[SERIAL] a PicoScope 2000 / 3000 / 5000 through PicoSDK, the maker's library, installed here
+    picoscope:[SERIAL] a PicoScope 2000 / 3000 / 4000A / 5000 through PicoSDK, the maker's library, installed here
                       (docs/devices.md §9; the Rust core's)
     demo:<options>    the demo device: a counter (or demo:buses: UART, I2C and SPI) sent as packed samples, with no hardware (wireskein-capture's demo,
                       so it needs the Rust core, wireskein._core, built into the wheel), e.g. demo:counter?lines=16,

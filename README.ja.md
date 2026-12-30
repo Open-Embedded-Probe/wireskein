@@ -166,7 +166,7 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | `sigrok:<driver>[?cli=NAME]` | sigrok が対応する任意のデバイス。`sigrok-cli`（`fx2lafw`、`dreamsourcelab-dslogic`、`demo` など）か、フルパスで追加したそのフォーク（アプリの設定、`WIRESKEIN_SIGROK_CLI`: [デバイス](docs/devices.ja.md) §5）を使う | sigrok のチャンネル名（`D0` など） |
 | `saleae:[シリアル番号]` | Saleae の Logic 8、Pro 8、Pro 16。自動化サーバーを有効にした Logic 2 を通す（[デバイス](docs/devices.ja.md) §7） | `D0` など。`--analog` で `A0` など |
 | `scope:ホスト[?read=held]` | LAN につないだオシロスコープ（RIGOL、Siglent、Keysight、R&S、Tektronix）。設定とトリガーはオシロスコープ側のもの（[デバイス](docs/devices.ja.md) §8） | `--analog` で `CH1` など。`D0` など |
-| `picoscope:[シリアル番号]` | PicoScope 2000 / 3000 / 5000 シリーズ。メーカーの PicoSDK を入れておく（[デバイス](docs/devices.ja.md) §9） | `--analog` で `A` など。MSO では `D0` なども |
+| `picoscope:[シリアル番号]` | PicoScope 2000 / 3000 / 4000A / 5000 シリーズ。メーカーの PicoSDK を入れておく（[デバイス](docs/devices.ja.md) §9） | `--analog` で `A` など。MSO では `D0` なども |
 
 - `--channels` は各デジタルチャンネルに名前を付けます（`NAME=ID`）。
 - 取り込み形式 1 を持つ OEP のプローブでは、すべてのサンプルを必要としないチャンネルを D サンプルごとに間引けます。ID の後ろに `MODE:D` と書きます（[ファイル形式](docs/wireskein-format.ja.md) §4.5）。

@@ -94,7 +94,7 @@ That is once around. With a circuit of your own you do the same.
 | A logic analyzer you can buy | With [sigrok](https://sigrok.org/)'s `sigrok-cli` installed, the devices sigrok supports (cheap 8-channel FX2 boards and more) show in the list; some need more to be set up, which [the table of devices](devices.md#6-which-devices-can-be-captured-from-directly) tells | an FX2 board: about 24 MS/s on 8 lines |
 | A Saleae logic analyzer | With Logic 2 running and its automation server turned on, it shows in the list ([how](devices.md#7-saleae-through-its-automation-server)) | as Logic 2 allows |
 | An oscilloscope on the network | RIGOL, Siglent, Keysight, R&S and Tektronix, by typing `scope:` and its address as the device ([how](devices.md#8-oscilloscopes-on-the-network)). For any other, save the waveform to a file and open that | as the scope is set |
-| A PicoScope | The 2000, 3000 and 5000 series, in the list of devices once the maker's PicoSDK is installed ([how](devices.md#9-picoscope-through-picosdk)) | by its model and how many channels are on |
+| A PicoScope | The 2000, 3000, 4000A and 5000 series, in the list of devices once the maker's PicoSDK is installed ([how](devices.md#9-picoscope-through-picosdk)) | by its model and how many channels are on |
 | An oscilloscope, or any other | Capture with its own program, save as CSV or the like, and open that in WireSkein | depends on the device |
 
 - A board with OEP firmware is called an **OEP probe**. One with analog inputs records voltages alongside.

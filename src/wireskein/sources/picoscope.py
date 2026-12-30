@@ -1,5 +1,5 @@
-"""picoscope:[SERIAL][?A=2&coupling=ac&bits=12] - a PicoScope of the 2000, 3000 or 5000 series, through PicoSDK, the
-maker's library, installed here (docs/devices.md §9): its inputs A to D as voltages, and D0 to D15 of an MSO.
+"""picoscope:[SERIAL][?A=2&coupling=ac&bits=12] - a PicoScope of the 2000, 3000, 4000A or 5000 series,
+through PicoSDK, the maker's library, installed here (docs/devices.md §9): its inputs A to H as voltages, and D0 to D15 of an MSO.
 
 It has no Python implementation: it is the Rust driver's (wireskein_sources::picoscope, in wireskein._core), whether or
 not WIRESKEIN_RUST is set.

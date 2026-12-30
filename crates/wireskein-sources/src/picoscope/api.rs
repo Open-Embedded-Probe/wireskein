@@ -22,7 +22,7 @@ pub(super) struct Series {
     power: bool,
 }
 
-pub(super) const SERIES: [Series; 3] = [
+pub(super) const SERIES: [Series; 4] = [
     Series {
         prefix: "ps2000a",
         name: "2000",
@@ -34,6 +34,13 @@ pub(super) const SERIES: [Series; 3] = [
         prefix: "ps3000a",
         name: "3000",
         oversample: true,
+        resolution: false,
+        power: true,
+    },
+    Series {
+        prefix: "ps4000a",
+        name: "4000A",
+        oversample: false,
         resolution: false,
         power: true,
     },

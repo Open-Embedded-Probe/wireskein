@@ -11,7 +11,7 @@ use std::sync::Mutex;
 struct Stand {
     serial: String,
     variant: &'static str,
-    analog: [Option<(i32, i32)>; 4],
+    analog: [Option<(i32, i32)>; INPUTS],
     ports: [Option<i16>; 2],
     resolution: i32,
     /// SetSimpleTrigger's: its input, its level, its direction
@@ -32,7 +32,7 @@ const FULL: i16 = 32512;
 const MEMORY: i32 = 4_000_000;
 
 /// (serial, series, variant): the first of a series is what a scope of no name is
-const THERE: [(&str, u8, &str); 9] = [
+const THERE: [(&str, u8, &str); 11] = [
     ("T2/mso", 2, "2206BMSO"),
     ("T3/first", 3, "3206DMSO"),
     ("T3/never", 3, "3206DMSO"),
@@ -40,6 +40,8 @@ const THERE: [(&str, u8, &str); 9] = [
     ("T3/over", 3, "3206DMSO"),
     ("T3/plain", 3, "3206B"),
     ("T3/long", 3, "3206DMSO"),
+    ("T4/eight", 4, "4824A"),
+    ("T4/probes", 4, "4444"),
     ("T5/mso", 5, "5444DMSO"),
     ("T5/bits", 5, "5444DMSO"),
 ];
@@ -60,6 +62,9 @@ impl Stand {
         self.analog.iter().flatten().count() + self.ports.iter().flatten().count()
     }
     fn ns(&self, series: u8, n: u32) -> Option<f64> {
+        if series == 4 {
+            return Some(12.5 * (n as f64 + 1.0));
+        }
         let first = if self.resolution >= 2 {
             3
         } else {
@@ -87,7 +92,7 @@ impl Stand {
         };
         match source {
             1 => volts(2.5, 1).round() as i16,
-            0 | 2 | 3 => volts(if self.square(k) { 2.0 } else { -1.0 }, source as usize).round() as i16,
+            0 | 2..=7 => volts(if self.square(k) { 2.0 } else { -1.0 }, source as usize).round() as i16,
             // (the upper eight bits are no one's)
             0x80 => 0x5500 | if self.square(k) { 0x01 } else { 0 },
             0x81 => 0x5500 | 0x02 | if self.square(k) { 0x01 } else { 0 },
@@ -189,9 +194,16 @@ unsafe extern "system" fn timebase2<const S: u8>(
     assert_eq!((oversample, segment), (0, 0));
     timebase(S, h, n, samples, ns, most)
 }
-unsafe extern "system" fn timebase5(h: i16, n: u32, samples: i32, ns: *mut f32, most: *mut i32, segment: u32) -> u32 {
+unsafe extern "system" fn timebase5<const S: u8>(
+    h: i16,
+    n: u32,
+    samples: i32,
+    ns: *mut f32,
+    most: *mut i32,
+    segment: u32,
+) -> u32 {
     assert_eq!(segment, 0);
-    timebase(5, h, n, samples, ns, most)
+    timebase(S, h, n, samples, ns, most)
 }
 unsafe extern "system" fn simple(h: i16, on: i16, source: i32, level: i16, how: i32, delay: u32, auto: i16) -> u32 {
     assert_eq!((delay, auto), (0, 0));
@@ -308,7 +320,7 @@ unsafe extern "system" fn values(
         for (k, v) in to[..give as usize].iter_mut().enumerate() {
             *v = s.sample(*source, from as i64 + k as i64);
         }
-        if *source < 4 && to[..give as usize].iter().any(|v| v.abs() == FULL) {
+        if *source < 8 && to[..give as usize].iter().any(|v| v.abs() == FULL) {
             past |= 1 << source;
         }
     }
@@ -328,11 +340,13 @@ fn find(name: &str) -> Option<*const c_void> {
     Some(match (series, f) {
         ("ps2000a", "EnumerateUnits") => at!(enumerate::<2>, I, C, I),
         ("ps3000a", "EnumerateUnits") => at!(enumerate::<3>, I, C, I),
+        ("ps4000a", "EnumerateUnits") => at!(enumerate::<4>, I, C, I),
+        ("ps4000a", "OpenUnit") => at!(open::<4>, I, *const c_char),
         ("ps5000a", "EnumerateUnits") => at!(enumerate::<5>, I, C, I),
         ("ps2000a", "OpenUnit") => at!(open::<2>, I, *const c_char),
         ("ps3000a", "OpenUnit") => at!(open::<3>, I, *const c_char),
         ("ps5000a", "OpenUnit") => at!(open5, I, *const c_char, i32),
-        ("ps3000a" | "ps5000a", "ChangePowerSource") => at!(power, i16, u32),
+        ("ps3000a" | "ps4000a" | "ps5000a", "ChangePowerSource") => at!(power, i16, u32),
         ("ps5000a", "SetDeviceResolution") => at!(resolution, i16, i32),
         (_, "CloseUnit") => at!(close, i16),
         (_, "GetUnitInfo") => at!(info, i16, C, i16, I, u32),
@@ -341,14 +355,15 @@ fn find(name: &str) -> Option<*const c_void> {
         (_, "MaximumValue") => at!(full, i16, I),
         ("ps2000a", "GetTimebase2") => at!(timebase2::<2>, i16, u32, i32, Ns, i16, *mut i32, u32),
         ("ps3000a", "GetTimebase2") => at!(timebase2::<3>, i16, u32, i32, Ns, i16, *mut i32, u32),
-        ("ps5000a", "GetTimebase2") => at!(timebase5, i16, u32, i32, Ns, *mut i32, u32),
+        ("ps5000a", "GetTimebase2") => at!(timebase5::<5>, i16, u32, i32, Ns, *mut i32, u32),
+        ("ps4000a", "GetTimebase2") => at!(timebase5::<4>, i16, u32, i32, Ns, *mut i32, u32),
         (_, "SetSimpleTrigger") => at!(simple, i16, i16, i32, i16, i32, u32, i16),
         (_, "SetTriggerDigitalPortProperties") => at!(directions, i16, *const [i32; 2], i16),
         ("ps2000a", "SetTriggerChannelConditions") => at!(conditions, i16, *const [i32; 8], i16),
         ("ps3000a", "SetTriggerChannelConditionsV2") => at!(conditions, i16, *const [i32; 8], i16),
         ("ps5000a", "SetTriggerChannelConditionsV2") => at!(conditions5, i16, *const [i32; 2], i16, i32),
         ("ps2000a" | "ps3000a", "RunBlock") => at!(run, i16, i32, i32, u32, i16, *mut i32, u32, V, V),
-        ("ps5000a", "RunBlock") => at!(run5, i16, i32, i32, u32, *mut i32, u32, V, V),
+        ("ps4000a" | "ps5000a", "RunBlock") => at!(run5, i16, i32, i32, u32, *mut i32, u32, V, V),
         (_, "IsReady") => at!(ready, i16, I),
         (_, "Stop") => at!(stop, i16),
         (_, "SetDataBuffer") => at!(room, i16, i32, I, i32, u32, i32),
@@ -412,7 +427,7 @@ fn those_connected_are_listed_by_their_serial_numbers() {
     assert!(why.contains("PicoSDK is not installed"), "{why}");
     let why = pico().open("X/1", &Open::new("test")).err().unwrap().to_string();
     assert!(
-        why.contains("no PicoScope X/1 of the 2000 / 3000 / 5000 series"),
+        why.contains("no PicoScope X/1 of the 2000 / 3000 / 4000A / 5000 series"),
         "{why}"
     );
 }
@@ -529,7 +544,10 @@ fn an_inputs_range_its_coupling_and_its_bits_are_the_addresss_or_the_requests() 
     r.set_option("range_b", &json!("2")).unwrap();
     let got = d.capture(&r, &Ctl::new()).unwrap();
     let s = last("T5/bits");
-    assert_eq!((s.resolution, s.analog), (2, [Some((0, 2)), Some((0, 7)), None, None]));
+    assert_eq!(
+        (s.resolution, s.analog),
+        (2, [Some((0, 2)), Some((0, 7)), None, None, None, None, None, None])
+    );
     // both went past what they take: cut there, and said
     let volts = [volt(&got.channels[0], 0), volt(&got.channels[1], 0)];
     assert!(
@@ -549,7 +567,7 @@ fn an_inputs_range_its_coupling_and_its_bits_are_the_addresss_or_the_requests() 
             "B: went past ±2 V, the range of B, and is cut there"
         ]
     );
-    for bad in ["T5/bits?A=3", "T5/bits?bits=9", "T5/bits?E=5", "T5/bits?coupling=50"] {
+    for bad in ["T5/bits?A=3", "T5/bits?bits=9", "T5/bits?I=5", "T5/bits?coupling=50"] {
         assert!(pico().open(bad, &Open::new("test")).is_err(), "{bad}");
     }
     let why = |r: &Request| device("T3/over").capture(r, &Ctl::new()).err().unwrap().to_string();
@@ -613,4 +631,28 @@ fn the_clocks_nearest_setting_is_found_at_any_rate() {
     }
     assert_eq!(inputs("2205AMSO"), (2, 16));
     assert_eq!(inputs("5444D"), (4, 0));
+}
+
+#[test]
+fn one_of_eight_inputs_takes_its_last_and_its_widest_range() {
+    let mut d = device("T4/eight?H=200");
+    let c = d.caps().unwrap();
+    assert_eq!((c.lines.len(), &*c.lines[7].id), (8, "H"));
+    assert_eq!(c.memory.unwrap().limits[0].max_hz, 80_000_000);
+    let mut r = request(&[], &["H"], 20_000_000, 2000);
+    trigger(&mut r, "H", "rise", Some(1.0));
+    r.pretrigger = Some(500);
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    assert_eq!(got.tick_hz, (20_000_000, 1));
+    // (a count is 6 mV there)
+    let v = |k| volt(&got.channels[0], k);
+    assert!(
+        (v(499) + 1.0).abs() < 4e-3 && (v(500) - 2.0).abs() < 4e-3,
+        "{} {}",
+        v(499),
+        v(500)
+    );
+    assert_eq!(last("T4/eight").analog[7], Some((1, 13)));
+    let why = pico().open("T4/probes", &Open::new("test")).err().unwrap().to_string();
+    assert!(why.contains("4444"), "{why}");
 }

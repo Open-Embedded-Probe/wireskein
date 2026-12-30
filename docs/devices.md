@@ -111,7 +111,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
 | Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Tried with the server's simulated devices, not yet on a real one |
 | Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz and Tektronix (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
-| PicoScope 2000, 3000 and 5000 series (those of the A API) | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides. Not yet tried on a scope |
+| PicoScope 2000, 3000, 4000A and 5000 series (those of the A API; not the 4444) | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides. Not yet tried on a scope |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -131,7 +131,7 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | --- | --- | --- |
 | Digilent Analog Discovery 2 / 3, Digital Discovery, ADP3000 series | WaveForms SDK (`dwf`) | the user's installed copy is loaded. Continuous capture is about 1-10 MS/s, so mostly captures into its memory |
 | Saleae Logic MSO | the same server as §7, its captures set another way | the server alone, not Logic 2 |
-| PicoScope 4000A, 6000E and the other newer series | PicoSDK | an API for each series, added to `picoscope:` one by one |
+| PicoScope 4444, 6000E and the other newer series | PicoSDK | an API for each series, added to `picoscope:` one by one |
 | Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
 | ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
@@ -222,10 +222,10 @@ wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 5
 
 | | |
 | --- | --- |
-| Lines | `A` to `D` as voltages (`--analog`), and `D0` to `D15` of an MSO as logic (`--channels`). One clock samples them all, so their times agree |
-| Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50; not every model has every one). A voltage past the range is cut there, and the command line says so after the capture |
+| Lines | `A` to `D` (`H` on a scope of eight) as voltages (`--analog`), and `D0` to `D15` of an MSO as logic (`--channels`). One clock samples them all, so their times agree |
+| Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, and 100 and 200 on a 4000A; not every model has every one). A voltage past the range is cut there, and the command line says so after the capture |
 | Coupling | DC. `?coupling=ac` takes out the steady part |
-| Bits a value | 8. A 5000 takes more with `?bits=12` (12, 14, 15, 16), at a lower rate and with fewer inputs at once |
+| Bits a value | 8, and 12 on a 4000A. A 5000 takes more with `?bits=12` (12, 14, 15, 16), at a lower rate and with fewer inputs at once |
 | Threshold (MSO) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
 | Rate | The nearest of the scope's own clock settings, said after the capture. The more lines are on, the lower the limit |
 | Length | What the scope's memory holds; more is refused with how many it does. Streaming to the computer is not there yet |

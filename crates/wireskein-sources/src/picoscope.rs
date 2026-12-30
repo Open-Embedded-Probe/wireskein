@@ -1,5 +1,5 @@
-//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000 or 5000 series, through PicoSDK, the
-//! maker's library, which the user installs (`api`): its analog inputs `A` to `D` and, on one with digital lines (an
+//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000, 4000A or 5000 series, through
+//! PicoSDK, the maker's library, which the user installs (`api`): its analog inputs `A` to `D` (`H` on one of eight) and, on one with digital lines (an
 //! MSO), `D0` to `D15`.
 //!
 //! A capture is one block: the scope fills its memory around its trigger, and that is read out. Every line is sampled
@@ -24,7 +24,7 @@ use wireskein_capture::request::Keep;
 use wireskein_capture::{Acquired, Error, Mode, Request, Result};
 
 /// The ranges of an analog input, volts to either side of 0, in the library's order.
-const RANGES: [(&str, f64); 12] = [
+const RANGES: [(&str, f64); 14] = [
     ("0.01", 0.01),
     ("0.02", 0.02),
     ("0.05", 0.05),
@@ -37,7 +37,11 @@ const RANGES: [(&str, f64); 12] = [
     ("10", 10.0),
     ("20", 20.0),
     ("50", 50.0),
+    ("100", 100.0),
+    ("200", 200.0),
 ];
+/// The most analog inputs one has.
+const INPUTS: usize = 8;
 const RANGE: &str = "5";
 /// The bits a value has, on a 5000 (in the library's order).
 const BITS: [&str; 5] = ["8", "12", "14", "15", "16"];
@@ -125,8 +129,8 @@ fn parse_address(address: &str) -> Result<Address> {
         };
         match key {
             "range" => every = Some(one(&ranges)?),
-            "A" | "B" | "C" | "D" => {
-                set.insert(range_key((key.as_bytes()[0] - b'A') as usize), one(&ranges)?);
+            _ if input(key).is_some() => {
+                set.insert(range_key(input(key).unwrap_or(0)), one(&ranges)?);
             }
             "coupling" => {
                 set.insert("coupling".into(), one(&COUPLING)?);
@@ -143,7 +147,7 @@ fn parse_address(address: &str) -> Result<Address> {
         }
     }
     if let Some(v) = every {
-        for ch in 0..4 {
+        for ch in 0..INPUTS {
             set.entry(range_key(ch)).or_insert_with(|| v.clone());
         }
     }
@@ -153,10 +157,14 @@ fn parse_address(address: &str) -> Result<Address> {
     })
 }
 
-/// What a variant has: its analog inputs (its number's second digit: 3206B 2, 5444D 4) and its digital lines.
+/// What a variant has: its analog inputs (its number's second digit: 3206B 2, 5444D 4, 4824A 8) and its digital lines.
 fn inputs(variant: &str) -> (usize, usize) {
     let digits: Vec<char> = variant.chars().filter(|c| c.is_ascii_digit()).collect();
-    let analog = if digits.get(1) == Some(&'4') { 4 } else { 2 };
+    let analog = match digits.get(1) {
+        Some('8') => 8,
+        Some('4') => 4,
+        _ => 2,
+    };
     (
         analog,
         if variant.to_ascii_uppercase().contains("MSO") {
@@ -184,7 +192,7 @@ impl Driver for Pico {
         "picoscope"
     }
     fn about(&self) -> &'static str {
-        "a PicoScope 2000 / 3000 / 5000 through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
+        "a PicoScope 2000 / 3000 / 4000A / 5000 through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
     }
     fn list(&self) -> Result<Vec<Found>> {
         let mut out = vec![];
@@ -240,7 +248,7 @@ impl Driver for Pico {
 /// An analog input's number; None: a digital line.
 fn input(id: &str) -> Option<usize> {
     match id.as_bytes() {
-        [c @ b'A'..=b'D'] => Some((c - b'A') as usize),
+        [c @ b'A'..=b'H'] => Some((c - b'A') as usize),
         _ => None,
     }
 }
@@ -260,6 +268,11 @@ struct On {
 impl Scope {
     fn of(unit: Unit, set: Map<String, Value>) -> Result<Scope> {
         let variant = unit.info(3)?;
+        if variant.starts_with("4444") {
+            return Err(Error::Value(
+                "picoscope: a 4444, whose inputs are what its probes are: not one it can be read from yet".into(),
+            ));
+        }
         let (analog, logic) = inputs(&variant);
         Ok(Scope {
             serial: unit.info(4)?,
@@ -453,7 +466,12 @@ impl Device for Scope {
     fn caps(&mut self) -> Result<Caps> {
         // the fastest and the longest there is, asked of it with the fewest lines on; with more it takes less, which
         // a capture asks for its own
-        let ranges: Vec<String> = RANGES.iter().map(|r| r.0.to_string()).collect();
+        let most = if self.unit.api.series.prefix == "ps4000a" {
+            200.0
+        } else {
+            50.0
+        };
+        let ranges: Vec<String> = RANGES.iter().filter(|r| r.1 <= most).map(|r| r.0.to_string()).collect();
         let five = RANGES.iter().position(|r| r.0 == RANGE).unwrap_or(8);
         let ask = |ports: Vec<usize>| -> Result<(RateLimit, Held)> {
             let lines = ports.len().max(1) * 8;
@@ -553,7 +571,7 @@ impl Device for Scope {
     fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         self.allows(req)?;
         self.caps()?.check(req)?;
-        let ranges: [usize; 4] = std::array::from_fn(|ch| {
+        let ranges: [usize; INPUTS] = std::array::from_fn(|ch| {
             let v = self.chosen(Some(req), &range_key(ch), RANGE);
             RANGES.iter().position(|r| r.0 == v).unwrap_or(8)
         });
