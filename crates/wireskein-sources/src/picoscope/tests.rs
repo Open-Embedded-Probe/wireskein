@@ -7,6 +7,7 @@ use super::*;
 use crate::library::Of;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Default, Clone)]
 struct Stand {
@@ -28,6 +29,18 @@ struct Stand {
     stops: u32,
     powered: Option<u32>,
     closed: bool,
+    stream: Option<Stream>,
+}
+
+/// A stream that runs: as many samples as the time that went by makes.
+#[derive(Clone, Copy)]
+struct Stream {
+    since: Instant,
+    ns: f64,
+    len: usize,
+    /// samples told of, and those that went by
+    told: u64,
+    at: u64,
 }
 
 static STANDS: Mutex<Vec<Stand>> = Mutex::new(vec![]);
@@ -43,7 +56,7 @@ const FULL: i16 = 32512;
 const MEMORY: i32 = 4_000_000;
 
 /// (serial, series, variant): the first of a series is what a scope of no name is
-const THERE: [(&str, u8, &str); 21] = [
+const THERE: [(&str, u8, &str); 25] = [
     ("T2/mso", 2, "2206BMSO"),
     ("T3/first", 3, "3206DMSO"),
     ("T3/never", 3, "3206DMSO"),
@@ -65,6 +78,10 @@ const THERE: [(&str, u8, &str); 21] = [
     ("OLD4/fine", OLD4, "4262"),
     ("OLD6/four", OLD6, "6404D"),
     ("OLD6/one", OLD6, "6407"),
+    ("T3/late", 3, "3206DMSO"),
+    ("T3/fails", 3, "3206DMSO"),
+    ("T3/silent", 3, "3206DMSO"),
+    ("T5/stream", 5, "5444DMSO"),
 ];
 
 fn with<T>(h: i16, f: impl FnOnce(&mut Stand) -> T) -> T {
@@ -377,6 +394,139 @@ unsafe extern "system" fn values(
     0
 }
 
+/// The samples since it was last asked, in the rooms: where they start and how many. `None`: it failed.
+fn streamed(h: i16) -> Option<(usize, usize)> {
+    let late = with(h, |s| {
+        s.polls += 1;
+        s.serial == "T3/late" && s.polls == 5
+    });
+    let got = with(h, |s| {
+        if s.serial == "T3/fails" && s.polls > 8 {
+            return None;
+        }
+        let mut of = s.stream.expect("it runs");
+        let now = (of.since.elapsed().as_secs_f64() * 1e9 / of.ns) as u64;
+        // (the oldest there is no room for are gone)
+        of.at = of.at.max(now.saturating_sub(of.len as u64));
+        let start = (of.told % of.len as u64) as usize;
+        let n = match &*s.serial {
+            "T3/silent" => 0,
+            _ => ((now - of.at) as usize).min(of.len - start),
+        };
+        for (source, (to, len)) in &s.rooms {
+            assert!(*len as usize >= of.len);
+            let to = unsafe { std::slice::from_raw_parts_mut(*to as *mut i16, *len as usize) };
+            for k in 0..n {
+                to[start + k] = s.sample(*source, (of.at + k as u64) as i64);
+            }
+        }
+        (of.told, of.at) = (of.told + n as u64, of.at + n as u64);
+        s.stream = Some(of);
+        Some((start, n))
+    });
+    if late {
+        std::thread::sleep(Duration::from_millis(1300));
+    }
+    got
+}
+fn streams(h: i16, ns: f64, len: usize) {
+    with(h, |s| {
+        assert!(s.simple.is_none() && s.digital.is_none());
+        assert_eq!(s.rooms.len(), s.on());
+        (s.block, s.polls) = (Some((0, 0, 0)), 0);
+        s.stream = Some(Stream {
+            since: Instant::now(),
+            ns,
+            len,
+            told: 0,
+            at: 0,
+        });
+    });
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn run_stream(
+    h: i16,
+    every: *mut u32,
+    unit: i32,
+    before: u32,
+    after: u32,
+    stop: i16,
+    ratio: u32,
+    mode: i32,
+    len: u32,
+) -> u32 {
+    assert_eq!((before, after, stop, ratio, mode), (0, len, 0, 1, 0));
+    let ns = unsafe { *every } as f64 * if unit == 1 { 1e-3 } else { 1.0 };
+    assert!(matches!(unit, 1 | 2));
+    // (by a clock of 4 ns)
+    let ns = (ns / 4.0).round().max(1.0) * 4.0;
+    unsafe { *every = (ns * if unit == 1 { 1e3 } else { 1.0 }) as u32 };
+    streams(h, ns, len as usize);
+    0
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn run_stream_40(
+    h: i16,
+    every: *mut u32,
+    unit: i32,
+    before: u32,
+    after: u32,
+    stop: i16,
+    ratio: u32,
+    len: u32,
+) -> u32 {
+    unsafe { run_stream(h, every, unit, before, after, stop, ratio, 0, len) }
+}
+type Call = unsafe extern "system" fn(i16, i32, u32, i16, u32, i16, i16, *mut c_void);
+unsafe extern "system" fn latest(h: i16, call: Call, to: *mut c_void) -> u32 {
+    match streamed(h) {
+        None => 0x14,
+        Some((_, 0)) => 0x27,
+        Some((start, n)) => {
+            unsafe { call(h, n as i32, start as u32, 1, 0, 0, 0, to) };
+            0
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn run_stream6(
+    h: i16,
+    every: *mut f64,
+    unit: i32,
+    before: u64,
+    after: u64,
+    stop: i16,
+    ratio: u64,
+    mode: u32,
+) -> u32 {
+    assert_eq!((unit, before, stop, ratio, mode), (2, 0, 0, 1, 0x8000_0000));
+    streams(h, unsafe { *every }, after as usize);
+    0
+}
+/// (30 bytes an input, with nothing between: written as they are laid out in the guide)
+unsafe extern "system" fn latest6(h: i16, of: *mut c_void, n: u64, trigger: *mut c_void) -> u32 {
+    assert!(!trigger.is_null());
+    let of = unsafe { std::slice::from_raw_parts_mut(of.cast::<u8>(), n as usize * 30) };
+    let Some((start, n)) = streamed(h) else { return 0x14 };
+    let full = with(h, |s| {
+        let room = s.stream.unwrap().len;
+        for one in of.chunks_mut(30) {
+            let source = i32::from_le_bytes(one[..4].try_into().unwrap());
+            assert!(s.rooms.contains_key(&source));
+            assert_eq!(one[4..12], [0, 0, 0, 0x80, 1, 0, 0, 0]);
+            one[12..16].copy_from_slice(&(n as i32).to_le_bytes());
+            one[24..28].copy_from_slice(&(start as i32).to_le_bytes());
+            one[28..30].copy_from_slice(&((source == 1) as i16).to_le_bytes());
+        }
+        let full = start + n == room;
+        if full {
+            s.rooms.clear();
+        }
+        full
+    });
+    if full { 0x197 } else { 0 }
+}
+
 macro_rules! at {
     ($f:expr, $($t:ty),+) => { $f as unsafe extern "system" fn($($t),+) -> u32 as *const c_void };
 }
@@ -480,6 +630,9 @@ fn find_older(series: &str, f: &str) -> Option<*const c_void> {
         ("ps4000", "GetTimebase2") => at!(timebase_40, i16, u32, i32, *mut f32, i16, *mut i32, u16),
         ("ps4000", "RunBlock") => at!(run_40, i16, i32, i32, u32, i16, *mut i32, u16, V, V),
         ("ps4000", "SetDataBuffer") => at!(room_40, i16, i32, I, i32),
+        ("ps4000", "RunStreaming") => at!(run_stream_40, i16, *mut u32, i32, u32, u32, i16, u32, u32),
+        ("ps6000", "RunStreaming") => at!(run_stream, i16, *mut u32, i32, u32, u32, i16, u32, i32, u32),
+        (_, "GetStreamingLatestValues") => at!(latest, i16, Call, V),
         ("ps4000", "GetValues") => at!(values_40, i16, u32, *mut u32, u32, i16, u16, I),
         ("ps6000", "EnumerateUnits") => at!(enumerate::<OLD6>, I, C, I),
         ("ps6000", "OpenUnit") => at!(open::<OLD6>, I, *const c_char),
@@ -689,6 +842,8 @@ fn find_later(series: &str, f: &str) -> Option<*const c_void> {
         (_, "RunBlock") => at!(run6, i16, u64, u64, u32, *mut f64, u64, V, V),
         (_, "IsReady") => at!(ready, i16, I),
         (_, "Stop") => at!(stop, i16),
+        (_, "RunStreaming") => at!(run_stream6, i16, *mut f64, i32, u64, u64, i16, u64, u32),
+        (_, "GetStreamingLatestValues") => at!(latest6, i16, V, u64, V),
         (_, "GetValues") => at!(values6, i16, u64, *mut u64, u64, u32, u64, I),
         _ => return None,
     })
@@ -789,6 +944,47 @@ unsafe extern "system" fn old_values(
     some as i32
 }
 
+unsafe extern "system" fn old_stream(h: i16, every: u32, unit: i32, most: u32, stop: i16, ratio: u32, len: u32) -> i16 {
+    assert_eq!((unit, stop, ratio, most), (2, 0, 1, len));
+    // (rooms of its own)
+    with(h, |s| {
+        s.rooms.clear();
+        for ch in (0..INPUTS).filter(|ch| s.analog[*ch].is_some()) {
+            let room = Box::leak(vec![0i16; len as usize].into_boxed_slice());
+            s.rooms.insert(ch as i32, (room.as_mut_ptr() as usize, len as i32));
+        }
+    });
+    streams(h, every as f64, len as usize);
+    1
+}
+type Overviews = unsafe extern "system" fn(*const *const i16, i16, u32, i16, i16, u32);
+unsafe extern "system" fn old_latest(h: i16, call: Overviews) -> i16 {
+    let (start, n) = streamed(h).unwrap();
+    if n == 0 {
+        return 0;
+    }
+    let of: Vec<*const i16> = with(h, |s| {
+        // (a hundred lost, once)
+        if s.polls == 2 && n > 300 {
+            for (to, _) in s.rooms.values() {
+                unsafe { std::slice::from_raw_parts_mut((*to as *mut i16).add(start + 100), 100) }.fill(i16::MIN);
+            }
+        }
+        let of = |ch: i32| {
+            s.rooms
+                .get(&ch)
+                .map_or(std::ptr::null(), |r| unsafe { (r.0 as *const i16).add(start) })
+        };
+        (0..2).flat_map(|ch| [of(ch); 2]).collect()
+    });
+    unsafe { call(of.as_ptr(), 0, 0, 0, 0, n as u32) };
+    1
+}
+unsafe extern "system" fn old_short(_: i16, to: *mut i16) -> i16 {
+    unsafe { *to = 0 };
+    1
+}
+
 fn find(name: &str) -> Option<*const c_void> {
     let three = name.starts_with("ps3000_");
     if let Some(f) = name.strip_prefix("ps2000_").or(name.strip_prefix("ps3000_")) {
@@ -807,6 +1003,9 @@ fn find(name: &str) -> Option<*const c_void> {
             "run_block" => old!(old_run, (i16, i32, i16, i16, *mut i32) -> i16),
             "ready" => old!(old_ready, (i16) -> i16),
             "stop" => old!(old_stop, (i16) -> i16),
+            "run_streaming_ns" => old!(old_stream, (i16, u32, i32, u32, i16, u32, u32) -> i16),
+            "get_streaming_last_values" => old!(old_latest, (i16, Overviews) -> i16),
+            "overview_buffer_status" => old!(old_short, (i16, I) -> i16),
             "get_values" => old!(old_values, (i16, I, I, I, I, I, i32) -> i32),
             _ => return None,
         });
@@ -857,6 +1056,8 @@ fn find(name: &str) -> Option<*const c_void> {
         (_, "Stop") => at!(stop, i16),
         (_, "SetDataBuffer") => at!(room, i16, i32, I, i32, u32, i32),
         (_, "GetValues") => at!(values, i16, u32, *mut u32, u32, i32, u32, I),
+        (_, "RunStreaming") => at!(run_stream, i16, *mut u32, i32, u32, u32, i16, u32, i32, u32),
+        (_, "GetStreamingLatestValues") => at!(latest, i16, Call, V),
         _ => return None,
     })
 }
@@ -926,6 +1127,7 @@ fn those_connected_are_listed_by_their_serial_numbers() {
     );
     let none = Pico { libraries: Vec::new };
     assert!(none.list().unwrap().is_empty());
+    assert!(none.none().unwrap().starts_with("PicoSDK is not installed"));
     let why = none.open("", &Open::new("test")).err().unwrap().to_string();
     assert!(why.contains("PicoSDK is not installed"), "{why}");
     let why = pico().open("X/1", &Open::new("test")).err().unwrap().to_string();
@@ -1243,6 +1445,19 @@ fn a_2204a_is_called_by_the_library_before_the_a_api() {
     let mut r = request(&[], &["A"], 1_000_000, 100);
     trigger(&mut r, "A", "high", Some(1.0));
     assert!(why(&r).contains("a 2205A triggers as the voltage rises or falls"));
+
+    // a stream of it: where samples are marked as lost it is cut, and the voltages after are where they were
+    let mut r = stream(&[], &["A", "B"], 1_000_000, 0.4);
+    r.set_option("range_b", &json!("5")).unwrap();
+    let got = d.capture(&r, &Ctl::new()).unwrap();
+    let parts = got.parts.as_ref().unwrap();
+    assert!(parts.len() > 1 && got.lost.len() + 1 == parts.len(), "{:?}", got.lost);
+    whole(&got);
+    let why = d
+        .capture(&stream(&[], &["A"], 2_000_000, 0.1), &Ctl::new())
+        .err()
+        .unwrap();
+    assert!(why.to_string().contains("1000000 Hz at most"), "{why}");
 }
 
 #[test]
@@ -1311,4 +1526,112 @@ fn the_first_3000_is_called_as_a_2204a_is_with_all_four_inputs() {
         assert!(volt(c, 99) < -0.9 && volt(c, 100) > 1.9);
     }
     assert_eq!(last("OLD3/1").simple.map(|s| (s.0, s.2)), Some((3, 2)));
+}
+
+fn stream(logic: &[&str], analog: &[&str], hz: u64, s: f64) -> Request {
+    let mut r = request(logic, analog, hz, 0);
+    r.mode = Mode::Stream;
+    r.duration_s = Some(s);
+    r.on_loss_stop = false;
+    r
+}
+/// Every sample of a stream is where it was, in each of its parts: D0, A and C the square wave, D9 high, B at 2.5 V.
+fn whole(got: &Acquired) -> u64 {
+    let mut all = 0;
+    for p in got.parts.as_ref().unwrap() {
+        let (from, n) = (p.tick0.unwrap_or(0) as usize, p.samples.unwrap());
+        all += n;
+        for c in &p.channels {
+            let long = if let Chan::Analog(a) = c { a.n } else { c.end() };
+            assert_eq!(long, n, "{}", c.name());
+            let bits = match c {
+                Chan::Bits { data, .. } => data.bytes().unwrap(),
+                _ => vec![],
+            };
+            let bit = |k: usize| bits[k / 8] >> (k % 8) & 1 == 1;
+            for k in (0..n as usize).step_by(7) {
+                let high = (from + k) / 500 % 2 == 0;
+                let ok = match c.name() {
+                    "D0" => bit(k) == high,
+                    "D9" => bit(k),
+                    "B" => (volt(c, k) - 2.5).abs() < 0.05,
+                    _ => (volt(c, k) - if high { 2.0 } else { -1.0 }).abs() < 0.05,
+                };
+                assert!(ok, "{} {from}+{k}", c.name());
+            }
+        }
+    }
+    all
+}
+
+#[test]
+fn a_stream_brings_lines_and_voltages_together_in_each_form_of_the_call() {
+    for (of, logic, analog, hz) in [
+        ("T5/stream", &["D0", "D9"][..], &["A", "B"][..], 2_000_000u64),
+        ("T5/stream", &["D0"], &[], 1_000_000),
+        ("T3/plain", &[], &["A", "B"], 500_000),
+        ("T6/pods", &["D9", "D0"], &["B", "A"], 1_000_000),
+        ("E3/mso", &["D0"], &["C"], 400_000),
+        ("OLD4/four", &[], &["A"], 1_000_000),
+        ("OLD6/four", &[], &["A", "C"], 1_000_000),
+    ] {
+        let mut d = device(of);
+        let got = d.capture(&stream(logic, analog, hz, 0.3), &Ctl::new()).unwrap();
+        assert_eq!(got.tick_hz, (hz, 1), "{of}");
+        assert!(got.lost.is_empty(), "{of}: {:?}", got.lost);
+        let parts = got.parts.as_ref().unwrap();
+        assert_eq!((parts.len(), whole(&got)), (1, hz * 3 / 10), "{of}");
+        let names: Vec<&str> = parts[0].channels.iter().map(|c| c.name()).collect();
+        assert_eq!(names, [logic, analog].concat(), "{of}");
+        assert_eq!(got.meta["stream"]["stopped"], json!(false));
+        assert_eq!(last(of).stops, 1, "{of}");
+        // a block after it, by the same scope
+        let ids: Vec<&str> = analog.iter().take(1).copied().collect();
+        let got = d.capture(&request(&logic[..logic.len().min(1)], &ids, hz, 1000), &Ctl::new());
+        assert_eq!(got.unwrap().samples, Some(1000), "{of}");
+    }
+}
+
+#[test]
+fn a_stream_with_no_end_is_stopped_and_one_with_losses_says_where() {
+    let ctl = Ctl::new();
+    let stop = ctl.clone();
+    let after = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        stop.stop();
+    });
+    let mut r = stream(&["D0"], &["A"], 1_000_000, 0.0);
+    r.duration_s = Some(wireskein_capture::soft::UNTIL_STOPPED_S);
+    let got = device("T5/stream").capture(&r, &ctl).unwrap();
+    after.join().unwrap();
+    assert!(got.lost.is_empty() && whole(&got) > 100_000);
+    assert_eq!(got.meta["stream"]["stopped"], json!(true));
+
+    // this computer was away for longer than there is room for: what is before it is whole, and a loss is there
+    let mut r = stream(&["D0"], &["A"], 1_000_000, 2.0);
+    let got = device("T3/late").capture(&r, &Ctl::new()).unwrap();
+    assert_eq!(
+        (got.parts.as_ref().unwrap().len(), got.lost.len()),
+        (2, 1),
+        "{:?}",
+        got.lost
+    );
+    let mut first = got;
+    first.parts.as_mut().unwrap().truncate(1);
+    assert!(whole(&first) > 1000);
+
+    // it fails on the way: what came is kept
+    let got = device("T3/fails").capture(&r, &Ctl::new()).unwrap();
+    assert!(whole(&got) > 1000);
+    assert_eq!(got.meta["ended_by"], json!("link"));
+    assert!(got.lost[0].reason.contains("its stream failed"), "{:?}", got.lost);
+
+    let mut why = |of: &str, f: &dyn Fn(&mut Request)| {
+        r = stream(&["D0"], &["A"], 1_000_000, 1.0);
+        f(&mut r);
+        device(of).capture(&r, &Ctl::new()).err().unwrap().to_string()
+    };
+    assert!(why("T3/silent", &|_| {}).contains("sent nothing"));
+    assert!(why("T3/over", &|r| r.duration_s = Some(1000.0)).contains("at most in one recording"));
+    assert!(why("T3/over", &|r| r.rate_hz = 100_000_000).contains("streams 62500000 Hz at most"));
 }

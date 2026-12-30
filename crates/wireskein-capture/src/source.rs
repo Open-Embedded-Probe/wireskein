@@ -52,7 +52,7 @@ impl Registry {
             .ok_or_else(|| Error::Value(format!("unknown source '{kind}' (known: {})", self.kinds().join(", "))))
     }
     /// The devices that can be seen, of every kind (or of `kind`); a kind that could not look says why in
-    /// the second list.
+    /// the second list, and `kind` why it may be that there is none.
     pub fn list(&self, kind: Option<&str>) -> Result<Listed> {
         let (mut found, mut failed) = (vec![], vec![]);
         let ds: Vec<&dyn Driver> = match kind {
@@ -61,6 +61,10 @@ impl Registry {
         };
         for d in ds {
             match d.list() {
+                Ok(f) if f.is_empty() && kind.is_some() => {
+                    let why = d.none().map(|w| (d.kind().to_string(), Error::NotFound(w)));
+                    failed.extend(why);
+                }
                 Ok(f) => found.extend(f),
                 Err(e) => failed.push((d.kind().to_string(), e)),
             }

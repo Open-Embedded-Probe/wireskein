@@ -330,6 +330,11 @@ impl Driver for Ikalogic {
             })
             .collect())
     }
+    fn none(&self) -> Option<String> {
+        let server = (self.place(None)).and_then(|at| Server::connect(&at, Duration::from_millis(300)).map(drop));
+        let why = |e: Error| e.to_string().trim_start_matches("ikalogic: ").to_string();
+        Some(server.map_or_else(why, |()| "no analyzer is connected to ScanaStudio".into()))
+    }
     fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
         let (id, at) = parse_address(address)?;
         let at = self.place(at.as_deref())?;

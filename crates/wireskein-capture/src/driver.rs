@@ -27,6 +27,10 @@ pub trait Driver: Send + Sync {
     fn about(&self) -> &'static str;
     /// the devices of this kind that can be seen now (those a host cannot list, e.g. on a network, are not)
     fn list(&self) -> Result<Vec<Found>>;
+    /// where `list` found nothing: what may be missing, for one who asked for this kind alone
+    fn none(&self) -> Option<String> {
+        None
+    }
     /// the device at `address` (the source without `<kind>:`), opened and held for `how.owner`
     fn open(&self, address: &str, how: &Open) -> Result<Box<dyn Device>>;
 }

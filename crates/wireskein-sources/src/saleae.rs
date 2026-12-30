@@ -305,6 +305,14 @@ impl Driver for Saleae {
                 .collect())
         })
     }
+    fn none(&self) -> Option<String> {
+        let server = runtime().and_then(|r| {
+            r.block_on(Server::connect(self.port(), Duration::from_millis(300)))
+                .map(drop)
+        });
+        let why = |e: Error| e.to_string().trim_start_matches("saleae: ").to_string();
+        Some(server.map_or_else(why, |()| "no analyzer is connected to Logic 2".into()))
+    }
     fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
         let (id, port, set) = parse_address(address)?;
         let port = port.unwrap_or_else(|| self.port());

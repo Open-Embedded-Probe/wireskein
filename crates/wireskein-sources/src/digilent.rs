@@ -326,6 +326,14 @@ impl Default for Digilent {
     }
 }
 
+/// What is said where WaveForms is not found.
+fn missing() -> String {
+    format!(
+        "WaveForms is not installed here (its library dwf is what a device is reached by): get it from Digilent; one \
+         in another directory: {WHERE}=DIR"
+    )
+}
+
 impl Driver for Digilent {
     fn kind(&self) -> &'static str {
         "digilent"
@@ -350,14 +358,15 @@ impl Driver for Digilent {
         };
         Ok(api.connected()?.into_iter().map(found).collect())
     }
+    fn none(&self) -> Option<String> {
+        Some(match (self.library)() {
+            None => missing(),
+            Some(_) => "no device found by WaveForms' library".into(),
+        })
+    }
     fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
         let (serial, how) = address.split_once('?').unwrap_or((address, ""));
-        let api = (self.library)().ok_or_else(|| {
-            Error::NotFound(format!(
-                "digilent: WaveForms is not installed here (its library dwf is what a device is reached by): get it \
-                 from Digilent; one in another directory: {WHERE}=DIR"
-            ))
-        })?;
+        let api = (self.library)().ok_or_else(|| Error::NotFound(format!("digilent: {}", missing())))?;
         let all = api.connected()?;
         let serial = serial.trim();
         let mut of = all

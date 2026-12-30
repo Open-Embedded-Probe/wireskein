@@ -253,7 +253,15 @@ A bus on analog channels is read as from any recording of voltages: the threshol
 wireskein capture --list --source picoscope
 wireskein capture --source picoscope: --channels SCL=D0,SDA=D1 --rate 10M --samples 1M --trigger SDA:fall --pretrigger 1000 -o i2c.wireskein
 wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 50M --samples 500k -o wave.wireskein
+wireskein capture --source picoscope: --analog TX=A --rate 1M --mode stream --duration 10 -o long.wireskein
 ```
+
+**The first time.** In this order, whatever does not work shows where:
+
+1. Install PicoSDK, connect the scope and close the PicoScope application.
+2. `wireskein capture --list --source picoscope` shows its series and its serial number, or says what may be missing.
+3. With the probe set to 1x and a signal on `A`: `wireskein capture --source picoscope: --analog TX=A --rate 1M --samples 5k -o first.wireskein`. (Through a 10x probe the voltages are recorded as a tenth of what they are.)
+4. Look at the same signal in the PicoScope application, and compare the voltages and the times.
 
 | | |
 | --- | --- |
@@ -264,12 +272,15 @@ wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 5
 | Bits a value | What the model has (8, or 12 to 16 on the high-resolution ones). On some, more with `?bits=12`, at a lower rate and with fewer inputs at once: a 5000 takes 12, 14, 15 and 16, a 6000E 10 and 12, a 3000E 10 |
 | Threshold (logic lines) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
 | Rate | The nearest of the scope's own clock settings, said after the capture. The more lines are on, the lower the limit |
-| Length | What the scope's memory holds; more is refused with how many it does. A 2204A or 2205A holds only thousands of samples, the others millions. Streaming to the computer is not there yet |
+| Length of a one-shot | What the scope's memory holds; more is refused with how many it does. A 2204A or 2205A holds only thousands of samples, the others millions |
+| Stream | `--mode stream` sends the samples to the computer as they are taken. Logic lines go on as long as the disk has room; voltages up to 512 MB a recording (of one input, some 500 million samples of 8 bits or 260 million of a finer model). The highest rate is its generation's, shared by the inputs that are on. For one input: 31.25 MS/s on a 2000A, 125 MS/s on a 3000 or 5000, 160 MS/s on a 4000A, 1 MS/s on a 2204A or 2205A. What gets through may be less, by the model, USB and the computer. It takes no `--trigger` and starts at once |
 | Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line. The 2104 to 2205A, 3204 to 3206, 3224, 3424 and 3425 trigger on edges only |
+
+Samples a stream lost are reported. PicoSDK tells little of them, so WireSkein compares how many came with the time that went by: a small loss (up to a quarter of a second and 0.1 % of the length) may go unseen, and where one was cannot always be said. If samples are lost, lower the rate or use fewer inputs.
 
 In the app the scope is in the list of devices, and the range, the coupling and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
 
-**How far it is checked**: against stand-in libraries made from the published programmer's guides (for the 3000E, whose guide could not be had, from [the Python wrappers Pico publishes](https://github.com/picotech/pyPicoSDK)), not yet with a real scope or PicoSDK itself. Please compare the first recording with what the PicoScope application shows.
+**How far it is checked**: against stand-in libraries made from the published programmer's guides (for the 3000E, whose guide could not be had, from [the Python wrappers Pico publishes](https://github.com/picotech/pyPicoSDK)), not yet with a real scope or PicoSDK itself.
 
 ## 10. Digilent, through WaveForms
 

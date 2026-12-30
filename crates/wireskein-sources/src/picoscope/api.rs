@@ -5,9 +5,11 @@
 
 use crate::library::{Of, load};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use wireskein_capture::{Error, Result};
 
@@ -26,6 +28,9 @@ pub(super) struct Series {
     pub(super) widest: f64,
     /// Of the later form (`PicoDeviceEnums.h`): inputs turned on and off by functions of their own, 64-bit counts
     pub(super) later: bool,
+    /// The most samples a second it streams of one input (or eight digital lines) on its fastest link, by its guide:
+    /// a scope may take less, and says so
+    stream: u64,
 }
 
 const FIVE: [(&str, i32); 5] = [("8", 0), ("12", 1), ("14", 2), ("15", 3), ("16", 4)];
@@ -39,6 +44,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 50.0,
         later: false,
+        stream: 31_250_000,
     },
     Series {
         prefix: "ps3000a",
@@ -48,6 +54,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: true,
         widest: 50.0,
         later: false,
+        stream: 125_000_000,
     },
     Series {
         prefix: "ps4000a",
@@ -57,6 +64,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: true,
         widest: 200.0,
         later: false,
+        stream: 160_000_000,
     },
     Series {
         prefix: "ps5000a",
@@ -66,6 +74,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: true,
         widest: 50.0,
         later: false,
+        stream: 125_000_000,
     },
     Series {
         prefix: "ps6000a",
@@ -75,6 +84,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 20.0,
         later: true,
+        stream: 312_500_000,
     },
     Series {
         prefix: "psospa",
@@ -84,6 +94,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 20.0,
         later: true,
+        stream: 312_500_000,
     },
     Series {
         prefix: FIRST,
@@ -93,6 +104,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 20.0,
         later: false,
+        stream: 1_000_000,
     },
     Series {
         prefix: FIRST_3000,
@@ -102,6 +114,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 200.0,
         later: false,
+        stream: 1_000_000,
     },
     Series {
         prefix: OLD_4000,
@@ -111,6 +124,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 100.0,
         later: false,
+        stream: 6_666_667,
     },
     Series {
         prefix: OLD_6000,
@@ -120,6 +134,7 @@ pub(super) const SERIES: [Series; 10] = [
         power: false,
         widest: 20.0,
         later: false,
+        stream: 156_250_000,
     },
 ];
 
@@ -141,6 +156,13 @@ impl Series {
     pub(super) fn fifty(&self) -> bool {
         self.later || self.prefix == OLD_6000
     }
+    /// The most samples a second it streams with so many inputs on (eight digital lines are one).
+    pub(super) fn streams(&self, inputs: usize) -> u64 {
+        if self.first() {
+            return self.stream;
+        }
+        self.stream / inputs.max(1).next_power_of_two() as u64
+    }
 }
 
 /// What the calls answer with (PicoStatus.h).
@@ -148,6 +170,10 @@ const OK: u32 = 0;
 const NOT_FOUND: u32 = 0x03;
 const INVALID_TIMEBASE: u32 = 0x0E;
 const TOO_MANY_SAMPLES: u32 = 0x1D;
+const BUSY: u32 = 0x27;
+const INVALID_INTERVAL: u32 = 0x2B;
+/// (of the later form's stream: the room it was given is used up)
+const WAITING_FOR_ROOM: u32 = 0x197;
 const NO_POWER_SUPPLY: u32 = 0x11A;
 const NOT_USB3: u32 = 0x11E;
 
@@ -164,9 +190,12 @@ fn status(code: u32) -> String {
         INVALID_TIMEBASE => "a sampling rate it does not take with these lines",
         0x0F => "a voltage range it does not have",
         0x10 => "a channel it does not have",
+        0x14 => "its stream failed",
+        0x1C => "its stream's buffer is full",
         TOO_MANY_SAMPLES => "more samples than its memory holds",
         0x25 => "it holds no samples",
-        0x27 => "it is busy with a call",
+        BUSY => "it is busy with a call",
+        INVALID_INTERVAL => "a sampling rate it does not stream at with these lines",
         NO_POWER_SUPPLY => "its power supply is not connected",
         _ => "see its number in PicoStatus.h",
     };
@@ -220,6 +249,112 @@ const PORT_VOLTS: f64 = 8.0;
 const HYSTERESIS_100MV: i32 = 2;
 /// The parts of a trigger's conditions, in the 2000's and 3000's form: A, B, C, D, external, aux, pulse width, digital.
 const CONDITIONS: usize = 8;
+
+/// The time units of a sampling interval.
+const PS: i32 = 1;
+const NS: i32 = 2;
+
+/// Stretches of a stream's samples in the room given for them, as the library tells of them (`streaming`).
+type Told = Mutex<Vec<(u32, i32, i16)>>;
+
+/// The library's call as samples have come (`GetStreamingLatestValues`): where they are, kept for `Unit::latest`.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn streaming(
+    _h: i16,
+    n: i32,
+    start: u32,
+    over: i16,
+    _at: u32,
+    _triggered: i16,
+    _stopped: i16,
+    to: *mut c_void,
+) {
+    // SAFETY: `Unit::told`, which lives as long as the scope is open
+    let told = unsafe { &*(to as *const Told) };
+    told.lock().unwrap_or_else(|e| e.into_inner()).push((start, n, over));
+}
+
+/// What a value of the first form is where samples were lost.
+pub(super) const LOST: i16 = i16::MIN;
+/// The first form's inputs that stream, their samples since `Unit::latest` was last asked, and which went past their
+/// range: its call has nowhere to say whose they are, so one scope of that form streams at a time.
+struct Overview {
+    on: [bool; 4],
+    came: [Vec<i16>; 4],
+    over: i16,
+}
+static OVERVIEW: Mutex<Overview> = Mutex::new(Overview {
+    on: [false; 4],
+    came: [const { vec![] }; 4],
+    over: 0,
+});
+static STREAMS: AtomicBool = AtomicBool::new(false);
+
+/// The first form's one stream: another may start once this is dropped.
+struct Alone;
+impl Alone {
+    fn new() -> Result<Alone> {
+        if STREAMS.swap(true, Ordering::AcqRel) {
+            return Err(Error::Value(
+                "picoscope: one scope of the first libraries streams at a time".into(),
+            ));
+        }
+        Ok(Alone)
+    }
+}
+impl Drop for Alone {
+    fn drop(&mut self) {
+        STREAMS.store(false, Ordering::Release);
+    }
+}
+
+unsafe extern "system" fn overview(of: *const *const i16, over: i16, _at: u32, _triggered: i16, _stopped: i16, n: u32) {
+    let mut o = OVERVIEW.lock().unwrap_or_else(|e| e.into_inner());
+    o.over |= over;
+    for ch in 0..4 {
+        if !o.on[ch] {
+            continue;
+        }
+        // SAFETY: a pointer to the most and one to the least of each input (the same, at 1 to 1), of `n` values
+        // through this call; none of an input that is off
+        unsafe {
+            let from = *of.add(2 * ch);
+            if !from.is_null() {
+                o.came[ch].extend_from_slice(std::slice::from_raw_parts(from, n as usize));
+            }
+        }
+    }
+}
+
+/// What the later form tells of an input's samples, and of the trigger.
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+struct Latest {
+    source: i32,
+    mode: u32,
+    kind: i32,
+    n: i32,
+    room: u64,
+    start: i32,
+    over: i16,
+}
+#[repr(C, packed)]
+struct LatestTrigger {
+    at: u64,
+    triggered: i16,
+    stopped: i16,
+}
+
+/// What came of a stream since it was last asked (`Unit::latest`).
+#[derive(Debug, Default)]
+pub(super) struct Came {
+    /// the analog inputs that went past their range, a bit each
+    pub(super) over: i16,
+    /// the library had no room for all of them
+    pub(super) overrun: bool,
+    /// samples that were lost have a value of their own (`LOST`)
+    pub(super) marks: bool,
+}
 
 impl Api {
     fn function(&self, name: &str) -> Result<*const c_void> {
@@ -301,6 +436,9 @@ impl Api {
             api: self.clone(),
             h,
             to: Cell::new([0; 4]),
+            told: Box::default(),
+            overran: Cell::new(false),
+            alone: None,
         }
     }
     /// The first library's, all that are there: opened one after the other.
@@ -335,6 +473,12 @@ pub(super) struct Unit {
     h: i16,
     /// Where the first form's inputs go (`buffer`), which it is told as they are read
     to: Cell<[usize; 4]>,
+    /// What the library tells of a stream (`streaming`)
+    told: Box<Told>,
+    /// The first form's stream was short of room, when last asked
+    overran: Cell<bool>,
+    /// The first form's stream runs: the one there is
+    alone: Option<Alone>,
 }
 
 impl Drop for Unit {
@@ -680,6 +824,144 @@ impl Unit {
         };
         self.api.done("starting it", got)
     }
+    /// Its samples sent from now on, `ns` apart or as near as it can; `len`: how many of each input there is room for.
+    /// How far apart they are.
+    pub(super) fn stream(&mut self, ns: f64, len: usize, sources: &[i32]) -> Result<f64> {
+        if self.first() {
+            // (its own stream before this one is over)
+            self.alone = None;
+            self.alone = Some(Alone::new()?);
+            self.overran.set(false);
+            {
+                let mut o = OVERVIEW.lock().unwrap_or_else(|e| e.into_inner());
+                *o = Overview {
+                    on: std::array::from_fn(|ch| sources.contains(&(ch as i32))),
+                    came: Default::default(),
+                    over: 0,
+                };
+            }
+            // (it does not say what it makes of an interval: a whole number of nanoseconds, as asked)
+            let (ns, len) = (ns.round().max(1.0) as u32, len.min(1_000_000) as u32);
+            let got = first!(self.api, "_run_streaming_ns", self.h => i16, ns => u32, NS => i32, len => u32,
+                0 => i16, 1 => u32, len => u32);
+            self.well("starting its stream", got)?;
+            return Ok(ns as f64);
+        }
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let (what, len) = ("starting its stream", len as u32);
+        if self.api.series.later {
+            let mut ns = ns;
+            let got = call!(self.api, "RunStreaming", self.h => i16, &mut ns => *mut f64, NS => i32, 0 => u64,
+                len as u64 => u64, 0 => i16, 1 => u64, RAW => u32);
+            self.api.done(what, got)?;
+            return Ok(ns);
+        }
+        // (in picoseconds, where they are few enough to count: not every interval is of whole nanoseconds)
+        let (unit, by) = if ns * 1000.0 < u32::MAX as f64 {
+            (PS, 1000.0)
+        } else {
+            (NS, 1.0)
+        };
+        let mut every = (ns * by).round() as u32;
+        let got = if self.api.series.prefix == OLD_4000 {
+            call!(self.api, "RunStreaming", self.h => i16, &mut every => *mut u32, unit => i32, 0 => u32, len => u32,
+                0 => i16, 1 => u32, len => u32)
+        } else {
+            call!(self.api, "RunStreaming", self.h => i16, &mut every => *mut u32, unit => i32, 0 => u32, len => u32,
+                0 => i16, 1 => u32, 0 => i32, len => u32)
+        };
+        self.api.done(what, got)?;
+        Ok(every as f64 / by)
+    }
+    /// What came of the stream since it was last asked, each source's put behind what is in its place of `to`: one may
+    /// be ahead of another.
+    pub(super) fn latest(
+        &self,
+        sources: &[i32],
+        rooms: &mut HashMap<i32, Vec<i16>>,
+        to: &mut [Vec<i16>],
+    ) -> Result<Came> {
+        if self.first() {
+            // (it answers 0 where nothing came)
+            first!(self.api, "_get_streaming_last_values", self.h => i16,
+                overview => unsafe extern "system" fn(*const *const i16, i16, u32, i16, i16, u32));
+            let mut short = 0i16;
+            first!(self.api, "_overview_buffer_status", self.h => i16, &mut short => *mut i16);
+            let mut o = OVERVIEW.lock().unwrap_or_else(|e| e.into_inner());
+            for (source, to) in sources.iter().zip(to) {
+                to.append(&mut o.came[*source as usize & 3]);
+            }
+            return Ok(Came {
+                over: std::mem::take(&mut o.over),
+                overrun: short != 0 && !self.overran.replace(short != 0),
+                marks: true,
+            });
+        }
+        let mut came = Came::default();
+        let outside = || Error::Protocol("the PicoScope tells of samples outside of the room it was given".into());
+        let part = |rooms: &HashMap<i32, Vec<i16>>, source: &i32, start: i64, n: i64, to: &mut Vec<i16>| {
+            let at = usize::try_from(start).ok().zip(usize::try_from(n).ok());
+            let part = at.and_then(|(a, n)| rooms.get(source)?.get(a..a.checked_add(n)?));
+            to.extend_from_slice(part.ok_or_else(outside)?);
+            Ok::<(), Error>(())
+        };
+        if !self.api.series.later {
+            let got = call!(self.api, "GetStreamingLatestValues", self.h => i16,
+                streaming => unsafe extern "system" fn(i16, i32, u32, i16, u32, i16, i16, *mut c_void),
+                (&raw const *self.told).cast_mut().cast() => *mut c_void);
+            if got != BUSY {
+                self.api.done("reading its stream", got)?;
+            }
+            let told = std::mem::take(&mut *self.told.lock().unwrap_or_else(|e| e.into_inner()));
+            for (start, n, over) in told {
+                came.over |= over;
+                for (source, to) in sources.iter().zip(&mut *to) {
+                    part(rooms, source, start as i64, n as i64, to)?;
+                }
+            }
+            return Ok(came);
+        }
+        let mut each: Vec<Latest> = (sources.iter())
+            .map(|source| Latest {
+                source: *source,
+                mode: RAW,
+                kind: INT16,
+                n: 0,
+                room: 0,
+                start: 0,
+                over: 0,
+            })
+            .collect();
+        let mut trigger = LatestTrigger {
+            at: 0,
+            triggered: 0,
+            stopped: 0,
+        };
+        let got = call!(self.api, "GetStreamingLatestValues", self.h => i16, each.as_mut_ptr() => *mut Latest,
+            each.len() as u64 => u64, &mut trigger => *mut LatestTrigger);
+        if !matches!(got, BUSY | WAITING_FOR_ROOM) {
+            self.api.done("reading its stream", got)?;
+        }
+        for (one, to) in each.iter().zip(to) {
+            let Latest {
+                source, n, start, over, ..
+            } = *one;
+            if over != 0 && (0..16).contains(&source) {
+                came.over |= 1 << source;
+            }
+            part(rooms, &source, start as i64, n as i64, to)?;
+        }
+        if got == WAITING_FOR_ROOM {
+            // (what was in it is taken: the same again)
+            for source in sources {
+                if let Some(room) = rooms.get_mut(source) {
+                    // SAFETY: as `Scope::rooms` gave it
+                    unsafe { self.buffer(*source, room, false) }?;
+                }
+            }
+        }
+        Ok(came)
+    }
     pub(super) fn ready(&self) -> Result<bool> {
         if self.first() {
             let got = first!(self.api, "_ready", self.h => i16);
@@ -693,9 +975,11 @@ impl Unit {
         self.api.done("waiting for it", got)?;
         Ok(r != 0)
     }
-    pub(super) fn stop(&self) -> Result<()> {
+    pub(super) fn stop(&mut self) -> Result<()> {
         if self.first() {
-            return self.well("stopping it", first!(self.api, "_stop", self.h => i16));
+            let got = self.well("stopping it", first!(self.api, "_stop", self.h => i16));
+            self.alone = None;
+            return got;
         }
         let got = call!(self.api, "Stop", self.h => i16);
         self.api.done("stopping it", got)
