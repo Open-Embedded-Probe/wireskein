@@ -1252,6 +1252,9 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
             info.set("zero", a.zero);
             info.set("scale_nv", a.scale_nv);
             info.set("file", format!("wireskein/analog-{idx}.raw"));
+            if a.unit != "V" {
+                info.set("unit", a.unit.as_str());
+            }
         } else {
             info.set("unit", a.unit.as_str());
         }

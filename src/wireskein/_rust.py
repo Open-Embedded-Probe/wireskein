@@ -420,7 +420,7 @@ def read_sr(path):
         if a["encoding"] == "analog":                       # written by write_sr: the raw values come back
             dt = {8: np.uint8, 16: "<u2", 32: "<u4"}[a["width"]]
             analog.append(AnalogTrace(a["name"], a["values"].astype(dt), rate_hz, t0, "analog", a["width"],
-                                      a["value_bits"], a["zero"], a["scale_nv"], "V", a["acquisition"]))
+                                      a["value_bits"], a["zero"], a["scale_nv"], a["unit"], a["acquisition"]))
         elif a["name"] in extra.get("analog", {}):          # analog-f32 written by write_sr: its own rate
             analog.append(AnalogTrace(a["name"], a["values"].astype(np.float32), rate_hz, t0, "analog-f32",
                                       unit=a["unit"], acquisition=a["acquisition"]))
@@ -782,7 +782,7 @@ def captures_file(source: str) -> bool:
     kind, _, target = source.partition(":")
     if not built():
         return False
-    if kind in ("demo", "saleae", "scope", "picoscope", "digilent", "ikalogic"):
+    if kind in ("demo", "saleae", "scope", "picoscope", "digilent", "ikalogic", "ppk2"):
         return True
     if kind == "oep":
         return on("capture") and oep_route(target) is not None

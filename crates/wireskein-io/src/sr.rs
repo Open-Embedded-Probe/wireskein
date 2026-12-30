@@ -331,7 +331,7 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
                 value_bits: info["value_bits"].as_i64(),
                 zero: info["zero"].as_f64(),
                 scale_nv: info["scale_nv"].as_f64(),
-                unit: "V".into(),
+                unit: info["unit"].as_str().unwrap_or("V").into(),
                 values,
                 acquisition,
             }

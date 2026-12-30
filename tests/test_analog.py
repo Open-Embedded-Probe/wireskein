@@ -184,6 +184,23 @@ def test_what_is_no_digital_signal_gets_no_threshold():
         assert auto_threshold(v) is None, what
 
 
+def test_a_current_keeps_its_unit_and_is_no_digital_signal(tmp_path):
+    from wireskein._engine import analog, srio
+    from wireskein._engine.model import AnalogTrace, Capture, Channel
+    # a board that sleeps and wakes, in nA above a zero of 1 mA
+    raw = np.tile(np.repeat(np.array([1_005_000, 21_000_000], np.uint32), 50), 10)
+    a = AnalogTrace("I", raw, Fraction(100_000), Fraction(0), "analog", 32, 30, 1_000_000, 1, "A")
+    cap = Capture(100_000.0, len(raw), [Channel("D0", 0, np.array([500]), 1)], {}, [a])
+    assert analog.auto_logic(a, 100_000, []) is None
+    a.unit = "V"
+    assert analog.auto_threshold(a.volts() * 1000) is not None
+    a.unit = "A"
+    p = tmp_path / "i.sr"
+    srio.write_sr(p, cap)
+    for back in (srio.read_sr(p), load(p)):
+        assert (back.analog[0].unit, list(back.analog[0].values[49:51])) == ("A", [1_005_000, 21_000_000])
+
+
 def test_the_commands_words_for_a_threshold():
     from wireskein.cli import _thresholds
     assert _thresholds(["RX=1.65", "SDA=1.0,2.3", "AUX=off"]) == {"RX": 1.65, "SDA": (1.0, 2.3), "AUX": None}

@@ -155,7 +155,7 @@ def _read_sr(path: Path) -> Capture:
             dt = {8: np.uint8, 16: "<u2", 32: "<u4"}[info["width"]]
             analog.append(AnalogTrace(name, np.frombuffer(rawfiles[info["file"]], dt), Fraction(*info["rate_hz"]),
                                       Fraction(*info["t0_ticks"]), "analog", info["width"], info.get("value_bits"),
-                                      info.get("zero"), info.get("scale_nv"), "V", info.get("acquisition", {})))
+                                      info.get("zero"), info.get("scale_nv"), info.get("unit", "V"), info.get("acquisition", {})))
         elif info:                                          # analog-f32 written by write_sr: its own rate
             per = int(Fraction(meta.get("tick_hz", sr_rate)) / Fraction(*info["rate_hz"]))
             t0 = int(Fraction(*info["t0_ticks"]))
@@ -227,6 +227,8 @@ def write_sr(path: Path, cap: Capture, **meta) -> Path:
         if a.encoding == "analog":
             info.update(width=a.width, value_bits=a.value_bits, zero=a.zero, scale_nv=a.scale_nv,
                         file=f"wireskein/analog-{idx}.raw")
+            if a.unit != "V":
+                info["unit"] = a.unit
         else:
             info["unit"] = a.unit
         extra["analog"][a.name] = info

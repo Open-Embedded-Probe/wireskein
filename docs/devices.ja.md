@@ -102,7 +102,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent、Ikalogic については §7〜§11）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent、Ikalogic、Power Profiler Kit については §7〜§12）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
@@ -114,6 +114,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | PicoScope 2000（2204A、2205A も）/ 3000 / 3000E / 4000A / 5000 / 6000E シリーズ。4444 を除く | `picoscope:` | メーカーの PicoSDK を入れておく（§9）。公開されているプログラマーズガイドと、Pico が公開している Python 用ラッパーに沿って作ったもの。実機ではまだ試していない |
 | Digilent Analog Discovery（初代 / 2 / 3）、Digital Discovery、Analog Discovery Pro（ADP3000 系など） | `digilent:` | WaveForms を入れておく（§10）。ライブラリーのヘッダーファイルと、Digilent が公開しているサンプルに沿って作ったもの。実機ではまだ試していない |
 | Ikalogic SP209、SP259、SP1000G、SQ シリーズ | `ikalogic:` | ScanaStudio 6 か、そのサーバーを起動しておく（§11）。メーカーが公開しているプロトコルに沿って作ったもの。サーバーでも実機でもまだ試していない |
+| Nordic Power Profiler Kit II | `ppk2:` | 入れるものはない（§12）。ボードの消費電流と、8 本のデジタルの線。通信の仕様は公開されていないので、公開されているプログラムの動きを調べて作ったもの。実機ではまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
 | Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
@@ -287,3 +288,40 @@ wireskein capture --source ikalogic:se254 --channels CH1,CH2 --rate 25M --sample
 サーバーは、この PC のポート 4911 を探します。ほかの場所にあるときは、ソースに `?at=ホスト:ポート` を付けるか、環境変数 `WIRESKEIN_SCANASTUDIO` に `ホスト:ポート` を書きます。このサーバーにはパスワードがありません。ポートに届く人は誰でもデバイスを操作できるので、信頼できるネットワークだけに開いてください。
 
 **確認の範囲**: Ikalogic が公開しているプロトコル（バージョン 11、ScanaStudio 6.0.36）から作った代役で試験しています。本物の ScanaStudio と実機では、まだ試していません。プロトコルのバージョンが違うサーバーには、そのことを示してつなぎません。最初の 1 回は、ScanaStudio で見た波形と見比べてください。
+
+## 12. Power Profiler Kit II
+
+`ppk2:`（`crates/wireskein-sources/src/ppk2.rs`）は、Nordic の Power Profiler Kit II（PPK2）から取り込みます。ボードの消費電流を 1 秒に 10 万サンプル、ロジックポートの 8 本の線と一緒に、同じ時計で記録します。USB のシリアルポートとして動くので、ほかに入れるものはありません。同時に使えるプログラムは 1 つだけです。Nordic の Power Profiler アプリは先に閉じてください。
+
+```bash
+wireskein capture --list --source ppk2
+wireskein capture --source ppk2: --analog Current=I --channels BUSY=D0 --rate 100k --samples 1M -o sleep.wireskein
+wireskein capture --source ppk2: --analog Current=I --analog-rate 1000 --mode stream --rate 100k --duration 1h --channels BUSY=D0 -o hour.wireskein
+wireskein capture --source 'ppk2:?source_v=3.3' --analog Current=I --channels BUSY=D0 --rate 100k --samples 300k -o start.wireskein
+```
+
+**ボードの電源。** PPK2 の使い方は 2 通りあります。ボードの電源を PPK2 に通して測るか、PPK2 からボードに電源を供給するかです。
+
+| | 配線 | 設定 |
+| --- | --- | --- |
+| 測るだけ（既定） | ボードの電源を VIN に入れ、VOUT からボードへ | なし。電源はそのまま通り、取り込みが終わっても切れない |
+| 電源も供給する | VOUT からボードへ。VIN には何もつながない | `source_v` に 0.8〜5.0 V。電圧が出るのは取り込みの間だけ。`leave_on=true` を付けると出したままにする |
+
+設定はソースの `?` の後ろに書き、複数あるときは `&` でつなぎます（`ppk2:シリアル番号?source_v=3.3&leave_on=true`）。
+
+**ボードに合わない電圧をかけると、壊れることがあります。** WireSkein が電圧を出すのは、ソースかアプリの取り込み画面で `source_v` を指定したときだけです。前回の値を勝手に使うことはありません。測り始めてから電源を入れるので、起動のときに流れる電流も記録に入ります。
+
+| | |
+| --- | --- |
+| 線 | 電流は `I` で、`--analog` に書く。`D0`〜`D7` は `--channels` に書く。ロジックポートは、専用の VCC ピンにボードの I/O 電圧をつながないと読めない |
+| レート | 100 kS/s だけ。`--analog-rate` で、電流の値の数を減らせる（10 万を割り切るレート）。それぞれの値は、その間のサンプルの平均になる。デジタルの線は 100 kS/s のまま |
+| 長さ | 電流の値は 1 つの記録に 6000 万個まで。最高のレートで 10 分、1 秒 1000 個なら 16 時間 |
+| 範囲 | 1 µA 未満から 1 A まで。5 つのレンジをデバイスが自動で切り替える。切り替えた直後の 3 サンプルはまだ落ち着いていないので、Nordic のアプリと同じように、前後の値をならした値で記録する。`settle=false` で、読んだままの値になる |
+
+デバイスにはトリガーがありません。`--soft-trigger`（例: `BUSY:rise`）を使うと、ソフトウェアで線の変化を待ちます。
+
+**ロジックアナライザーと一緒に使う。** PPK2 の線はバスを読むには遅すぎますが、目印には使えます。電流を知りたい処理の間だけボードの GPIO を High にして、その線を `D0` とロジックアナライザーの両方につなぎます。2 つの記録を、この線で合わせられます。
+
+**データ落ち。** サンプルには 0〜63 の通し番号が付いているので、抜けると分かり、記録はそこで区切られます。ただし、ちょうど 64 の倍数だけ抜けた場合は分かりません。
+
+**確認の範囲**: 電流の値が分かっている代役で試験しています。実機では、まだ試していません。最初の 1 回は、Nordic のアプリの値と見比べてください。

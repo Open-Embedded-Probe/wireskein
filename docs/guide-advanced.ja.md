@@ -112,6 +112,7 @@ exit 1
 | `picoscope:`、`picoscope:シリアル番号?A=2` | PicoScope。PicoSDK を通して使う（[使い方](devices.ja.md#9-picoscopepicosdk-を通して)） | `--analog` で `A`〜。MSO では `D0`〜 |
 | `digilent:`、`digilent:シリアル番号?CH1=2.5` | Digilent の Analog Discovery、Digital Discovery、ADP。WaveForms を通して使う（[使い方](devices.ja.md#10-digilentwaveforms-を通して)） | `D0`〜。`--analog` で `CH1`〜 |
 | `ikalogic:`、`ikalogic:シリアル番号?at=ホスト:ポート` | Ikalogic の SP209、SP259、SP1000G、SQ。ScanaStudio 6 を通して使う（[使い方](devices.ja.md#11-ikalogicscanastudio-を通して)） | `CH1`〜 |
+| `ppk2:`、`ppk2:シリアル番号` | Nordic の Power Profiler Kit II。ボードの消費電流を測る（[使い方](devices.ja.md#12-power-profiler-kit-ii)） | `I`（`--analog`）、`D0`〜`D7` |
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 | `demo:analog` | デモデバイスの電圧（実機なし） | `A0` … `A3`（`--analog` で指定） |
 

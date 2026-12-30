@@ -16,6 +16,7 @@ built-in sources:
                       (docs/devices.md §9; the Rust core's)
     digilent:[SERIAL] a Digilent Analog Discovery, Digital Discovery or ADP through WaveForms, installed here
     ikalogic:[SERIAL] an Ikalogic SP209 / SP259 / SP1000G / SQ through ScanaStudio 6, running here
+    ppk2:[SERIAL]     a Nordic Power Profiler Kit II: a board's current, and eight lines beside it
                       (docs/devices.md §10; the Rust core's)
     demo:<options>    the demo device: a counter (or demo:buses: UART, I2C and SPI) sent as packed samples, with no hardware (wireskein-capture's demo,
                       so it needs the Rust core, wireskein._core, built into the wheel), e.g. demo:counter?lines=16,
@@ -44,7 +45,7 @@ __all__ = ["Request", "Result", "capture", "run"]
 BUILTIN = {"oep": "wireskein.sources.oep", "sigrok": "wireskein.sources.sigrok", "demo": "wireskein.sources.demo",
            "saleae": "wireskein.sources.saleae", "scope": "wireskein.sources.scope",
            "picoscope": "wireskein.sources.picoscope", "digilent": "wireskein.sources.digilent",
-           "ikalogic": "wireskein.sources.ikalogic"}
+           "ikalogic": "wireskein.sources.ikalogic", "ppk2": "wireskein.sources.ppk2"}
 TRIGGERS = ("rise", "fall", "both", "high", "low")
 ANALOG_TRIGGERS = ("rise", "fall", "high", "low")   # crossing up / down, staying above / below a voltage
 

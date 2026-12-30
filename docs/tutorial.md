@@ -97,6 +97,7 @@ That is once around. With a circuit of your own you do the same.
 | A PicoScope | The 2000, 3000, 4000A, 5000 and 6000E series, in the list of devices once the maker's PicoSDK is installed ([how](devices.md#9-picoscope-through-picosdk)) | by its model and how many channels are on |
 | A Digilent Analog Discovery or Digital Discovery | In the list of devices once Digilent's WaveForms is installed ([how](devices.md#10-digilent-through-waveforms)) | an Analog Discovery 2: 100 MS/s for a short capture, some MS/s for a long one |
 | An Ikalogic SP209, SP259, SP1000G or SQ | In the list of devices while ScanaStudio 6 runs ([how](devices.md#11-ikalogic-through-scanastudio)) | what the device's memory holds, at its full rate |
+| A Nordic Power Profiler Kit II | In the list of devices once connected; it takes the current a board draws ([how](devices.md#12-power-profiler-kit-ii)) | 100 kS/s; ten minutes, or hours at fewer values a second |
 | An oscilloscope, or any other | Capture with its own program, save as CSV or the like, and open that in WireSkein | depends on the device |
 
 - A board with OEP firmware is called an **OEP probe**. One with analog inputs records voltages alongside.

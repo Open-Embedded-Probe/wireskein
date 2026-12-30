@@ -2262,6 +2262,14 @@ fn an_analog_scale_dragged_wheeled_fitted_and_its_grid() {
     assert_eq!(grid(0.9, 1.1, 100.0).0, 0.05);
     assert_eq!(per_div(0.05, "V"), "50 mV/div");
     assert_eq!(per_div(2.0, "V"), "2 V/div");
+    // a small range in its own prefix
+    use wireskein_view::analog::scale_said;
+    assert_eq!(scale_said((0.1, 3.29), 1.0, "V"), "1 V/div  0.10\u{2026}3.29 V");
+    assert_eq!(
+        scale_said((-0.001, 0.0123), 0.005, "A"),
+        "5 mA/div  -1.00\u{2026}12.30 mA"
+    );
+    assert_eq!(scale_said((0.0, 0.0), 0.0, "A"), "0.00\u{2026}0.00 A");
 }
 
 #[test]

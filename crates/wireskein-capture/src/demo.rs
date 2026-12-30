@@ -1173,6 +1173,7 @@ impl DemoDevice {
                     value_bits: Some(12),
                     zero: Some(0),
                     scale_nv: Some(ANALOG_SCALE_NV),
+                    unit: "V",
                     acquisition: acq,
                 }))
             })

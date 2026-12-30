@@ -872,6 +872,7 @@ pub(crate) fn volts(name: &str, id: &str, w: Wave, at: impl Fn(f64) -> f64, from
         value_bits: None,
         zero: Some(ANALOG_ZERO),
         scale_nv: Some(scale_nv),
+        unit: "V",
         acquisition: Map::new(),
     })))
 }

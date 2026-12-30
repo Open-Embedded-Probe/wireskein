@@ -102,7 +102,7 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes, Digilent's and Ikalogic's are checked: §7 to §11). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes, Digilent's, Ikalogic's and the Power Profiler Kit are checked: §7 to §12). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
@@ -114,6 +114,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | PicoScope 2000 (the 2204A and 2205A too), 3000, 3000E, 4000A, 5000 and 6000E series; not the 4444 | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides and Pico's open Python wrappers. Not yet tried on a scope |
 | Digilent Analog Discovery 1 / 2 / 3, Digital Discovery, Analog Discovery Pro (ADP3000 series and others) | `digilent:` | WaveForms installed (§10). Written from its library's header and Digilent's published examples. Not yet tried on a device |
 | Ikalogic SP209, SP259, SP1000G and the SQ series | `ikalogic:` | ScanaStudio 6, or its server, running (§11). Written from the protocol the maker publishes. Not yet tried with the server or a device |
+| Nordic Power Profiler Kit II | `ppk2:` | none (§12). The current a board draws, with eight digital lines. Nordic does not publish its commands; written from what open programs do. Not yet tried on a device |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -287,3 +288,40 @@ A capture is taken in a workspace (a tab of ScanaStudio's) made for it, which is
 The server is looked for on this computer, at port 4911. For one elsewhere, write `?at=HOST:PORT` in the source or `HOST:PORT` in the environment variable `WIRESKEIN_SCANASTUDIO`. That server asks for no password: whoever reaches its port can use the device, so open it only to a network you trust.
 
 **How far it is checked**: against a stand-in made from the protocol Ikalogic publishes (version 11, ScanaStudio 6.0.36), not yet with ScanaStudio itself or a device. A server of another version of the protocol is refused with a message that says so. Please compare the first recording with what ScanaStudio shows.
+
+## 12. Power Profiler Kit II
+
+`ppk2:` (`crates/wireskein-sources/src/ppk2.rs`) captures from Nordic's Power Profiler Kit II (PPK2): the current a board draws, 100 000 samples a second, and the eight lines of its logic port, all by one clock. It is a USB serial port, so nothing has to be installed. Close Nordic's Power Profiler app first: only one program can have it open.
+
+```bash
+wireskein capture --list --source ppk2
+wireskein capture --source ppk2: --analog Current=I --channels BUSY=D0 --rate 100k --samples 1M -o sleep.wireskein
+wireskein capture --source ppk2: --analog Current=I --analog-rate 1000 --mode stream --rate 100k --duration 1h --channels BUSY=D0 -o hour.wireskein
+wireskein capture --source 'ppk2:?source_v=3.3' --analog Current=I --channels BUSY=D0 --rate 100k --samples 300k -o start.wireskein
+```
+
+**The board's supply.** The PPK2 either measures a supply that flows through it, or is the supply:
+
+| | Wiring | Setting |
+| --- | --- | --- |
+| Measure (the default) | the board's own supply into VIN, out of VOUT to the board | none. The supply is let through, and stays on after the capture |
+| Feed the board | VOUT to the board, nothing on VIN | `source_v`: 0.8 to 5.0 V. The voltage is on during the capture only; with `leave_on=true` it stays on |
+
+Settings go after a `?` in the source, joined with `&`: `ppk2:SERIAL?source_v=3.3&leave_on=true`.
+
+**A voltage the board does not take can destroy it.** WireSkein feeds a board only when `source_v` is given in the source or the app's form, and never takes the last one by itself. The device starts to measure before it switches the supply on, so what the board draws as it starts is in the recording.
+
+| | |
+| --- | --- |
+| Lines | `I`, the current, given to `--analog`; `D0` to `D7`, given to `--channels`. The logic port needs the board's I/O voltage on its own VCC pin, or its lines read nothing |
+| Rate | 100 kS/s, no other. `--analog-rate` gives fewer values of the current (a rate that divides 100 000), each the mean of its samples; the lines stay at 100 kS/s |
+| Length | up to 60 million values of the current in one recording: 10 minutes at the full rate, 16 hours at 1000 a second |
+| Range | from under 1 µA to 1 A, in five ranges the device changes by itself. The three readings after a change are not settled yet, and an average that follows the current is recorded for them, as Nordic's app shows it; `settle=false` keeps them as they are |
+
+A trigger on a line is a software one (`--soft-trigger`, for example `BUSY:rise`): the device has none of its own.
+
+**With a logic analyzer.** The PPK2's lines are too slow for a bus, but good for a flag. Let the board raise a GPIO while it does what you want to know the current of, wire it to `D0` and to the logic analyzer too, and the two recordings can be lined up by it.
+
+**Losses.** Each sample carries a count up to 63, so a loss is seen, and the recording is cut there. A loss of exactly 64 samples, or a multiple of them, cannot be told.
+
+**How far it is checked**: against a stand-in that sends known currents, not yet with a device. The first time, compare a reading with Nordic's app.

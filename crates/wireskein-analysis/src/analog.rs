@@ -229,8 +229,7 @@ pub fn thresholds_of(v: &Value) -> Result<Cuts, String> {
 /// of the recording's logic lines (`own`), which is read already.
 pub fn auto_logic(a: &Analog, tick_hz: (i64, i64), own: &[Line]) -> Option<Line> {
     let v = a.volts()?;
-    let least = if a.unit == "V" { LEAST_SWING_V } else { 0.0 };
-    let (low, high) = auto_threshold(v.iter().copied(), least)?;
+    let (low, high) = auto_threshold(v.iter().copied(), least_swing(&a.unit))?;
     let mut l = to_logic(a, tick_hz, low, high).ok()?;
     let sample = ticks_per_sample(tick_hz, a);
     if own.iter().any(|o| same_signal(&l, o, sample)) {
@@ -253,6 +252,16 @@ pub fn found(lines: &[Line]) -> serde_json::Map<String, Value> {
 const BINS: usize = 256;
 /// The least swing taken for a digital signal in volts: a supply's ripple is less (a probe's x10 not set still more).
 pub const LEAST_SWING_V: f64 = 0.25;
+
+/// The least swing of a digital signal in this unit: a current's is none (a board that sleeps and wakes draws two
+/// levels of it, and says nothing by them); a unit that says nothing: any.
+pub fn least_swing(unit: &str) -> f64 {
+    match unit {
+        "V" => LEAST_SWING_V,
+        "A" => f64::INFINITY,
+        _ => 0.0,
+    }
+}
 /// The share of the values' spread that is between the two levels, from which they are two levels (a UART with a
 /// noise of 15 % of its swing 0.92; a sine 0.81, a ramp 0.75, noise 0.64) ...
 const TWO_LEVELS: f64 = 0.87;
@@ -311,8 +320,8 @@ fn apart(
 
 /// The threshold (low, high) an analog channel's samples ask for when they are a digital signal's, else None: the
 /// split into two sides the most alike within (Otsu's), the middle of their two levels with a hysteresis of four
-/// times the noise around it, a tenth of the swing at least. `least_swing`: a smaller one is none (`LEAST_SWING_V`
-/// for volts, 0 where the unit says nothing).
+/// times the noise around it, a tenth of the swing at least. `least_swing`: a smaller one is none (`least_swing`
+/// of its unit).
 pub fn auto_threshold(v: impl Iterator<Item = f64> + Clone, least_swing: f64) -> Option<(f64, f64)> {
     let fin = v.filter(|x| x.is_finite());
     let (mut lo, mut hi, mut n) = (f64::INFINITY, f64::NEG_INFINITY, 0u64);
@@ -672,6 +681,15 @@ mod tests {
             values,
             acquisition: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_current_is_no_digital_signal() {
+        // a board that sleeps and wakes: two levels of what it draws
+        let mut a = trace((0..4000).map(|k| if k / 100 % 2 == 0 { 0.4 } else { 3.1 }).collect());
+        assert!(auto_logic(&a, (1_000_000, 1), &[]).is_some());
+        a.unit = "A".into();
+        assert!(auto_logic(&a, (1_000_000, 1), &[]).is_none());
     }
 
     #[test]

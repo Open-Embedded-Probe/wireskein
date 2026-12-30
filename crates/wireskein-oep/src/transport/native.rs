@@ -426,6 +426,11 @@ pub(crate) fn take_in<P: InPipe>(
 /// The serial ports (CDC) of the USB device whose serial number is `unit_id`, on the project's VID:PID, as paths
 /// (/dev/ttyACM0): Linux's sysfs under `root` (/sys normally; `cdc_ports` finds them on each system).
 pub fn cdc_ports_in(root: &std::path::Path, unit_id: &str) -> Vec<String> {
+    ports_in(root, PROJECT_VID_PID, unit_id)
+}
+
+/// The same of any device: of `usb` (its VID, PID) with serial number `serial_no`.
+fn ports_in(root: &std::path::Path, usb: (u16, u16), serial_no: &str) -> Vec<String> {
     let mut out = vec![];
     let Ok(dir) = std::fs::read_dir(root.join("class/tty")) else {
         return out;
@@ -452,7 +457,7 @@ pub fn cdc_ports_in(root: &std::path::Path, unit_id: &str) -> Vec<String> {
         let (Ok(v), Ok(p)) = (u16::from_str_radix(&vid, 16), u16::from_str_radix(&pid, 16)) else {
             continue;
         };
-        if is_the_probe(v, p, &serial, unit_id) {
+        if is_the((v, p), &serial, usb, serial_no) {
             out.push(format!("/dev/{name}"));
         }
     }
@@ -463,28 +468,54 @@ pub fn cdc_ports_in(root: &std::path::Path, unit_id: &str) -> Vec<String> {
 /// (/dev/ttyACMn), on macOS by IOKit (each IOSerialBSDClient's callout device, /dev/cu.usbmodem..., under the USB
 /// device), on Windows by the configuration manager (the PortName of the device's functions, COMn).
 pub fn cdc_ports(unit_id: &str) -> Vec<String> {
+    cdc_ports_of(PROJECT_VID_PID, unit_id)
+}
+
+/// The same of any device that is a USB serial port: of `usb` (its VID, PID) with serial number `serial_no`.
+pub fn cdc_ports_of(usb: (u16, u16), serial_no: &str) -> Vec<String> {
     #[cfg(target_os = "linux")]
-    return cdc_ports_in(std::path::Path::new("/sys"), unit_id);
+    return ports_in(std::path::Path::new("/sys"), usb, serial_no);
     #[cfg(target_os = "macos")]
-    return mac::cdc_ports(unit_id);
+    return mac::cdc_ports(usb, serial_no);
     #[cfg(windows)]
-    return win::cdc_ports(unit_id);
+    return win::cdc_ports(usb, serial_no);
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = unit_id;
+        let _ = (usb, serial_no);
         vec![]
     }
 }
 
+/// The serial numbers of the USB devices of `usb` (VID, PID) connected now, in order.
+pub fn usb_serials(usb: (u16, u16)) -> Result<Vec<String>> {
+    let list = nusb::list_devices()
+        .wait()
+        .map_err(|e| Error::Io(format!("USB devices: {e}")))?;
+    let mut out: Vec<String> = list
+        .filter(|d| (d.vendor_id(), d.product_id()) == usb)
+        .filter_map(|d| d.serial_number().map(String::from))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
 /// Whether a USB device of `vid`:`pid` with serial `serial` is the probe `unit_id` (the serial's case aside).
 pub fn is_the_probe(vid: u16, pid: u16, serial: &str, unit_id: &str) -> bool {
-    (vid, pid) == PROJECT_VID_PID && serial.eq_ignore_ascii_case(unit_id)
+    is_the((vid, pid), serial, PROJECT_VID_PID, unit_id)
+}
+
+/// Whether a USB device (`seen`, its VID and PID, and `serial`) is the one of `usb` with serial `serial_no`.
+fn is_the(seen: (u16, u16), serial: &str, usb: (u16, u16), serial_no: &str) -> bool {
+    seen == usb && serial.eq_ignore_ascii_case(serial_no)
 }
 
 /// Windows: the device instance id of the probe `unit_id` as a whole (USB\VID_1209&PID_4F45\<serial>).
 pub fn windows_instance_id(unit_id: &str) -> String {
-    let (v, p) = PROJECT_VID_PID;
-    format!("USB\\VID_{v:04X}&PID_{p:04X}\\{}", unit_id.to_ascii_uppercase())
+    instance_id(PROJECT_VID_PID, unit_id)
+}
+
+fn instance_id((v, p): (u16, u16), serial_no: &str) -> String {
+    format!("USB\\VID_{v:04X}&PID_{p:04X}\\{}", serial_no.to_ascii_uppercase())
 }
 
 /// Windows: a COM port's name as CreateFile opens it (COM10 and up need the device namespace, `\\.\COM10`; a
@@ -553,7 +584,7 @@ mod mac {
         v?.downcast::<CFNumber>()?.to_i64().and_then(|n| u16::try_from(n).ok())
     }
 
-    pub fn cdc_ports(unit_id: &str) -> Vec<String> {
+    pub fn cdc_ports(usb: (u16, u16), serial_no: &str) -> Vec<String> {
         let mut out = vec![];
         // SAFETY: IOServiceMatching's dictionary is consumed by IOServiceGetMatchingServices; every object taken from
         // the iterator, and the iterator, released
@@ -578,7 +609,7 @@ mod mac {
                 let pid = number(prop(s, "idProduct", true));
                 IOObjectRelease(s);
                 if let (Some(path), Some(serial), Some(v), Some(p)) = (path, serial, vid, pid)
-                    && super::is_the_probe(v, p, &serial, unit_id)
+                    && super::is_the((v, p), &serial, usb, serial_no)
                 {
                     out.push(path);
                 }
@@ -641,10 +672,10 @@ mod win {
         }
     }
 
-    /// The probe's device node (present only), and its functions' (usbccgp's children: a CDC function's serial
+    /// The device's node (present only), and its functions' (usbccgp's children: a CDC function's serial
     /// port is one of them, or the device itself when it has one function).
-    pub fn cdc_ports(unit_id: &str) -> Vec<String> {
-        let id = wide(&super::windows_instance_id(unit_id));
+    pub fn cdc_ports(usb: (u16, u16), serial_no: &str) -> Vec<String> {
+        let id = wide(&super::instance_id(usb, serial_no));
         let mut dev = 0u32;
         let mut out = vec![];
         // SAFETY: id is NUL-terminated; each call fills a u32 it is given

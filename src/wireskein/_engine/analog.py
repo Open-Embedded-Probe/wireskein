@@ -267,11 +267,17 @@ def same_signal(made: Channel, own: Channel, sample: float) -> bool:
     return found * 10 >= len(a) * 9
 
 
+def least_swing(unit: str) -> float:
+    """The least swing of a digital signal in this unit: a current's is none (a board that sleeps and wakes draws two
+    levels of it, and says nothing by them); a unit that says nothing: any."""
+    return {"V": LEAST_SWING_V, "A": math.inf}.get(unit, 0.0)
+
+
 def auto_logic(a: AnalogTrace, tick_hz, own) -> Channel | None:
     """An analog channel as a logic channel at the threshold found from its samples, or None: not a digital signal, no
     conversion to volts, or the signal of one of the recording's logic channels (`own`), which is read already."""
     v = a.volts()
-    th = None if v is None else auto_threshold(v, LEAST_SWING_V if a.unit == "V" else 0.0)
+    th = None if v is None else auto_threshold(v, least_swing(a.unit))
     if th is None:
         return None
     try:

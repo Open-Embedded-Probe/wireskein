@@ -163,7 +163,7 @@ fn capture_of(a: &Acquired, extra_meta: &Map<String, Value>, mut how: Lines) -> 
                         value_bits: x.value_bits.map(|b| b as i64),
                         zero: x.zero.map(|z| z as f64),
                         scale_nv: x.scale_nv.map(|s| s as f64),
-                        unit: "V".into(),
+                        unit: x.unit.into(),
                         values,
                         acquisition: acq,
                     });
@@ -389,7 +389,7 @@ pub fn to_doc(a: &Acquired) -> (Value, Vec<Vec<u8>>) {
                     datas.push(x.data.clone());
                     json!({"kind": "analog", "name": x.name, "n": x.n, "rate": [x.rate.num as i64, x.rate.den as i64],
                            "t0": [x.t0.num as i64, x.t0.den as i64], "width": x.width, "value_bits": x.value_bits,
-                           "zero": x.zero, "scale_nv": x.scale_nv, "acquisition": x.acquisition,
+                           "zero": x.zero, "scale_nv": x.scale_nv, "unit": x.unit, "acquisition": x.acquisition,
                            "data": datas.len() - 1})
                 }
             })

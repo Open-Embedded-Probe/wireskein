@@ -1401,6 +1401,7 @@ fn analog_chans(
             value_bits: (c.bits > 0).then_some(c.bits),
             zero: c.zero.get(&k).copied(),
             scale_nv: c.scale_nv.get(&k).copied(),
+            unit: "V",
             acquisition: acq,
         })));
     }

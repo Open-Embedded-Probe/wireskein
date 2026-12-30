@@ -296,7 +296,6 @@ impl Document {
         let mut analog = vec![];
         for a in &p.analog {
             let volts = a.volts();
-            let unit = if volts.is_some() { "V" } else { &a.unit };
             let v64 = volts.as_ref().unwrap_or(&a.values);
             let vals: Vec<f32> = v64.iter().map(|&v| v as f32).collect();
             let rate = a.rate_hz.0 as f64 / a.rate_hz.1 as f64;
@@ -307,7 +306,7 @@ impl Document {
                 _ => None,
             };
             let exact = crate::analog::Exact::of(a.rate_hz, a.t0_ticks, v64, &vals, ints);
-            let mut line = AnalogLine::new(&a.name, unit, t0, tick_hz / rate, vals);
+            let mut line = AnalogLine::new(&a.name, &a.unit, t0, tick_hz / rate, vals);
             line.exact = Some(exact);
             analog.push(line);
         }

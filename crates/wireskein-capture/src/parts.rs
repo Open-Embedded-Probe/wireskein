@@ -124,7 +124,8 @@ pub enum Chan {
     Analog(Box<AnalogChan>),
 }
 
-/// An analog line's raw values (`width` bits little endian; volts = (raw - zero) x scale_nv x 1e-9): sample k at tick
+/// An analog line's raw values (`width` bits little endian; volts, or its `unit`, = (raw - zero) x scale_nv x
+/// 1e-9): sample k at tick
 /// t0 + k x tick_hz / rate.
 #[derive(Debug, Clone)]
 pub struct AnalogChan {
@@ -137,6 +138,8 @@ pub struct AnalogChan {
     pub value_bits: Option<u32>,
     pub zero: Option<i64>,
     pub scale_nv: Option<i64>,
+    /// what its values are in: "V", a current "A" (`scale_nv`: 1e-9 of it)
+    pub unit: &'static str,
     /// pin, frontend, reference, vrefint, start_uncertainty_ns, trigger_index (acquire's `_analog_chans`)
     pub acquisition: Map<String, Value>,
 }

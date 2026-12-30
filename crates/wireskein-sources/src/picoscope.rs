@@ -790,6 +790,7 @@ impl Device for Scope {
                 value_bits: None,
                 zero: Some(how.zero),
                 scale_nv: Some(how.scale_nv),
+                unit: "V",
                 acquisition: Map::new(),
             })));
         }

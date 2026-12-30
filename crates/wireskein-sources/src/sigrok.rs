@@ -1240,6 +1240,7 @@ impl SigrokDevice {
                 value_bits: None,
                 zero: Some(ANALOG_ZERO),
                 scale_nv: Some(1000),
+                unit: "V",
                 acquisition: Map::new(),
             })));
         }

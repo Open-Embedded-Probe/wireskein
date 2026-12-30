@@ -70,7 +70,7 @@ def _from_rust(doc: dict, datas: list) -> Result:
         if c["kind"] == "analog":
             return fileformat.AnalogChannel(c["name"], datas[c["data"]], c["n"], Fraction(*c["rate"]),
                                             Fraction(*c["t0"]), "analog", c["width"], c["value_bits"], c["zero"],
-                                            c["scale_nv"], "V", dict(c["acquisition"]))
+                                            c["scale_nv"], c.get("unit", "V"), dict(c["acquisition"]))
         acq = {"pin": c["pin"]}
         if c["kind"] == "bits":
             bits = fileformat.OnDisk(c["path"]) if c.get("path") else datas[c["data"]]
