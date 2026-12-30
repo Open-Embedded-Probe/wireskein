@@ -407,13 +407,17 @@ fn sample_rate(c: &Claim, tick_hz: Option<f64>) -> Option<f64> {
 
 /// A bus's speed as its claim tells it: a UART's baud, a CAN's bit rate (with its data phase's where it has another),
 /// an I2S's sample rate with its bit clock's, else the rate its clock ran at (`Claim::clock_rate`: an SPI clock's, an
-/// I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
-pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
+/// I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none. In Japanese bits a second are bps, a UART's too, as its documents write them.
+pub fn speed_of(c: &Claim, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
+    let (uart, bits) = match lang {
+        Lang::Ja => ("bps", "bps"),
+        _ => ("baud", "bit/s"),
+    };
     if let Some(b) = rate_param(c, "baud") {
-        return Some(format!("{} baud", bauds(c).unwrap_or_else(|| baud(b).to_string())));
+        return Some(format!("{} {uart}", bauds(c).unwrap_or_else(|| baud(b).to_string())));
     }
     if let Some(b) = rate_param(c, "bitrate") {
-        let said = |f: f64| crate::time::fmt_speed(f).replace("Hz", "bit/s");
+        let said = |f: f64| crate::time::fmt_speed(f).replace("Hz", bits);
         return Some(match rate_param(c, "data_bitrate") {
             Some(d) => format!("{} / {}", said(b), said(d)),
             None => said(b),
@@ -514,7 +518,7 @@ pub fn format_text(c: &Claim, lang: Lang) -> Option<String> {
 
 /// A bus's speed and, where it has one to tell, its samples' format, each after " · ".
 pub(crate) fn speed_and_format(c: &Claim, tick_hz: Option<f64>, lang: Lang) -> String {
-    [speed_of(c, tick_hz), format_text(c, lang)]
+    [speed_of(c, tick_hz, lang), format_text(c, lang)]
         .into_iter()
         .flatten()
         .map(|s| format!(" · {s}"))
@@ -554,7 +558,7 @@ pub fn off_words(usual: u32, off: f64, lang: Lang) -> String {
 /// A reading of a line as the tip writes it: "I2C SCL · 100 kHz — confirmed".
 pub fn role_line(r: &LineRole, c: Option<&Claim>, tick_hz: Option<f64>, lang: Lang) -> String {
     let mut s = format!("{} {}", protocol_name(&r.protocol), r.role.to_uppercase());
-    if let Some(sp) = c.and_then(|c| speed_of(c, tick_hz)) {
+    if let Some(sp) = c.and_then(|c| speed_of(c, tick_hz, lang)) {
         s += " · ";
         s += &sp;
     }
@@ -872,7 +876,8 @@ mod tests {
         let both = serde_json::json!({"baud": 74877.0, "bauds": [74877.0, 115199.0]});
         let both = claim("uart", "data", both);
         assert_eq!(said(&both, 20e6).as_deref(), Some("74880 → 115200"));
-        assert_eq!(speed_of(&both, None).as_deref(), Some("74880 → 115200 baud"));
+        assert_eq!(speed_of(&both, None, Lang::En).as_deref(), Some("74880 → 115200 baud"));
+        assert_eq!(speed_of(&both, None, Lang::Ja).as_deref(), Some("74880 → 115200 bps"));
         assert_eq!(said(&uart(107000.0), 20e6).as_deref(), Some("107000 (115200 −7 %)"));
         // rates of their own, and one within what clocks differ by
         for (b, s) in [
@@ -900,14 +905,18 @@ mod tests {
         assert!(row.chip().starts_with("UART 108300 baud · "), "{}", row.chip());
         let can = claim("can", "data", serde_json::json!({"bitrate": 499993.0}));
         assert_eq!(said(&can, 20e6).as_deref(), Some("500k"));
-        assert_eq!(speed_of(&can, Some(20e6)).as_deref(), Some("500 kbit/s"));
+        assert_eq!(speed_of(&can, Some(20e6), Lang::En).as_deref(), Some("500 kbit/s"));
+        assert_eq!(speed_of(&can, Some(20e6), Lang::Ja).as_deref(), Some("500 kbps"));
         let fd = claim(
             "can",
             "data",
             serde_json::json!({"bitrate": 500e3, "data_bitrate": 2e6}),
         );
         assert_eq!(said(&fd, 20e6).as_deref(), Some("500k/2M"));
-        assert_eq!(speed_of(&fd, Some(20e6)).as_deref(), Some("500 kbit/s / 2 Mbit/s"));
+        assert_eq!(
+            speed_of(&fd, Some(20e6), Lang::En).as_deref(),
+            Some("500 kbit/s / 2 Mbit/s")
+        );
         // an I2S's sample rate from its frames: 1000 ticks apart at 48 MHz, one of them late; one of its own
         let i2s = |gap: i64, hz: f64| {
             let frames: Vec<_> = (0..20)
@@ -924,7 +933,7 @@ mod tests {
         assert_eq!(said(&i2s(1000, 48e6), 48e6).as_deref(), Some("48k"));
         assert_eq!(said(&i2s(454, 20e6), 20e6).as_deref(), Some("44.1k"));
         assert_eq!(said(&i2s(1000, 20e6), 20e6).as_deref(), Some("20k"));
-        let both = speed_of(&i2s(1000, 48e6), Some(48e6)).unwrap();
+        let both = speed_of(&i2s(1000, 48e6), Some(48e6), Lang::En).unwrap();
         assert!(both.starts_with("fs 48 kHz / BCLK 3.07"), "{both}");
         // how its samples lie in the frames, where not the I2S way
         let mut c = i2s(1000, 48e6);

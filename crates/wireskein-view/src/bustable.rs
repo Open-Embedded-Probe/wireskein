@@ -190,7 +190,7 @@ impl Session {
                     .into_iter()
                     .map(|(role, l)| (role.to_uppercase(), self.layout.shown_name(l).to_string()))
                     .collect(),
-                speed: speed_of(c, tick_hz).unwrap_or_default(),
+                speed: speed_of(c, tick_hz, self.lang).unwrap_or_default(),
                 count: if sure { r.value.clone() } else { String::new() },
                 verdict: t(c.verdict.text_key()).to_string(),
                 warn: r.warn,

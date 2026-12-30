@@ -117,7 +117,7 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
             key: "bitrate",
             kind: SettingKind::Float { min: 1.0, max: 1e8 },
             en: "Bit rate, bit/s (empty: read from the line)",
-            ja: "ビットレート bit/s（空欄: 信号から推定）",
+            ja: "ビットレート bps（空欄: 信号から推定）",
         }],
         "spi" => vec![
             Setting {

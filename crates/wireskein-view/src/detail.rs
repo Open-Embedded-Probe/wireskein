@@ -251,7 +251,7 @@ impl Session {
                     out.rows
                         .push(row(&r.to_uppercase(), self.layout.shown_name(l).to_string()));
                 }
-                if let Some(s) = speed_of(c, Some(d.tick_hz)) {
+                if let Some(s) = speed_of(c, Some(d.tick_hz), self.lang) {
                     out.rows.push(row(t("plan.speed"), s));
                 }
                 if let Some(f) = crate::lane_info::format_text(c, self.lang) {

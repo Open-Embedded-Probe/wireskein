@@ -348,7 +348,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "does.as_uart",
         "{line}: {n} changes; read as a UART at {baud} baud: {chars}",
-        "{line}: 変化 {n} 回。{baud} baud の UART として読むと {chars}",
+        "{line}: 変化 {n} 回。{baud} bps の UART として読むと {chars}",
     ),
     (
         "does.pulses_moves",

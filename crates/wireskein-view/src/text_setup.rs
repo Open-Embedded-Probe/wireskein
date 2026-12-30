@@ -101,7 +101,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "clock, Hz (empty: not known)",
         "クロック Hz（空欄: 不明）",
     ),
-    ("plan.speed_bit", "bit/s (empty: not known)", "bit/s（空欄: 不明）"),
+    ("plan.speed_bit", "bit/s (empty: not known)", "bps（空欄: 不明）"),
     ("plan.remove", "Remove", "削除"),
     ("plan.role_none", "—", "—"),
     (
