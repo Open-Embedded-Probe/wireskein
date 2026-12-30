@@ -102,7 +102,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae とオシロスコープについては §7 と §8）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope については §7〜§9）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
@@ -111,6 +111,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | OEP プローブ（ESP32-P4、CH32H417 など） | `oep:` | なし |
 | Saleae Logic 8、Pro 8、Pro 16 | `saleae:` | 自動化サーバーを有効にした Logic 2 か、画面のない公式サーバーを動かしておく（§7）。サーバーの模擬デバイスで確認済み。実機ではまだ試していない |
 | LAN につないだ RIGOL、Siglent、Keysight、Rohde & Schwarz、Tektronix のオシロスコープ（対応するシリーズは §8） | `scope:` | プログラミングマニュアルに沿って作ったもの。実機ではまだ試していない |
+| PicoScope 2000 / 3000 / 5000 シリーズ（A API のもの） | `picoscope:` | メーカーの PicoSDK を入れておく（§9）。公開されているプログラマーズガイドに沿って作ったもの。実機ではまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
 | Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
@@ -130,7 +131,7 @@ DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれ�
 | --- | --- | --- |
 | Digilent Analog Discovery 2 / 3、Digital Discovery、ADP3000 系 | WaveForms SDK（`dwf`） | 利用者が入れたものを読み込む。連続取り込みは 1〜10 MS/s 程度なので、メモリーに貯める形が主になる |
 | Saleae Logic MSO | §7 と同じサーバー。取り込みの設定のしかたが違う | 画面のない公式サーバーだけが対応し、Logic 2 からは使えない |
-| PicoScope の MSO | PicoSDK | 再配布できる。シリーズごとに API が違う |
+| PicoScope 4000A、6000E と、ほかの新しいシリーズ | PicoSDK | シリーズごとに API が違うので、`picoscope:` に 1 つずつ足していく |
 | Ikalogic SP259、SP1000G 系、SE254 | ScanaStudio SDK（画面は不要） | サーバー本体は利用者が入れる。変化の時刻で受け取れる |
 | ADALM2000 | libm2k（LGPL） | 途切れずに取れるレートは不明 |
 | Acute TravelLogic など | メーカーの SDK か、起動中のアプリへの gRPC | 生のデータで受け取れるかは未確認 |
@@ -208,3 +209,28 @@ wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wi
 アナログのチャンネルに出ているバスは、ほかの電圧の記録と同じように読めます。しきい値はサンプルから見つけます。
 
 **確認の範囲**: 上のシリーズのプログラミングマニュアルから作った代役で試験しています。実機ではまだ試していません。送られてきたデータがマニュアルと違うと分かったときは、誤った波形を出さずに、メッセージを表示して失敗します。最初の 1 回は、オシロスコープの画面と見比べてください。
+
+## 9. PicoScope（PicoSDK を通して）
+
+`picoscope:`（`crates/wireskein-sources/src/picoscope.rs`）は、USB でつないだ PicoScope から取り込みます。Pico Technology が配布しているライブラリー、PicoSDK を呼び出して使います。WireSkein には入っていないので、先に[メーカーのダウンロードページ](https://www.picotech.com/downloads)から入れてください（WireSkein と同じ 64 ビット版）。PicoScope のアプリは起動しなくて構いません。起動しているとそちらが機器を使うので、閉じてから取り込みます。
+
+```bash
+wireskein capture --list --source picoscope
+wireskein capture --source picoscope: --channels SCL=D0,SDA=D1 --rate 10M --samples 1M --trigger SDA:fall --pretrigger 1000 -o i2c.wireskein
+wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 50M --samples 500k -o wave.wireskein
+```
+
+| | |
+| --- | --- |
+| チャンネル | `A`〜`D` は電圧として（`--analog`）、MSO の `D0`〜`D15` はロジックとして（`--channels`）取ります。両方を同じクロックで取るので、時刻がそろいます |
+| レンジ | 既定は ±5 V です。`?range=10` で全部、`?A=0.5` でそのチャンネルだけを変えます（0.01、0.02、0.05、0.1、0.2、0.5、1、2、5、10、20、50。機種によって使えないものがあります）。レンジを超えた電圧はそこで切れます。コマンドラインでは、取り込みの後にそう表示します |
+| 結合 | 直流まで取る DC です。`?coupling=ac` で交流だけにします |
+| 値のビット数 | 8 ビットです。5000 シリーズは `?bits=12`（12、14、15、16）で細かくできます。その分、レートは下がり、同時に使えるチャンネルも減ります |
+| しきい値（MSO） | `--threshold` に -5〜5 V。省くと 1.5 V で、3.3 V と 5 V のどちらのロジックでも使えます |
+| レート | 機器が持つクロックのうち、指定にいちばん近いもの。実際の値は取り込みの後に表示します。上限は、使うチャンネルの数で下がります |
+| 長さ | 機器のメモリーに入るだけ。入らなければ、入る数を示して断ります。PC へ送りながら取り続けるモードには、まだ対応していません |
+| トリガー | 線 1 本のエッジかレベル。電圧のチャンネルでは `--trigger A:rise:1.5` のように電圧も書きます。`--pretrigger` でその前も残します。3000 シリーズの MSO でロジックの線をトリガーにできるのは、3000D だけです |
+
+アプリでは、デバイスの一覧に出ます。レンジ、結合、ビット数は「デバイスの設定」で選べます。PicoSDK を標準と違う場所に入れたときは、そのライブラリーがあるフォルダを環境変数 `WIRESKEIN_PICOSDK` に書きます。
+
+**確認の範囲**: 公開されているプログラマーズガイドから作った代役のライブラリーで試験しています。実機と本物の PicoSDK では、まだ試していません。最初の 1 回は、PicoScope のアプリで見た波形と見比べてください。

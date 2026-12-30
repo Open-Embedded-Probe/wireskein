@@ -1034,6 +1034,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("opt.analog_rate_hz", "Analog rate", "アナログのサンプリングレート"),
     ("opt.analog_samples", "Analog samples", "アナログのサンプル数"),
     ("opt.buffer_mb", "Buffer", "バッファー"),
+    ("opt.range_a", "A range", "A のレンジ"),
+    ("opt.range_b", "B range", "B のレンジ"),
+    ("opt.range_c", "C range", "C のレンジ"),
+    ("opt.range_d", "D range", "D のレンジ"),
+    ("opt.coupling", "Coupling", "結合"),
+    ("opt.bits", "Bits a value", "値のビット数"),
     ("cap.no_rate", "Give a rate", "サンプリングレートを指定してください"),
     ("cap.no_length", "Give a length", "取り込み長を指定してください"),
     (

@@ -102,7 +102,7 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's and oscilloscopes are checked: §7 and §8). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes and PicoScopes are checked: §7 to §9). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
@@ -111,6 +111,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | OEP probes (ESP32-P4, CH32H417 and others) | `oep:` | none |
 | Saleae Logic 8, Pro 8, Pro 16 | `saleae:` | Logic 2 running with its automation server on, or the vendor's server without a window (§7). Tried with the server's simulated devices, not yet on a real one |
 | Oscilloscopes on the network, of RIGOL, Siglent, Keysight, Rohde & Schwarz and Tektronix (the series: §8) | `scope:` | Written from their programming manuals. Not yet tried on a scope |
+| PicoScope 2000, 3000 and 5000 series (those of the A API) | `picoscope:` | the maker's PicoSDK installed (§9). Written from the published programmer's guides. Not yet tried on a scope |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -130,7 +131,7 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | --- | --- | --- |
 | Digilent Analog Discovery 2 / 3, Digital Discovery, ADP3000 series | WaveForms SDK (`dwf`) | the user's installed copy is loaded. Continuous capture is about 1-10 MS/s, so mostly captures into its memory |
 | Saleae Logic MSO | the same server as §7, its captures set another way | the server alone, not Logic 2 |
-| PicoScope MSO models | PicoSDK | may be redistributed; an API for each series |
+| PicoScope 4000A, 6000E and the other newer series | PicoSDK | an API for each series, added to `picoscope:` one by one |
 | Ikalogic SP259, SP1000G series, SE254 | ScanaStudio SDK (no GUI needed) | the user installs the server; changes come as times |
 | ADALM2000 | libm2k (LGPL) | the rate it keeps without gaps is not known |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
@@ -208,3 +209,28 @@ Any other is refused with what it says it is: save its recording to a file and o
 A bus on analog channels is read as from any recording of voltages: the threshold is found from the samples.
 
 **How far it is checked**: against stand-ins made from the programming manuals of these series, not yet on a real scope. If what it sends is not what the manual says, the capture fails with a message rather than giving a wrong waveform where that can be told. Please compare the first recording with the scope's screen.
+
+## 9. PicoScope, through PicoSDK
+
+`picoscope:` (`crates/wireskein-sources/src/picoscope.rs`) captures from a PicoScope on USB by calling PicoSDK, the library Pico Technology gives out for this. It does not come with WireSkein: install it first from [the maker's downloads page](https://www.picotech.com/downloads) (the 64-bit one, as WireSkein is). The PicoScope application need not run; while it does it holds the scope, so close it before a capture.
+
+```bash
+wireskein capture --list --source picoscope
+wireskein capture --source picoscope: --channels SCL=D0,SDA=D1 --rate 10M --samples 1M --trigger SDA:fall --pretrigger 1000 -o i2c.wireskein
+wireskein capture --source "picoscope:?A=5&B=0.5" --analog TX=A,NOISE=B --rate 50M --samples 500k -o wave.wireskein
+```
+
+| | |
+| --- | --- |
+| Lines | `A` to `D` as voltages (`--analog`), and `D0` to `D15` of an MSO as logic (`--channels`). One clock samples them all, so their times agree |
+| Range | ±5 V. `?range=10` changes every input's, `?A=0.5` one input's (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50; not every model has every one). A voltage past the range is cut there, and the command line says so after the capture |
+| Coupling | DC. `?coupling=ac` takes out the steady part |
+| Bits a value | 8. A 5000 takes more with `?bits=12` (12, 14, 15, 16), at a lower rate and with fewer inputs at once |
+| Threshold (MSO) | `--threshold`, -5 to 5 V. Without it 1.5 V, which suits both 3.3 V and 5 V logic |
+| Rate | The nearest of the scope's own clock settings, said after the capture. The more lines are on, the lower the limit |
+| Length | What the scope's memory holds; more is refused with how many it does. Streaming to the computer is not there yet |
+| Trigger | An edge or a level of one line. On a voltage, with its volts: `--trigger A:rise:1.5`. `--pretrigger` keeps samples before it. Of the 3000 series MSOs, only the 3000D triggers on a logic line |
+
+In the app the scope is in the list of devices, and the range, the coupling and the bits are among *The device's settings*. Where PicoSDK is installed in a place of its own, give the directory of its libraries in the environment variable `WIRESKEIN_PICOSDK`.
+
+**How far it is checked**: against a stand-in library made from the published programmer's guides, not yet with a real scope or PicoSDK itself. Please compare the first recording with what the PicoScope application shows.

@@ -109,6 +109,7 @@ exit 1
 | `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`。アナログのチャンネルは `--channels` に入れても `--analog` でもよい） |
 | `saleae:`、`saleae:シリアル番号` | Saleae の Logic 8、Pro 8、Pro 16。自動化サーバーを有効にした Logic 2 を通す（[使い方](devices.ja.md#7-saleae公式の自動化サーバー経由)） | `D0`〜。`--analog` で `A0`〜 |
 | `scope:ホスト`、`scope:ホスト?read=held` | LAN につないだオシロスコープ。5 社に対応（[使い方](devices.ja.md#8-lan-につないだオシロスコープ)） | `--analog` で `CH1`〜。`D0`〜 |
+| `picoscope:`、`picoscope:シリアル番号?A=2` | PicoScope。PicoSDK を通して使う（[使い方](devices.ja.md#9-picoscopepicosdk-を通して)） | `--analog` で `A`〜。MSO では `D0`〜 |
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 | `demo:analog` | デモデバイスの電圧（実機なし） | `A0` … `A3`（`--analog` で指定） |
 

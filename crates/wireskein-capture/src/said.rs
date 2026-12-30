@@ -133,6 +133,16 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     {
         eprintln!("note: ended by itself before {what}; what was taken is kept");
     }
+    // what a driver says of what it took (an input past its range)
+    for x in got
+        .meta
+        .get("capture_notes")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
+        eprintln!("note: {}", plain(x));
+    }
     let probe = got.meta.get("probe").cloned().unwrap_or(Value::Null);
     if let Some(link) = probe.get("link") {
         println!("link: {}", link_line(link));

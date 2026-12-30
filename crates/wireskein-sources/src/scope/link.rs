@@ -38,7 +38,7 @@ pub(super) fn number(s: &str) -> Option<f64> {
 }
 
 /// A rate from the time between samples, which comes as a rounded number: to six places.
-pub(super) fn rate_of(interval: f64) -> Result<f64> {
+pub(crate) fn rate_of(interval: f64) -> Result<f64> {
     let r = 1.0 / interval;
     if !(r.is_finite() && r > 0.0) {
         return Err(Error::Protocol(format!(

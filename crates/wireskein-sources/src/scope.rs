@@ -16,7 +16,8 @@ mod siglent_x;
 mod tektronix;
 
 use crate::saleae::volts;
-use link::{ANSWER, Link, number, rate_of};
+pub(crate) use link::rate_of;
+use link::{ANSWER, Link, number};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

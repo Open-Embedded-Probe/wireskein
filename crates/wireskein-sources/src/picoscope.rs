@@ -1,0 +1,769 @@
+//! `picoscope:[SERIAL][?A=2&coupling=ac&bits=12]` - a PicoScope of the 2000, 3000 or 5000 series, through PicoSDK, the
+//! maker's library, which the user installs (`api`): its analog inputs `A` to `D` and, on one with digital lines (an
+//! MSO), `D0` to `D15`.
+//!
+//! A capture is one block: the scope fills its memory around its trigger, and that is read out. Every line is sampled
+//! by one clock, so a voltage and a level of the same sample were there together.
+
+mod api;
+
+use crate::scope::rate_of;
+use crate::sigrok::ANALOG_ZERO;
+use api::{Api, Timebase, Trigger, Unit};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use wireskein_capture::driver::{
+    Caps, Ctl, Device, Driver, Found, Held, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind, Progress,
+    RateLimit, Stage, Thresholds,
+};
+use wireskein_capture::parts::{AnalogChan, Chan, Data, Loss};
+use wireskein_capture::ratio::Ratio;
+use wireskein_capture::request::Keep;
+use wireskein_capture::{Acquired, Error, Mode, Request, Result};
+
+/// The ranges of an analog input, volts to either side of 0, in the library's order.
+const RANGES: [(&str, f64); 12] = [
+    ("0.01", 0.01),
+    ("0.02", 0.02),
+    ("0.05", 0.05),
+    ("0.1", 0.1),
+    ("0.2", 0.2),
+    ("0.5", 0.5),
+    ("1", 1.0),
+    ("2", 2.0),
+    ("5", 5.0),
+    ("10", 10.0),
+    ("20", 20.0),
+    ("50", 50.0),
+];
+const RANGE: &str = "5";
+/// The bits a value has, on a 5000 (in the library's order).
+const BITS: [&str; 5] = ["8", "12", "14", "15", "16"];
+const COUPLING: [&str; 2] = ["ac", "dc"];
+/// The volts between a digital line's 0 and 1 where none are given: TTL's, which 3.3 V and 5 V lines both cross.
+const LEVEL: f64 = 1.5;
+/// Samples read at a time (a multiple of 8).
+const AT_ONCE: usize = 1 << 20;
+
+/// How an input's voltages are kept (wireskein-format §4.2): its own counts in 16 bits, 0 V at 2^15, a step of theirs
+/// in whole nanovolts; where rounding that would change the volts (the small ranges), steps of 0.1 µV in 32 bits.
+struct Kept {
+    width: u32,
+    zero: i64,
+    scale_nv: i64,
+    /// steps a count
+    by: f64,
+}
+
+impl Kept {
+    fn of(range: f64, full: f64) -> Kept {
+        let count_nv = range * 1e9 / full;
+        if count_nv >= 5000.0 {
+            Kept {
+                width: 16,
+                zero: 1 << 15,
+                scale_nv: count_nv.round() as i64,
+                by: 1.0,
+            }
+        } else {
+            Kept {
+                width: 32,
+                zero: ANALOG_ZERO,
+                scale_nv: 100,
+                by: count_nv / 100.0,
+            }
+        }
+    }
+    fn add(&self, from: &[i16], to: &mut Vec<u8>) {
+        let (n, of) = (self.width as usize / 8, |v: &i16| {
+            (*v as f64 * self.by).round() as i64 + self.zero
+        });
+        for v in from {
+            to.extend_from_slice(&of(v).to_le_bytes()[..n]);
+        }
+    }
+}
+
+/// A PicoScope, through the maker's libraries.
+pub struct Pico {
+    libraries: fn() -> Vec<Arc<Api>>,
+}
+
+impl Default for Pico {
+    fn default() -> Pico {
+        Pico {
+            libraries: api::installed,
+        }
+    }
+}
+
+/// Which one, and the settings its address gives it.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Address {
+    serial: String,
+    /// by their keys as options
+    set: Map<String, Value>,
+}
+
+fn range_key(ch: usize) -> String {
+    format!("range_{}", (b'a' + ch as u8) as char)
+}
+
+fn parse_address(address: &str) -> Result<Address> {
+    let (serial, how) = address.split_once('?').unwrap_or((address, ""));
+    let mut set = Map::new();
+    let bad = |o: &str, of: &[&str]| Error::Value(format!("picoscope:{address}: {o}: one of {}", of.join(", ")));
+    let ranges: Vec<&str> = RANGES.iter().map(|r| r.0).collect();
+    let mut every = None;
+    for o in how.split('&').filter(|o| !o.is_empty()) {
+        let (key, v) = o.split_once('=').unwrap_or((o, ""));
+        let one = |of: &[&str]| -> Result<Value> {
+            let v = v.to_ascii_lowercase();
+            of.contains(&v.as_str()).then(|| json!(v)).ok_or_else(|| bad(o, of))
+        };
+        match key {
+            "range" => every = Some(one(&ranges)?),
+            "A" | "B" | "C" | "D" => {
+                set.insert(range_key((key.as_bytes()[0] - b'A') as usize), one(&ranges)?);
+            }
+            "coupling" => {
+                set.insert("coupling".into(), one(&COUPLING)?);
+            }
+            "bits" => {
+                set.insert("bits".into(), one(&BITS)?);
+            }
+            _ => {
+                return Err(Error::Value(format!(
+                    "picoscope:{address}: {o} is not known (range=5: every input's volts, A=0.5: one's; coupling=ac; \
+                     bits=12)"
+                )));
+            }
+        }
+    }
+    if let Some(v) = every {
+        for ch in 0..4 {
+            set.entry(range_key(ch)).or_insert_with(|| v.clone());
+        }
+    }
+    Ok(Address {
+        serial: serial.trim().to_string(),
+        set,
+    })
+}
+
+/// What a variant has: its analog inputs (its number's second digit: 3206B 2, 5444D 4) and its digital lines.
+fn inputs(variant: &str) -> (usize, usize) {
+    let digits: Vec<char> = variant.chars().filter(|c| c.is_ascii_digit()).collect();
+    let analog = if digits.get(1) == Some(&'4') { 4 } else { 2 };
+    (
+        analog,
+        if variant.to_ascii_uppercase().contains("MSO") {
+            16
+        } else {
+            0
+        },
+    )
+}
+
+struct Scope {
+    unit: Unit,
+    variant: String,
+    serial: String,
+    library: String,
+    analog: usize,
+    logic: usize,
+    set: Map<String, Value>,
+    /// Where the library writes samples, by the input: kept as long as the scope is open, as it may write there.
+    room: HashMap<i32, Vec<i16>>,
+}
+
+impl Driver for Pico {
+    fn kind(&self) -> &'static str {
+        "picoscope"
+    }
+    fn about(&self) -> &'static str {
+        "a PicoScope 2000 / 3000 / 5000 through PicoSDK, installed here: picoscope:, picoscope:SERIAL"
+    }
+    fn list(&self) -> Result<Vec<Found>> {
+        let mut out = vec![];
+        for api in (self.libraries)() {
+            // (one library that fails hides no other's)
+            for serial in api.connected().unwrap_or_default() {
+                let mut facts = Map::new();
+                facts.insert("driver".into(), json!("picoscope"));
+                facts.insert("serial".into(), json!(serial));
+                facts.insert("series".into(), json!(api.series.name));
+                out.push(Found {
+                    source: format!("picoscope:{serial}"),
+                    label: format!("PicoScope {} series {serial}", api.series.name),
+                    facts,
+                });
+            }
+        }
+        Ok(out)
+    }
+    fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
+        let at = parse_address(address)?;
+        let all = (self.libraries)();
+        if all.is_empty() {
+            return Err(Error::NotFound(format!(
+                "picoscope: PicoSDK is not installed here (for the 64 bits this program is of): get it from Pico \
+                 Technology's downloads page; one in another directory: {}=DIR",
+                api::WHERE
+            )));
+        }
+        let mut why = None;
+        for api in &all {
+            match api.open(&at.serial) {
+                Ok(Some(unit)) => return Ok(Box::new(Scope::of(unit, at.set)?)),
+                Ok(None) => {}
+                Err(e) => why = Some(e),
+            }
+        }
+        let known: Vec<&str> = all.iter().map(|a| a.series.name).collect();
+        Err(why.unwrap_or_else(|| {
+            Error::NotFound(format!(
+                "picoscope: no {} of the {} series found (one another program has open is not seen)",
+                if at.serial.is_empty() {
+                    "PicoScope".to_string()
+                } else {
+                    format!("PicoScope {}", at.serial)
+                },
+                known.join(" / ")
+            ))
+        }))
+    }
+}
+
+/// An analog input's number; None: a digital line.
+fn input(id: &str) -> Option<usize> {
+    match id.as_bytes() {
+        [c @ b'A'..=b'D'] => Some((c - b'A') as usize),
+        _ => None,
+    }
+}
+
+fn digital(id: &str) -> Result<usize> {
+    let d = id.strip_prefix('D').and_then(|d| d.parse().ok());
+    d.ok_or_else(|| Error::Value(format!("picoscope: {id}: no such line")))
+}
+
+/// What a capture turns on.
+struct On {
+    /// (the input, its range)
+    analog: Vec<(usize, usize)>,
+    ports: Vec<usize>,
+}
+
+impl Scope {
+    fn of(unit: Unit, set: Map<String, Value>) -> Result<Scope> {
+        let variant = unit.info(3)?;
+        let (analog, logic) = inputs(&variant);
+        Ok(Scope {
+            serial: unit.info(4)?,
+            library: unit.info(0)?,
+            unit,
+            variant,
+            analog,
+            logic,
+            set,
+            room: HashMap::new(),
+        })
+    }
+
+    /// A setting: the request's, the address's, or what it is without either.
+    fn chosen(&self, req: Option<&Request>, key: &str, else_: &str) -> String {
+        let asked = req.and_then(|r| r.options.get(key)).or(self.set.get(key));
+        asked.and_then(|v| v.as_str()).unwrap_or(else_).to_string()
+    }
+
+    fn turn(&self, on: &On, coupling: i32, level: f64) -> Result<()> {
+        // (off first: some only go together with fewer others)
+        for ch in 0..self.analog {
+            if !on.analog.iter().any(|a| a.0 == ch) {
+                self.unit.channel(ch as i32, None)?;
+            }
+        }
+        for port in 0..self.logic / 8 {
+            if !on.ports.contains(&port) {
+                self.unit.port(port as i32, None)?;
+            }
+        }
+        for &(ch, range) in &on.analog {
+            self.unit.channel(ch as i32, Some((coupling, range as i32)))?;
+        }
+        for &port in &on.ports {
+            self.unit.port(port as i32, Some(level))?;
+        }
+        Ok(())
+    }
+
+    /// The fastest its clock goes with the inputs that are on.
+    fn fastest(&self, samples: u64) -> Result<Timebase> {
+        for n in 0..16 {
+            if let Some(t) = self.unit.timebase(n, samples)? {
+                return Ok(t);
+            }
+        }
+        Err(Error::Value(
+            "the PicoScope takes no sampling rate with these lines: fewer of them, or fewer bits".into(),
+        ))
+    }
+
+    /// The clock's setting nearest to `hz`: the time between samples grows with its number.
+    fn nearest(&self, hz: u64, samples: u64) -> Result<Timebase> {
+        let want = 1e9 / hz.max(1) as f64;
+        let at = |n: u32| self.unit.timebase(n, samples);
+        let mut below = self.fastest(samples)?;
+        if below.ns > want * 1.01 {
+            return Err(Error::Value(format!(
+                "{hz} Hz: the PicoScope takes {} Hz at most with these lines",
+                rate_of(below.ns * 1e-9)?.round()
+            )));
+        }
+        if below.ns >= want {
+            return Ok(below);
+        }
+        // the first setting as slow as asked, or slower: past it by doubling, then between
+        let mut step = 1u32;
+        let mut above = loop {
+            let n = below.n.saturating_add(step);
+            match at(n)? {
+                Some(t) if t.ns >= want => break t,
+                Some(t) => below = t,
+                None => {
+                    return Err(Error::Value(format!("{hz} Hz: slower than the PicoScope's clock goes")));
+                }
+            }
+            if n == u32::MAX {
+                return Err(Error::Value(format!("{hz} Hz: slower than the PicoScope's clock goes")));
+            }
+            step = step.saturating_mul(2);
+        };
+        while above.n - below.n > 1 {
+            match at(below.n + (above.n - below.n) / 2)? {
+                Some(t) if t.ns >= want => above = t,
+                Some(t) => below = t,
+                None => break,
+            }
+        }
+        Ok(if want / below.ns < above.ns / want {
+            below
+        } else {
+            above
+        })
+    }
+
+    /// Where the samples of those read go.
+    fn rooms(&mut self, of: &[i32], len: usize) -> Result<()> {
+        for (source, room) in &mut self.room {
+            if !of.contains(source) {
+                // SAFETY: an empty one takes the room back
+                unsafe { self.unit.buffer(*source, &mut []) }.ok();
+            }
+            debug_assert_eq!(room.len(), AT_ONCE);
+        }
+        for source in of {
+            let room = self.room.entry(*source).or_insert_with(|| vec![0; AT_ONCE]);
+            // SAFETY: the room is made once, never grown, and dropped after the scope is closed (`unit` before it)
+            unsafe { self.unit.buffer(*source, &mut room[..len]) }?;
+        }
+        Ok(())
+    }
+
+    /// Waits for the block to be taken.
+    fn taken(&self, seconds: f64, req: &Request, ctl: &Ctl) -> Result<()> {
+        let t0 = Instant::now();
+        while !self.unit.ready()? {
+            let el = t0.elapsed().as_secs_f64();
+            ctl.tell(&Progress {
+                stage: Stage::Taking,
+                elapsed_s: el,
+                bytes: 0,
+                of_bytes: None,
+                backlog: 0,
+                losses: 0,
+            });
+            if ctl.stopped() {
+                self.unit.stop()?;
+                return Err(Error::Runtime(
+                    "the PicoScope: stopped before it had taken its samples".into(),
+                ));
+            }
+            if req.trigger.is_some() && el > req.timeout_s + seconds {
+                self.unit.stop()?;
+                return Err(Error::Timeout(format!(
+                    "the PicoScope: no trigger came in {} s (--timeout)",
+                    req.timeout_s
+                )));
+            }
+            if req.trigger.is_none() && el > seconds * 1.5 + 10.0 {
+                self.unit.stop()?;
+                return Err(Error::Timeout("the PicoScope does not end its capture".into()));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    /// Whether it can be asked for, beyond what `Caps::check` sees.
+    fn allows(&self, req: &Request) -> Result<()> {
+        let no = |what: &str| Err(Error::Value(format!("picoscope: {what}")));
+        if req.mode != Mode::OneShot || req.soft_trigger.is_some() || req.keep != Keep::All {
+            return no("one block of its memory at a time (mode oneshot)");
+        }
+        if req.arm_now {
+            return no("its trigger is looked for once the samples before it are taken (no arm now)");
+        }
+        if req.glitch_filter_ns.is_some() || req.input_hysteresis.is_some() {
+            return no("no glitch filter and no hysteresis to set");
+        }
+        if req.analog_rate_hz.is_some_and(|r| r != req.rate_hz) || req.analog_samples.is_some_and(|n| n != req.samples)
+        {
+            return no("its analog inputs are sampled with its digital lines: one rate and one length for both");
+        }
+        if let Some((_, id, _)) = req.analog.iter().find(|a| a.2.is_some()) {
+            return no(&format!(
+                "{id}: an input's range is given in volts, in the source: picoscope:?{id}=2"
+            ));
+        }
+        if req.samples == 0 {
+            return no("how many samples?");
+        }
+        Ok(())
+    }
+}
+
+impl Device for Scope {
+    fn facts(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("driver".into(), json!("picoscope"));
+        m.insert("model".into(), json!(format!("PicoScope {}", self.variant)));
+        m.insert("serial".into(), json!(self.serial));
+        m.insert("library".into(), json!(self.library));
+        m
+    }
+    fn hold(&self) -> Hold {
+        Hold::Lock {
+            what: "the scope, open in PicoSDK".into(),
+        }
+    }
+    fn caps(&mut self) -> Result<Caps> {
+        // the fastest and the longest there is, asked of it with the fewest lines on; with more it takes less, which
+        // a capture asks for its own
+        let ranges: Vec<String> = RANGES.iter().map(|r| r.0.to_string()).collect();
+        let five = RANGES.iter().position(|r| r.0 == RANGE).unwrap_or(8);
+        let ask = |ports: Vec<usize>| -> Result<(RateLimit, Held)> {
+            let lines = ports.len().max(1) * 8;
+            let analog = if ports.is_empty() { vec![(0, five)] } else { vec![] };
+            self.turn(&On { analog, ports }, 1, LEVEL)?;
+            let t = self.fastest(1)?;
+            let max_hz = rate_of(t.ns * 1e-9)?.round() as u64;
+            let held = Held {
+                mode: Mode::OneShot,
+                trigger: false,
+                lines,
+                max_hz,
+                samples: t.most,
+                seconds: None,
+            };
+            Ok((RateLimit { lines, max_hz }, held))
+        };
+        if self.unit.api.series.resolution {
+            self.unit.resolution(0)?;
+        }
+        let mut both = vec![ask(if self.logic > 0 { vec![0] } else { vec![] })?];
+        if self.logic > 0 {
+            both.push(ask(vec![0, 1])?);
+        }
+        let choice = |key: &str, label: String, of: Vec<String>, default: String, unit: &str, help: &str| {
+            OptionCap::new(key, &label, OptionKind::Choice(of), json!(default), unit, help)
+        };
+        let mut options = vec![OptionCap::new(
+            "timeout_s",
+            "Trigger timeout",
+            OptionKind::Float {
+                min: 0.01,
+                max: 86_400.0,
+            },
+            json!(10.0),
+            "s",
+            "How long the trigger is waited for before the capture fails.",
+        )];
+        for ch in 0..self.analog {
+            let key = range_key(ch);
+            options.push(choice(
+                &key,
+                format!("{} range", (b'A' + ch as u8) as char),
+                ranges.clone(),
+                self.chosen(None, &key, RANGE),
+                "V",
+                "The volts the input takes to either side of 0; past them it is cut. Not every model has every one.",
+            ));
+        }
+        let own = |of: &[&str]| of.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        options.push(choice(
+            "coupling",
+            "Coupling".into(),
+            own(&COUPLING),
+            self.chosen(None, "coupling", "dc"),
+            "",
+            "dc: the voltage as it is; ac: without its steady part.",
+        ));
+        if self.unit.api.series.resolution {
+            options.push(choice(
+                "bits",
+                "Bits a value".into(),
+                own(&BITS),
+                self.chosen(None, "bits", "8"),
+                "",
+                "More bits: a finer voltage, at a lower rate; 15 takes two inputs, 16 one.",
+            ));
+        }
+        let line = |id: String, analog| LineCap { id, analog };
+        Ok(Caps {
+            lines: (0..self.logic)
+                .map(|d| line(format!("D{d}"), false))
+                .chain((0..self.analog).map(|c| line(((b'A' + c as u8) as char).to_string(), true)))
+                .collect(),
+            memory: Some(MemoryCaps {
+                limits: both.iter().map(|b| b.0).collect(),
+                held: both.iter().flat_map(|b| [b.1, Held { trigger: true, ..b.1 }]).collect(),
+                pretrigger: true,
+                ..MemoryCaps::default()
+            }),
+            modes: vec![Mode::OneShot],
+            triggers: ["rise", "fall", "both", "high", "low"].map(String::from).to_vec(),
+            thresholds: if self.logic > 0 {
+                Thresholds::Range {
+                    min: -5.0,
+                    max: 5.0,
+                    step: 0.01,
+                }
+            } else {
+                Thresholds::Fixed
+            },
+            options,
+            ..Caps::default()
+        })
+    }
+
+    fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
+        self.allows(req)?;
+        self.caps()?.check(req)?;
+        let ranges: [usize; 4] = std::array::from_fn(|ch| {
+            let v = self.chosen(Some(req), &range_key(ch), RANGE);
+            RANGES.iter().position(|r| r.0 == v).unwrap_or(8)
+        });
+        let range = |ch: usize| ranges[ch];
+        let mut on = On {
+            analog: vec![],
+            ports: vec![],
+        };
+        for (_, id, _) in &req.analog {
+            let ch = input(id).ok_or_else(|| Error::Value(format!("picoscope: {id}: no analog input")))?;
+            if !on.analog.iter().any(|a| a.0 == ch) {
+                on.analog.push((ch, range(ch)));
+            }
+        }
+        for (_, id) in &req.channels {
+            let port = digital(id)? / 8;
+            if !on.ports.contains(&port) {
+                on.ports.push(port);
+            }
+        }
+        let fine = self.chosen(Some(req), "bits", "8");
+        if self.unit.api.series.resolution {
+            let which = BITS.iter().position(|b| *b == fine).unwrap_or(0);
+            self.unit.resolution(which as i32)?;
+        }
+        let coupling = self.chosen(Some(req), "coupling", "dc");
+        self.turn(&on, (coupling == "dc") as i32, req.threshold_v.unwrap_or(LEVEL))?;
+        let full = self.unit.full()? as f64;
+
+        let clock = self.nearest(req.rate_hz, req.samples)?;
+        if req.samples > clock.most {
+            return Err(Error::Value(format!(
+                "{} samples: the PicoScope keeps {} with these lines",
+                req.samples, clock.most
+            )));
+        }
+        let hz = rate_of(clock.ns * 1e-9)?;
+        // (a rate under a hertz, or of a fraction of one, as thousandths)
+        let tick_hz = if (hz - hz.round()).abs() < 1e-9 * hz {
+            (hz.round() as u64, 1)
+        } else {
+            ((hz * 1000.0).round().max(1.0) as u64, 1000)
+        };
+
+        let trigger = match &req.trigger {
+            None => Trigger::None,
+            Some((name, kind)) => {
+                if let Some((_, id)) = req.channels.iter().find(|c| &c.0 == name) {
+                    let how = ["low", "high", "rise", "fall", "both"].iter().position(|k| k == kind);
+                    Trigger::Digital(digital(id)? as i32, how.unwrap_or(2) as i32 + 1)
+                } else {
+                    let id = req.analog.iter().find(|a| &a.0 == name).map_or("", |a| &a.1);
+                    let ch = input(id).unwrap_or(0);
+                    let most = RANGES[range(ch)].1;
+                    let v = req.trigger_volts.unwrap_or(0.0);
+                    if v.abs() > most {
+                        return Err(Error::Value(format!(
+                            "trigger {name}:{kind}:{v}: past the input's range (±{most} V)"
+                        )));
+                    }
+                    let how = ["high", "low", "rise", "fall"].iter().position(|k| k == kind);
+                    Trigger::Analog(ch as i32, (v / most * full).round() as i16, how.unwrap_or(2) as i32)
+                }
+            }
+        };
+        self.unit.trigger(trigger, self.logic > 0)?;
+        let n = req.samples;
+        let before = match trigger {
+            Trigger::None => 0,
+            _ => req.pretrigger.unwrap_or(0).min(n - 1),
+        };
+        self.unit.run(before, n - before, clock.n)?;
+        self.taken(n as f64 / hz, req, ctl)?;
+
+        // read out, some at a time
+        let mut sources: Vec<i32> = on.analog.iter().map(|a| a.0 as i32).collect();
+        sources.extend(on.ports.iter().map(|p| api::port_source(*p as i32)));
+        self.rooms(&sources, AT_ONCE.min(n as usize))?;
+        let mut bits: Vec<Vec<u8>> = vec![Vec::with_capacity(n.div_ceil(8) as usize); req.channels.len()];
+        let kept = |id: &str| Kept::of(RANGES[range(input(id).unwrap_or(0))].1, full);
+        let kept: Vec<Kept> = req.analog.iter().map(|a| kept(&a.1)).collect();
+        let mut volts: Vec<Vec<u8>> = vec![vec![]; req.analog.len()];
+        let (mut have, mut over) = (0u64, 0i16);
+        let t0 = Instant::now();
+        while have < n {
+            let want = AT_ONCE.min((n - have) as usize);
+            let (got, past) = self.unit.values(have, want)?;
+            let got = got.min(want);
+            over |= past;
+            for ((_, id), to) in req.channels.iter().zip(&mut bits) {
+                let d = digital(id)?;
+                let from = &self.room[&api::port_source(d as i32 / 8)][..got];
+                let of = |eight: &[i16]| {
+                    let bit = |(k, v): (usize, &i16)| ((*v >> (d % 8) & 1) as u8) << k;
+                    eight.iter().enumerate().map(bit).fold(0, |a, b| a | b)
+                };
+                to.extend(from.chunks(8).map(of));
+            }
+            for (((_, id, _), how), to) in req.analog.iter().zip(&kept).zip(&mut volts) {
+                how.add(&self.room[&(input(id).unwrap_or(0) as i32)][..got], to);
+            }
+            have += got as u64;
+            ctl.tell(&Progress {
+                stage: Stage::Reading,
+                elapsed_s: t0.elapsed().as_secs_f64(),
+                bytes: have * 2 * sources.len() as u64,
+                of_bytes: Some(n * 2 * sources.len() as u64),
+                backlog: 0,
+                losses: 0,
+            });
+            if ctl.stopped() {
+                self.unit.stop()?;
+                return Err(Error::Runtime(
+                    "the PicoScope: stopped while its memory was read".into(),
+                ));
+            }
+            if got < want {
+                break;
+            }
+        }
+        self.unit.stop()?;
+        if have == 0 {
+            return Err(Error::Runtime("the PicoScope holds no samples".into()));
+        }
+
+        let mut meta = Map::new();
+        let pc: Map<String, Value> = req.channels.iter().map(|(n, id)| (n.clone(), json!(id))).collect();
+        meta.insert("probe_channels".into(), Value::Object(pc));
+        if trigger != Trigger::None {
+            meta.insert("trigger_tick".into(), json!(before));
+        }
+        let mut facts = self.facts();
+        if !on.ports.is_empty() {
+            facts.insert("threshold_v".into(), json!(req.threshold_v.unwrap_or(LEVEL)));
+        }
+        if !on.analog.is_empty() {
+            let of = |a: &(usize, usize)| (((b'A' + a.0 as u8) as char).to_string(), json!(RANGES[a.1].1));
+            facts.insert("range_v".into(), Value::Object(on.analog.iter().map(of).collect()));
+            facts.insert("coupling".into(), json!(coupling));
+            if self.unit.api.series.resolution {
+                facts.insert("bits".into(), json!(fine.parse::<u32>().unwrap_or(8)));
+            }
+        }
+        meta.insert("probe".into(), Value::Object(facts));
+        let past: Vec<String> = req
+            .analog
+            .iter()
+            .filter_map(|(name, id, _)| {
+                let ch = input(id)?;
+                (over >> ch & 1 == 1).then(|| {
+                    format!(
+                        "{name}: went past ±{} V, the range of {id}, and is cut there",
+                        RANGES[range(ch)].1
+                    )
+                })
+            })
+            .collect();
+        if !past.is_empty() {
+            meta.insert("capture_notes".into(), json!(past));
+        }
+        let mut channels = vec![];
+        for ((name, id), data) in req.channels.iter().zip(bits) {
+            channels.push(Chan::Bits {
+                name: name.clone(),
+                data: Data::Mem(data),
+                n: have,
+                step: 1,
+                pin: digital(id)? as u16,
+            });
+        }
+        for (((name, _, _), how), data) in req.analog.iter().zip(&kept).zip(volts) {
+            channels.push(Chan::Analog(Box::new(AnalogChan {
+                name: name.clone(),
+                data,
+                n: have,
+                rate: Ratio::new(tick_hz.0 as i128, tick_hz.1 as i128),
+                t0: Ratio::int(0),
+                width: how.width,
+                value_bits: None,
+                zero: Some(how.zero),
+                scale_nv: Some(how.scale_nv),
+                acquisition: Map::new(),
+            })));
+        }
+        let lost = if have < n {
+            vec![Loss::new(
+                0,
+                format!("the PicoScope gave {have} of its {n} samples"),
+                true,
+            )]
+        } else {
+            vec![]
+        };
+        Ok(Acquired {
+            tick_hz,
+            channels,
+            meta,
+            parts: None,
+            lost,
+            layout: "timeline".into(),
+            temp_dir: None,
+            samples: Some(have),
+        })
+    }
+
+    fn close(self: Box<Self>) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "picoscope/tests.rs"]
+mod tests;

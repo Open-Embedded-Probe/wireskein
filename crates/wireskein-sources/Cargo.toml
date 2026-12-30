@@ -1,6 +1,6 @@
 [package]
 name = "wireskein-sources"
-description = "WireSkein's built-in kinds of capture device (oep, demo, sigrok through sigrok-cli, saleae through its automation server), each by its driver (wireskein-capture's interface): a source `<kind>:<address>` opened and captured from"
+description = "WireSkein's built-in kinds of capture device (oep, demo, sigrok through sigrok-cli, saleae through its automation server, scope over the network, picoscope through PicoSDK), each by its driver (wireskein-capture's interface): a source `<kind>:<address>` opened and captured from"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -19,6 +19,8 @@ bytes = "1"
 h2 = "0.4"
 http = "1"
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time"] }
+# picoscope: the maker's library, where the user has it
+libloading = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "process"] }
