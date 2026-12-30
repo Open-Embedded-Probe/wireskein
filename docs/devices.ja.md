@@ -137,7 +137,7 @@ DSLogic U3Pro16 / U3Pro32 は、有志の libsigrok を自分でビルドすれ�
 | PicoScope 4444 と、A API より前の古い 3000 / 4000 / 5200 / 6400 | PicoSDK | シリーズごとに API が違うので、`picoscope:` に 1 つずつ足していく |
 | ADALM2000 | libm2k（LGPL） | C++ と Python 向けだけで、C から呼べる口がない。libiio だけで取るのに要る情報（デバイスや設定の名前、サンプルを電圧に直す式）は公開資料にない |
 | Acute TravelLogic など | メーカーの SDK か、起動中のアプリへの gRPC | 生のデータで受け取れるかは未確認 |
-| ほかのオシロスコープ（§8 のメーカーの上位シリーズ）。および USB（USBTMC）でつなぐ場合 | プログラミングマニュアルにある SCPI | シリーズごとに命令が違うので、`scope:` に 1 つずつ足していく |
+| ほかのオシロスコープ（R&S の RTO や MXO、Keysight の Infiniium など）。および USB（USBTMC）でつなぐ場合 | プログラミングマニュアルにある SCPI | シリーズごとに命令が違うので、`scope:` に 1 つずつ足していく |
 
 ### 6.3 直接の手段が見つからないもの
 
@@ -209,7 +209,7 @@ wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wi
 | レートと長さ | オシロスコープの設定のとおり。`--rate` と `--samples` を省くと、その値を使い、使った値を表示します。`--samples` を付けると、先頭からその数だけを残します |
 | トリガー | オシロスコープに設定したもの。待つ時間は `--timeout` で決めます。トリガーの位置は記録に残ります |
 | 終わったあと | オシロスコープは止まったままで、波形も残っています |
-| 電圧の細かさ | 8 ビット。8 ビットを超える Siglent と、R&S、LeCroy は、すべてのビットを読みます。GW Instek は、オシロスコープが送ってくる細かさ（1 目盛りが 25 段）です |
+| 電圧の細かさ | 8 ビット。8 ビットを超える Siglent と、R&S、LeCroy、Tektronix の 4 / 5 / 6 Series は、すべてのビットを読みます。GW Instek は、オシロスコープが送ってくる細かさ（1 目盛りが 25 段）です |
 | ポート | 5025、5555（RIGOL）、4000（Tektronix）、1861（LeCroy）の順に試します。ほかは `scope:ホスト:ポート`。LeCroy を 1861 以外のポートで使うとき（トンネル経由など）は `?by=vicp` を付けます。GW Instek のポートはオシロスコープ側で決めるので、いつも書きます |
 
 対応するオシロスコープ:
@@ -220,7 +220,7 @@ wireskein capture --source scope:192.168.1.50 --analog SCL=CH1,SDA=CH2 -o i2c.wi
 | Siglent | SDS800X HD、SDS1000X HD、SDS2000X Plus / HD 以降。それより前の SDS1000X-E、SDS1000X、SDS2000X、SDS2000X-E | なし |
 | Keysight | InfiniiVision の 1000 X、2000 X、3000 X、4000 X シリーズ | 時間軸は通常のモード（ズームやロールでない）、取り込みはピーク検出以外にする |
 | Rohde & Schwarz | RTB2000、RTM3000 | 取り込みをエンベロープ以外にする。画面に出ている範囲を、サンプルを間引かずに読みます |
-| Tektronix | 2 Series MSO、3 Series MDO、MDO3000、MDO4000、MSO / DPO4000B | ネットワークの設定で *Socket Server* をオンにし、プロトコルを *None* にする。2 Series は、デジタルチャンネルがオンなら、ロジック入力は 16 本すべてオンとして扱います |
+| Tektronix | 2 / 4 / 5 / 6 Series MSO、6 Series LPD、3 Series MDO、MDO3000、MDO4000、MSO / DPO4000B | ネットワークの設定で *Socket Server* をオンにし、プロトコルを *None* にする。2 Series は、デジタルチャンネルがオンなら、ロジック入力は 16 本すべてオンとして扱います。4 / 5 / 6 Series では、ロジックプローブが入力を 1 つ使います。入力 1 の線は `D0`〜`D7`、入力 2 の線は `D8`〜`D15` と続きます |
 | Teledyne LeCroy | MAUI の画面を持つ WaveSurfer、HDO、WaveRunner、WavePro、WaveMaster | リモート制御を *TCP/IP (VICP)* にし、サンプリングはリアルタイム、シーケンスモードはオフにする。ロジック入力は読めないので、ファイルに保存して開きます。いまの設定で一度トリガーがかかっている必要があります。T3DSO、WaveJet、WaveAce シリーズには対応していません |
 | GW Instek | GDS-1000B と、同じ命令に答えるもの | インターフェースの設定で「ソケットサーバ」をオンにし、そこで決めたポートを使います（`scope:192.168.1.50:3000`）。レートを答える命令がないので、取り込み前に表示するレートは時間軸とメモリーの長さから求めた値です。記録には、サンプルに付いてくる正しい値が入ります |
 

@@ -137,7 +137,7 @@ DSLogic U3Pro16 / U3Pro32 work the same way with a community libsigrok one build
 | PicoScope 4444, and the older 3000, 4000, 5200 and 6400 (before the A API) | PicoSDK | an API for each series, added to `picoscope:` one by one |
 | ADALM2000 | libm2k (LGPL) | it is for C++ and Python only, with nothing to call from C; what libiio alone would need (names of its devices and settings, how samples become volts) is not documented |
 | Acute TravelLogic and others | the vendor's SDK, or gRPC to the running application | whether raw data comes back is not confirmed |
-| Other oscilloscopes (the larger series of the makers in §8), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
+| Other oscilloscopes (such as R&S's RTO and MXO, Keysight's Infiniium), and any of them over USB (USBTMC) | SCPI in their programming manuals | each series' commands differ, and are added to `scope:` one by one |
 
 ### 6.3 No direct way found
 
@@ -209,7 +209,7 @@ The address is the one the scope's own network menu shows. In the app, type the 
 | Rate and length | The scope's. Leave `--rate` and `--samples` out and its own are used, and said. `--samples` keeps only so many from the start |
 | Trigger | The one set on the scope; `--timeout` says how long to wait for it. Its place is kept in the recording |
 | Afterwards | The scope is left stopped, with the recording still in it |
-| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, of an R&S and of a LeCroy; what a GW Instek gives (25 steps to a division) |
+| Voltages | 8 bits; every bit of a Siglent of more than 8 bits, of an R&S, of a LeCroy and of a Tektronix 4, 5 or 6 Series; what a GW Instek gives (25 steps to a division) |
 | Port | 5025, then 5555 (RIGOL), then 4000 (Tektronix), then 1861 (LeCroy); another as `scope:HOST:PORT`. A LeCroy on a port other than its own (through a tunnel) needs `?by=vicp`; a GW Instek's is the one set on it, and is always written |
 
 The scopes it knows:
@@ -220,7 +220,7 @@ The scopes it knows:
 | Siglent | SDS800X HD, SDS1000X HD, SDS2000X Plus / HD and later; before them SDS1000X-E, SDS1000X, SDS2000X, SDS2000X-E | none |
 | Keysight | InfiniiVision: 1000 X-, 2000 X-, 3000 X- and 4000 X-Series | the normal time mode (no zoom, no roll), and an acquisition other than peak detect |
 | Rohde & Schwarz | RTB2000, RTM3000 | an acquisition without an envelope. What its screen shows is read, every sample of it |
-| Tektronix | 2 Series MSO, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is |
+| Tektronix | 2, 4, 5 and 6 Series MSO, 6 Series LPD, 3 Series MDO, MDO3000, MDO4000, MSO / DPO4000B | turn on *Socket Server* in its network settings, with the protocol *None*. On a 2 Series all 16 logic lines count as on when its digital channel is. On a 4, 5 or 6 Series a logic probe takes an input: the lines on input 1 are `D0` to `D7`, on input 2 `D8` to `D15`, and so on |
 | Teledyne LeCroy | WaveSurfer, HDO, WaveRunner, WavePro and WaveMaster with the MAUI screen | set its remote control to *TCP/IP (VICP)*, real time sampling, and no sequence mode. Its logic lines cannot be read: save those to a file. It must have triggered once as it is set now. The T3DSO, WaveJet and WaveAce series are not known |
 | GW Instek | GDS-1000B, and others that answer the same commands | turn on *Socket Server* in its interface settings and use the port set there (`scope:192.168.1.50:3000`). No command tells its rate: the one said beforehand is worked out from the time base and the memory's length, the recording has the true one |
 

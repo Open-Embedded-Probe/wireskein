@@ -37,7 +37,7 @@ const LOGIC: usize = 16;
 
 /// Whose scopes can be read, as a message says it.
 const KNOWN: &str = "RIGOL, Siglent, Keysight InfiniiVision, Rohde & Schwarz RTB / RTM, \
-                     Tektronix 2 Series / 3 Series MDO / MDO3000 / MDO4000, \
+                     Tektronix 2 / 3 / 4 / 5 / 6 Series / MDO3000 / MDO4000, \
                      LeCroy WaveSurfer / HDO / WaveRunner / WavePro, GW Instek GDS-1000B";
 
 /// What the scopes of one kind of commands are told and asked.
@@ -184,6 +184,7 @@ fn channels(model: &str) -> usize {
         .collect();
     match digits.chars().last() {
         Some('2') => 2,
+        Some('6') => 6,
         Some('8') => 8,
         _ => 4,
     }

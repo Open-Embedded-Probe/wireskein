@@ -3,6 +3,7 @@
 //! into it. What it is not told by the manual to know it does not answer.
 
 use super::*;
+use tektronix::Tektronix;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Of {
@@ -11,8 +12,10 @@ enum Of {
     Rohde,
     Tek,
     Tek2,
+    /// a 5 Series, the logic probes on its third input and its fourth
+    Tek5,
 }
-const ALL: [Of; 5] = [Of::Keysight, Of::SiglentX, Of::Rohde, Of::Tek, Of::Tek2];
+const ALL: [Of; 6] = [Of::Keysight, Of::SiglentX, Of::Rohde, Of::Tek, Of::Tek2, Of::Tek5];
 
 const N: u64 = 280_000;
 const FIRST: f64 = -0.07;
@@ -193,9 +196,15 @@ impl Other {
                 }
                 _ => return None,
             },
-            Of::Tek | Of::Tek2 => {
-                let two = self.of == Of::Tek2;
+            Of::Tek | Of::Tek2 | Of::Tek5 => {
+                let five = self.of == Of::Tek5;
+                let two = self.of == Of::Tek2 || five;
                 match q {
+                    "*IDN?" if five => "TEKTRONIX,MSO56,C000001,CF:91.1CT FV:1.44.3.433",
+                    "DISplay:GLObal:CH3:STATE?" | "DISplay:GLObal:CH4:STATE?" if five && !self.plain => "1",
+                    "DISplay:GLObal:CH5:STATE?" | "DISplay:GLObal:CH6:STATE?" if five => "0",
+                    "CH1:PROBETYPE?" | "CH2:PROBETYPE?" if five => "ANALOG",
+                    "CH3:PROBETYPE?" | "CH4:PROBETYPE?" if five => "DIGITAL",
                     "*IDN?" if two => "TEKTRONIX,MSO24,C000001,CF:91.1CT FV:1.44.3.433",
                     "*IDN?" => "TEKTRONIX,MDO3104,C000001,CF:91.1CT FV:v1.30",
                     "ACQuire:STATE RUN" => {
@@ -209,7 +218,7 @@ impl Other {
                     "SELect:CH3?" | "SELect:CH4?" if !two => "0",
                     "DISplay:GLObal:CH1:STATE?" | "DISplay:GLObal:CH2:STATE?" if two => "1",
                     "DISplay:GLObal:CH3:STATE?" | "DISplay:GLObal:CH4:STATE?" if two => "0",
-                    "DISplay:GLObal:DCH1:STATE?" if two && !self.plain => "1",
+                    "DISplay:GLObal:DCH1:STATE?" if two && !five && !self.plain => "1",
                     "HORizontal:SAMPLERate?" => "1.0000E+6",
                     "HORizontal:RECOrdlength?" => "280000",
                     "HORizontal:DIGital:SAMPLERate:MAIn?" if !two => "1.0000E+6",
@@ -220,15 +229,30 @@ impl Other {
                     // (the 2 Series tells where the trigger is, the others when the first sample was)
                     "WFMOutpre:XZEro?" => ["-70.0000E-3", "0.0E+0"][two as usize],
                     "WFMOutpre:PT_Off?" => ["0", "70000"][two as usize],
+                    // (by the width: the same volts in 256 times the steps)
+                    "WFMOutpre:YMUlt?" if self.last("DATa:WIDth") == "2" => "156.2500E-6",
                     "WFMOutpre:YMUlt?" => "40.0000E-3",
-                    "WFMOutpre:YOFf?" => "-25.0000",
-                    "WFMOutpre:YZEro?" => "0.0E+0",
+                    "WFMOutpre:YOFf?" => ["-25.0000", "0.0"][five as usize],
+                    "WFMOutpre:YZEro?" => ["0.0E+0", "1.0E+0"][five as usize],
                     "CURVe?" => {
                         assert_eq!(self.last("DATa:ENCdg"), "RIBinary");
                         let from: u64 = self.last("DATa:STARt").parse().unwrap();
                         let to: u64 = self.last("DATa:STOP").parse().unwrap();
                         let source = self.last("DATa:SOUrce");
-                        let b: Vec<u8> = if let Some(ch) = source.strip_prefix("CH") {
+                        let b: Vec<u8> = if let Some(pod) = source.strip_suffix("_DAll") {
+                            assert_eq!(self.last("DATa:WIDth"), "1");
+                            // (D0 on the third input's first line, D9 on the fourth's second)
+                            let of = |k| match pod {
+                                "CH3" => level("D0", k),
+                                _ => 0x02,
+                            };
+                            (from - 1..to.min(N)).map(of).collect()
+                        } else if five {
+                            assert_eq!(self.last("DATa:WIDth"), "2");
+                            let ch = source[2..].parse().unwrap();
+                            let code = |k| ((volt(ch, k) - 1.0) / 156.25e-6).round() as i16;
+                            (from - 1..to.min(N)).flat_map(|k| code(k).to_be_bytes()).collect()
+                        } else if let Some(ch) = source.strip_prefix("CH") {
                             let ch = ch.parse().unwrap();
                             let code = |k| (volt(ch, k) / 0.04 - 25.0).round() as i8 as u8;
                             (from - 1..to.min(N)).map(code).collect()
@@ -275,10 +299,18 @@ fn each_maker_s_acquisition_is_read_whole() {
         let (o, at) = other(Other::new(of));
         let s = settled(&format!("scope:{at}")).unwrap().unwrap();
         // (a 2 Series is not asked which of its logic lines are on)
-        let on = if of == Of::Tek2 { 16 } else { 2 };
+        let on = if matches!(of, Of::Tek2 | Of::Tek5) { 16 } else { 2 };
         assert_eq!((s.analog.join(" "), s.channels.len()), ("CH1 CH2".into(), on), "{of:?}");
         assert_eq!((s.rate_hz, s.samples), (1_000_000, N), "{of:?}");
-        let a = take(&at, &req(&["D0", "D9"], &["CH1", "CH2"], N)).unwrap();
+        let a = take(
+            &at,
+            &req(
+                if of == Of::Tek5 { &["D16", "D25"] } else { &["D0", "D9"] },
+                &["CH1", "CH2"],
+                N,
+            ),
+        )
+        .unwrap();
         assert_eq!((a.tick_hz, a.samples), ((1_000_000, 1), Some(N)), "{of:?}");
         assert_eq!(a.meta["trigger_tick"], (-FIRST * RATE).round() as i64, "{of:?}");
         // (a place where the scope says that it has no sample)
@@ -356,10 +388,13 @@ fn a_model_whose_commands_are_others_is_refused() {
         ("SDS1102CML+", siglent_x::is_one, false),
         ("RTM3004", rohde::is_one, true),
         ("RTO2044", rohde::is_one, false),
-        ("MSO22", |m| tektronix::of(m).is_some_and(|t| t.two), true),
-        ("MDO34", |m| tektronix::of(m).is_some_and(|t| !t.two), true),
-        ("DPO4104B", |m| tektronix::of(m).is_some_and(|t| !t.two), true),
-        ("MSO58", |m| tektronix::of(m).is_some(), false),
+        ("MSO22", |m| tektronix::of(m) == Some(&Tektronix::Two), true),
+        ("MDO34", |m| tektronix::of(m) == Some(&Tektronix::Older), true),
+        ("DPO4104B", |m| tektronix::of(m) == Some(&Tektronix::Older), true),
+        ("MSO58LP", |m| tektronix::of(m) == Some(&Tektronix::Flex), true),
+        ("LPD64", |m| tektronix::of(m) == Some(&Tektronix::Flex), true),
+        ("MSO46B", |m| tektronix::of(m) == Some(&Tektronix::Flex), true),
+        ("MSO70404C", |m| tektronix::of(m).is_some(), false),
         ("TBS1052C", |m| tektronix::of(m).is_some(), false),
         ("", |m| tektronix::of(m).is_some(), false),
     ];
@@ -367,9 +402,9 @@ fn a_model_whose_commands_are_others_is_refused() {
         assert_eq!(is(model), want, "{model}");
     }
     let (_, at) = other(Other {
-        but: vec![("*IDN?", "TEKTRONIX,MSO58,C000001,CF:91.1CT FV:1.44")],
+        but: vec![("*IDN?", "TEKTRONIX,MSO70404C,C000001,CF:91.1CT FV:1.44")],
         ..Other::new(Of::Tek)
     });
     let e = find(&at).err().unwrap().to_string();
-    assert!(e.contains("MSO58") && e.contains("3 Series MDO"), "{e}");
+    assert!(e.contains("MSO70404C") && e.contains("MDO3000"), "{e}");
 }
