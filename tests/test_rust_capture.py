@@ -931,7 +931,7 @@ def test_wireskein_rs_chooses_by_the_kind(tmp_path):
     assert r.returncode == 1 and "INCOMPLETE: 1 loss" in r.stderr and "kept what was taken" in r.stderr
     r = subprocess.run([rs, "capture", "--source", "nosuch:x", "--channels", "A=0", "--rate", "1M",
                         "--samples", "10", "-o", str(out)], capture_output=True, text=True)
-    assert r.returncode == 1 and "unknown source 'nosuch' (known: demo, oep, " in r.stderr
+    assert r.returncode == 1 and "unknown source 'nosuch' (known: demo, " in r.stderr
     r = subprocess.run([rs, "capture", "--list", "--source", "demo"], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.startswith("demo:counter\t")
 

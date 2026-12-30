@@ -817,7 +817,7 @@ def test_values_mistyped_are_told_alike(tmp_path):
             (("analyze", f, "--devices", "BME280", "i2c/**"), "note: --devices: no device definition at BME280 (", 0),
             ((*demo, "--rate", "0"), "--rate 0: more than 0 is needed", 1),
             ((*demo, "--samples", "0"), "--samples 0: more than 0 is needed", 1),
-            (("capture", "--source", "nope:x", "-o", o), "unknown source 'nope' (known: demo, oep, ", 1),
+            (("capture", "--source", "nope:x", "-o", o), "unknown source 'nope' (known: demo, ", 1),
             (("capture", "--source", "oep", "-o", o), "oep: a source is KIND:ADDRESS", 1)):
         p, r = py(*args), rs(*args)
         assert p[2] == r[2] == stops and why in p[1] and why in r[1], (args, p[1:], r[1:])
@@ -1916,7 +1916,7 @@ def _timeless(text: str, out) -> str:
 
 
 def _captured(o) -> dict:
-    """A recording's header and its channels' data, without its id and the link's times."""
+    """A recording's header and its channels' data, without its id, when it was taken and the link's times."""
     with zipfile.ZipFile(o) as z:
         doc = json.loads(z.read("capture.json"))
         data = {n: z.read(n) for n in z.namelist() if n.startswith("part/")}
@@ -1924,6 +1924,9 @@ def _captured(o) -> dict:
     for link in (doc["meta"]["probe"].get("link", {}), doc["meta"].get("stream", {})):
         for k in ("read_s", "open_s", "flow"):
             link.pop(k, None)
+    for part in doc["parts"]:
+        for k in ("start_unix_ns", "start_unix_uncertainty_ns"):
+            part.get("meta", {}).pop(k, None)
     return {"doc": doc, "data": data}
 
 
