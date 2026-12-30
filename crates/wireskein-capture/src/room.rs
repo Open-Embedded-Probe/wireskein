@@ -41,6 +41,14 @@ impl Full {
     }
 }
 
+/// How the reason of such a loss begins (`short`), and of no other.
+const SHORT: &str = "ended before the ";
+
+/// Whether a loss is only that: nothing was dropped of what was taken, so it says nothing of the rate.
+pub fn is_short(reason: &str) -> bool {
+    reason.starts_with(SHORT)
+}
+
 /// What a capture ended for `why` lacks of the length it was to have (None: nothing, or it had none set).
 pub fn short(got: &Acquired, asked_s: Option<f64>, why: Full) -> Option<Loss> {
     let parts = got.all_parts();
@@ -48,13 +56,13 @@ pub fn short(got: &Acquired, asked_s: Option<f64>, why: Full) -> Option<Loss> {
     let took = ticks as f64 * got.tick_hz.1 as f64 / got.tick_hz.0.max(1) as f64;
     let asked = asked_s.filter(|a| took < a * 0.999)?;
     let what = match why {
-        Full::Disk => "the disk filled up",
-        Full::Memory => "the memory ran out",
+        Full::Disk => "disk filled up",
+        Full::Memory => "memory ran out",
     };
     Some(Loss::new(
         parts.len() as i64 - 1,
         format!(
-            "ended before {what}: {} s of the {} s asked for",
+            "{SHORT}{what}: {} s of the {} s asked for",
             crate::fmt_g(took),
             crate::fmt_g(asked)
         ),
@@ -290,6 +298,7 @@ mod tests {
             "{:?}",
             a.lost
         );
+        assert!(is_short(&a.lost[0].reason));
         assert!(crate::said::said(std::path::Path::new("x.sr"), &q, &a, false).failed);
         // (as long as it was to be: nothing lacks)
         assert_eq!(short(&a, Some(1e-3), Full::Disk), None);

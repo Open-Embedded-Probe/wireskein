@@ -2438,7 +2438,9 @@ impl CaptureModel {
                     Ok(c) => {
                         cur.losses = c.doc.losses.clone();
                         cur.saved = c.saved.clone();
-                        let lost = !c.doc.losses.is_empty();
+                        // (ended short of its length before the disk or the memory ran out: the rate held)
+                        let short = |l: &crate::document::Loss| wireskein_capture::room::is_short(&l.reason);
+                        let lost = !c.doc.losses.iter().all(short);
                         cur.state = RunState::Done {
                             lost: c.doc.losses.len(),
                         };

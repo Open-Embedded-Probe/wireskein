@@ -546,7 +546,20 @@ fn a_stream_stopped_or_out_of_room_is_kept_whole() {
     assert!(rows.complete && rows.ended_by.as_deref() == Some("disk"), "{rows:?}");
     assert!(s.capture.ended_note(Lang::Ja).unwrap().contains("ディスク"));
 
+    // of a set length: short of it, which says nothing of the rate
+    let before = s.capture.settings.clone();
+    cap(&mut s, K::SetHow(How::Hand));
+    cap(&mut s, K::SetMode(CaptureMode::Stream));
+    cap(&mut s, K::SetLength(Length::Seconds(60.0)));
+    cap(&mut s, K::Start);
+    assert!(s.step_capture_tasks());
+    let r = s.capture.run.clone().unwrap();
+    assert_eq!((r.ended(), r.losses.len()), (Some(Full::Disk), 1), "{:?}", r.losses);
+    assert!(r.try_rate.is_none() && s.capture.loss_advice(Lang::En).is_none());
+    assert!(!wireskein_view::summary::recording_of(s.doc.as_ref().unwrap()).complete);
+
     // the user's
+    cap(&mut s, K::Set(before));
     s.capture.room = None;
     cap(&mut s, K::Start);
     let mut task = s.capture.take_task().unwrap();
