@@ -379,8 +379,11 @@ struct Kit {
 
 impl Kit {
     fn over(link: Transport, at: &str, serial: Option<&str>) -> Result<Kit> {
+        if let Some(s) = serial {
+            wireskein_capture::talk::secret(s);
+        }
         let mut k = Kit {
-            link,
+            link: link.noted("ppk2"),
             at: at.into(),
             serial: serial.map(String::from),
             told: Told(HashMap::new()),

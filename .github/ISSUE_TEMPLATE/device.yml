@@ -1,0 +1,42 @@
+name: A device does not work / 機器が使えない
+description: A capture device that is not found, fails, or gives wrong values. 機器が見つからない、失敗する、値がおかしい
+title: "[device] "
+labels: ["device"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        How to make a report, and what is in it: [English](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/device-report.md) / [日本語](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/device-report.ja.md).
+        This page is public. Read `report.txt` in the zip before you attach it.
+        この Issue は誰でも読めます。添付する前に、zip の中の `report.txt` を確かめてください。
+  - type: input
+    id: device
+    attributes:
+      label: Maker and model / メーカーと型番
+      placeholder: PicoScope 3405D MSO
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did, and what happened / したことと、起きたこと
+      description: The command or the app's settings, and the error. If values are wrong, the right ones too. コマンドかアプリの設定と、エラー。値がおかしいときは正しい値も
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report / 報告書
+      description: Drop the zip here (`--report report.zip`, or the one named below the error). zip をここにドロップしてください（`--report report.zip` で作ったもの、またはエラーの下に場所が出たもの）
+    validations:
+      required: true
+  - type: dropdown
+    id: maker
+    attributes:
+      label: Does it work with the maker's application? / メーカーのアプリでは動きますか
+      options:
+        - "Yes / はい"
+        - "No / いいえ"
+        - "Not tried / 試していない"
+    validations:
+      required: true

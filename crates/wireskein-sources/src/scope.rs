@@ -30,7 +30,7 @@ use wireskein_capture::driver::{
     RateLimit, Stage,
 };
 use wireskein_capture::parts::{Chan, Data, Loss};
-use wireskein_capture::{Acquired, Error, Mode, Request, Result};
+use wireskein_capture::{Acquired, Error, Mode, Request, Result, talk};
 use wireskein_io::waves::{Of, Wave};
 
 /// The scope's screen is this many divisions wide, where its commands do not say.
@@ -301,12 +301,15 @@ fn find(address: &str) -> Result<ScopeDevice> {
     let who = l.ask("*IDN?")?;
     let mut of = who.split(',').map(|x| x.trim().to_string());
     let mut next = || of.next().unwrap_or_default();
-    let (maker, model) = (next(), next());
+    let (maker, model, serial, firmware) = (next(), next(), next(), next());
+    talk::secret(&serial);
     let Some(maker) = maker_of(&maker, &model, &mut l)? else {
-        return Err(Error::Value(format!(
+        let no = format!(
             "scope:{}: it is {who:?}, whose commands are not known (known: {KNOWN}); save its recording as a file and open that",
             at.host
-        )));
+        );
+        talk::unknown(&format!("scope:{address}"), &no);
+        return Err(Error::Value(no));
     };
     Ok(ScopeDevice {
         at: Address {
@@ -317,8 +320,8 @@ fn find(address: &str) -> Result<ScopeDevice> {
         },
         maker,
         model,
-        serial: next(),
-        firmware: next(),
+        serial,
+        firmware,
     })
 }
 
@@ -334,6 +337,14 @@ pub struct Settled {
 
 /// The settings `source` has of its own, asked of it.
 pub fn settled(source: &str) -> Result<Option<Settled>> {
+    let got = asked(source);
+    if let Err(e) = &got {
+        talk::failed(source, e);
+    }
+    got
+}
+
+fn asked(source: &str) -> Result<Option<Settled>> {
     let Some(address) = source.strip_prefix("scope:") else {
         return crate::meter::settled(source);
     };

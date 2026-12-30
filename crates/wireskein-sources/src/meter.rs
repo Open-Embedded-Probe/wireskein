@@ -571,7 +571,7 @@ impl Driver for Meters {
             }
             None => transport::open_serial_lines(&port, def.link.baud, Some((def.link.dtr, def.link.rts)))?,
         };
-        Ok(Box::new(Meter::over(link, name, def, port)?))
+        Ok(Box::new(Meter::over(link.noted("meter"), name, def, port)?))
     }
 }
 

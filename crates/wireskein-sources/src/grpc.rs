@@ -5,6 +5,7 @@ use bytes::Bytes;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::net::TcpStream;
+use wireskein_capture::talk;
 
 /// Why a call gave no answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +72,16 @@ impl Client {
 
     /// One call of `path` (`/package.Service/Method`) with one message, and its answer.
     pub async fn call(&self, path: &str, message: Vec<u8>) -> Result<Vec<u8>, Fault> {
+        talk::note("saleae", path);
+        talk::sent("saleae", &message);
+        let got = self.called(path, message).await;
+        match &got {
+            Ok(b) => talk::came("saleae", b),
+            Err(e) => talk::note("saleae", &format!("{e:?}")),
+        }
+        got
+    }
+    async fn called(&self, path: &str, message: Vec<u8>) -> Result<Vec<u8>, Fault> {
         let mut send = self.send.clone().ready().await.map_err(link)?;
         let req = http::Request::builder()
             .method("POST")

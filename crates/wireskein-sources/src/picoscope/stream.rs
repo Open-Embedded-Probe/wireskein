@@ -8,6 +8,7 @@
 
 use super::api::{self, Trigger};
 use super::{Kept, Scope, SetUp, digital, input};
+use crate::library::samples;
 use crate::sigrok::LINK_LOST;
 use serde_json::json;
 use std::path::Path;
@@ -302,7 +303,13 @@ impl Scope {
         while at < end && !inlet.stopping() && !ctl.stopped() {
             let away = secs(asked);
             asked = Instant::now();
+            let there: Vec<usize> = came.iter().map(Vec::len).collect();
             let got = self.unit.latest(sources, &mut self.room, &mut came)?;
+            for ((s, v), k) in sources.iter().zip(&came).zip(there) {
+                if v.len() > k {
+                    samples(api::OF, &format!("samples of {s}"), &v[k..]);
+                }
+            }
             out.over |= got.over;
             let n = came.iter().map(Vec::len).min().unwrap_or(0);
             if away * hz > len as f64 || got.overrun {

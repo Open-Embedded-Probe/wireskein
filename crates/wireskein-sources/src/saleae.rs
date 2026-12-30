@@ -23,7 +23,7 @@ use wireskein_capture::driver::{
 };
 use wireskein_capture::parts::{AnalogChan, Chan, Data, Loss};
 use wireskein_capture::ratio::Ratio;
-use wireskein_capture::{Acquired, Error, Keep, Mode, Request, Result, stream};
+use wireskein_capture::{Acquired, Error, Keep, Mode, Request, Result, stream, talk};
 use wireskein_io::waves::{self, Of, Wave};
 
 /// The port Logic 2's automation listens on unless told another.
@@ -232,6 +232,7 @@ impl Seen {
     /// (None: a model of a kind this does not know)
     fn of(b: &[u8]) -> Option<Seen> {
         let kind = field(b, 2).map_or(0, |f| f.int());
+        talk::secret(&field(b, 1)?.text());
         Some(Seen {
             id: field(b, 1)?.text(),
             model: MODELS.iter().find(|m| m.kind == kind)?,

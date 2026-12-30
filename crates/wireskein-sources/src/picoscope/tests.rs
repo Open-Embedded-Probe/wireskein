@@ -1315,6 +1315,20 @@ fn lines_and_voltages_come_by_one_clock_with_the_trigger_where_it_was() {
     assert_eq!(s.stops, 1);
     assert_eq!(got.meta["probe"]["range_v"], json!({"A": 5.0, "B": 5.0}));
 
+    // each call with what it took and gave, and the samples, are there for a report; its serial number is not to be
+    let said = wireskein_capture::talk::said();
+    let there = |from: &str, of: &str| {
+        let mut all = said.first.iter().chain(&said.last).filter(|e| e.of == api::OF);
+        assert!(
+            all.any(|e| e.text.starts_with(from) && e.text.contains(of)),
+            "{from} {of}"
+        );
+    };
+    there("ps3000aOpenUnit(->", ", ptr) = 0");
+    there("ps3000aGetValues(", ", 0, ->5000, 1, 0, 0, ->0) = 0");
+    there("samples of 0: 5000", "2 bytes");
+    assert!(said.secrets.iter().any(|s| s == "T3/first"));
+
     // the same scope again: D0 no trigger any more, B off, and no room of it left with the library
     let mut r = request(&[], &["A"], 10_000_000, 3000);
     trigger(&mut r, "A", "fall", Some(0.5));

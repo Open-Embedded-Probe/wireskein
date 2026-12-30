@@ -825,6 +825,17 @@ def source_settled(source: str) -> dict:
     return json.loads(core().source_settled(source))
 
 
+def report_begin(by: str, command: list[str], to=None) -> None:
+    """A device is about to be asked something: what is said to it is kept, for a report (`to`: written there whatever
+    it ends in)."""
+    core().report_begin(by, [str(c) for c in command], None if to is None else str(to))
+
+
+def report_end(problem: str | None = None) -> list[str]:
+    """It has ended (`problem`: in what): the report written where one is due, and what to say of it."""
+    return list(core().report_end(problem))
+
+
 def source_kinds() -> list[str]:
     """The kinds of device the Rust drivers know."""
     return list(core().source_kinds())

@@ -317,6 +317,8 @@ pub struct Incoming {
     /// how to wait for more where no thread brings it (a browser: `crate::browser`); back when something came, or
     /// sooner
     wait: Option<Waiter>,
+    /// what comes is kept as this kind's (`wireskein_capture::talk`)
+    noted: Option<&'static str>,
 }
 
 /// Waits at most this long for something to come in.
@@ -326,6 +328,9 @@ impl Incoming {
     fn took(&self, c: &[u8]) {
         if self.counted {
             self.flow.unqueue(c.len() as u64);
+        }
+        if let Some(of) = self.noted {
+            wireskein_capture::talk::came(of, c);
         }
     }
     pub fn recv_timeout(&self, d: Duration) -> std::result::Result<Vec<u8>, RecvTimeoutError> {
@@ -439,6 +444,7 @@ impl Transport {
                 flow: flow.clone(),
                 counted: true,
                 wait: None,
+                noted: None,
             },
             flow,
             out,
@@ -471,7 +477,16 @@ impl Transport {
         self
     }
 
+    /// What goes and comes on it kept as `of`'s (`wireskein_capture::talk`).
+    pub fn noted(mut self, of: &'static str) -> Transport {
+        self.rx.noted = Some(of);
+        self
+    }
+
     pub fn write(&mut self, data: &[u8]) -> Result<()> {
+        if let Some(of) = self.rx.noted {
+            wireskein_capture::talk::sent(of, data);
+        }
         self.out.send(data)
     }
 
@@ -516,6 +531,7 @@ impl Transport {
                 flow: flow.clone(),
                 counted: false,
                 wait: None,
+                noted: None,
             },
             flow,
             out: Box::new(NullSink),
@@ -574,6 +590,7 @@ impl Transport {
                 flow: flow.clone(),
                 counted: true,
                 wait: None,
+                noted: None,
             },
             flow,
             out: Box::new(NullSink),
@@ -605,6 +622,7 @@ impl Transport {
                 flow: flow.clone(),
                 counted: false,
                 wait: None,
+                noted: None,
             },
             flow,
             out: Box::new(ScriptSink { answer, tx }),

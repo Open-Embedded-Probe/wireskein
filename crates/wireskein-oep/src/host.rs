@@ -365,6 +365,7 @@ impl Host {
     /// raised port_speed rate in use the floor alone, so the resend reaches the probe before it goes back. An answer
     /// that does not come is a lost frame (port_speed counts it).
     pub(crate) fn send_once(&mut self, message: &[u8], corr: u16, wait: Duration) -> Result<Vec<u8>> {
+        wireskein_capture::talk::sent("oep", message);
         self.link.write(&[message.to_vec()])?;
         let wait = if self.speed_in_use() {
             wait
@@ -372,8 +373,12 @@ impl Host {
             wait.max(self.link.timeout)
         };
         match self.link.recv_for(corr, Instant::now() + wait)? {
-            Some(r) => Ok(r),
+            Some(r) => {
+                wireskein_capture::talk::came("oep", &r);
+                Ok(r)
+            }
             None => {
+                wireskein_capture::talk::note("oep", "no answer");
                 let baud = self.link.baud;
                 self.link.judge.count(crate::speed::Kind::Lost, baud);
                 Err(Error::Timeout("no result from the probe".into()))

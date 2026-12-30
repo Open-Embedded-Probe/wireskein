@@ -248,7 +248,7 @@ A bus on analog channels is read as from any recording of voltages: the threshol
 
 Hantek's manual does not say clearly how its samples become volts. WireSkein takes the reading that gives the highest and lowest voltages the scope measures itself (VMAX, VMIN). Where none does, it fails, and shows both. There is no such check for the logic lines: compare their order with the scope's screen the first time.
 
-If a scope cannot be read, name a file in the environment variable `WIRESKEIN_SCOPE_LOG` and capture again. What is said to the scope and the beginning of each answer are written to it, to find out why. The scope's serial number is among them.
+If a scope cannot be read, or one not in the table is to be added, capture with `--report report.zip` and send the [report](device-report.md). What was said to the scope and its answers are in it, and it can be put right from that without the scope.
 
 ## 9. PicoScope, through PicoSDK
 
@@ -415,3 +415,23 @@ Ports are not searched: a serial port does not say what is connected to it, so n
 **XY-FZ25 and XY-FZ35.** Connect the serial pins on the board (3.3 V, 9600 baud) through a USB serial adapter. The definition turns the sending of readings on and off, never the load. Some units, those sold on amazon.co.jp among them, are reported to speak another protocol that is not written down anywhere. With those the capture ends with an error that shows what came.
 
 **How far it is checked**: against stand-ins that say what the documents say, not yet with a device. The first time, compare a reading with the display.
+
+## 14. A report received
+
+A [report](device-report.md) sent by someone whose device could not be used (`--report`, or one kept by itself) holds what was said to and by the device. A fault with a device that is not here is put right from it.
+
+1. **Read it.** `python tools/device_report.py show report.zip` prints the error and what was said around it. A report is a file from a stranger: read it with this tool rather than unpacking it.
+2. **Have the same failure.** `python tools/device_report.py replay report.zip` stands in for the device on `127.0.0.1` and gives the same answers to the same questions. Capture from the `--source` it prints, and it fails as it did. A question that is not in the report is printed. After a correction those are what nobody knows the device's answer to: it has to be tried again by its owner.
+3. **Put it right, and keep it as a test.** Add the report's answers to the stand-in's tests (the `*_tests.rs` in `crates/wireskein-sources/src/`), only after the sender has agreed to have them published.
+
+| Kind | What the report holds | To have it again |
+| --- | --- | --- |
+| `scope:`, `ppk2:`, `meter:`, `readings:` | The bytes sent, and those that came | `replay` (for `meter:`, put the name of the report's definition for the `DEFINITION` it prints) |
+| `picoscope:`, `digilent:` | The functions called, their arguments, what they wrote and gave, the samples read, where the library was looked for | Have the tests' stand-in give those values |
+| `saleae:`, `ikalogic:` | The messages to and from the maker's server | The same |
+| `sigrok:` | The commands run, their output and messages | A stand-in `sigrok-cli` with that output |
+| `oep:` | The frames of requests and answers (not a stream's data) | The same |
+
+One made with `--report` holds every byte that came, up to 64 MB. One kept by itself holds the first 1024 bytes of each answer, and `replay` fills the rest with zeros.
+
+**A new driver** hands what it says to `wireskein_capture::talk` (`sent`, `came`, `call`, `note`). `Transport::noted("kind")` does it for a serial port or TCP, and `Args` in `library.rs` for the functions of a library. Give a serial number to `talk::secret` where it becomes known, or it stays in the report. Keeping a report when a device fails is `Registry`'s work.

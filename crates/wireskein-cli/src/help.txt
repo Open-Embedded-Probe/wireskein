@@ -278,6 +278,9 @@ options:
                           fail: docs/app.md §3.3)
   --preset-name NAME      --preset: the preset of that name (needed when the file has more than one)
   --note NOTE             a note stored with the capture
+  --report FILE.zip       write what was said to the device, and all it answered, whatever the
+                          capture ends in: for a device that cannot be used, or gives what is not so
+                          (docs/device-report.md); with --list too
   --threshold VOLTS       the logic threshold, for a device that sets one (the Rust drivers; e.g.
                           1.4 or 1.4V)
   -o, --output, --out OUTPUT

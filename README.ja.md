@@ -173,6 +173,8 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | `meter:定義@ポート` | シリアルポートのマルチメーター、安定化電源、電子負荷。用意してある定義か、自分で書いた定義で読む（[デバイス](docs/devices.ja.md) §13） | `Voltage`、`Current` など |
 | `readings:tcp:ホスト:ポート`、`readings:-` | 自分のプログラムが JSON の行で送る値。TCP か標準入力で受け取る（[拡張](docs/extending.ja.md) §7） | プログラムが知らせた線 |
 
+多くはメーカーの資料から作った代役で試験していて、すべての機種を実物で試せてはいません。動かなかったときは、`--report report.zip` を付けると、機器とのやり取りがファイルに残ります。[それを送ってもらえれば](docs/device-report.ja.md)、手元に機器がなくても直せます。
+
 - `--channels` は各デジタルチャンネルに名前を付けます（`NAME=ID`）。
 - 取り込み形式 1 を持つ OEP のプローブでは、すべてのサンプルを必要としないチャンネルを D サンプルごとに間引けます。ID の後ろに `MODE:D` と書きます（[ファイル形式](docs/wireskein-format.ja.md) §4.5）。
   - `CLK=6/sample:4`: 4 サンプルごとに 1 サンプル（ファイルでは step 4 の `bits`）。

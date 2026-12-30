@@ -29,7 +29,7 @@ use wireskein_capture::ratio::Ratio;
 use wireskein_capture::spool::{Format, Spool, SpoolWorker};
 use wireskein_capture::stream::{self, Chunk, Until};
 use wireskein_capture::tally::{Taker, Tally};
-use wireskein_capture::{Acquired, AnalogChan, Chan, Data, Error, Keep, Loss, Mode, Request, Result};
+use wireskein_capture::{Acquired, AnalogChan, Chan, Data, Error, Keep, Loss, Mode, Request, Result, talk};
 
 /// The name a sigrok-cli on PATH is known by.
 pub const PATH_TOOL: &str = "sigrok-cli";
@@ -293,14 +293,15 @@ fn run(tool: &Tool, args: &[String], limit: Duration) -> Result<(bool, String, S
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    Ok((
-        status.success(),
-        o.join().unwrap_or_default(),
-        e.join().unwrap_or_default(),
-    ))
+    let (out, err) = (o.join().unwrap_or_default(), e.join().unwrap_or_default());
+    talk::note("sigrok", &format!("{status}"));
+    talk::came("sigrok", out.as_bytes());
+    talk::note("sigrok", &format!("its messages: {err}"));
+    Ok((status.success(), out, err))
 }
 
 fn spawn(tool: &Tool, args: &[String], stdin: Stdio) -> Result<Child> {
+    talk::note("sigrok", &format!("run {} {}", tool.path.display(), args.join(" ")));
     Command::new(&tool.path)
         .args(args)
         .stdin(stdin)
@@ -334,7 +335,11 @@ pub fn parse_device_line(line: &str) -> Option<Scanned> {
         _ => (rest, ""),
     };
     let (label, serial) = match label.split_once(" [S/N: ") {
-        Some((l, s)) => (l.trim(), Some(s.trim_end_matches(']').trim().to_string())),
+        Some((l, s)) => {
+            let s = s.trim_end_matches(']').trim();
+            talk::secret(s);
+            (l.trim(), Some(s.to_string()))
+        }
         None => (label.trim(), None),
     };
     Some(Scanned {
@@ -1156,6 +1161,7 @@ impl SigrokDevice {
             std::thread::sleep(Duration::from_millis(50));
         };
         let err = err.join().unwrap_or_default();
+        talk::note("sigrok", &format!("its messages: {err}"));
         let _ = out_text.join();
         let read = if out.is_file() {
             std::fs::File::open(&out)
@@ -1507,6 +1513,7 @@ impl SigrokDevice {
         let _ = reader.join();
         let (code, late) = guard.join().unwrap_or((None, false));
         let err = err.join().unwrap_or_default();
+        talk::note("sigrok", &format!("its messages: {err}"));
         let (got, err) = (got?, err.trim());
         let samples = got.bytes / (width / 8) as u64;
         if samples == 0 {

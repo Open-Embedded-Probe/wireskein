@@ -12,7 +12,7 @@ use serde_json::{Map, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use wireskein_capture::together::Job;
-use wireskein_capture::{Acquired, Error, Keep, Mode, Request};
+use wireskein_capture::{Acquired, Error, Keep, Mode, Request, report};
 use wireskein_io::j::J;
 
 /// --fast (Python's sources.parse_fast): absent or "1": None (the client's record decides); "0": none (the boot
@@ -126,12 +126,31 @@ fn err_text(e: &Error) -> String {
 }
 
 fn fail(msg: &str) -> ExitCode {
+    report::trouble(msg);
     eprintln!("wireskein-rs capture: {msg}");
     ExitCode::FAILURE
 }
 
 /// `wireskein-rs capture --source oep:ADDRESS --channels ... --rate R (--samples N | --mode stream --duration T) -o OUT`
+///
+/// What is said to the device is kept as it goes: into the file of `--report`, or by itself where a device fails.
 pub fn capture(args: &[String]) -> ExitCode {
+    let to = match args.iter().position(|a| a == "--report") {
+        Some(k) => args.get(k + 1).map(String::as_str),
+        None => args.iter().find_map(|a| a.strip_prefix("--report=")),
+    };
+    let command: Vec<String> = [&["capture".to_string()], args].concat();
+    if let Err(e) = report::begin("wireskein-rs", &command, to.map(Path::new)) {
+        return fail(&err_text(&e));
+    }
+    let code = captured(args);
+    for l in report::end() {
+        eprintln!("{l}");
+    }
+    code
+}
+
+fn captured(args: &[String]) -> ExitCode {
     let registry = wireskein_sources::builtin();
     if args.iter().any(|a| a == "--and") {
         return several(args, &registry);
@@ -238,6 +257,7 @@ fn asked(args: &[String], registry: &wireskein_capture::Registry, beside: Option
             "--output",
             "--preset",
             "--preset-name",
+            "--report",
         ],
         flags: &["--list"],
         lists: &[],

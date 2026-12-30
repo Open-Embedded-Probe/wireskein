@@ -313,6 +313,25 @@ pub fn capture_files(py: Python<'_>, jobs_json: &str, owner: &str) -> PyResult<(
     Ok((serde_json::json!(told).to_string(), stopped.is_some()))
 }
 
+/// report_begin(by, command, to=None): a device is about to be asked something: what is said to it is kept, for a report
+/// (`wireskein_capture::report`).
+#[pyfunction]
+#[pyo3(signature = (by, command, to=None))]
+pub fn report_begin(by: &str, command: Vec<String>, to: Option<std::path::PathBuf>) -> PyResult<()> {
+    wireskein_capture::report::begin(by, &command, to.as_deref()).map_err(py_err)
+}
+
+/// report_end(problem=None) -> [line]: it has ended (`problem`: what the program says it ended in): the report written
+/// where one is due, and what to say of it.
+#[pyfunction]
+#[pyo3(signature = (problem=None))]
+pub fn report_end(problem: Option<&str>) -> Vec<String> {
+    if let Some(p) = problem {
+        wireskein_capture::report::trouble(p);
+    }
+    wireskein_capture::report::end()
+}
+
 /// source_kinds() -> [kind]: the kinds of device known (each a driver).
 #[pyfunction]
 pub fn source_kinds() -> Vec<String> {

@@ -1014,6 +1014,8 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(oep::capture_source, m)?)?;
     m.add_function(wrap_pyfunction!(oep::capture_file, m)?)?;
     m.add_function(wrap_pyfunction!(oep::capture_files, m)?)?;
+    m.add_function(wrap_pyfunction!(oep::report_begin, m)?)?;
+    m.add_function(wrap_pyfunction!(oep::report_end, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_kinds, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_list, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_settled, m)?)?;

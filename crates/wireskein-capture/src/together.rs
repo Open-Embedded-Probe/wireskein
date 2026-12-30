@@ -2,11 +2,11 @@
 //! first, then started together, and each of the others laid onto the first's time by this computer's clock
 //! (`wireskein_io::alignment`), which a signal both have, or a hand, puts right after.
 
-use crate::driver::{self, Ctl, Open};
+use crate::driver::{Ctl, Open};
 use crate::error::{Error, Result};
 use crate::parts::Acquired;
 use crate::request::{Keep, Mode, Request};
-use crate::source::{Registry, split};
+use crate::source::Registry;
 use serde_json::{Map, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -100,8 +100,7 @@ impl Registry {
         for j in jobs {
             let named = |e: Error| e.of(&j.source);
             j.req.check().map_err(named)?;
-            let (k, a) = split(&j.source)?;
-            open.push(self.driver(k)?.open(a, how).map_err(named)?);
+            open.push(self.open(&j.source, how).map_err(named)?);
         }
         let left = AtomicUsize::new(awaited.iter().filter(|a| **a).count());
         let running = AtomicUsize::new(jobs.len());
@@ -112,7 +111,7 @@ impl Registry {
                 .map(|(((dev, j), ctl), awaited)| {
                     s.spawn(move || {
                         gate.wait();
-                        let got = driver::capture_open(dev, &j.req, ctl);
+                        let got = self.capture_open(&j.source, dev, &j.req, ctl);
                         if *awaited {
                             left.fetch_sub(1, Ordering::SeqCst);
                         }

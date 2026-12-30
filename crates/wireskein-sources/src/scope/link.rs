@@ -6,7 +6,7 @@ use super::{Address, Way};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
-use wireskein_capture::{Error, Result};
+use wireskein_capture::{Error, Result, talk};
 
 /// How long an answer is waited for: one every model gives, one only some do (then the connection is made anew, so that
 /// a late answer is not taken for the next one's), and the next of a block's bytes (a long memory takes a while to be
@@ -16,9 +16,6 @@ const MAYBE: Duration = Duration::from_millis(800);
 const BLOCK: Duration = Duration::from_secs(20);
 /// How long nothing more comes once all of a packet has.
 const QUIET: Duration = Duration::from_millis(300);
-/// The environment variable of a file to write what is said to a scope and what it answers (its first bytes) to: for
-/// finding out what one of another model does.
-const LOG: &str = "WIRESKEIN_SCOPE_LOG";
 /// How long a port is tried for: all of them once, as a scope near by answers, then again with patience (a port shut
 /// by a firewall says nothing).
 const DIAL: [Duration; 2] = [Duration::from_millis(700), Duration::from_secs(2)];
@@ -141,7 +138,6 @@ pub(super) struct Link {
     room: Vec<u8>,
     /// a question by message whose answer has not come to its end: nothing else is to be read
     asked: bool,
-    log: Option<std::fs::File>,
 }
 
 impl Drop for Link {
@@ -175,14 +171,7 @@ impl Link {
     /// To the address's port, or to those the makers use (5025 most of them, 5555 RIGOL, 4000 Tektronix, 1861
     /// LeCroy); or to the instrument on USB.
     pub(super) fn to(at: &Address) -> Result<Link> {
-        let log = std::env::var_os(LOG).filter(|p| !p.is_empty());
-        let log = log.map(|p| {
-            let to = std::fs::OpenOptions::new().create(true).append(true).open(&p);
-            to.map_err(|e| Error::Io(format!("{LOG}: {}: {e}", p.display())))
-        });
-        let mut log = log.transpose()?;
-        let mut link = |port, way, wire| Link {
-            log: log.take(),
+        let link = |port, way, wire| Link {
             name: at.host.clone(),
             port,
             way,
@@ -197,6 +186,7 @@ impl Link {
             Way::Message(by) => Some(by.clone()),
         };
         if let Some(by) = by {
+            talk::note("scope", &format!("by {by:?}"));
             let m = message::open(&by)?;
             return Ok(link(None, Way::Message(by), Wire::Message(m)));
         }
@@ -206,10 +196,14 @@ impl Link {
             for port in &ports {
                 match dial(&at.host, *port, wait) {
                     Ok(s) => {
+                        talk::note("scope", &format!("port {port}: connected"));
                         let frames = (at.vicp || *port == VICP).then(Frames::default);
                         return Ok(link(Some(*port), Way::Net, Wire::Net(s, frames)));
                     }
-                    Err(e) => why = e.to_string(),
+                    Err(e) => {
+                        talk::note("scope", &format!("port {port}: {e}"));
+                        why = e.to_string();
+                    }
                 }
             }
         }
@@ -228,8 +222,8 @@ impl Link {
         Error::Connection(format!("the scope at {}: {e}", self.name))
     }
     pub(super) fn say(&mut self, command: &str) -> Result<()> {
-        self.note(&format!("> {command}"));
         let line = format!("{command}\n").into_bytes();
+        talk::sent("scope", &line);
         self.asked = command.contains('?');
         let sent = match &mut self.wire {
             Wire::Net(s, Some(f)) => s.write_all(&f.put(&line)),
@@ -237,19 +231,6 @@ impl Link {
             Wire::Message(m) => m.write(&line),
         };
         sent.map_err(|e| self.lost(e))
-    }
-    fn note(&mut self, what: &str) {
-        if let Some(to) = &mut self.log {
-            let _ = writeln!(to, "{what}");
-        }
-    }
-    /// What came since there were `before` bytes, noted.
-    fn heard(&mut self, before: usize) {
-        if self.log.is_some() {
-            let new = self.got.get(before..).unwrap_or_default();
-            let what = format!("< {} bytes: {}", new.len(), new[..new.len().min(160)].escape_ascii());
-            self.note(&what);
-        }
     }
     /// More of what it sends, waited for until `end`: false when nothing came by then.
     fn more(&mut self, end: Instant) -> Result<bool> {
@@ -288,7 +269,7 @@ impl Link {
         };
         match came {
             Ok(()) => {
-                self.heard(before);
+                talk::came("scope", self.got.get(before..).unwrap_or_default());
                 Ok(true)
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(false),
@@ -336,6 +317,7 @@ impl Link {
     pub(super) fn maybe(&mut self, query: &str) -> Result<Option<String>> {
         let got = self.answer(query, MAYBE)?;
         if got.is_none() {
+            talk::note("scope", "no answer");
             let again = match &mut self.wire {
                 Wire::Net(s, frames) => {
                     let port = self.port.unwrap_or_default();

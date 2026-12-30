@@ -206,6 +206,7 @@ WireSkein does not fill in with a guess: it says what it could not read, and why
 
 | What it says | Why, and what to do |
 | --- | --- |
+| **The device is not found, or the capture fails** | See what to check, and how to send a report of it, in [When a device cannot be used](device-report.md) |
 | **No line moves** | If all are at the level they rest at, nothing was sent meanwhile: capture longer, or use a trigger. If a line of an I2C or a UART stays low, it lacks a supply, GND or a pull-up, or a wire is off |
 | ***RX: stays high*** | The other side sent nothing on that line |
 | **The rate fell short** | It gives the rate needed. *Capture again at this rate* puts it in the settings |

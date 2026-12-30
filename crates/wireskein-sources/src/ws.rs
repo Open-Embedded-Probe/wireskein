@@ -4,6 +4,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
+use wireskein_capture::talk;
 
 /// The RFC's own example of a key and what a server makes of it: the key is not a secret, it tells a WebSocket server
 /// from another one.
@@ -138,6 +139,7 @@ impl Socket {
         self.s.write_all(&f).map_err(|_| Broken::Closed)
     }
     pub(crate) fn say(&mut self, text: &str) -> Result<()> {
+        talk::sent("ikalogic", text.as_bytes());
         self.send(TEXT, text.as_bytes())
     }
 
@@ -188,6 +190,9 @@ impl Socket {
                         };
                         if whole.len() > LONGEST {
                             return Err(Broken::Other("a message without an end".into()));
+                        }
+                        if last {
+                            talk::came("ikalogic", &whole);
                         }
                         if !last {
                             self.part = Some((kind, whole));

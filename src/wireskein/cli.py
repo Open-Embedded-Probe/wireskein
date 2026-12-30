@@ -1125,6 +1125,29 @@ def _fill(args, filled: dict) -> None:
 
 
 def capture_cmd(args) -> None:
+    """What is said to the device is kept as it goes (the Rust core's `report`): into the file of `--report`, or by itself
+    where a device fails. An error raised carries what to say of it (`report`, a list of lines)."""
+    from . import _rust
+    to = next((a.report for a in [args, *(args.beside or [])] if a.report), None)
+    if not _rust.built():
+        if to:
+            raise RuntimeError("--report: what is said to a device is kept by the Rust core, and this install has none")
+        return _captured(args)
+    _rust.report_begin("wireskein", sys.argv[1:], to)
+    try:
+        _captured(args)
+    except SystemExit:
+        for line in _rust.report_end():
+            print(line, file=sys.stderr)
+        raise
+    except BaseException as e:
+        e.report = _rust.report_end(str(e))
+        raise
+    for line in _rust.report_end():
+        print(line, file=sys.stderr)
+
+
+def _captured(args) -> None:
     from . import _rust, sources
     if args.beside:
         each, args.beside = [args, *args.beside], None
@@ -1939,6 +1962,9 @@ def _parser():
     cp.add_argument("--preset-name", default=None, metavar="NAME",
                     help="--preset: the preset of that name (needed when the file has more than one)")
     cp.add_argument("--note", default=None, help="a note stored with the capture")
+    cp.add_argument("--report", type=Path, default=None, metavar="FILE.zip",
+                    help="write what was said to the device, and all it answered, whatever the capture ends in: for a "
+                         "device that cannot be used, or gives what is not so (docs/device-report.md); with --list too")
     cp.add_argument("--threshold", type=_volts, default=None, metavar="VOLTS",
                     help="the logic threshold, for a device that sets one (the Rust drivers; e.g. 1.4 or 1.4V)")
     cp.add_argument("-o", "--output", "--out", type=Path, default=None, help="OUT.wireskein (or OUT.sr)")
@@ -2167,7 +2193,7 @@ def _main() -> None:
                 raise
             what = "" if type(e) in (ValueError, FileNotFoundError, zipfile.BadZipFile) or isinstance(e, zipfile.BadZipFile) \
                 else f"{type(e).__name__}: "
-            sys.exit(f"wireskein {args.cmd}: {what}{_said(e)}")
+            sys.exit("\n".join([f"wireskein {args.cmd}: {what}{_said(e)}", *getattr(e, "report", [])]))
     if args.cmd == "segments":
         try:
             return segments(args)

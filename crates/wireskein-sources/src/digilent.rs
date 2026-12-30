@@ -6,7 +6,7 @@
 //! stream is what the library calls a record: logic lines only, sent as they are taken, and what the computer was too
 //! late for said by the library.
 
-use crate::library::{Of, load};
+use crate::library::{Args, Of, load, samples, wrote};
 use crate::saleae::volts;
 use crate::sigrok::LINK_LOST;
 use serde_json::{Map, Value, json};
@@ -62,7 +62,8 @@ macro_rules! call {
         // SAFETY: the function's own signature, as dwf.h has it; the pointers are to what lives through the call
         let ok = unsafe {
             let f: unsafe extern "C" fn($($ty),*) -> i32 = std::mem::transmute(at);
-            f($($arg),*)
+            let args = Args::default();
+            args.called("digilent", $name, f($(args.put::<$ty, _>($arg)),*))
         };
         if ok != 0 { Ok(()) } else { Err($api.why($name)) }
     }};
@@ -111,6 +112,7 @@ impl Api {
             }
         }
         let said = text(&b);
+        wrote("digilent", &said);
         Error::Runtime(format!(
             "digilent: {}{name} failed",
             if said.is_empty() {
@@ -123,7 +125,9 @@ impl Api {
     fn version(&self) -> Result<String> {
         let mut b = [0u8; 64];
         call!(self, "FDwfGetVersion", b.as_mut_ptr().cast() => *mut c_char)?;
-        Ok(text(&b))
+        let said = text(&b);
+        wrote("digilent", &said);
+        Ok(said)
     }
     /// Those connected, an open one too.
     fn connected(&self) -> Result<Vec<Seen>> {
@@ -154,6 +158,8 @@ impl Api {
             })
         };
         let serial = text(&serial);
+        wireskein_capture::talk::secret(serial.strip_prefix("SN:").unwrap_or(&serial));
+        wrote("digilent", &format!("{}, {serial}", text(&name)));
         Ok(Seen {
             index,
             kind,
@@ -260,6 +266,7 @@ impl Unit {
         let mut b = vec![0u8; bytes];
         call!(self.api, "FDwfDigitalInStatusData", self.h => i32, b.as_mut_ptr().cast() => *mut c_void,
             bytes as i32 => i32)?;
+        samples("digilent", "the logic lines", &b);
         Ok(b)
     }
     /// The volts an analog input takes from its lowest to its highest: those it can be set to.
@@ -802,6 +809,7 @@ impl Discovery {
                 let mut v = vec![0f64; n as usize];
                 call!(self.api, "FDwfAnalogInStatusData", h => i32, *ch as i32 => i32, v.as_mut_ptr() => *mut f64,
                     n as i32 => i32)?;
+                samples("digilent", id, &v);
                 let most = self.range(Some(req), *ch) / 2.0;
                 if v.iter().any(|x| x.abs() >= most * 0.999) {
                     notes.push(format!(

@@ -17,7 +17,7 @@ use wireskein_capture::driver::{
     RateLimit, Stage, Thresholds,
 };
 use wireskein_capture::parts::{Chan, Data, Loss};
-use wireskein_capture::{Acquired, Error, Keep, Mode, Request, Result, stream};
+use wireskein_capture::{Acquired, Error, Keep, Mode, Request, Result, stream, talk};
 
 pub const PORT: u16 = 4911;
 pub const AT_ENV: &str = "WIRESKEIN_SCANASTUDIO";
@@ -274,7 +274,11 @@ fn seen(list: &Value, demo: bool) -> Vec<Seen> {
     let real = list["devices"].as_array().into_iter().flatten().map(|d| {
         let (what, model) = (text(d, "description"), text(d, "model"));
         Seen {
-            key: format!("hw:{}", text(d, "serial")),
+            key: {
+                let serial = text(d, "serial");
+                talk::secret(&serial);
+                format!("hw:{serial}")
+            },
             name: if what.is_empty() { model.to_uppercase() } else { what },
             booting: d["booting"] == true,
         }

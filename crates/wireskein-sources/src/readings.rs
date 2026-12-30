@@ -156,7 +156,7 @@ fn connect(address: &str) -> Result<Meter> {
             ));
         }
     };
-    over(link, address)
+    over(link.noted("readings"), address)
 }
 
 /// The meter that `link`'s first line tells of.

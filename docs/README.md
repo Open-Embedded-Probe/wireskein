@@ -12,6 +12,7 @@ New here? Begin with *Your first logic analyzer*. The repository's [README](../R
 | [Using the app](app.md) | For looking things up: installing, what is on the screen, the capture's settings, the files that open, what the marks and frames on the waveform mean, saving, tidying a long recording |
 | [Capturing well](capturing.md) | When a bus does not read well: a rate too low for its clock or noise on the lines, telling which from what the analysis says, and what to do about each |
 | [Long captures](long-captures.md) | Captures of gigabytes: looking at one first (`survey`), keeping a stretch or some lines (`convert`), analysing it in pieces with bounded memory |
+| [When a device cannot be used](device-report.md) | A capture device that is not found, fails or gives wrong values: what to check first, how to make a report of what was said to it, what is in the report, how to send it |
 | [Terms](glossary.md) | The words the documents use for WireSkein's things and the Japanese word for each |
 
 ## From tests, CI and AI agents

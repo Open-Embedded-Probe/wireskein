@@ -832,6 +832,18 @@ fn data_opts_of(head: &[u8], len: u64) -> SimpleFileOptions {
     }
 }
 
+/// A zip of these files (a device's report: no recording).
+pub fn zip_of(path: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut z = ZipWriter::new(std::io::BufWriter::new(f));
+    for (name, data) in files {
+        z.start_file(name.as_str(), opts(CompressionMethod::Deflated, Some(6), false))
+            .map_err(zip_err)?;
+        z.write_all(data).map_err(zip_err)?;
+    }
+    z.finish().map_err(zip_err)?.flush().map_err(zip_err)
+}
+
 fn zip_err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }

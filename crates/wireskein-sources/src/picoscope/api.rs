@@ -3,7 +3,7 @@
 //! programmer's guides of each series, and for the 3000E, whose guide is not to be had, from the maker's open
 //! Python wrappers (pyPicoSDK); nothing of the library is in WireSkein.
 
-use crate::library::{Of, load};
+use crate::library::{Args, Of, Shown, given, load, wrote};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
@@ -12,6 +12,9 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use wireskein_capture::{Error, Result};
+
+/// The kind these are in a report.
+pub(super) const OF: &str = "picoscope";
 
 /// A series of scopes with a library of its own.
 #[derive(Debug, PartialEq)]
@@ -222,7 +225,8 @@ macro_rules! call {
         // through the call (SetDataBuffer's to buffers the device keeps as long as it is open)
         unsafe {
             let f: unsafe extern "system" fn($($ty),+) -> u32 = std::mem::transmute(at);
-            f($($arg),+)
+            let args = Args::default();
+            args.called(OF, &format!("{}{}", $api.series.prefix, $name), f($(args.put::<$ty, _>($arg)),+))
         }
     }};
 }
@@ -234,7 +238,8 @@ macro_rules! first {
         // SAFETY: as `call!`'s
         unsafe {
             let f: unsafe extern "system" fn($($ty),*) -> i16 = std::mem::transmute(at);
-            f($($arg),*)
+            let args = Args::default();
+            args.called(OF, &format!("{}{}", $api.series.prefix, $name), f($(args.put::<$ty, _>($arg)),*))
         }
     }};
 }
@@ -260,8 +265,24 @@ const CONDITIONS: usize = 8;
 const PS: i32 = 1;
 const NS: i32 = 2;
 
+/// What the libraries call as samples have come: the first form's, and the others'.
+type Overviewed = unsafe extern "system" fn(*const *const i16, i16, u32, i16, i16, u32);
+type Streamed = unsafe extern "system" fn(i16, i32, u32, i16, u32, i16, i16, *mut c_void);
+given!(Overviewed);
+given!(Streamed);
+
 /// Stretches of a stream's samples in the room given for them, as the library tells of them (`streaming`).
 type Told = Mutex<Vec<(u32, i32, i16)>>;
+
+/// What a scope says of itself, kept for a report: its serial number (4) as one.
+fn told(which: u32, b: &[u8]) -> String {
+    let said = text(b);
+    if which == 4 {
+        wireskein_capture::talk::secret(&said);
+    }
+    wrote(OF, &said);
+    said
+}
 
 /// The library's call as samples have come (`GetStreamingLatestValues`): where they are, kept for `Unit::latest`.
 #[allow(clippy::too_many_arguments)]
@@ -345,10 +366,17 @@ struct Latest {
     over: i16,
 }
 #[repr(C, packed)]
+#[derive(Clone, Copy)]
 struct LatestTrigger {
     at: u64,
     triggered: i16,
     stopped: i16,
+}
+impl Shown for LatestTrigger {
+    fn shown(self) -> String {
+        let (at, triggered, stopped) = (self.at, self.triggered, self.stopped);
+        format!("{{at {at}, triggered {triggered}, stopped {stopped}}}")
+    }
 }
 
 /// What came of a stream since it was last asked (`Unit::latest`).
@@ -387,6 +415,8 @@ impl Api {
         }
         self.done("looking for scopes", got)?;
         let all = text(&b);
+        all.split(',').for_each(wireskein_capture::talk::secret);
+        wrote(OF, &all);
         let serials = all.split(',').map(|s| s.trim().to_string());
         Ok(serials.filter(|s| !s.is_empty()).collect())
     }
@@ -538,12 +568,12 @@ impl Unit {
         if self.first() {
             first!(self.api, "_get_unit_info", self.h => i16, b.as_mut_ptr().cast() => *mut c_char,
                 b.len() as i16 => i16, which as i16 => i16);
-            return Ok(text(&b));
+            return Ok(told(which, &b));
         }
         let got = call!(self.api, "GetUnitInfo", self.h => i16, b.as_mut_ptr().cast() => *mut c_char,
             b.len() as i16 => i16, &mut need => *mut i16, which => u32);
         self.api.done("asking what it is", got)?;
-        Ok(text(&b))
+        Ok(told(which, &b))
     }
     /// The bits a value has, by their number (`Series::bits`).
     pub(super) fn resolution(&self, which: i32) -> Result<()> {
@@ -890,7 +920,7 @@ impl Unit {
         if self.first() {
             // (it answers 0 where nothing came)
             first!(self.api, "_get_streaming_last_values", self.h => i16,
-                overview => unsafe extern "system" fn(*const *const i16, i16, u32, i16, i16, u32));
+                overview as Overviewed => Overviewed);
             let mut short = 0i16;
             first!(self.api, "_overview_buffer_status", self.h => i16, &mut short => *mut i16);
             let mut o = OVERVIEW.lock().unwrap_or_else(|e| e.into_inner());
@@ -913,7 +943,7 @@ impl Unit {
         };
         if !self.api.series.later {
             let got = call!(self.api, "GetStreamingLatestValues", self.h => i16,
-                streaming => unsafe extern "system" fn(i16, i32, u32, i16, u32, i16, i16, *mut c_void),
+                streaming as Streamed => Streamed,
                 (&raw const *self.told).cast_mut().cast() => *mut c_void);
             if got != BUSY {
                 self.api.done("reading its stream", got)?;

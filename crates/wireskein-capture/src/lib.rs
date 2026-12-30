@@ -21,6 +21,8 @@
 //! - `when`: when a capture began, on this computer's clock
 //! - `together`: several devices at the same time, each into its own recording
 //! - `clock`: the clock, the wait and whether there are threads (the web: the page's, in place of threads)
+//! - `talk`: what was said to a device and its answers, kept as it is said (bounded); `report`: a file of it, for a
+//!   device that could not be used
 //! - `demo`: the demo device (`demo:`), a counter as packed samples, streaming or kept in memory
 
 pub mod clock;
@@ -35,6 +37,7 @@ pub mod live;
 pub mod packed;
 pub mod parts;
 pub mod ratio;
+pub mod report;
 pub mod request;
 pub mod room;
 pub mod said;
@@ -43,6 +46,7 @@ pub mod soft;
 pub mod source;
 pub mod spool;
 pub mod stream;
+pub mod talk;
 pub mod tally;
 pub mod together;
 pub mod when;

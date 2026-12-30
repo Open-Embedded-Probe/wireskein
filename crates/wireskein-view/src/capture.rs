@@ -1036,7 +1036,7 @@ impl CaptureTask {
                 others,
             } => {
                 let save_to = save_to.as_deref();
-                let (got, told) = take(reg, source, req, owner, ctl, others);
+                let (got, told) = reported(|| take(reg, source, req, owner, ctl, others), |r| r.0.as_mut().err());
                 let kept = got.and_then(|got| kept(got, name, source, req, save_to, extras, *as_bytes));
                 let beside = laid(others, told, save_to.filter(|_| kept.is_ok()));
                 let kept = kept.map(|mut c| {
@@ -1053,6 +1053,27 @@ impl CaptureTask {
 }
 
 fn open_device(reg: &Registry, source: &str, owner: &str) -> Result<DeviceInfo, String> {
+    reported(|| opened(reg, source, owner), |r| r.as_mut().err())
+}
+
+/// What `work` ends in, a device asked something in it: where one failed, a report of what was said to it is kept, and
+/// what it ended in says where.
+fn reported<T>(work: impl FnOnce() -> T, why: impl FnOnce(&mut T) -> Option<&mut String>) -> T {
+    use wireskein_capture::report;
+    let _ = report::begin("app", &[], None);
+    let mut got = work();
+    let trouble = why(&mut got);
+    if let Some(t) = &trouble {
+        report::trouble(t);
+    }
+    let said = report::end();
+    if let Some(t) = trouble {
+        said.iter().for_each(|l| *t += &format!("\n{l}"));
+    }
+    got
+}
+
+fn opened(reg: &Registry, source: &str, owner: &str) -> Result<DeviceInfo, String> {
     let mut dev = reg.open(source, &Open::new(owner)).map_err(|e| e.to_string())?;
     let caps = dev.caps();
     let facts = dev.facts();

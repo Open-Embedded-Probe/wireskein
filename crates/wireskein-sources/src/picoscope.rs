@@ -9,6 +9,7 @@
 mod api;
 mod stream;
 
+use crate::library::samples;
 use crate::scope::rate_of;
 use crate::sigrok::ANALOG_ZERO;
 use api::{Api, Timebase, Trigger, Unit};
@@ -1077,6 +1078,9 @@ impl Scope {
             let (got, past) = self.unit.values(part, have, want)?;
             let got = got.min(want);
             over |= past;
+            for s in &sources {
+                samples(api::OF, &format!("samples of {s}"), &self.room[s][..got]);
+            }
             for ((_, id), to) in req.channels.iter().zip(&mut bits) {
                 let d = digital(id)?;
                 let from = &self.room[&api::port_source(d as i32 / 8)][..got];
