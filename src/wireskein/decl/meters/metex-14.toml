@@ -1,0 +1,33 @@
+# Multimeters of Metex and those sold under other names (Voltcraft, RadioShack, PeakTech ...) that answer any letter
+# with 14 characters: the mode, the value, its unit. https://sigrok.org/wiki/Multimeter_ICs (Metex 14-byte ASCII).
+# The speed is 600 or 1200 by the model: ?baud=600.
+format = "wireskein-meter/1"
+title = "Metex and alike, 14 characters a reading"
+every_ms = 1000
+lines = [
+  ["Voltage", "V"], ["Voltage_AC", "V"], ["Current", "A"], ["Current_AC", "A"], ["Resistance", "Ohm"],
+  ["Capacitance", "F"], ["Frequency", "Hz"], ["Temperature", "°C"], ["Diode", "V"],
+]
+ask = ["D"]
+
+[link]
+baud = 1200
+frame = "7n2"
+# (the cable takes its power from these two)
+dtr = true
+rts = false
+
+[text]
+end = "\r"
+read = ["{mode:2}{value:7}{unit:4}"]
+
+[modes]
+"DC V" = "Voltage"
+"AC V" = "Voltage_AC"
+"DC A" = "Current"
+"AC A" = "Current_AC"
+"OH Ohm" = "Resistance"
+"CA F" = "Capacitance"
+"FR Hz" = "Frequency"
+"TE °C" = "Temperature"
+"DI V" = "Diode"

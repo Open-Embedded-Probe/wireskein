@@ -792,6 +792,7 @@ impl Device for Scope {
                 zero: Some(how.zero),
                 scale_nv: Some(how.scale_nv),
                 unit: "V",
+                float: false,
                 acquisition: Map::new(),
             })));
         }

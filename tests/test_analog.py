@@ -270,3 +270,24 @@ def test_a_ringing_voltage_is_the_signal_its_logic_line_has():
     assert not same_signal(line([e + 33 for e in rings]), own, 1.0)
     assert not same_signal(line(rings, 0), own, 1.0)
     assert not same_signal(line([]), own, 1.0) and not same_signal(own, line([5]), 1.0)
+
+
+@pytest.mark.parametrize("rust", ["none", None], ids=["python", "default"])
+def test_a_meter_s_readings_with_gaps(tmp_path, monkeypatch, rust):
+    """A line held from reading to reading, with no value where none came: its range is that of the values there, in
+    its own unit and as small as it is; a line with none at all is not told of."""
+    from wireskein import _fileformat as fileformat
+    from wireskein import decode
+    monkeypatch.delenv("WIRESKEIN_RUST", raising=False)
+    if rust:
+        monkeypatch.setenv("WIRESKEIN_RUST", rust)
+    volts, charge = np.full(1000, 3.25, np.float32), np.full(1000, 0.00412, np.float32)
+    volts[:7] = volts[300:400] = np.nan
+    volts[500:], charge[600:] = 1.25, 0.0049
+    lines = (("Voltage", volts, "V"), ("Charge", charge, "Ah"), ("None", np.full(1000, np.nan, np.float32), "A"))
+    p = tmp_path / "m.wireskein"
+    fileformat.write(p, 100, [fileformat.AnalogChannel(name, v.tobytes(), 1000, Fraction(100), Fraction(0), "analog-f32",
+                                                       32, None, None, None, unit, {}) for name, v, unit in lines])
+    (part,) = decode.analyze_file(p)["parts"]
+    told = {d["line"]: (d["does"], d["low"], d["high"], d["unit"]) for d in part["other_lines"]}
+    assert told == {"Voltage": ("voltage", 1.25, 3.25, "V"), "Charge": ("voltage", 0.00412, 0.0049, "Ah")}

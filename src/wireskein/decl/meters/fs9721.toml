@@ -1,0 +1,46 @@
+# Multimeters with the chip FS9721_LP3, by their infrared cable (RS-232, or with a USB serial chip): Voltcraft VC-820
+# and VC-840, UNI-T UT60A / UT60E, TekPower TP4000ZC and others. What it sends is its display, segment by segment:
+# https://sigrok.org/wiki/Multimeter_ICs (its letters for the segments are other ones: C on top, then G, E, D, A, B, F).
+# The four bits a maker is free to use (the last row) are not read: a temperature is not recorded.
+format = "wireskein-meter/1"
+title = "FS9721 multimeters (Voltcraft VC-820, UNI-T UT60E and others)"
+every_ms = 500
+lines = [
+  ["Voltage", "V"], ["Voltage_AC", "V"], ["Current", "A"], ["Current_AC", "A"], ["Resistance", "Ohm"],
+  ["Capacitance", "F"], ["Frequency", "Hz"], ["Duty", "%"], ["Diode", "V"],
+]
+
+[link]
+baud = 2400
+dtr = true
+rts = false
+
+[lcd]
+rows = [
+  "AC DC auto rs232",
+  "- 1e 1f 1a",
+  "1d 1c 1g 1b",
+  "1. 2e 2f 2a",
+  "2d 2c 2g 2b",
+  "2. 3e 3f 3a",
+  "3d 3c 3g 3b",
+  "3. 4e 4f 4a",
+  "4d 4c 4g 4b",
+  "u n k diode",
+  "m % M beep",
+  "F Ohm rel hold",
+  "A V Hz battery",
+  "_ _ _ _",
+]
+aside = ["auto", "rs232", "rel", "hold", "battery", "beep"]
+
+[modes]
+"DC V" = "Voltage"
+"AC V" = "Voltage_AC"
+"DC A" = "Current"
+"AC A" = "Current_AC"
+"diode V" = "Diode"
+"Ohm" = "Resistance"
+"F" = "Capacitance"
+"Hz" = "Frequency"
+"%" = "Duty"

@@ -1,0 +1,31 @@
+# OWON XDM1041 / XDM1241 bench multimeters (and the XDM2041 of the same commands), by USB (a CH340 serial port).
+# Commands from https://kenosinc.github.io/sigrok-mcp-server/devices/owon-xdm1241 (seen on an XDM1241).
+format = "wireskein-meter/1"
+title = "OWON XDM1041 / XDM1241 / XDM2041 bench multimeter"
+every_ms = 300
+lines = [
+  ["Voltage", "V"], ["Voltage_AC", "V"], ["Current", "A"], ["Current_AC", "A"], ["Resistance", "Ohm"],
+  ["Capacitance", "F"], ["Frequency", "Hz"], ["Period", "s"], ["Diode", "V"], ["Temperature", "°C"],
+]
+ask = ["FUNC1?\n", "MEAS1?\n"]
+
+[link]
+baud = 115200
+
+[text]
+end = "\n"
+read = ["\"{mode}\"", "{value}"]
+
+[modes]
+"VOLT" = "Voltage"
+"VOLT AC" = "Voltage_AC"
+"CURR" = "Current"
+"CURR AC" = "Current_AC"
+"RES" = "Resistance"
+"FRES" = "Resistance"
+"CONT" = "Resistance"
+"CAP" = "Capacitance"
+"FREQ" = "Frequency"
+"PER" = "Period"
+"DIOD" = "Diode"
+"TEMP" = "Temperature"

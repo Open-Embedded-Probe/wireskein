@@ -1,0 +1,19 @@
+# XY-FZ25 (25 W) and XY-FZ35 (35 W) electronic loads, by the serial pins on their board (3.3 V levels).
+# From the maker's own table of commands ("Serial port Control"), as given at
+# https://github.com/yellobyte/ElectronicLoad-Control-XY-FZ35 (Doc/Communication.jpg), which also says that the ones
+# sold on amazon.co.jp speak another protocol, written down nowhere: those are not read by this.
+format = "wireskein-meter/1"
+title = "XY-FZ25 / XY-FZ35 electronic load"
+every_ms = 1000
+lines = [["Voltage", "V"], ["Current", "A"], ["Charge", "Ah"]]
+# the readings sent to the computer or not: the load itself is not turned on or off
+start = ["start"]
+stop = ["stop"]
+
+[link]
+baud = 9600
+
+[text]
+end = "\r"
+read = ["{Voltage}V,{Current}A,{Charge}Ah,{}"]
+notes = ["OVP", "OCP", "OPP", "LVP", "OAH", "OHP", "OTP"]

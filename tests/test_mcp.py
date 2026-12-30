@@ -671,6 +671,17 @@ def test_recording_from_a_device(tmp_path):
         assert r["isError"] and "overwrite" in r["content"][0]["text"] and f.read_bytes() == before
         r = m.call("capture", **want, overwrite=True, summary=False)
         assert not r["isError"] and "summary" not in r["structuredContent"]
+        # two at once, each into its own file, the second laid onto the first's time
+        g = tmp_path / "beside.wireskein"
+        beside = {"source": "demo:counter", "path": str(g), "channels": {"T": "D3"}, "rate": "50k", "mode": "stream"}
+        r = m.call("capture", **{**want, "path": str(tmp_path / "two.wireskein")}, together=[beside], summary=False)
+        assert not r["isError"], r["content"][0]["text"]
+        s = r["structuredContent"]
+        assert s["together"] == [str(g)] and g.exists() and any("onto two.wireskein" in ln for ln in s["said"])
+        r = m.call("capture", **{**want, "path": str(tmp_path / "x.wireskein")}, together=[beside])
+        assert r["isError"] and "beside.wireskein is there already" in r["content"][0]["text"]
+        r = m.call("capture", **{**want, "path": str(tmp_path / "x.wireskein")}, together=[{"source": "demo:counter"}])
+        assert r["isError"] and "source and path" in r["content"][0]["text"]
         # a line the device has not: its error names those it has
         r = m.call("capture", **{**want, "path": str(tmp_path / "b.wireskein"), "channels": ["nope"]})
         assert r["isError"] and "D7" in r["content"][0]["text"]

@@ -140,6 +140,8 @@ pub struct AnalogChan {
     pub scale_nv: Option<i64>,
     /// what its values are in: "V", a current "A" (`scale_nv`: 1e-9 of it)
     pub unit: &'static str,
+    /// its values are 32-bit floats in that unit (NaN: none there), not raw ones
+    pub float: bool,
     /// pin, frontend, reference, vrefint, start_uncertainty_ns, trigger_index (acquire's `_analog_chans`)
     pub acquisition: Map<String, Value>,
 }

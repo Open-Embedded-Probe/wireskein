@@ -191,7 +191,7 @@ jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' 
 3. `wireskein capture ... -o FILE`。終了コード 1 で stderr に `INCOMPLETE` と出たら、データが欠落しています。ファイルには取れた分が残りますが、取り込みは失敗です（§4.3）。そのことを伝え、欠けのない記録として解析しないでください。終了コード 0 なら、標準出力に要約の行があります。
 4. そのファイルで §3.1 を行います。`quality.undersampled` が出たら、デバイスの上限までの範囲で、少なくとも `least_rate_hz` で取り込み直します。
 
-MCP では、同じことを `list_devices`、続けて `capture`（`source`、`path`、`channels`、`rate`、`samples` か `duration`）で行います。答えに要約が入っているので、§3.1 の手順 2 から続けてください。`complete` が false なら、手順 3 の「取り込みの失敗」です。使ってよいと利用者が考えている機材だけから取り込み、頼まれないかぎり、すでにある記録を置き換えないでください（`overwrite`）。
+MCP では、同じことを `list_devices`、続けて `capture`（`source`、`path`、`channels`、`rate`、`samples` か `duration`）で行います。答えに要約が入っているので、§3.1 の手順 2 から続けてください。`complete` が false なら、手順 3 の「取り込みの失敗」です。`together` を使うと、ほかのデバイス（ロジックアナライザーと並べる測定器や電流計など）も同時に取り込めます。ファイルはデバイスごとに分かれ、時刻はそろえてあります（[取り込み](capturing.ja.md) §6）。使ってよいと利用者が考えている機材だけから取り込み、頼まれないかぎり、すでにある記録を置き換えないでください（`overwrite`）。
 
 ## 4. 結果の読み方
 

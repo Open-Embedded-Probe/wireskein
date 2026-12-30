@@ -1174,6 +1174,7 @@ impl DemoDevice {
                     zero: Some(0),
                     scale_nv: Some(ANALOG_SCALE_NV),
                     unit: "V",
+                    float: false,
                     acquisition: acq,
                 }))
             })

@@ -477,16 +477,17 @@ fn demo_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
     Ok(with(a, filled))
 }
 
-/// An oscilloscope's options with what was not given filled in by what it is set to (`scope::settled`), and what that
-/// was; None: all was given, or another source.
+/// An oscilloscope's or a meter's options with what was not given filled in by what it is set to (`scope::settled`),
+/// and what that was; None: all was given, or another source.
 fn scope_filled(a: &Args) -> Result<Option<(Args, String)>, String> {
     let given = |of: &[&str]| of.iter().any(|k| a.get(k).is_some());
     let lines = given(&["--channels", "--analog"]);
     let (rate, long) = (
         given(&["--rate", "--analog-rate"]),
-        given(&["--samples", "--analog-samples"]),
+        given(&["--samples", "--analog-samples", "--duration"]) || a.get("--mode") == Some("stream"),
     );
-    let Some(source) = a.get("--source").filter(|s| s.starts_with("scope:")) else {
+    let known = |s: &&str| ["scope:", "meter:", "readings:"].iter().any(|k| s.starts_with(k));
+    let Some(source) = a.get("--source").filter(known) else {
         return Ok(None);
     };
     if lines && rate && long {

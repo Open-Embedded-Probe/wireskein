@@ -22,6 +22,8 @@ What neither covers (a bus WireSkein does not read, a line coding, a check kind,
 | A judgement only one test makes | `wireskein.verify.sections(run)`, an analysis of the segment, `rec.result(...)` | [Guide](capture-test-guide.md) §3.3 |
 | Captures in a file format WireSkein does not read | Convert them to a WireSkein file with `wireskein.capture` (`logic`, `analog_volts`, `Part`, `Capture`, `write`) | [File format](wireskein-format.md) |
 | Something to look at, not to judge | Read the capture in Python (`wireskein.capture`, `wireskein.decode`) and put what you find in the file (§3) | [File format](wireskein-format.md) §5 |
+| Readings of a meter on a serial port that WireSkein does not know | A definition file, `meter:./mine.toml@PORT` | §6 |
+| Readings of any other device | A program of yours that prints them, `readings:` | §7 |
 | A kind of capture device WireSkein does not have | A driver added to WireSkein itself (Rust), not a plug-in | [Adding a capture device](devices.md) |
 | A bus, a line coding, a check kind WireSkein does not have | Not an extension point | Propose it |
 
@@ -73,3 +75,113 @@ A protocol with no check of its own (plain text on one line, say) shows nothing 
 | `examples/protocols/*_p4.wireskein` | Each sent by an OEP probe's ESP-IDF drivers (UART, TWAI) and captured, with what it sent in `*.truth.json` |
 | `tests/test_protocols.py`, `tests/test_demo_cmd.py`, `tests/test_demo_telemetry.py` | The examples tested on signals made apart from them, the protocol check in a test, annotations and markers |
 | `tests/test_plugins.py` | The names refused, a definitions directory from the command line and the environment |
+
+## 6. A meter of your own
+
+A multimeter, a supply or a load that gives readings by a serial port is described in a TOML file and named by its path: `wireskein capture --source meter:./mine.toml@/dev/ttyUSB0`. Kept in `meters/` beside WireSkein's settings (`~/.config/wireskein/meters/mine.toml` on Linux, `%APPDATA%\wireskein\meters\` on Windows) it is named without the path: `meter:mine@PORT`. A definition of yours goes before WireSkein's of the same name. Those WireSkein has are in `src/wireskein/decl/meters/`, good to start from.
+
+A device that sends lines of text by itself:
+
+```toml
+format = "wireskein-meter/1"
+title = "My load"
+every_ms = 1000                       # how often a reading comes
+lines = [["Voltage", "V"], ["Current", "A"]]
+start = ["start"]                     # sent once as a recording begins (nothing when it needs none)
+stop = ["stop"]                       # and as it ends
+
+[link]
+baud = 9600
+frame = "8n1"                         # or 7o1, 7e1, 7n2
+
+[text]
+end = "\r"                            # what a line ends with
+read = ["{Voltage}V,{Current}A,{}"]   # reads "11.90V,0.11A,00:02"
+notes = ["OCP", "LVP"]                # lines that are no reading, kept with their time
+```
+
+- `{Voltage}` is the number of that line, up to the text that follows it. `{Voltage:7}` is exactly 7 characters. `{}` is anything, not looked at.
+- The first pattern that fits a whole line is taken. A line that fits none is passed over; when nothing fits, the capture ends with an error that shows what came.
+- `OL`, `----` and the like are "over range": no value.
+
+A device that is asked, and says what it measures:
+
+```toml
+ask = ["FUNC1?\n", "MEAS1?\n"]        # sent in turn, every every_ms
+
+[text]
+end = "\n"
+read = ["\"{mode}\"", "{value}"]       # "VOLT", then -2.758856E-05
+
+[modes]                               # the line each mode is
+"VOLT" = "Voltage"
+"RES" = "Resistance"
+```
+
+With `{unit}` in the pattern (`{mode:2}{value:7}{unit:4}`) a prefix is counted in (`mV`, `kOhm`), and the names in `[modes]` have the unit after the mode: `"DC V"`.
+
+A Modbus RTU device has `[modbus]` in place of `[text]`:
+
+```toml
+[modbus]
+unit = 1                              # its address
+function = 3                          # 3: holding registers, 4: input registers
+address = 10                          # the first register read, and how many
+count = 5
+read = [
+  { line = "Voltage", at = 10, scale = 0.01 },
+  { line = "Energy", at = 12, scale = 0.001, pair = "high", signed = false },
+]
+```
+
+`pair` makes one value of two registers, `"high"` or `"low"` word first. `signed = true` is for values that go below 0.
+
+A multimeter's chip often sends bytes that mirror its display. Two more tables read those, in place of `[text]`: `[packet]`, codes at fixed places (a digit a byte, a function and a range code), and `[lcd]`, the display's segments four to a byte. `ut61e.toml` and `fs9721.toml` are examples of them; every key is explained at the top of `crates/wireskein-sources/src/packet.rs`.
+
+Some cables take their power from the serial port's own outputs: `dtr = true` and `rts = false` in `[link]` set them (both are on otherwise).
+
+Units: V, A, W, Ohm, F, H, Hz, s, Ah, Wh, VA, °C, °F, K, %, dB. A mistake in the file is told with the file's name and what is wrong. Commands that switch an output on or set a voltage can be written in `start` as well: they are sent at every recording, so leave them out unless you mean it.
+
+## 7. Readings from a program of your own
+
+A device that a definition cannot describe (Bluetooth, USB HID, the maker's own library) is read by a small program of yours, in any language, that prints lines of JSON. WireSkein takes them from a pipe or over TCP, records them, and lays them beside a logic capture like any other device.
+
+```bash
+python my_meter.py | wireskein capture --source readings:- --samples 6000 -o volts.wireskein
+wireskein capture --source readings:tcp:127.0.0.1:5555 --mode stream --rate 100 --duration 10m -o volts.wireskein
+```
+
+`readings:-` is the command's standard input. With `readings:tcp:HOST:PORT` your program is the server: it waits for a connection and sends the same lines. WireSkein never starts your program itself.
+
+The first line says what will come, each line after it is a reading:
+
+```json
+{"format": "wireskein-readings/1", "title": "My meter", "every_ms": 500, "lines": {"Voltage": "V", "Light": "lx"}}
+{"t": 12.5, "Voltage": 3.301, "Light": 210}
+{"t": 13.0, "Voltage": null}
+{"t": 13.2, "note": "range changed"}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `format` | `"wireskein-readings/1"`, always |
+| `title` | what the device is called; may be left out |
+| `every_ms` | how often a reading comes (1000 when left out). A reading is held for three times as long, then the line has a gap |
+| `lines` | each line's name and its unit, any text up to 12 characters (`""` for none) |
+| `t` | when it was measured, in seconds by any clock of yours; only the steps between readings count. Left out: when the line arrived |
+| a line's name | its value; `null` for none (over range), `true` / `false` as 1 / 0 |
+| `note` | something to keep with its time |
+
+A reading may name only some of the lines. A line that is not such a reading is passed over. When the program ends, so does the recording.
+
+```python
+import json, time
+
+def say(**line):
+    print(json.dumps(line), flush=True)      # flush: each reading is sent at once
+
+say(format="wireskein-readings/1", title="My meter", every_ms=500, lines={"Voltage": "V"})
+while True:
+    say(t=time.monotonic(), Voltage=read_my_meter())
+    time.sleep(0.5)
+```

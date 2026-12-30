@@ -170,6 +170,8 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | `digilent:[シリアル番号]` | Digilent の Analog Discovery、Digital Discovery、ADP。WaveForms を入れておく（[デバイス](docs/devices.ja.md) §10） | `D0` など。`--analog` で `CH1` など |
 | `ikalogic:[シリアル番号]` | Ikalogic の SP209、SP259、SP1000G、SQ。ScanaStudio 6 を起動しておく（[デバイス](docs/devices.ja.md) §11） | `CH1` など |
 | `ppk2:[シリアル番号]` | Nordic の Power Profiler Kit II。ボードの消費電流と、8 本のデジタルの線（[デバイス](docs/devices.ja.md) §12） | 電流 `I`、`D0`〜`D7` |
+| `meter:定義@ポート` | シリアルポートのマルチメーター、安定化電源、電子負荷。用意してある定義か、自分で書いた定義で読む（[デバイス](docs/devices.ja.md) §13） | `Voltage`、`Current` など |
+| `readings:tcp:ホスト:ポート`、`readings:-` | 自分のプログラムが JSON の行で送る値。TCP か標準入力で受け取る（[拡張](docs/extending.ja.md) §7） | プログラムが知らせた線 |
 
 - `--channels` は各デジタルチャンネルに名前を付けます（`NAME=ID`）。
 - 取り込み形式 1 を持つ OEP のプローブでは、すべてのサンプルを必要としないチャンネルを D サンプルごとに間引けます。ID の後ろに `MODE:D` と書きます（[ファイル形式](docs/wireskein-format.ja.md) §4.5）。

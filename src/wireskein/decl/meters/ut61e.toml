@@ -1,0 +1,41 @@
+# UNI-T UT61E, by its infrared cable (the RS-232 one, or one with a USB serial chip; not the HID one, nor the UT61E+).
+# From the data sheet of its chip, Cyrustek ES51922 ("Serial Data Output"): 14 characters of 7 bits, odd parity.
+format = "wireskein-meter/1"
+title = "UNI-T UT61E (ES51922)"
+every_ms = 500
+lines = [
+  ["Voltage", "V"], ["Voltage_AC", "V"], ["Current", "A"], ["Current_AC", "A"], ["Resistance", "Ohm"],
+  ["Capacitance", "F"], ["Frequency", "Hz"], ["Duty", "%"], ["Diode", "V"],
+]
+
+[link]
+baud = 19200
+frame = "7o1"
+# (the cable takes its power from these two)
+dtr = true
+rts = false
+
+[packet]
+length = 14
+end = "\r\n"
+digits = [1, 2, 3, 4, 5]
+minus = "7&04"
+over = "7&01"
+scale_by = 0
+# byte 6 the function, byte 10 with 08 (DC) or 04 (AC), byte 7 with 08 (a frequency, not a duty cycle)
+case = [
+  { when = ["6=3B", "10&04"], line = "Voltage_AC", scales = [1e-4, 1e-3, 1e-2, 1e-1, 1e-5] },
+  { when = ["6=3B"], line = "Voltage", scales = [1e-4, 1e-3, 1e-2, 1e-1, 1e-5] },
+  { when = ["6=3D", "10&04"], line = "Current_AC", scales = [1e-8, 1e-7] },
+  { when = ["6=3D"], line = "Current", scales = [1e-8, 1e-7] },
+  { when = ["6=3F", "10&04"], line = "Current_AC", scales = [1e-6, 1e-5] },
+  { when = ["6=3F"], line = "Current", scales = [1e-6, 1e-5] },
+  { when = ["6=30", "10&04"], line = "Current_AC", scales = [1e-3] },
+  { when = ["6=30"], line = "Current", scales = [1e-3] },
+  { when = ["6=33"], line = "Resistance", scales = [1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4] },
+  { when = ["6=35"], line = "Resistance", scales = [1e-2] },
+  { when = ["6=36"], line = "Capacitance", scales = [1e-12, 1e-11, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6, 1e-5] },
+  { when = ["6=32", "7&08"], line = "Frequency", scales = [1e-2, 1e-1, 0.0, 1.0, 1e1, 1e2, 1e3, 1e4] },
+  { when = ["6=32"], line = "Duty", scales = [1e-1] },
+  { when = ["6=31"], line = "Diode", scales = [1e-4] },
+]

@@ -113,6 +113,8 @@ exit 1
 | `digilent:`、`digilent:シリアル番号?CH1=2.5` | Digilent の Analog Discovery、Digital Discovery、ADP。WaveForms を通して使う（[使い方](devices.ja.md#10-digilentwaveforms-を通して)） | `D0`〜。`--analog` で `CH1`〜 |
 | `ikalogic:`、`ikalogic:シリアル番号?at=ホスト:ポート` | Ikalogic の SP209、SP259、SP1000G、SQ。ScanaStudio 6 を通して使う（[使い方](devices.ja.md#11-ikalogicscanastudio-を通して)） | `CH1`〜 |
 | `ppk2:`、`ppk2:シリアル番号` | Nordic の Power Profiler Kit II。ボードの消費電流を測る（[使い方](devices.ja.md#12-power-profiler-kit-ii)） | `I`（`--analog`）、`D0`〜`D7` |
+| `meter:定義@ポート` | シリアルポートのマルチメーター、安定化電源、電子負荷（[使い方](devices.ja.md#13-測定器マルチメーター電源電子負荷)） | `Voltage`、`Current` など（`--analog`） |
+| `readings:tcp:ホスト:ポート`、`readings:-` | 自分のプログラムが JSON の行で送る値（[使い方](extending.ja.md#7-自分のプログラムから値を渡す)） | プログラムが知らせた線（`--analog`） |
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 | `demo:analog` | デモデバイスの電圧（実機なし） | `A0` … `A3`（`--analog` で指定） |
 

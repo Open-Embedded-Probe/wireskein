@@ -717,6 +717,11 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
     let ms = list("channels_s", 1e3);
     let steps = wireskein_analysis::other_lines::steps(d);
     let (lowest, highest) = wireskein_analysis::other_lines::lowest_highest(d);
+    // (another unit's values as small as they are: 4.12e-06 A)
+    let value = |v: f64| match d["unit"].as_str() {
+        None | Some("V") => trim(v, 2),
+        _ => wireskein_io::pyfmt::g(v, 4),
+    };
     fill(
         tr(k, lang),
         &[
@@ -845,8 +850,8 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
             ("least", steps.2.to_string()),
             ("baud", d["as_uart"]["baud"].to_string()),
             ("chars", wireskein_analysis::other_lines::characters(&d["as_uart"])),
-            ("low", trim(f("low"), 2)),
-            ("high", trim(f("high"), 2)),
+            ("low", value(f("low"))),
+            ("high", value(f("high"))),
             ("unit", d["unit"].as_str().unwrap_or("").into()),
             (
                 "stations",

@@ -736,6 +736,27 @@ fn mac_speed(f: &std::fs::File, mut t: rustix::termios::Termios, baud: u32) -> r
     if r == -1 { Err(rustix::io::Errno::INVAL) } else { Ok(()) }
 }
 
+/// The port's DTR and RTS set or cleared (a meter's cable takes its power from them). A port that has none (a pty, a
+/// USB device's own) stays as it is.
+#[cfg(unix)]
+fn control_lines(f: &std::fs::File, dtr: bool, rts: bool) {
+    use rustix::ioctl::{Opcode, Setter, ioctl};
+    // (TIOCMBIS, TIOCMBIC; TIOCM_DTR, TIOCM_RTS)
+    #[cfg(target_os = "macos")]
+    const OPS: [Opcode; 2] = [0x8004_746C, 0x8004_746B];
+    #[cfg(not(target_os = "macos"))]
+    const OPS: [Opcode; 2] = [0x5416, 0x5417];
+    let bits = |of: bool| {
+        let bit = |line: bool, bit: std::ffi::c_int| if line == of { bit } else { 0 };
+        bit(dtr, 2) | bit(rts, 4)
+    };
+    // SAFETY: f is open; both take a pointer to an int, which they read
+    unsafe {
+        let _ = ioctl(f, Setter::<{ OPS[0] }, std::ffi::c_int>::new(bits(true)));
+        let _ = ioctl(f, Setter::<{ OPS[1] }, std::ffi::c_int>::new(bits(false)));
+    }
+}
+
 #[cfg(unix)]
 struct FileSink(std::fs::File);
 
@@ -749,9 +770,10 @@ impl Sink for FileSink {
 }
 
 /// A serial port opened exclusively (flock and TIOCEXCL: a second open fails), 8N1, no flow control, at `baud`,
-/// read on a thread of its own (oep-client-python's `open_serial`).
+/// read on a thread of its own (oep-client-python's `open_serial`). `lines`: its DTR and RTS, where they are not both
+/// to be asserted.
 #[cfg(unix)]
-pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
+pub fn open_serial_lines(path: &str, baud: u32, lines: Option<(bool, bool)>) -> Result<Transport> {
     use std::os::unix::fs::OpenOptionsExt;
     let f = std::fs::OpenOptions::new()
         .read(true)
@@ -772,6 +794,9 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
     let flags = rustix::fs::fcntl_getfl(&f).map_err(|e| Error::Io(format!("{path}: {e}")))?;
     rustix::fs::fcntl_setfl(&f, flags - rustix::fs::OFlags::NONBLOCK).map_err(|e| Error::Io(format!("{path}: {e}")))?;
     termios_at(&f, baud)?;
+    if let Some((dtr, rts)) = lines {
+        control_lines(&f, dtr, rts);
+    }
     let mut r = f.try_clone()?;
     let w = f.try_clone()?;
     let (tx, rx) = channel::<Vec<u8>>();
@@ -834,6 +859,11 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
     })
 }
 
+/// A serial port at `baud`, DTR and RTS asserted (`open_serial_lines`).
+pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
+    open_serial_lines(path, baud, None)
+}
+
 /// Windows: a DCB's flag bits for a raw 8N1 port: fBinary (bit 0); DTR and RTS asserted while the port is open
 /// (fDtrControl, bits 4-5, and fRtsControl, bits 12-13, ENABLE: transports §4, as pyserial and a POSIX open do); no
 /// parity check, no flow control (CTS, DSR, XON/XOFF), no abort on an error.
@@ -845,7 +875,8 @@ mod com {
     use std::fs::File;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Devices::Communication::{
-        COMMTIMEOUTS, DCB, GetCommState, NOPARITY, ONESTOPBIT, PURGE_RXCLEAR, PurgeComm, SetCommState, SetCommTimeouts,
+        CLRDTR, CLRRTS, COMMTIMEOUTS, DCB, EscapeCommFunction, GetCommState, NOPARITY, ONESTOPBIT, PURGE_RXCLEAR,
+        PurgeComm, SETDTR, SETRTS, SetCommState, SetCommTimeouts,
     };
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE};
     use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
@@ -949,6 +980,15 @@ mod com {
         Ok(())
     }
 
+    /// Its DTR and RTS, as asked (a port without them stays as it is).
+    pub fn control_lines(f: &File, dtr: bool, rts: bool) {
+        // SAFETY: the handle is f's, open
+        unsafe {
+            EscapeCommFunction(handle(f), if dtr { SETDTR } else { CLRDTR });
+            EscapeCommFunction(handle(f), if rts { SETRTS } else { CLRRTS });
+        }
+    }
+
     pub struct ComSink {
         pub f: File,
         pub ev: Event,
@@ -975,7 +1015,7 @@ mod com {
 /// second open fails), 8N1, no flow control, DTR and RTS asserted, at `baud`, read on a thread of its own: as the
 /// POSIX one.
 #[cfg(windows)]
-pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
+pub fn open_serial_lines(path: &str, baud: u32, lines: Option<(bool, bool)>) -> Result<Transport> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
@@ -996,6 +1036,9 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
             }
         })?;
     com::comm_at(&f, baud)?;
+    if let Some((dtr, rts)) = lines {
+        com::control_lines(&f, dtr, rts);
+    }
     let r = f.try_clone()?;
     let sink = com::ComSink {
         f: f.try_clone()?,

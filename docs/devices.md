@@ -102,7 +102,7 @@ Notes on devices: fx2lafw sends its firmware each time it opens a board, and the
 
 ## 6. Which devices can be captured from directly
 
-Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes, Digilent's, Ikalogic's and the Power Profiler Kit are checked: §7 to §12). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
+Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and manuals, READMEs); of these, WireSkein itself has been tried only on an FX2 board and OEP probes (how far Saleae's, oscilloscopes, PicoScopes, Digilent's, Ikalogic's, the Power Profiler Kit and meters are checked: §7 to §13). "Directly" means from `wireskein capture` or the app, with no file saved by hand.
 
 ### 6.1 Now
 
@@ -115,6 +115,7 @@ Checked on 2026-12-30 in public documents (sigrok's wiki, vendors' pages and man
 | Digilent Analog Discovery 1 / 2 / 3, Digital Discovery, Analog Discovery Pro (ADP3000 series and others) | `digilent:` | WaveForms installed (§10). Written from its library's header and Digilent's published examples. Not yet tried on a device |
 | Ikalogic SP209, SP259, SP1000G and the SQ series | `ikalogic:` | ScanaStudio 6, or its server, running (§11). Written from the protocol the maker publishes. Not yet tried with the server or a device |
 | Nordic Power Profiler Kit II | `ppk2:` | none (§12). The current a board draws, with eight digital lines. Nordic does not publish its commands; written from what open programs do. Not yet tried on a device |
+| Multimeters, bench supplies and electronic loads on a serial port: XY-FZ25 / FZ35, OWON XDM1041 / XDM1241, Metex, UNI-T UT61E, those with an FS9721 or DTM0660 chip, Riden RD6006, and others by a file of yours | `meter:` | none (§13). A reading now and then, held until the next. Written from the makers' and others' descriptions. Not yet tried on a device |
 | FX2 boards of 8 and 16 channels, WeAct Logic Analyzer V1, the first Saleae Logic | `sigrok:` (the release, 0.7.2) | on Windows the driver is changed with Zadig |
 | Saleae Logic16 | the same | firmware extracted from an old Saleae application |
 | Saleae Logic Pro 16, without the vendor's software | the same ("experimental" in sigrok) | the same; whether units made since 2022 work is not known |
@@ -325,3 +326,39 @@ A trigger on a line is a software one (`--soft-trigger`, for example `BUSY:rise`
 **Losses.** Each sample carries a count up to 63, so a loss is seen, and the recording is cut there. A loss of exactly 64 samples, or a multiple of them, cannot be told.
 
 **How far it is checked**: against a stand-in that sends known currents, not yet with a device. The first time, compare a reading with Nordic's app.
+
+## 13. Meters: multimeters, supplies, loads
+
+`meter:` (`crates/wireskein-sources/src/meter.rs`) records devices that give a reading now and then by a serial port: a multimeter, a bench supply, an electronic load. What a device says and how it is asked is a small text file, its **definition**. A device of a kind already known is added with such a file, without a program ([how to write one](extending.md#6-a-meter-of-your-own)). One that such a file cannot describe can still be read by a program of yours that prints its readings ([`readings:`](extending.md#7-readings-from-a-program-of-your-own)).
+
+```bash
+wireskein capture --source meter:xy-fz25@/dev/ttyUSB0 --samples 6000 -o load.wireskein
+wireskein capture --source meter:owon-xdm@COM5 --analog Voltage --mode stream --rate 100 --duration 10m -o volts.wireskein
+wireskein capture --source meter:rd6006@tcp:192.168.1.20:4001 --mode stream --rate 100 --duration 1h -o supply.wireskein
+wireskein capture --source meter:./mine.toml@/dev/ttyUSB1 --samples 6000 -o mine.wireskein
+```
+
+The source is `meter:DEFINITION@PORT`. The port is a serial port, or `tcp:HOST:PORT` for one carried over the network (`ser2net`, a Wi-Fi serial bridge: the bytes as they are, not Modbus TCP).
+
+| Definition | Device | Lines | A reading every |
+| --- | --- | --- | --- |
+| `xy-fz25` | XY-FZ25 and XY-FZ35 electronic loads | `Voltage`, `Current`, `Charge` | 1 s |
+| `owon-xdm` | OWON XDM1041, XDM1241, XDM2041 | the quantity its knob is at: `Voltage`, `Voltage_AC`, `Current`, `Resistance` and so on | about 0.3 s |
+| `metex-14` | multimeters of Metex, and those of other names that send the same 14 characters | the same | 1 s |
+| `rd6006` | Riden RD6006 bench supply | `Voltage`, `Current`, `Power`, `Input` | 0.25 s |
+| `ut61e` | UNI-T UT61E, by its RS-232 cable or one with a serial chip (not the HID cable, nor the UT61E+) | the quantity its knob is at | 0.5 s |
+| `fs9721` | multimeters with the FS9721_LP3 chip: Voltcraft VC-820, UNI-T UT60E, TekPower TP4000ZC and others | the same, but no temperature | 0.5 s |
+| `dtm0660` | multimeters with the DTM0660 chip: PeakTech 3415 and others | the same | 0.5 s |
+
+- **A reading is held until the next one**, as on the device's own display. The recording has 100 values a second (`--rate`: up to 1000), so the time a reading came is kept to 10 ms. It does not make the device measure more often.
+- **No reading, no value.** When none has come for three times as long as it should take, or the display showed over range (`OL`), the line has a gap.
+- **Each quantity has its own line.** Turn the knob while it records and the next line goes on. Lines that were never measured are left out of the file.
+- **The time of a reading** is when it came to this computer. The device measured it a little earlier, up to one interval. Beside a logic analyzer it shows which reading belongs to which second, not which one belongs to a pulse.
+- **Alarms** a definition knows (the load's `OCP`, `LVP` and so on) are kept in the recording's facts with their time.
+- Settings go after a `?`: `?baud=600` for a device set to another speed, `?unit=7` for a Modbus device's address.
+
+Ports are not searched: a serial port does not say what is connected to it, so none is opened to find out. `--source` with a definition but no port says what is missing.
+
+**XY-FZ25 and XY-FZ35.** Connect the serial pins on the board (3.3 V, 9600 baud) through a USB serial adapter. The definition turns the sending of readings on and off, never the load. Some units, those sold on amazon.co.jp among them, are reported to speak another protocol that is not written down anywhere. With those the capture ends with an error that shows what came.
+
+**How far it is checked**: against stand-ins that say what the documents say, not yet with a device. The first time, compare a reading with the display.

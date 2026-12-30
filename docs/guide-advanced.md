@@ -113,6 +113,8 @@ The line says where it differs and how, and the exit code is 1: that is all a sc
 | `digilent:`, `digilent:SERIAL?CH1=2.5` | An Analog Discovery, Digital Discovery or ADP of Digilent, through WaveForms ([how](devices.md#10-digilent-through-waveforms)) | `D0` ..., and `CH1` ... by `--analog` |
 | `ikalogic:`, `ikalogic:SERIAL?at=HOST:PORT` | An SP209, SP259, SP1000G or SQ analyzer of Ikalogic, through ScanaStudio 6 ([how](devices.md#11-ikalogic-through-scanastudio)) | `CH1` ... |
 | `ppk2:`, `ppk2:SERIAL` | A Nordic Power Profiler Kit II: a board's current ([how](devices.md#12-power-profiler-kit-ii)) | `I` (`--analog`), `D0`-`D7` |
+| `meter:NAME@PORT` | A multimeter, bench supply or electronic load on a serial port ([how](devices.md#13-meters-multimeters-supplies-loads)) | `Voltage`, `Current` and so on (`--analog`) |
+| `readings:tcp:HOST:PORT`, `readings:-` | What a program of yours sends as lines of JSON ([how](extending.md#7-readings-from-a-program-of-your-own)) | the lines it names (`--analog`) |
 | `demo:buses`, `demo:counter` (`?lines=8`, ...) | The demo device, no hardware | `D0` ... |
 | `demo:analog` | The demo device's voltages, no hardware | `A0` ... `A3` (by `--analog`) |
 

@@ -69,7 +69,8 @@ def _from_rust(doc: dict, datas: list) -> Result:
     def chan(c):
         if c["kind"] == "analog":
             return fileformat.AnalogChannel(c["name"], datas[c["data"]], c["n"], Fraction(*c["rate"]),
-                                            Fraction(*c["t0"]), "analog", c["width"], c["value_bits"], c["zero"],
+                                            Fraction(*c["t0"]), "analog-f32" if c.get("float") else "analog", c["width"],
+                                            c["value_bits"], c["zero"],
                                             c["scale_nv"], c.get("unit", "V"), dict(c["acquisition"]))
         acq = {"pin": c["pin"]}
         if c["kind"] == "bits":

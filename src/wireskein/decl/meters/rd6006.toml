@@ -1,0 +1,21 @@
+# Riden RD6006 bench supply, by its USB serial port or a Modbus RTU gateway (tcp:). Others of the RD60xx series have
+# their registers at the same places, some with other scales: compare with the display first.
+# Registers from https://kbralten.github.io/device_protocols/rd6xxx.html (found by others, not the maker's).
+format = "wireskein-meter/1"
+title = "Riden RD6006 bench supply"
+every_ms = 250
+lines = [["Voltage", "V"], ["Current", "A"], ["Power", "W"], ["Input", "V"]]
+
+[link]
+baud = 115200
+
+[modbus]
+unit = 1
+address = 10
+count = 5
+read = [
+  { line = "Voltage", at = 10, scale = 0.01 },
+  { line = "Current", at = 11, scale = 0.001 },
+  { line = "Power", at = 13, scale = 0.01 },
+  { line = "Input", at = 14, scale = 0.01 },
+]

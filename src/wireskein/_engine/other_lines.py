@@ -412,8 +412,9 @@ def _i2s_clocks(bit, ws, f: float, fs: float, rate: float) -> int | None:
 
 def _voltage(name: str, unit: str, low: float, high: float) -> dict:
     """What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two."""
+    # (a current of a few µA, a charge of some mAh are not nothing: another unit's to four digits)
     def r(v):
-        return math.floor(v * 100 + 0.5) / 100
+        return math.floor(v * 100 + 0.5) / 100 if unit == "V" else float(f"{v:.3e}")
     # (a signal from zero up, too small to be read as digital: a probe's x10 that nobody told the scope of)
     small = low <= high / 3 and high - low >= SMALL_SWING_V
     if unit == "V" and high - low < LEAST_SWING_V and not small:
@@ -556,7 +557,7 @@ def of(cap, claims: list = ()) -> list[dict]:
         entry[d["line"]].update(d)
     names = {c.name for c in cap.channels}
     for a in cap.analog:
-        if a.name not in names and (v := a.volts()) is not None and len(v):
-            out.append(_voltage(a.name, a.unit, float(v.min()), float(v.max())))
+        if a.name not in names and (v := a.volts()) is not None and not np.isnan(v).all():
+            out.append(_voltage(a.name, a.unit, float(np.nanmin(v)), float(np.nanmax(v))))
     at = {k: i for i, k in enumerate(ORDER)}
     return [dict(sorted(d.items(), key=lambda kv: at.get(kv[0], len(at)))) for d in out]

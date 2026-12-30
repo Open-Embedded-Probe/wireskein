@@ -738,7 +738,11 @@ const SMALL_SWING_V: f64 = 0.05;
 
 /// What a voltage no digital line was made of does: `still` at a level, or a `voltage` between two.
 pub fn voltage(name: &str, unit: &str, low: f64, high: f64) -> Value {
-    let round = |v: f64| (v * 100.0 + 0.5).floor() / 100.0;
+    // (a current of a few µA, a charge of some mAh are not nothing: another unit's to four digits)
+    let round = |v: f64| match unit {
+        "V" => (v * 100.0 + 0.5).floor() / 100.0,
+        _ => format!("{v:.3e}").parse().unwrap_or(v),
+    };
     // (a signal from zero up, too small to be read as digital: a probe's x10 that nobody told the scope of)
     let small = low <= high / 3.0 && high - low >= SMALL_SWING_V;
     if unit == "V" && high - low < LEAST_SWING_V && !small {
@@ -963,7 +967,10 @@ pub fn of(lines: &[Line], analog: &[Analog], pins: Option<&[String]>, used: &[&s
             let (low, high) = v
                 .iter()
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |r, &x| (r.0.min(x), r.1.max(x)));
-            out.push(voltage(&a.name, &a.unit, low, high));
+            // (a meter's gaps have no value; one of nothing else is told of by nothing)
+            if low <= high {
+                out.push(voltage(&a.name, &a.unit, low, high));
+            }
         }
     }
     debug_assert!(
@@ -2098,6 +2105,11 @@ mod tests {
         assert_eq!(
             voltage("A", "V", 0.0, 0.08),
             json!({"line": "A", "does": "voltage", "low": 0.0, "high": 0.08, "unit": "V"})
+        );
+        // a current as small as it is
+        assert_eq!(
+            voltage("I", "A", 2.3456e-6, 0.0049),
+            json!({"line": "I", "does": "voltage", "low": 2.346e-6, "high": 0.0049, "unit": "A"})
         );
     }
 }

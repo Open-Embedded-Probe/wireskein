@@ -894,20 +894,19 @@ class Server:
             raise ToolError(f"{out} is there already: another path, or overwrite true")
         if not out.parent.is_dir():
             raise ToolError(f"no directory {out.parent}")
-        if not (a.get("channels") or a.get("analog") or str(a["source"]).partition(":")[0] == "demo"):
-            raise ToolError("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}")
-        args = ["capture", f"--source={a['source']}", f"--output={out}"]
-        for k in CAPTURE_OPTIONS:
-            v = a.get(k)
-            if v is None or v == "" or v == {} or v == []:
-                continue
-            if isinstance(v, dict):                             # {name: line}
-                v = ",".join(f"{n}={i}" for n, i in v.items())
-            elif isinstance(v, (list, tuple)):
-                v = ",".join(map(str, v))
-            args.append(f"--{k.replace('_', '-')}={v}")
+        args = ["capture", *self._capture_args(a, out)]
+        beside = []                                             # the devices taken at the same time
+        for d in a.get("together") or []:
+            if not (isinstance(d, dict) and d.get("source") and d.get("path")):
+                raise ToolError("together: each device's source and path, with its own channels, rate and so on")
+            to = Path(_abs(d["path"]))
+            if to.exists() and not a.get("overwrite"):
+                raise ToolError(f"{to} is there already: another path, or overwrite true")
+            beside.append(to)
+            args += ["--and", *self._capture_args(d, to)]
         # (the command line ends by itself, at its own timeout: this one is for a command that hangs)
-        wait = float(a.get("timeout") or 10) + (parse_seconds(a["duration"]) if a.get("duration") else 0)
+        long = [parse_seconds(d["duration"]) for d in (a, *(a.get("together") or [])) if d.get("duration")]
+        wait = float(a.get("timeout") or 10) + max(long, default=0)
         p = self._cli(args, wait + 120)
         said = [ln for ln in (p.stdout + "\n" + p.stderr).splitlines() if ln.strip()]
         lost = any(ln.startswith("INCOMPLETE") for ln in said)
@@ -919,7 +918,26 @@ class Server:
                 r["summary"] = self.t_summarize_file({"path": str(out)})
             except ToolError as e:                              # (the recording is there all the same)
                 r["summary_error"] = str(e)
+        if beside:
+            r["together"] = [str(to) for to in beside]
         return r
+
+    @staticmethod
+    def _capture_args(a: dict, out: Path) -> list[str]:
+        """One device's options of `wireskein capture`."""
+        if not (a.get("channels") or a.get("analog") or str(a["source"]).partition(":")[0] in OWN_LINES):
+            raise ToolError("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}")
+        args = [f"--source={a['source']}", f"--output={out}"]
+        for k in CAPTURE_OPTIONS:
+            v = a.get(k)
+            if v is None or v == "" or v == {} or v == []:
+                continue
+            if isinstance(v, dict):                             # {name: line}
+                v = ",".join(f"{n}={i}" for n, i in v.items())
+            elif isinstance(v, (list, tuple)):
+                v = ",".join(map(str, v))
+            args.append(f"--{k.replace('_', '-')}={v}")
+        return args
 
     def t_gui_summary(self, a: dict) -> Any:
         return self.req("GET", "/api/summary", {"tab": a.get("tab")})
@@ -1281,6 +1299,8 @@ RO = {"readOnlyHint": True, "openWorldHint": False}
 RW = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
 
 # what `capture` hands to the command line's options of the same names
+# the kinds that say themselves what they take when not told (their lines, rate, length)
+OWN_LINES = ("demo", "scope", "meter", "readings")
 CAPTURE_OPTIONS = ("channels", "analog", "rate", "samples", "analog_rate", "analog_samples", "mode", "duration",
                    "segments", "trigger", "pretrigger", "soft_trigger", "post", "threshold", "on_loss", "timeout",
                    "note")
@@ -1590,7 +1610,7 @@ TOOLS: dict[str, dict] = {
     "list_devices": _tool(
         "Devices to record with (no app)",
         "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture "
-        "takes) and label. source: only a kind's (oep, sigrok, saleae, picoscope, digilent, ikalogic, ppk2, demo; an oscilloscope is not listed: scope:HOST). The demo device (demo:...) needs no hardware.",
+        "takes) and label. source: only a kind's (oep, sigrok, saleae, picoscope, digilent, ikalogic, ppk2, demo; an oscilloscope and a meter are not listed: scope:HOST, meter:NAME@PORT). The demo device (demo:...) needs no hardware.",
         _obj({"source": {"type": "string", "description": "A kind: oep, sigrok, saleae, picoscope, digilent, ikalogic, ppk2, demo."},
               "timeout": {"type": "number", "default": 60}}, [], tab=False),
         Server.t_list_devices, {"readOnlyHint": True, "openWorldHint": True}),
@@ -1631,6 +1651,11 @@ TOOLS: dict[str, dict] = {
                                                                          "device that sets one."},
               "on_loss": {"type": "string", "enum": ["stop", "continue"]},
               "note": {"type": "string", "description": "A note kept in the recording."},
+              "together": {"type": "array", "items": {"type": "object"}, "description":
+                           "Other devices taken at the same time, each {source, path, and its own channels, analog, rate, "
+                           "samples, mode, duration, trigger as above}, into a file of its own, laid onto this one's time by "
+                           "the computer's clock (said: by how much, and how sure). A stream without a duration runs "
+                           "until the others are done."},
               "overwrite": {"type": "boolean", "default": False, "description": "Replace a file that is there."},
               "summary": {"type": "boolean", "default": True},
               "timeout": {"type": "number", "default": 10, "description": "Seconds to wait for the trigger and the "

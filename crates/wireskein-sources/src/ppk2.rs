@@ -601,6 +601,7 @@ impl Kit {
                 zero: Some(NA_ZERO),
                 scale_nv: Some(1),
                 unit: "A",
+                float: false,
                 acquisition: Map::new(),
             })));
         }

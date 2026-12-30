@@ -513,10 +513,10 @@ pub fn grid(lo: f64, hi: f64, height: f32) -> (f64, Vec<f64>) {
 /// An analog lane's scale, for its label: its grid's step and the range it shows ("1 V/div  0.10…3.29 V"; written on
 /// the plot, a line at its top runs through it).
 pub fn scale_said((lo, hi): (f32, f32), step: f64, unit: &str) -> String {
-    // (a current of a few mA, a ripple of a few mV: in their own prefix, not as 0.00)
+    // (a current of a few mA, a ripple of a few mV, some MOhm: in their own prefix, not as 0.00 or 2200000.00)
     let (by, prefix) = match lo.abs().max(hi.abs()) {
-        a if a >= 0.1 || a == 0.0 => (1.0, ""),
-        a => prefix_of(f64::from(a)),
+        a if (0.1..1e4).contains(&a) => (1.0, ""),
+        a => prefix_of(f64::from(a), unit),
     };
     let (lo, hi) = (f64::from(lo) / by, f64::from(hi) / by);
     let range = format!("{lo:.2}\u{2026}{hi:.2} {prefix}{unit}");
@@ -526,9 +526,9 @@ pub fn scale_said((lo, hi): (f32, f32), step: f64, unit: &str) -> String {
     }
 }
 
-/// The SI prefix a value of this size is said with, and what one of it is.
-fn prefix_of(a: f64) -> (f64, &'static str) {
-    if a == 0.0 {
+/// The SI prefix a value of this size is said with, and what one of it is (none on a unit that takes none: 21.5 °C).
+fn prefix_of(a: f64, unit: &str) -> (f64, &'static str) {
+    if a == 0.0 || matches!(unit, "°C" | "°F" | "%" | "dB" | "") {
         (1.0, "")
     } else if a < 1e-6 {
         (1e-9, "n")
@@ -547,7 +547,7 @@ fn prefix_of(a: f64) -> (f64, &'static str) {
 
 /// A grid's step as "500 mV/div" (an SI prefix on the unit).
 pub fn per_div(step: f64, unit: &str) -> String {
-    let (scale, prefix) = prefix_of(step.abs());
+    let (scale, prefix) = prefix_of(step.abs(), unit);
     let v = (step / scale * 1e6).round() / 1e6;
     format!("{v} {prefix}{unit}/div")
 }

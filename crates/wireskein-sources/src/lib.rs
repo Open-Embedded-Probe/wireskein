@@ -13,8 +13,11 @@ pub mod digilent;
 mod grpc;
 pub mod ikalogic;
 mod library;
+pub mod meter;
+mod packet;
 pub mod picoscope;
 pub mod ppk2;
+pub mod readings;
 pub mod saleae;
 pub mod scope;
 pub mod sigrok;
@@ -26,7 +29,9 @@ pub use wireskein_capture::{Acquired, Ctl, Error, Open, Registry, Request, Resul
 /// the sigrok-cli programs known now: [`sigrok::tools`]), `saleae` (a Saleae device, through Logic 2's automation), `scope` (an
 /// oscilloscope on the network), `picoscope` (a PicoScope, through the maker's library), `digilent`
 /// (an Analog Discovery and its kin, through the maker's library), `ikalogic` (an Ikalogic analyzer, through
-/// ScanaStudio's server), `ppk2` (a Nordic Power Profiler Kit II).
+/// ScanaStudio's server), `ppk2` (a Nordic Power Profiler Kit II), `meter` (a multimeter,
+/// supply or load on a serial port, by its definition), `readings`
+/// (what another program sends).
 pub fn builtin() -> Registry {
     Registry::new()
         .with(Box::new(wireskein_capture::demo::Demo))
@@ -38,6 +43,8 @@ pub fn builtin() -> Registry {
         .with(Box::new(digilent::Digilent::default()))
         .with(Box::new(ikalogic::Ikalogic::default()))
         .with(Box::new(ppk2::Ppk2))
+        .with(Box::new(meter::Meters))
+        .with(Box::new(readings::Readings))
 }
 
 /// One capture from `source` (`<kind>:<address>`), held as `owner`.

@@ -1078,7 +1078,7 @@ def _demo_filled(args) -> None:
     from . import sources
     kind, _, of = args.source.partition(":")
     name, _, query = of.partition("?")
-    if kind == "scope":
+    if kind in ("scope", "meter", "readings"):
         return _scope_filled(args)
     if kind != "demo":
         return
@@ -1101,10 +1101,11 @@ def _demo_filled(args) -> None:
 
 
 def _scope_filled(args) -> None:
-    """An oscilloscope's options with what was not given filled in by what it is set to, told on stderr."""
+    """An oscilloscope's or a meter's options with what was not given filled in by what it is set to, told on stderr."""
     from . import _rust
     lines = args.channels is not None or args.analog is not None
-    rate, long = args.rate or args.analog_rate, args.samples or args.analog_samples
+    rate = args.rate or args.analog_rate
+    long = args.samples or args.analog_samples or args.duration or args.mode == "stream"
     if lines and rate and long:
         return
     s = _rust.source_settled(args.source)
@@ -1867,7 +1868,7 @@ def _parser():
     cv.add_argument("--every", type=_time, default=None,
                     help="seconds: a CSV (OUT.csv) of a row at each such interval (rounded to whole ticks), each "
                          "line's level and value there, instead of a row where any changes")
-    cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope, picoscope, digilent, ikalogic, ppk2, demo)")
+    cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, saleae, scope, picoscope, digilent, ikalogic, ppk2, meter, readings, demo)")
     cp.add_argument("--list", action="store_true", help="list the devices the Rust drivers see now "
                     "(SOURCE<TAB>LABEL; --source KIND narrows) and stop")
     cp.add_argument("--source", default=None, help="oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|"
@@ -1876,7 +1877,10 @@ def _parser():
                          "it is set), picoscope:[SERIAL][?A=2] (PicoSDK installed; A=2: input A takes +-2 V), "
                          "digilent:[SERIAL][?CH1=2.5] (WaveForms installed; input CH1 takes +-2.5 V), "
                          "ikalogic:[SERIAL][?at=HOST:PORT] (ScanaStudio 6 running), ppk2:[SERIAL][?source_v=3.3] "
-                         "(a board's current: --analog I; 3.3: it feeds the board) or demo:<options> (the demo device, no hardware)")
+                         "(a board's current: --analog I; 3.3: it feeds the board), meter:NAME@PORT (a multimeter, supply or load "
+                         "on a serial port: xy-fz25, owon-xdm, metex-14, rd6006, ut61e, fs9721, dtm0660 or a definition of yours, ./mine.toml), "
+                         "readings:tcp:HOST:PORT or readings:- (what another program sends as lines of JSON) "
+                         "or demo:<options> (the demo device, no hardware)")
     cp.add_argument("--and", action="store_true", dest="and_", help="another device at the same time: after it that "
                          "one's --source and options (repeatable), into its own file (-o, else the first's name with its "
                          "kind), laid onto the first's time by this computer's clock (align shifts it after); a stream "

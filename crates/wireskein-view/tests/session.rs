@@ -2270,6 +2270,12 @@ fn an_analog_scale_dragged_wheeled_fitted_and_its_grid() {
         "5 mA/div  -1.00\u{2026}12.30 mA"
     );
     assert_eq!(scale_said((0.0, 0.0), 0.0, "A"), "0.00\u{2026}0.00 A");
+    // a meter's: a resistance in its prefix, a temperature without one
+    assert_eq!(
+        scale_said((0.0, 2.2e6), 5e5, "Ohm"),
+        "500 kOhm/div  0.00\u{2026}2.20 MOhm"
+    );
+    assert_eq!(scale_said((21.0, 21.5), 0.1, "°C"), "0.1 °C/div  21.00\u{2026}21.50 °C");
 }
 
 #[test]

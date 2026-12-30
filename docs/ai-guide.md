@@ -191,7 +191,7 @@ A line that carries no bus (an enable, an interrupt, a PWM): `states FILE --pin 
 3. `wireskein capture ... -o FILE`. Exit 1 with `INCOMPLETE` on stderr: data was lost; the file keeps what was taken but the capture failed (§4.3). Say so; do not analyse it as if it were whole. Exit 0: its summary lines are on stdout.
 4. Then §3.1 on the file. A `quality.undersampled` there: capture again at `least_rate_hz` at least, up to the device's limit.
 
-Over MCP the same steps are `list_devices`, then `capture` (`source`, `path`, `channels`, `rate`, `samples` or `duration`). Its answer already holds the summary, so go on from §3.1's step 2; `complete` false is the failed capture of step 3. Record only from a device the user means you to use, and never replace a recording without being asked (`overwrite`).
+Over MCP the same steps are `list_devices`, then `capture` (`source`, `path`, `channels`, `rate`, `samples` or `duration`). Its answer already holds the summary, so go on from §3.1's step 2; `complete` false is the failed capture of step 3. `together` takes other devices at the same time (a meter or a power profiler beside the logic analyzer), each into a file of its own on the same time ([capturing](capturing.md) §6). Record only from a device the user means you to use, and never replace a recording without being asked (`overwrite`).
 
 ## 4. Reading the results
 

@@ -102,7 +102,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 
 ## 6. 機種別: 直接取り込めるか
 
-2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent、Ikalogic、Power Profiler Kit については §7〜§12）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
+2026-12-30 に、公開されている資料（sigrok の wiki、メーカーのページとマニュアル、README）で確かめたものです。このうち、WireSkein から実機で試したのは OEP プローブと FX2 のボードだけです（Saleae、オシロスコープ、PicoScope、Digilent、Ikalogic、Power Profiler Kit、測定器については §7〜§13）。「直接」とは、ファイルを手で保存せずに `wireskein capture` やアプリから取り込めることです。
 
 ### 6.1 いま取り込めるもの
 
@@ -115,6 +115,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 | Digilent Analog Discovery（初代 / 2 / 3）、Digital Discovery、Analog Discovery Pro（ADP3000 系など） | `digilent:` | WaveForms を入れておく（§10）。ライブラリーのヘッダーファイルと、Digilent が公開しているサンプルに沿って作ったもの。実機ではまだ試していない |
 | Ikalogic SP209、SP259、SP1000G、SQ シリーズ | `ikalogic:` | ScanaStudio 6 か、そのサーバーを起動しておく（§11）。メーカーが公開しているプロトコルに沿って作ったもの。サーバーでも実機でもまだ試していない |
 | Nordic Power Profiler Kit II | `ppk2:` | 入れるものはない（§12）。ボードの消費電流と、8 本のデジタルの線。通信の仕様は公開されていないので、公開されているプログラムの動きを調べて作ったもの。実機ではまだ試していない |
+| シリアルポートのマルチメーター、安定化電源、電子負荷。XY-FZ25 / FZ35、OWON XDM1041 / XDM1241、Metex、UNI-T UT61E、FS9721 か DTM0660 のチップの機種、Riden RD6006 と、自分で定義を書いた機種 | `meter:` | 入れるものはない（§13）。ときどき来る値を、次の値まで続けて記録する。メーカーや利用者が公開している説明から作ったもの。実機ではまだ試していない |
 | FX2 の 8ch / 16ch ボード、WeAct Logic Analyzer V1、初代 Saleae Logic | `sigrok:`（配布中の 0.7.2） | Windows ではドライバーを Zadig で入れ替える |
 | Saleae Logic16 | 同上 | ファームウェアを古い Saleae のアプリから取り出す |
 | Saleae Logic Pro 16（メーカーのソフトなしで使う場合） | 同上（sigrok では「実験的」） | 同上。2022 年以降の個体で動くかは不明 |
@@ -325,3 +326,39 @@ wireskein capture --source 'ppk2:?source_v=3.3' --analog Current=I --channels BU
 **データ落ち。** サンプルには 0〜63 の通し番号が付いているので、抜けると分かり、記録はそこで区切られます。ただし、ちょうど 64 の倍数だけ抜けた場合は分かりません。
 
 **確認の範囲**: 電流の値が分かっている代役で試験しています。実機では、まだ試していません。最初の 1 回は、Nordic のアプリの値と見比べてください。
+
+## 13. 測定器（マルチメーター、電源、電子負荷）
+
+`meter:`（`crates/wireskein-sources/src/meter.rs`）は、ときどき値を 1 つずつ送ってくる機器を、シリアルポートで記録します。マルチメーター、安定化電源、電子負荷などです。機器が何を送り、どう尋ねるかは、**定義**という小さなテキストファイルに書いてあります。同じ種類の機器なら、プログラムを書かずに、定義を 1 つ足すだけで増やせます（[書き方](extending.ja.md#6-自分の測定器を足す)）。定義で書けない機器は、値を出力するプログラムを自分で用意すれば読めます（[`readings:`](extending.ja.md#7-自分のプログラムから値を渡す)）。
+
+```bash
+wireskein capture --source meter:xy-fz25@/dev/ttyUSB0 --samples 6000 -o load.wireskein
+wireskein capture --source meter:owon-xdm@COM5 --analog Voltage --mode stream --rate 100 --duration 10m -o volts.wireskein
+wireskein capture --source meter:rd6006@tcp:192.168.1.20:4001 --mode stream --rate 100 --duration 1h -o supply.wireskein
+wireskein capture --source meter:./mine.toml@/dev/ttyUSB1 --samples 6000 -o mine.wireskein
+```
+
+ソースは `meter:定義@ポート` の形です。ポートはシリアルポートか、ネットワーク越しなら `tcp:ホスト:ポート` です（`ser2net` や Wi-Fi のシリアル変換器など、バイトをそのまま運ぶもの。Modbus TCP ではありません）。
+
+| 定義 | 機器 | 線 | 値の間隔 |
+| --- | --- | --- | --- |
+| `xy-fz25` | 電子負荷 XY-FZ25、XY-FZ35 | `Voltage`、`Current`、`Charge` | 1 秒 |
+| `owon-xdm` | OWON XDM1041、XDM1241、XDM2041 | 測っている量。`Voltage`、`Voltage_AC`、`Current`、`Resistance` など | 約 0.3 秒 |
+| `metex-14` | Metex のマルチメーターと、同じ 14 文字を送る他社名の機種 | 同上 | 1 秒 |
+| `rd6006` | 安定化電源 Riden RD6006 | `Voltage`、`Current`、`Power`、`Input` | 0.25 秒 |
+| `ut61e` | UNI-T UT61E。RS-232 のケーブルか、シリアル変換チップの入ったケーブルでつなぐ（HID のケーブルと UT61E+ は対象外） | 測っている量 | 0.5 秒 |
+| `fs9721` | FS9721_LP3 というチップのマルチメーター。Voltcraft VC-820、UNI-T UT60E、TekPower TP4000ZC など | 同上。温度は記録しない | 0.5 秒 |
+| `dtm0660` | DTM0660 というチップのマルチメーター。PeakTech 3415 など | 同上 | 0.5 秒 |
+
+- **値は、次の値が来るまで続きます。** 機器の表示と同じです。記録には 1 秒に 100 個の値が入り（`--rate` で 1000 まで）、値が来た時刻は 10 ms の細かさで残ります。機器が測る回数は増えません。
+- **値が来なければ、空きになります。** 本来の間隔の 3 倍待っても来ないときと、表示が範囲外（`OL`）のときは、線が途切れます。
+- **量ごとに別の線になります。** 記録中にダイヤルを回すと、次の線に続きます。一度も測らなかった線はファイルに入りません。
+- **値の時刻**は、このコンピューターに届いた時刻です。機器が測ったのは少し前で、最大で 1 間隔ぶん早くなります。ロジックアナライザーと並べると、どの値がどの 1 秒のものかは分かりますが、どのパルスのものかまでは分かりません。
+- **警報**は、定義にあるもの（電子負荷の `OCP`、`LVP` など）を、時刻と一緒に記録の情報に残します。
+- 設定は `?` の後ろに書きます。機器の速度が違うときは `?baud=600`、Modbus のアドレスは `?unit=7` です。
+
+ポートは探しません。シリアルポートの先に何がつながっているかは開いてみないと分からず、勝手に開くと別の機器に影響することがあるためです。ポートを書かずに定義だけを渡すと、足りないものを知らせます。
+
+**XY-FZ25 と XY-FZ35。** 基板のシリアルのピン（3.3 V、9600 bps）を、USB シリアル変換アダプターでつなぎます。この定義が切り替えるのは値の送信だけで、負荷のオンとオフは変えません。amazon.co.jp で売られているものなど、一部の個体は、どこにも書かれていない別のプロトコルで話すと報告されています。その場合は、届いた内容を示すエラーで終わります。
+
+**確認の範囲**: 資料どおりに答える代役で試験しています。実機では、まだ試していません。最初の 1 回は、機器の表示と値を見比べてください。

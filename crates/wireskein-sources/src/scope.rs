@@ -239,7 +239,7 @@ fn find(address: &str) -> Result<ScopeDevice> {
     })
 }
 
-/// What a scope is set to, as a capture's own options say it: its logic lines, its analog ones, its rate and how many
+/// What a scope is set to (or a meter gives), as a capture's own options say it: its logic lines, its analog ones, its rate and how many
 /// samples (None: another kind of source, which is told all of it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settled {
@@ -252,7 +252,7 @@ pub struct Settled {
 /// The settings `source` has of its own, asked of it.
 pub fn settled(source: &str) -> Result<Option<Settled>> {
     let Some(address) = source.strip_prefix("scope:") else {
-        return Ok(None);
+        return crate::meter::settled(source);
     };
     let d = find(address)?;
     let s = d.state(&mut Link::to(&d.at)?)?;

@@ -143,20 +143,22 @@ fn capture_of(a: &Acquired, extra_meta: &Map<String, Value>, mut how: Lines) -> 
             match c {
                 Chan::Analog(x) => {
                     let w = (x.width / 8).max(1) as usize;
-                    let values = x
-                        .data
-                        .chunks_exact(w)
-                        .map(|b| {
-                            let mut v = 0u64;
-                            for (j, byte) in b.iter().enumerate() {
-                                v |= (*byte as u64) << (8 * j);
-                            }
-                            v as f64
-                        })
-                        .collect();
+                    let raw = |b: &[u8]| {
+                        let mut v = 0u64;
+                        for (j, byte) in b.iter().enumerate() {
+                            v |= (*byte as u64) << (8 * j);
+                        }
+                        v as f64
+                    };
+                    let values = if x.float {
+                        let four = x.data.as_chunks::<4>().0.iter();
+                        four.map(|b| f64::from(f32::from_le_bytes(*b))).collect()
+                    } else {
+                        x.data.chunks_exact(w).map(raw).collect()
+                    };
                     analog.push(wireskein_io::Analog {
                         name: x.name.clone(),
-                        encoding: "analog".into(),
+                        encoding: if x.float { "analog-f32" } else { "analog" }.into(),
                         rate_hz: x.rate.pair(),
                         t0_ticks: x.t0.pair(),
                         width: x.width as i64,
@@ -389,7 +391,8 @@ pub fn to_doc(a: &Acquired) -> (Value, Vec<Vec<u8>>) {
                     datas.push(x.data.clone());
                     json!({"kind": "analog", "name": x.name, "n": x.n, "rate": [x.rate.num as i64, x.rate.den as i64],
                            "t0": [x.t0.num as i64, x.t0.den as i64], "width": x.width, "value_bits": x.value_bits,
-                           "zero": x.zero, "scale_nv": x.scale_nv, "unit": x.unit, "acquisition": x.acquisition,
+                           "zero": x.zero, "scale_nv": x.scale_nv, "unit": x.unit, "float": x.float,
+                           "acquisition": x.acquisition,
                            "data": datas.len() - 1})
                 }
             })

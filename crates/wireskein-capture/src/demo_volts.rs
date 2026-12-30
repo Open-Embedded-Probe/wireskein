@@ -250,6 +250,7 @@ impl Device for Volts {
                 zero: Some(0),
                 scale_nv: Some(STEP_NV),
                 unit: "V",
+                float: false,
                 acquisition: [("pin".to_string(), json!(id))].into_iter().collect(),
             })));
         }

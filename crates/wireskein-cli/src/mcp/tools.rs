@@ -1006,37 +1006,30 @@ fn capture(a: &J) -> Result<J, String> {
     if let Some(dir) = at.parent().filter(|d| !d.is_dir()) {
         return Err(format!("no directory {}", dir.display()));
     }
-    let source = a.get("source").s().unwrap_or("");
-    let demo = source.split(':').next() == Some("demo");
-    if !(a.get("channels").truthy() || a.get("analog").truthy() || demo) {
-        return Err("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}".into());
+    let mut args = args_of(["capture"]);
+    args.extend(capture_args(a, &out)?);
+    // the devices taken at the same time
+    let mut beside: Vec<String> = vec![];
+    let mut taken = 0.0f64;
+    let together = a.get("together").list();
+    for d in together {
+        if !(d.get("source").truthy() && d.get("path").truthy()) {
+            return Err("together: each device's source and path, with its own channels, rate and so on".into());
+        }
+        let to = path_of(d);
+        if Path::new(&to).exists() && !a.get("overwrite").truthy() {
+            return Err(format!("{to} is there already: another path, or overwrite true"));
+        }
+        args.push("--and".into());
+        args.extend(capture_args(d, &to)?);
+        beside.push(to);
     }
-    let mut args = args_of(["capture", &format!("--source={source}"), &format!("--output={out}")]);
-    for k in super::server::DATA
-        .get("capture_options")
-        .list()
-        .iter()
-        .filter_map(J::s)
-    {
-        let v = match a.get(k) {
-            J::Null => continue,
-            J::Str(t) if t.is_empty() => continue,
-            J::List(all) if all.is_empty() => continue,
-            J::Dict(all) if all.is_empty() => continue,
-            // {name: line}
-            J::Dict(all) => (all.iter().map(|(n, i)| format!("{n}={}", py_str(i))))
-                .collect::<Vec<_>>()
-                .join(","),
-            v @ J::List(_) => joined(v),
-            v => py_str(v),
-        };
-        args.push(format!("--{}={v}", k.replace('_', "-")));
+    for d in std::iter::once(a).chain(together) {
+        if let d @ (J::Str(_) | J::Int(_) | J::Float(_)) = d.get("duration") {
+            taken = taken.max(seconds(d)?);
+        }
     }
     // (the command line ends by itself, at its own timeout: this one is for a command that hangs)
-    let taken = match a.get("duration") {
-        d if d.truthy() => seconds(d)?,
-        _ => 0.0,
-    };
     let p = run(&args, a.f_truthy_or("timeout", 10.0) + taken + 120.0)?;
     let said: Vec<&str> = (p.out.lines().chain(p.err.lines()))
         .filter(|l| !l.trim().is_empty())
@@ -1057,7 +1050,42 @@ fn capture(a: &J) -> Result<J, String> {
             Err(e) => r.set("summary_error", e),
         }
     }
+    if !beside.is_empty() {
+        r.set("together", J::List(beside.into_iter().map(J::from).collect()));
+    }
     Ok(r)
+}
+
+/// One device's options of `wireskein-rs capture`.
+fn capture_args(a: &J, out: &str) -> Result<Vec<String>, String> {
+    let source = a.get("source").s().unwrap_or("");
+    // (those that say themselves what they take when not told)
+    let own = ["demo", "scope", "meter", "readings"].contains(&source.split(':').next().unwrap_or(""));
+    if !(a.get("channels").truthy() || a.get("analog").truthy() || own) {
+        return Err("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}".into());
+    }
+    let mut args = args_of([&format!("--source={source}"), &format!("--output={out}")]);
+    for k in super::server::DATA
+        .get("capture_options")
+        .list()
+        .iter()
+        .filter_map(J::s)
+    {
+        let v = match a.get(k) {
+            J::Null => continue,
+            J::Str(t) if t.is_empty() => continue,
+            J::List(all) if all.is_empty() => continue,
+            J::Dict(all) if all.is_empty() => continue,
+            // {name: line}
+            J::Dict(all) => (all.iter().map(|(n, i)| format!("{n}={}", py_str(i))))
+                .collect::<Vec<_>>()
+                .join(","),
+            v @ J::List(_) => joined(v),
+            v => py_str(v),
+        };
+        args.push(format!("--{}={v}", k.replace('_', "-")));
+    }
+    Ok(args)
 }
 
 #[cfg(test)]

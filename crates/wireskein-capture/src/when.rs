@@ -88,6 +88,7 @@ fn ticks(p: &Part, hz: (u64, u64)) -> f64 {
 /// own facts when it is one piece, unless it has a clock of its own.
 pub(crate) fn stamp(got: &mut Acquired, seen: &Seen, stream: bool) {
     let own = got.meta.contains_key("start_ns")
+        || got.meta.contains_key(START)
         || got.meta.get("probe").is_some_and(|p| p.get("clock").is_some())
         || got.parts.iter().flatten().any(|p| p.meta.contains_key("start_ns"));
     if own || got.meta.contains_key("tally") {

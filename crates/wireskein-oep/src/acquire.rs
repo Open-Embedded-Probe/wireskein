@@ -1402,6 +1402,7 @@ fn analog_chans(
             zero: c.zero.get(&k).copied(),
             scale_nv: c.scale_nv.get(&k).copied(),
             unit: "V",
+            float: false,
             acquisition: acq,
         })));
     }
