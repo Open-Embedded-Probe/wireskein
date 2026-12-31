@@ -1326,6 +1326,9 @@ fn what(d: &Value) -> String {
             let all: Vec<String> = pressed(d, " to ").map(each).collect();
             format!("a column of a key matrix: {}", all.join(", "))
         }
+        ("digits", _) if d["part"] == "segment" && d["digits"].is_null() => {
+            format!("the segments of a digit; it shows {}", shows(d))
+        }
         ("digits", _) if d["part"] == "segment" => "the segments of a display".into(),
         ("digits", _) => {
             let shows = match shows(d) {
@@ -1710,6 +1713,36 @@ mod tests {
             .map(|(k, e)| line(&format!("D{k}"), 0, e.clone()))
             .collect();
         assert_eq!(of(&lines, &[], None, &[], 1e6)[0]["shows"], json!(["12.34", "12.35"]));
+    }
+
+    #[test]
+    fn a_digit_alone_is_read_from_its_segments_names() {
+        // (0, 1, 2, 6, b; and 0, 1, 0, 1: too few to be sure)
+        for (figures, off, shows) in [
+            (
+                &[0x3Fu8, 0x06, 0x5B, 0x7D, 0x7C][..],
+                0,
+                json!(["0", "1", "2", "6", "b"]),
+            ),
+            (&[0x3F, 0x06, 0x5B, 0x7D, 0x7C], 1, json!(["0", "1", "2", "6", "b"])),
+            (&[0x3F, 0x06, 0x3F, 0x06], 0, json!(null)),
+        ] {
+            let mut e: Vec<Vec<i64>> = vec![vec![]; 7];
+            let mut now = 0;
+            for (k, x) in figures.iter().enumerate() {
+                (0..7)
+                    .filter(|i| (x ^ now) >> i & 1 == 1)
+                    .for_each(|i| e[i].push(100_000 * (k as i64 + 1) + 3 * i as i64));
+                now = *x;
+            }
+            let lines: Vec<Line> = ["a", "b", "c", "d", "e", "f", "g"]
+                .iter()
+                .zip(e)
+                .map(|(n, e)| line(n, off, e))
+                .collect();
+            let does = of(&lines, &[], None, &[], 1e6);
+            assert!(does.iter().all(|d| d["shows"] == shows), "{does:?}");
+        }
     }
 
     #[test]

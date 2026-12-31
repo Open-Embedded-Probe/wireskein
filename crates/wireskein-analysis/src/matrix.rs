@@ -18,7 +18,7 @@ const BREAK_S: f64 = 20e-3;
 /// A display has so many segments and more that change.
 const SEGMENTS: usize = 5;
 /// What seven segments show (A the lowest bit).
-const SHOWN: [(u8, char); 27] = [
+const SHOWN: [(u8, char); 33] = [
     (0x3F, '0'),
     (0x06, '1'),
     (0x5B, '2'),
@@ -44,12 +44,20 @@ const SHOWN: [(u8, char); 27] = [
     (0x54, 'n'),
     (0x5C, 'o'),
     (0x58, 'c'),
+    (0x3E, 'U'),
+    (0x1C, 'u'),
+    (0x78, 't'),
+    (0x74, 'h'),
+    (0x6E, 'y'),
+    (0x1E, 'J'),
     (0x40, '-'),
     (0x00, ' '),
 ];
 /// This share of what is lit are such figures; a text is shown for so many rounds and more; those told at most.
 const READ: f64 = 0.95;
 const HELD: usize = 3;
+/// A digit alone: so many different figures and more.
+const FIGURES: usize = 3;
 const TEXTS: usize = 16;
 
 /// A time in s, to 0.1 us.
@@ -73,6 +81,14 @@ fn segment(name: &str) -> Option<usize> {
     ["a", "b", "c", "d", "e", "f", "g", "dp"]
         .iter()
         .position(|x| *x == one || (*x == "dp" && one == "h"))
+}
+
+/// The figure of the segments lit; `six`: a 6 with its top is shown too, so one without it is a b.
+fn figure(lit: u8, six: bool) -> Option<char> {
+    match SHOWN.iter().find(|s| s.0 == lit & 0x7F)? {
+        (0x7C, _) if six => Some('b'),
+        s => Some(s.1),
+    }
 }
 
 /// A line whose pulses at a level are as long as each other: the pulses, and how long they are.
@@ -137,7 +153,59 @@ pub(crate) fn find(lines: &[&Line], rate: f64) -> Vec<Value> {
             }
         }
     }
-    vec![]
+    one_digit(lines, rate)
+}
+
+/// A digit alone, its segments' lines held as they are (named A to G, DP): each figure it shows for a while.
+fn one_digit(lines: &[&Line], rate: f64) -> Vec<Value> {
+    let mut named = [None; 8];
+    for l in lines {
+        if let Some(k) = segment(&l.name) {
+            named[k] = Some(*l);
+        }
+    }
+    if named[..7].iter().any(|x| x.is_none()) {
+        return vec![];
+    }
+    let seven: Vec<&Line> = named.into_iter().flatten().collect();
+    let mut t: Vec<i64> = seven.iter().flat_map(|l| edges(l)).copied().collect();
+    t.sort_unstable();
+    let from = std::iter::once(0).chain(t.iter().copied());
+    let to = t.iter().copied().chain([i64::MAX]);
+    let held = from.zip(to).filter(|(a, b)| (b - a) as f64 >= BREAK_S * rate);
+    let lit: Vec<u8> = held
+        .map(|(a, _)| (0..seven.len()).fold(0, |x, k| x | level_at(seven[k], a) << k))
+        .collect();
+    let all = ((1u16 << seven.len()) - 1) as u8;
+    let mut best: Option<(usize, usize, Vec<String>)> = None;
+    for off in [0, all] {
+        let six = lit.iter().any(|x| (x ^ off) & 0x7F == 0x7D);
+        let point = |x: &u8| if (x ^ off) & 0x80 > 0 { "." } else { "" };
+        let mut told: Vec<String> = lit
+            .iter()
+            .filter_map(|x| Some(format!("{}{}", figure(x ^ off, six)?, point(x))))
+            .collect();
+        let read = told.len();
+        told.retain(|x| x != " ");
+        let digits = told
+            .iter()
+            .filter(|x| x.starts_with(|c: char| c.is_ascii_digit()))
+            .count();
+        if best.as_ref().is_none_or(|b| (read, digits) > (b.0, b.1)) {
+            best = Some((read, digits, told));
+        }
+    }
+    let (read, _, mut shows) = best.unwrap_or_default();
+    let mut kinds: Vec<&String> = shows.iter().collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    if (read as f64) < READ * lit.len() as f64 || kinds.len() < FIGURES {
+        return vec![];
+    }
+    shows.truncate(TEXTS);
+    let entry = |l: &&&Line| json!({"line": l.name, "does": "digits", "part": "segment", "shows": shows});
+    let seven = lines.iter().filter(|l| seven.iter().any(|s| s.name == l.name));
+    seven.map(|l| entry(&l)).collect()
 }
 
 /// The entries of the matrix's lines, where a column answers its rows.
@@ -274,7 +342,8 @@ fn digits(lines: &[&Line], rows: &[&str], near_ends: &[&Line], mid: &[Vec<i64>],
 /// The texts of a display from the segments lit (each round's digits; `off`: those that are high while they are not),
 /// and how many figures they have; None where they are no figures.
 fn shown(lit: &[Vec<u8>], off: u8) -> Option<(usize, Vec<String>)> {
-    let of = |x: u8| SHOWN.iter().find(|s| s.0 == (x ^ off) & 0x7F).map(|s| s.1);
+    let six = lit.iter().flatten().any(|x| (x ^ off) & 0x7F == 0x7D);
+    let of = |x: u8| figure(x ^ off, six);
     let all: Vec<Option<char>> = lit.iter().flatten().map(|x| of(*x)).collect();
     let read = all.iter().flatten().count();
     if (read as f64) < READ * all.len() as f64 || all.iter().flatten().all(|c| *c == ' ') {

@@ -224,6 +224,27 @@ def test_a_display_whose_digits_are_lit_in_turn():
     assert does[0]["shows"] == ["12.34", "12.35"]
 
 
+def test_a_digit_alone_is_read_from_its_segments_names():
+    """Lit high or low, its segments a few us after each other; no figures, or no names: lines that change."""
+    seg = {"0": 0x3F, "1": 0x06, "2": 0x5B, "6": 0x7D, "A": 0x77, "b": 0x7C, "?": 0x15, " ": 0}
+
+    def cap(text, off, names="ABCDEFG"):
+        lines, now = [[] for _ in names], 0
+        for k, x in enumerate(text):
+            for i in range(7):
+                if (seg[x] ^ now) >> i & 1:
+                    lines[i].append(100_000 * (k + 1) + 3 * i)
+            now = seg[x]
+        return _cap([(f"seg_{n}" if off else n, int(off), e) for n, e in zip(names, lines)])
+    for off in (False, True):
+        does = other_lines.of(cap("012 6Ab", off))
+        assert [d["shows"] for d in does] == [["0", "1", "2", "6", "A", "b"]] * 7
+    said = "  A, B, C, D, E, F, G: the segments of a digit; it shows '0', '1', '2', '6'"
+    assert summary.other_lines_text(other_lines.of(cap("0126", False)), False)[1:] == [said]
+    for c in (cap("0?1?2?", False), cap("0126", False, "TUVWXYZ"), cap("0101", False)):
+        assert not any(d["does"] == "digits" for d in other_lines.of(c))
+
+
 def test_motors_by_their_lines():
     """A bridge's halves and its dead time, a brushless motor's Hall sensors, a stepper driver's STEP and DIR."""
     high = [x for k in range(60) for x in (50 * k + 101, 50 * k + 110 + k // 3)]

@@ -157,6 +157,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "{line}: the segments of a display",
         "{line}: 数字表示のセグメント",
     ),
+    (
+        "does.segments_read",
+        "{line}: the segments of a digit; it shows {shows}",
+        "{line}: 数字 1 文字のセグメント。表示は {shows}",
+    ),
     ("does.phase", " (phase {phase} of three)", "（3 相の {phase} 番目）"),
     (
         "does.bridge",

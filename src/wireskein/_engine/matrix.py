@@ -19,10 +19,12 @@ SEGMENTS = 5                     # a display has so many segments and more that 
 SEGMENT = re.compile(r"(?i)^(?:seg(?:ment)?[_ -]?)?(a|b|c|d|e|f|g|dp|h)$")      # ... by their names
 SHOWN = {0x3F: "0", 0x06: "1", 0x5B: "2", 0x4F: "3", 0x66: "4", 0x6D: "5", 0x7D: "6", 0x7C: "6", 0x07: "7", 0x27: "7",
          0x7F: "8", 0x6F: "9", 0x67: "9", 0x77: "A", 0x39: "C", 0x5E: "d", 0x79: "E", 0x71: "F", 0x76: "H", 0x38: "L",
-         0x73: "P", 0x50: "r", 0x54: "n", 0x5C: "o", 0x58: "c", 0x40: "-", 0x00: " "}
+         0x73: "P", 0x50: "r", 0x54: "n", 0x5C: "o", 0x58: "c", 0x3E: "U",
+         0x1C: "u", 0x78: "t", 0x74: "h", 0x6E: "y", 0x1E: "J", 0x40: "-", 0x00: " "}
 READ = 0.95                      # ... this share of what is lit are such figures
 HELD = 3                         # a text is shown for so many rounds and more
 TEXTS = 16                       # ... those told at most
+FIGURES = 3                      # a digit alone: so many different figures and more
 
 
 def _secs(ticks, rate: float) -> float:
@@ -66,7 +68,34 @@ def find(lines: list, rate: float) -> list[dict]:
                     rows.append(t)
             if len(rows) >= ROWS[0] and (d := _columns(lines, rows, level, first[4], rate)):
                 return d
-    return []
+    return _one_digit(lines, rate)
+
+
+def _figure(lit: int, six: bool) -> str | None:
+    """The figure of the segments lit; `six`: a 6 with its top is shown too, so one without it is a b."""
+    return "b" if six and lit & 0x7F == 0x7C else SHOWN.get(lit & 0x7F)
+
+
+def _one_digit(lines: list, rate: float) -> list[dict]:
+    """A digit alone, its segments' lines held as they are (named A to G, DP): each figure it shows for a while."""
+    named = {m[1].lower().replace("h", "dp"): c for c in lines if (m := SEGMENT.match(c.name))}
+    if not set("abcdefg") <= set(named):
+        return []
+    seven = [named[k] for k in [*"abcdefg", "dp"] if k in named]
+    t = np.unique(np.concatenate([[0], *(np.asarray(c.edges[:MOST], np.int64) for c in seven)])).astype(np.int64)
+    t = t[np.append(np.diff(t) >= BREAK_S * rate, True)]
+    lit = [int(x) for x in sum((((np.searchsorted(np.asarray(c.edges[:MOST], np.int64), t, "right") + int(c.initial)) & 1)
+                                << k) for k, c in enumerate(seven))]
+    best = None
+    for off in (0, (1 << len(seven)) - 1):
+        six = any((x ^ off) & 0x7F == 0x7D for x in lit)
+        told = [f + ("." if (x ^ off) & 0x80 else "") for x in lit if (f := _figure(x ^ off, six))]
+        read, told = len(told), [x for x in told if x != " "]
+        digits = sum(x[0].isdigit() for x in told)
+        if best is None or (read, digits) > best[:2]:
+            best = read, digits, told
+    names = {c.name for c in seven} if best[0] >= READ * len(lit) and len(set(best[2])) >= FIGURES else ()
+    return [{"line": c.name, "does": "digits", "part": "segment", "shows": best[2][:TEXTS]} for c in lines if c.name in names]
 
 
 def _columns(lines: list, rows: list, level: int, width: float, rate: float) -> list[dict]:
@@ -138,7 +167,8 @@ def _digits(lines: list, rows: list, near_ends: set, mid, hz: float) -> list[dic
 def _shown(lit) -> tuple[int, list[str]] | None:
     """The texts of a display from the segments lit (a row a digit, a column a round), and how many figures they have; None
     where they are no figures."""
-    figures = np.vectorize(lambda x: SHOWN.get(int(x) & 0x7F), otypes=[object])(lit)
+    six = bool(np.any(lit & 0x7F == 0x7D))
+    figures = np.vectorize(lambda x: _figure(int(x), six), otypes=[object])(lit)
     if np.count_nonzero(figures != None) < READ * lit.size or not np.any((figures != " ") & (figures != None)):  # noqa: E711
         return None
     told, some = [], 0
