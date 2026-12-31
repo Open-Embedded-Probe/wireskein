@@ -387,7 +387,8 @@ fn read(g: &Group) -> Option<Candidate> {
 }
 
 /// The reading of lines told to be a JTAG's (`crate::named`), whatever their bits weigh: the scans the walk of TMS
-/// gives. None where it gives no whole one, or where TDI changes outside the shift states, as a line of a bus named
+/// gives. None where it gives no whole one, where neither TDI nor TDO changes in one (a debug connector's lines while
+/// its other bus, SWD, is spoken on two of them), or where TDI changes outside the shift states, as a line of a bus named
 /// so for another reason does. (TDO may: undriven there, it goes where it is pulled.) The lines settled as a group's
 /// are, else as they were captured: a clock of a sample or two a half is no glitch where it is told to be the clock.
 pub fn fixed(view: &View, tck: &str, tms: &str, tdi: Option<&str>, tdo: Option<&str>) -> Option<Candidate> {
@@ -439,7 +440,11 @@ fn told(
     if !sc.iter().any(|s| s.bits() > 0) {
         return None;
     }
-    let (inside, all) = i.as_deref().map_or((0, 0), |r| changes_in_shift(r, &st));
+    let moves = |r: &Option<Vec<u8>>| r.as_deref().map_or((0, 0), |r| changes_in_shift(r, &st));
+    let (inside, all) = moves(&i);
+    if inside + moves(&o).0 == 0 {
+        return None;
+    }
     // (of a few changes one is the line put back to rest after the scan)
     if all >= CHANGES && (inside as f64) < IN_SHIFT * all as f64 {
         return None;

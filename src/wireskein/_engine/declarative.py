@@ -843,20 +843,28 @@ class DeclarativePlugin:
 
     def _more_after(self, fr, lens, keep, fits):
         """The frames of the length rule, with those a few bits longer (`length`) whose last word's field says `value`:
-        where `frames` of them at least do, nine of ten of that length, and `plain` of all the frames fit without."""
+        where `frames` of them at least do, nine of ten of that length, and `plain` of all the frames fit without, or
+        `asked` of those say in their first word (`same`) what each of (nearly) all these does."""
         rule = self.spec["frame"]["more_after"]
         size = int(self.spec["word"]["bits"])
         field = next(f for f in self.spec["word"]["fields"] if f["name"] == rule["field"])
         n = lens[keep]
         longer = np.flatnonzero(_lengths_ok(rule["length"], n) & ~fits)
-        if len(longer) < rule["frames"] or fits.mean() < rule["plain"]:
+        if len(longer) < rule["frames"]:
             return fits
-        first = np.asarray(fr.bounds, np.int64).reshape(-1, 2)[keep, 0][longer]
-        last = first + (n[longer] // size - 1) * size
-        w = np.asarray(fr.source.bits[0])[last[:, None] + np.arange(size)].astype(np.int64)
-        said = _field_arr((w << np.arange(size - 1, -1, -1)).sum(1), field["bits"]) == rule["value"]
+        first = np.asarray(fr.bounds, np.int64).reshape(-1, 2)[keep, 0]
+
+        def words(at):
+            w = np.asarray(fr.source.bits[0])[at[:, None] + np.arange(size)].astype(np.int64)
+            return (w << np.arange(size - 1, -1, -1)).sum(1)
+        said = _field_arr(words(first[longer] + (n[longer] // size - 1) * size), field["bits"]) == rule["value"]
         if said.sum() < rule["frames"] or 10 * said.sum() < 9 * len(said):
             return fits
+        if fits.mean() < rule["plain"]:
+            plain, times = np.unique(_field_arr(words(first[fits]), rule["same"]), return_counts=True)
+            same = np.isin(_field_arr(words(first[longer]), rule["same"]), plain[times >= rule["asked"]])
+            if 10 * same.sum() < 9 * len(same):
+                return fits
         fits = fits.copy()
         fits[longer[said]] = True
         return fits

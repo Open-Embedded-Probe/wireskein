@@ -11,7 +11,8 @@ use serde_json::{Map, Value, json};
 
 pub const CHANCE: f64 = 0.3; // a frame's chance to fit
 const ONE_MORE: usize = 3; // frames of one clock more after a NACK, at least, that tell it is the controller's way
-const PLAIN: f64 = 0.2; // the share of the frames of the plain length rule beside them
+const PLAIN: f64 = 0.2; // the share of the frames of the plain length rule beside them ...
+const ASKED: usize = 2; // ... or so many of those to the address of (nearly) each of them
 pub const ABOVE: f64 = 2.0 / 9.0; // the rule's own chance (9n + 1: 2 in 9): the share fitting counted above it
 pub const SOFT: f64 = 0.25; // the side terms weigh this much
 pub const MAX_CLOCK_HZ: f64 = 5e6;
@@ -456,7 +457,8 @@ fn fits(n: usize) -> bool {
 
 /// How many of the frames are of the length rule: 9n or 9n + 1 clocks, or one more after a NACK, where the bus has it
 /// after each NACK it has it after at all (a controller that clocks once more before the STOP: an EEPROM asked again
-/// and again while it writes). Told of `ONE_MORE` such frames, and of a bus that `PLAIN` of the frames tell without.
+/// and again while it writes). Told of `ONE_MORE` such frames, and of a bus that `PLAIN` of the frames tell without, or
+/// `ASKED` to the address asked so.
 fn fitting(frames: &[&&Frame]) -> usize {
     let plain = frames.iter().filter(|f| fits(f.bits.len())).count();
     let more: Vec<bool> = (frames.iter())
@@ -464,7 +466,25 @@ fn fitting(frames: &[&&Frame]) -> usize {
         .map(|f| f.bits[f.bits.len() - 3] == 1)
         .collect();
     let nacked = more.iter().filter(|x| **x).count();
-    let told = nacked >= ONE_MORE && 10 * nacked >= 9 * more.len() && plain as f64 >= PLAIN * frames.len() as f64;
+    if nacked < ONE_MORE || 10 * nacked < 9 * more.len() {
+        return plain;
+    }
+    // (an EEPROM is asked for as long as it writes: many times for each write)
+    let asked = |long: bool| {
+        let of = move |f: &&&&Frame| {
+            if long {
+                f.bits.len() % 9 == 2
+            } else {
+                fits(f.bits.len())
+            }
+        };
+        (frames.iter().filter(of))
+            .filter(|f| f.bits.len() >= 9)
+            .map(|f| &f.bits[..7])
+    };
+    let to = |address: &[u8]| asked(false).filter(|a| *a == address).count() >= ASKED;
+    let same = asked(true).filter(|a| to(a)).count();
+    let told = plain as f64 >= PLAIN * frames.len() as f64 || 10 * same >= 9 * more.len();
     plain + if told { nacked } else { 0 }
 }
 

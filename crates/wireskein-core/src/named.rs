@@ -4,13 +4,17 @@
 //! again sends none, and TCK, TMS, TDI and TDO are nothing else's names. Such a reading is put beside the claims under a verdict of its own, `named`: it is no evidence,
 //! and never stands where the signal says anything surely.
 
-use crate::view::View;
-use crate::{Candidate, Claim, Hints, jtag, spi};
+use crate::view::{Channel, View};
+use crate::{Candidate, Claim, Hints, jtag, spi, swd};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The verdict of a reading by its lines' names.
 pub const NAMED: &str = "named";
+/// A bus's lines by their roles.
+type Bus = BTreeMap<&'static str, String>;
+
+const DEBUGGED: f64 = 0.5; // the score of an SWD's reading that says a debug connector's lines are one's
 const FIT: f64 = 0.9; // the share of its transfers (those not cut) that are whole bytes, at least
 
 const CLOCKS: [&str; 5] = ["SCK", "SCLK", "CLK", "SPICLK", "SCLOCK"];
@@ -113,9 +117,9 @@ fn jtag_role(name: &str) -> Option<(&'static str, String)> {
 }
 
 /// The JTAGs the names tell: role -> line, each with one TCK, one TMS, and TDI or TDO.
-fn jtags(view: &View) -> Vec<BTreeMap<&'static str, String>> {
+fn jtags(channels: &[&Channel]) -> Vec<BTreeMap<&'static str, String>> {
     let mut of: BTreeMap<String, Vec<(&'static str, String)>> = BTreeMap::new();
-    for ch in &view.channels {
+    for ch in channels {
         if let Some((r, bus)) = jtag_role(ch.name) {
             of.entry(bus).or_default().push((r, ch.name.to_string()));
         }
@@ -131,11 +135,11 @@ fn jtags(view: &View) -> Vec<BTreeMap<&'static str, String>> {
 }
 
 /// The buses the names tell: role -> line, each with one clock and a data line, a select where one is named.
-fn buses(view: &View) -> Vec<BTreeMap<&'static str, String>> {
+fn buses(channels: &[&Channel]) -> Vec<BTreeMap<&'static str, String>> {
     let mut of: BTreeMap<String, Vec<(&'static str, &str)>> = BTreeMap::new();
     let latch = |n: &str| role_of(n, |w| LATCHES.contains(&w).then_some("latch"), &[]).is_some();
-    let latched = view.channels.iter().any(|c| latch(c.name));
-    for ch in &view.channels {
+    let latched = channels.iter().any(|c| latch(c.name));
+    for ch in channels {
         if let Some((r, bus)) = role(ch.name).or_else(|| shift_role(ch.name).filter(|_| latched)) {
             of.entry(bus).or_default().push((r, ch.name));
         }
@@ -185,16 +189,20 @@ fn buses(view: &View) -> Vec<BTreeMap<&'static str, String>> {
 }
 
 /// The buses of `protocol` the hints name with each line's role: a clock and a data line at least of an SPI, and of a
-/// JTAG its TMS too.
+/// JTAG its TMS too. (Line by line under `pins`: one bus, so where a role is said of two lines, none.)
 fn given(h: &Hints, protocol: &str) -> Vec<BTreeMap<&'static str, String>> {
     let roles: &[&'static str] = match protocol {
         "jtag" => &["tck", "tms", "tdi", "tdo"],
         _ => &["clk", "cs", "mosi", "miso", "data", "data0", "data1", "data2", "data3"],
     };
-    let pins: BTreeMap<&str, &str> = (h.pins.iter())
+    let said: Vec<(&str, &str)> = (h.pins.iter())
         .filter(|(_, p)| p.protocol.as_deref() == Some(protocol))
         .filter_map(|(l, p)| Some((p.role.as_deref()?, l.as_str())))
         .collect();
+    let mut pins: BTreeMap<&str, &str> = said.iter().copied().collect();
+    if pins.len() < said.len() {
+        pins.clear();
+    }
     let of = (h.buses.iter()).filter(|b| b.protocol == protocol);
     let of = of.map(|b| b.roles.iter().map(|(r, l)| (r.as_str(), l.as_str())).collect());
     of.chain([pins])
@@ -212,27 +220,48 @@ fn given(h: &Hints, protocol: &str) -> Vec<BTreeMap<&'static str, String>> {
 }
 
 /// The buses the hints name line by line and those the lines' names tell (`names: false` in the hints: none of these),
-/// on lines no claim is sure of, in place of what is not sure on them.
+/// on lines no claim is sure of, in place of what is not sure on them. What a hint says of a line goes before its name.
 pub fn add(view: &View, hints: &Value, claims: &mut Vec<Claim>) {
     let h = Hints::from_json(hints);
     let (mut jtags_of, mut buses_of) = (given(&h, "jtag"), given(&h, "spi"));
     if hints["names"] != false {
-        jtags_of.extend(jtags(view));
-        buses_of.extend(buses(view));
+        let lines: Vec<&Channel> = (view.channels.iter()).filter(|c| !h.exclude.contains(c.name)).collect();
+        // (a bus of the hints that says of some of its lines what their names say is no other)
+        let free = |protocol: &str, bus: &Bus| {
+            (h.buses.iter()).all(|b| {
+                let same = |(r, l): (&String, &String)| b.protocol == protocol && bus.get(r.as_str()) == Some(l);
+                b.roles.iter().all(same) || !b.roles.values().any(|l| bus.values().any(|x| x == l))
+            })
+        };
+        let (j, s) = (jtags(&lines), buses(&lines));
+        let j = j.into_iter().filter(|b| free("jtag", b) && !jtags_of.contains(b));
+        let j: Vec<Bus> = j.collect();
+        jtags_of.extend(j);
+        let s = s.into_iter().filter(|b| free("spi", b) && !buses_of.contains(b));
+        let s: Vec<Bus> = s.collect();
+        buses_of.extend(s);
     }
-    let (jtags, buses) = (jtags_of, buses_of);
-    for bus in jtags {
+    for bus in jtags_of {
         let of = |r: &str| bus.get(r).map(|l| l.as_str());
         put(claims, &h, &bus, || {
             jtag::fixed(view, &bus["tck"], &bus["tms"], of("tdi"), of("tdo"))
+                .filter(|_| !debugged(view, &bus["tck"], &bus["tms"]))
         });
     }
-    for bus in buses {
+    for bus in buses_of {
         put(claims, &h, &bus, || spi_of(view, &h, &bus));
     }
 }
 
-/// A reading of a bus's lines put among the claims, where none is sure on them.
+/// Whether two lines read as an SWD's: a debug connector's TCK and TMS are its SWCLK and SWDIO.
+fn debugged(view: &View, tck: &str, tms: &str) -> bool {
+    let lines = view.channels.iter().filter(|c| [tck, tms].contains(&c.name)).cloned();
+    let two = View::new(view.rate, view.n_samples, lines.collect());
+    two.is_ok_and(|v| (swd::candidates(&v).iter()).any(|c| c.score >= DEBUGGED && c.roles["swclk"] == tck))
+}
+
+/// A reading of a bus's lines put among the claims, where none is sure on them. (Two targets of one clock, each with a
+/// select of its own, are two buses of the hints: neither goes for the other.)
 fn put(claims: &mut Vec<Claim>, h: &Hints, bus: &BTreeMap<&'static str, String>, read: impl Fn() -> Option<Candidate>) {
     let lines: BTreeSet<&String> = bus.values().collect();
     let on = |c: &Claim| c.roles.values().any(|l| lines.contains(l));
@@ -240,10 +269,11 @@ fn put(claims: &mut Vec<Claim>, h: &Hints, bus: &BTreeMap<&'static str, String>,
     if claims.iter().any(|c| on(c) && sure(c)) {
         return;
     }
-    let Some(c) = read().filter(|c| h.allows(c)) else {
+    let Some(mut c) = read().filter(|c| h.allows(c)) else {
         return;
     };
-    claims.retain(|c| !on(c));
+    h.order_bits(&mut c);
+    claims.retain(|c| !on(c) || c.verdict == NAMED);
     claims.push(Claim {
         protocol: c.protocol,
         roles: c.roles,
@@ -266,18 +296,32 @@ fn spi_of(view: &View, h: &Hints, bus: &BTreeMap<&'static str, String>) -> Optio
         .map(|(r, l)| (*r, l.as_str()))
         .collect();
     let ls: Vec<&str> = data.iter().map(|d| d.1).collect();
-    let g = h.spi_given().get(&bus["clk"]).copied().unwrap_or_default();
     let cs = bus.get("cs").map(|l| l.as_str());
-    let read = |cs, g| spi::fixed(view, &bus["clk"], cs, &ls, g).filter(whole);
-    // (another bus may clock more while the select is off: at either level then)
+    // (the select's settings before the clock's: another target's may be on it too)
+    let given = h.spi_given();
+    let of = |l: &str| given.get(l).copied().unwrap_or_default();
+    let (own, clock) = (cs.map(of).unwrap_or_default(), of(&bus["clk"]));
+    let g = spi::Given {
+        rise: own.rise.or(clock.rise),
+        cs_active: own.cs_active.or(clock.cs_active),
+        word_bits: own.word_bits.or(clock.word_bits),
+        ..clock
+    };
+    let any = |cs, g| spi::fixed(view, &bus["clk"], cs, &ls, g);
+    let read = |cs, g| any(cs, g).filter(whole);
+    // (another bus may clock more while the select is off: at the low level then, and at the high one where the low one
+    // holds no transfer at all)
     let at = |level| {
         let g = spi::Given {
             cs_active: Some(level),
             ..g
         };
-        read(cs, g).filter(|_| cs.is_some())
+        any(cs, g).filter(|_| cs.is_some())
     };
-    let either = || at(0).or_else(|| at(1)).filter(|_| g.cs_active.is_none());
+    let either = || {
+        let low = at(0).filter(|c| count(c, "frames_whole") > 0.0);
+        low.or_else(|| at(1)).filter(|c| g.cs_active.is_none() && whole(c))
+    };
     // (a select that never moves, or one another way about: the bursts then)
     let mut c = read(cs, g).or_else(either).or_else(|| cs.and_then(|_| read(None, g)))?;
     c.roles.retain(|r, _| !r.starts_with("data"));
@@ -323,8 +367,12 @@ pub fn directions(claims: &mut [Claim]) {
 
 /// Whether a reading's transfers are whole bytes: another bus named alike has none.
 fn whole(c: &Candidate) -> bool {
-    let n = |k: &str| c.evidence.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as f64;
-    n("frames_fit") >= 1.0 && n("frames_fit") >= FIT * n("frames_whole")
+    let fit = count(c, "frames_fit");
+    fit >= 1.0 && fit >= FIT * count(c, "frames_whole")
+}
+
+fn count(c: &Candidate, k: &str) -> f64 {
+    c.evidence.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as f64
 }
 
 #[cfg(test)]
@@ -445,6 +493,85 @@ mod tests {
         assert!(c.iter().all(|c| c.verdict != NAMED));
     }
 
+    /// Bytes sent on (clock, select, data), each `cs` low for its own: 8 clocks of 100 a byte, most significant bit
+    /// first, from `at`.
+    fn sent(clk: &mut Vec<i64>, cs: &mut Vec<i64>, data: &mut Vec<i64>, at: i64, bytes: &[u8]) {
+        cs.push(at - 60);
+        let mut level = 0;
+        for (i, bit) in bytes
+            .iter()
+            .flat_map(|b| (0..8).map(move |k| b >> (7 - k) & 1))
+            .enumerate()
+        {
+            let t = at + 100 * i as i64;
+            if bit != level {
+                data.push(t - 40);
+                level = bit;
+            }
+            clk.extend([t, t + 50]);
+        }
+        let end = at + 800 * bytes.len() as i64;
+        if level == 1 {
+            data.push(end);
+        }
+        cs.push(end + 10);
+    }
+
+    #[test]
+    fn what_a_hint_says_of_a_bus_is_kept_to() {
+        use serde_json::json;
+        let (mut clk, mut a, mut b, mut data) = (vec![], vec![], vec![], vec![]);
+        // (a byte to each: too little for the signal to tell the bus by itself)
+        sent(&mut clk, &mut a, &mut data, 1000, &[0x05]);
+        sent(&mut clk, &mut b, &mut data, 4000, &[0x9F]);
+        let lines = |names: [&'static str; 4]| {
+            let ch = [&clk, &a, &b, &data];
+            let of = |k: usize| Channel::new(names[k], u8::from(k == 1 || k == 2), ch[k]);
+            View::new(1e6, 6000, (0..4).map(of).collect()).unwrap()
+        };
+        let read = |names, hints: Value| -> Vec<Claim> {
+            let mut c = crate::analyze(&lines(names), &hints);
+            c.retain(|c| c.verdict == NAMED);
+            c
+        };
+        let bytes = |c: &Claim, l: &str| -> Vec<String> {
+            let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
+            let all = lay["transfers"].as_array().unwrap().iter();
+            all.filter_map(|t| Some(t[l].as_str()?.to_string())).collect()
+        };
+        let plain = ["D0", "D1", "D2", "D3"];
+        let bus = |cs: &str, params: Value| json!({"protocol": "spi", "pins": {"clk": "D0", "cs": cs, "mosi": "D3"}, "params": params});
+        // two targets on a clock, each with its select
+        let c = read(
+            plain,
+            json!({"names": false, "buses": [bus("D1", json!({})), bus("D2", json!({}))]}),
+        );
+        let mut selects: Vec<&str> = c.iter().map(|c| &c.roles["cs"][..]).collect();
+        selects.sort_unstable();
+        assert_eq!(selects, ["D1", "D2"]);
+        // the order of a word's bits
+        let c = read(
+            plain,
+            json!({"names": false, "buses": [bus("D1", json!({"bit_order": "lsb"}))]}),
+        );
+        assert_eq!(
+            (bytes(&c[0], "D3")[0].as_str(), &c[0].params["bit_order"]),
+            ("a0", &json!("lsb"))
+        );
+        // a line's name says nothing where a hint has said another thing of it, nor on a line left out
+        let named = ["SCK", "CS", "CS_B", "MOSI"];
+        assert_eq!(read(named, Value::Null).len(), 1);
+        let other = json!({"buses": [{"protocol": "spi", "pins": {"clk": "SCK", "cs": "CS_B", "mosi": "MOSI"}}]});
+        let c = read(named, other);
+        assert_eq!((c.len(), &c[0].roles["cs"][..]), (1, "CS_B"));
+        assert!(read(named, json!({"exclude_pins": ["MOSI"]})).is_empty());
+        // (two lines of one role: two buses' pins, not told apart)
+        let pin = |r: &str| json!({"protocol": "spi", "role": r});
+        let two =
+            json!({"names": false, "pins": {"D0": pin("clk"), "D1": pin("cs"), "D2": pin("cs"), "D3": pin("mosi")}});
+        assert!(read(plain, two).is_empty());
+    }
+
     /// A debugger asking one register again and again: DR scans alone, no instruction to tell a JTAG by.
     #[test]
     fn a_jtag_of_one_register_is_read_by_the_names() {
@@ -487,6 +614,7 @@ mod tests {
         let rows = [&tms[6..], &tdi[6..], &tdo[6..]];
         let (clk, l, n) = lines_of(&rows);
         let named = ["TCK", "TMS", "TDI", "TDO"];
+        let l0 = l[0].clone();
         let l = std::iter::once(Channel::new(named[0], 0, &clk))
             .chain((0..3).map(|k| Channel::new(named[k + 1], rows[k][0], &l[k])));
         let c = crate::analyze(&View::new(1e6, n, l.collect()).unwrap(), &Value::Null);
@@ -496,6 +624,18 @@ mod tests {
         assert_eq!(said(1), ("DR".into(), "4f1f0f0f".into()), "{lay}");
         assert_eq!(said(0).0, "IR");
         assert!(read(["TCK", "TMS", "TDI", "TDO"], serde_json::json!({"names": false})).is_empty());
+        // (SWD on a debug connector's lines, its TDI and TDO at rest: no JTAG)
+        let rest = View::new(
+            1e6,
+            n,
+            vec![
+                Channel::new("TCK", 0, &clk),
+                Channel::new("TMS", rows[0][0], &l0),
+                Channel::new("TDI", 1, &[]),
+                Channel::new("TDO", 1, &[]),
+            ],
+        );
+        assert!(crate::analyze(&rest.unwrap(), &Value::Null).is_empty());
         // (named the other way about: TDI's changes are where no bits are shifted)
         assert!(read(["TCK", "TDI", "TMS", "TDO"], Value::Null).is_empty());
     }

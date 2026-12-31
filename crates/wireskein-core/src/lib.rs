@@ -1023,6 +1023,22 @@ impl Hints {
                 == Some("lsb")
     }
 
+    /// An SPI's words read least significant bit first where the hints say so (`lsb_first`).
+    pub fn order_bits(&self, c: &mut Candidate) {
+        if !self.lsb_first(c) {
+            return;
+        }
+        let data: Vec<String> = (c.roles.iter())
+            .filter(|(r, _)| spi::is_data_role(r))
+            .map(|(_, l)| l.clone())
+            .collect();
+        // (a display's words of nine bits are bytes by now: claim::first_bit_dc)
+        let bits = c.params.get("word_bits").filter(|_| !c.params.contains_key("dc"));
+        let word = bits.and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+        c.layers = claim::lsb_first(&c.layers, &data, word);
+        c.params.insert("bit_order".into(), serde_json::json!("lsb"));
+    }
+
     /// Whether a reading keeps to the hints: a protocol asked for, and each of its pins in the protocol and role
     /// named for it (an SPI's data roles: data0, data1 ... answer mosi and miso, and the other way round).
     pub fn allows(&self, c: &Candidate) -> bool {
@@ -1201,19 +1217,7 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
     let mut cands = candidates_of(&kept, &h);
     cands.retain(|c| h.allows(c));
     // an SPI's bit order the hints give: its words read least significant bit first
-    for c in cands.iter_mut().filter(|c| h.lsb_first(c)) {
-        let data: Vec<String> = c
-            .roles
-            .iter()
-            .filter(|(r, _)| spi::is_data_role(r))
-            .map(|(_, l)| l.clone())
-            .collect();
-        // (a display's words of nine bits are bytes by now: claim::first_bit_dc)
-        let bits = c.params.get("word_bits").filter(|_| !c.params.contains_key("dc"));
-        let word = bits.and_then(|v| v.as_u64()).unwrap_or(8) as usize;
-        c.layers = claim::lsb_first(&c.layers, &data, word);
-        c.params.insert("bit_order".into(), serde_json::json!("lsb"));
-    }
+    cands.iter_mut().for_each(|c| h.order_bits(c));
     // an I2C's 10-bit addresses the hints give: its transactions read so
     for c in cands.iter_mut().filter(|c| h.i2c_ten_bit(c)) {
         c.layers = claim::i2c_ten_bit(&c.layers);
