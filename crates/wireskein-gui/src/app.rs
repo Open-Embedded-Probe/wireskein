@@ -2502,6 +2502,9 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
         if c.unsaved.notes {
             ui.label(RichText::new(t("unsaved.notes")).color(pal.alert));
         }
+        if c.unsaved.settings {
+            ui.label(RichText::new(t("unsaved.settings")).color(pal.alert));
+        }
         if c.unsaved.moved {
             ui.label(RichText::new(t("unsaved.moved")).color(pal.alert));
         }

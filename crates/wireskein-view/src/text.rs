@@ -1299,6 +1299,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "メモが追加されていますが、まだファイルに保存されていません。",
     ),
     (
+        "unsaved.settings",
+        "The measurements' setup or limits, or the analysis hints, were changed and not written back.",
+        "測定の設定・上限・下限か、解析のヒントが変更されていますが、まだファイルに保存されていません。",
+    ),
+    (
         "unsaved.moved",
         "A recording captured with it was moved in time, and its file does not have it yet.",
         "同時に取り込んだ記録の位置が変更されていますが、まだファイルに保存されていません。",

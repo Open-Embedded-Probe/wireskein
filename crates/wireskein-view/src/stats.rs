@@ -2222,9 +2222,19 @@ impl Session {
     fn measure_setup_changed(&mut self) {
         self.measures.setup.tidy();
         let entry = self.setup_kept();
+        // which quantities the table shows is a way of looking, as the layout: written with the rest, not asked about
+        let but_shown = |v: Option<&serde_json::Value>| {
+            let mut s: MeasureSetup = v
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            s.lines.values_mut().for_each(|l| l.show = None);
+            s.tidy();
+            s
+        };
         if let Some(d) = self.doc.as_mut()
             && (d.view_measures.is_some() || !self.measures.setup.is_empty())
         {
+            d.settings_dirty |= but_shown(d.view_measures.as_ref()) != but_shown(entry.as_ref());
             d.view_measures = entry;
         }
     }

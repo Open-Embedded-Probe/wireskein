@@ -356,6 +356,7 @@ impl LiveBuild {
             capture_id: None,
             origin: None,
             notes_dirty: false,
+            settings_dirty: false,
             carried: vec![],
             verdicts: vec![],
             derived: vec![],
@@ -364,7 +365,7 @@ impl LiveBuild {
             shown: None,
             active: None,
             disk: None,
-            given: (false, false),
+            given: (false, false, false),
             alignment: None,
         };
         let b = LiveBuild {

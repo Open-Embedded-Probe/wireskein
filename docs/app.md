@@ -353,7 +353,7 @@ These are on the ribbon's *Measure* tab. Their tables and pictures open among th
 - **The first save**: a capture is named after its device and its number in the app (`demo-buses-1.wireskein`). When it asks where, the name offered is one no file has yet.
 - **What goes in**: markers, notes, analysis hints and the channel layout too, so whoever opens it sees it the same way.
 - **With a `.sr`, a VCD or a CSV open**: these cannot hold all that, so saving makes a `.wireskein` of the recording with it (in the desktop app offered beside the file, under its name). That is the recording open from then on. The file you opened stays as it is.
-- **Closing an unsaved recording** asks whether to save it.
+- **Closing an unsaved recording** asks whether to save it. Unsaved means a capture in no file yet, or markers, notes, limits and other measurement settings, or analysis hints changed since the last save. The channel layout and which measurements the table shows are saved with the rest, but not asked about.
 
 ## 7. Tidying a long recording
 

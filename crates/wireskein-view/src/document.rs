@@ -150,13 +150,16 @@ pub struct Document {
     /// notes added and in no file yet: to a recording held in memory (`add_note_held`) and not given back
     /// (`save_markers_bytes`), a capture's, one opened from another format's file
     pub notes_dirty: bool,
+    /// the measurements' setup (limits, levels, buses, items of one's own) or the hints changed by the user and not
+    /// written back (`view_measures`, `view_hints`); not what an opened recording took over from the one before
+    pub settings_dirty: bool,
     /// the file on a disk as it was read or last written here (feature `native`, `Source::Path`): a save that
     /// rewrites it asks first when it is not so any more (`disk_changed`: another tool wrote it since); None: not
     /// known (no check)
     pub disk: Option<DiskStamp>,
-    /// what the last save into the bytes (`save_markers_bytes`) took as given back: changed markers, added notes
-    /// (`unkeep` puts them back when the frontend could not keep the file)
-    pub given: (bool, bool),
+    /// what the last save into the bytes (`save_markers_bytes`) took as given back: changed markers, added notes,
+    /// changed settings (`unkeep` puts them back when the frontend could not keep the file)
+    pub given: (bool, bool, bool),
     /// the hints kept in the file (`view/hints.json`'s: an analyze hints object, wireskein-format §5.6), and the
     /// ones written with the markers at the next save (the session keeps them here as they change)
     pub view_hints: Option<Value>,
@@ -339,6 +342,7 @@ impl Document {
             alignment: None,
             origin: None,
             notes_dirty: false,
+            settings_dirty: false,
             carried: vec![],
             verdicts: vec![],
             derived: vec![],
@@ -347,7 +351,7 @@ impl Document {
             shown: None,
             active: None,
             disk: None,
-            given: (false, false),
+            given: (false, false, false),
             title: title.into(),
             source,
             kind: Some(cap.kind),
@@ -459,17 +463,18 @@ impl Document {
     /// the file (the server refused it: the file changed on its disk). Markers stand for a save of nothing changed
     /// (the layout only), so that it is still asked about.
     pub fn unkeep(&mut self) {
-        let (markers, notes) = self.given;
-        self.markers.dirty |= markers || !notes;
+        let (markers, notes, settings) = self.given;
+        self.markers.dirty |= markers || !(notes || settings);
         self.notes_dirty |= notes;
-        self.given = (false, false);
+        self.settings_dirty |= settings;
+        self.given = (false, false, false);
     }
 
     /// The file last given back is kept at a place of its own (`origin`), under `name` there: a save goes there from
     /// now on.
     pub fn placed(&mut self, origin: String, name: Option<String>) {
         self.origin = Some(origin);
-        self.given = (false, false);
+        self.given = (false, false, false);
         if let (Some(n), Source::Bytes { name, .. }) = (name.filter(|n| !n.is_empty()), &mut self.source) {
             *name = n.clone();
             self.title = n;
@@ -613,6 +618,7 @@ impl Document {
             alignment: None,
             origin: None,
             notes_dirty: false,
+            settings_dirty: false,
             carried: vec![],
             verdicts: vec![],
             derived: vec![],
@@ -621,7 +627,7 @@ impl Document {
             shown: None,
             active: None,
             disk: None,
-            given: (false, false),
+            given: (false, false, false),
         }
     }
 
@@ -1249,7 +1255,7 @@ impl Document {
         )?);
         *bytes = new.clone();
         let file = wireskein_file(name);
-        self.given = (false, self.notes_dirty);
+        self.given = (false, self.notes_dirty, false);
         self.notes_dirty = false;
         Ok((file, new))
     }
@@ -1291,6 +1297,7 @@ impl Document {
         wireskein_io::markers::put_all(path, &refs)?;
         self.disk = DiskStamp::of(path);
         self.markers.dirty = false;
+        self.settings_dirty = false;
         if let Some(l) = layout {
             self.view_layout = Some(l.clone());
         }
@@ -1324,6 +1331,7 @@ impl Document {
             std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, to).map_err(|e| format!("{}: {e}", to.display()))?;
             self.markers.dirty = false;
+            self.settings_dirty = false;
             return Ok(());
         }
         std::fs::copy(path, to).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -1333,6 +1341,7 @@ impl Document {
         let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
         wireskein_io::markers::put_all(to, &refs)?;
         self.markers.dirty = false;
+        self.settings_dirty = false;
         if let Some(l) = layout {
             self.view_layout = Some(l.clone());
         }
@@ -1499,9 +1508,10 @@ impl Document {
         };
         let new = Arc::new(wireskein_io::markers::put_all_bytes(bytes, name, &refs)?);
         *bytes = new.clone();
-        self.given = (self.markers.dirty, self.notes_dirty);
+        self.given = (self.markers.dirty, self.notes_dirty, self.settings_dirty);
         self.markers.dirty = false;
         self.notes_dirty = false;
+        self.settings_dirty = false;
         if let Some(l) = layout {
             self.view_layout = Some(l.clone());
         }

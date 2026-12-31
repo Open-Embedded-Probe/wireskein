@@ -416,6 +416,121 @@ fn limits_kept_in_the_file() {
     assert_eq!(s2.measures.setup, MeasureSetup::default());
 }
 
+/// A limit or a hint changed by the user is asked about before the recording is let go, as a marker is; what a
+/// recording only took over from the one before, and which quantities the table shows, are not. Saved, given back
+/// as not kept, let go.
+#[test]
+fn changed_limits_and_hints_are_unsaved() {
+    use wireskein_view::session::{Answer, Reason};
+    let open = |s: &mut Session, name: &str, bytes: Vec<u8>| {
+        s.apply(Command::OpenBytes {
+            name: name.into(),
+            bytes,
+            part: 0,
+        })
+        .unwrap();
+        run_jobs(s);
+    };
+    let limit = |min: &str| {
+        measure(MeasureCmd::LimitText {
+            line: "g".into(),
+            quantity: Quantity::High,
+            min: min.into(),
+            max: "".into(),
+        })
+    };
+    let hint = || {
+        Command::AddHint(
+            wireskein_view::hints::from_analyze(&serde_json::json!({"reject": [{"protocol": "uart", "lines": ["g"]}]}))
+                .remove(0),
+        )
+    };
+    let mut s = Session::new();
+    s.ask_unsaved = true;
+    open(&mut s, "a.wireskein", bytes_of(&clock_and_glitch()));
+    assert!(s.unsaved().is_none());
+    // what the table shows is a way of looking
+    s.apply(measure(MeasureCmd::Show {
+        line: "clk".into(),
+        quantity: Quantity::Duty,
+        on: false,
+    }))
+    .unwrap();
+    assert!(s.unsaved().is_none());
+    s.apply(limit("10us")).unwrap();
+    let u = s.unsaved().unwrap();
+    assert!(u.settings && !u.markers && !u.notes && !u.capture);
+    // asked about; cancelled, all as it was
+    s.apply(Command::Close).unwrap();
+    assert_eq!(s.confirm().unwrap().reason, Reason::Unsaved);
+    s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+    assert!(s.doc.is_some() && s.unsaved().is_some());
+    // saved: no longer; not kept by the frontend: again, and no marker is said to have changed
+    let Outcome::File { bytes, .. } = s.apply(Command::SaveMarkers).unwrap() else {
+        panic!("no file")
+    };
+    assert!(s.unsaved().is_none());
+    s.doc.as_mut().unwrap().unkeep();
+    let u = s.unsaved().unwrap();
+    assert!(u.settings && !u.markers);
+    s.apply(Command::SaveMarkers).unwrap();
+    // the same limit again changes nothing; another does
+    s.apply(limit("10us")).unwrap();
+    assert!(s.unsaved().is_none());
+    s.apply(limit("20us")).unwrap();
+    assert!(s.unsaved().unwrap().settings);
+    // the question's own save
+    s.apply(Command::Close).unwrap();
+    let r = s.apply(Command::Unsaved(Answer::Save { path: None })).unwrap();
+    assert!(matches!(r, Outcome::File { .. }) && s.doc.is_none());
+
+    // opened with limits in its file, and another of the same lines after it: nothing was changed here
+    let mut s = Session::new();
+    s.ask_unsaved = true;
+    open(&mut s, "a.wireskein", bytes.to_vec());
+    assert!(!s.measures.setup.is_empty() && s.unsaved().is_none());
+    open(&mut s, "b.wireskein", bytes_of(&clock_and_glitch()));
+    assert!(!s.measures.setup.is_empty() && s.unsaved().is_none());
+    // a hint, let go
+    s.apply(hint()).unwrap();
+    assert!(s.unsaved().unwrap().settings);
+    s.apply(Command::Close).unwrap();
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert!(s.doc.is_none());
+}
+
+/// A file read again from its disk keeps the setup the user changed: nothing to ask, and still unsaved after it.
+#[cfg(feature = "native")]
+#[test]
+fn a_reload_keeps_the_limits_and_does_not_ask_about_them() {
+    let dir = std::env::temp_dir().join(format!("wireskein-view-settings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &clock_and_glitch(), &[]).unwrap();
+    let mut s = Session::new();
+    s.ask_unsaved = true;
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(measure(MeasureCmd::LimitText {
+        line: "g".into(),
+        quantity: Quantity::High,
+        min: "10us".into(),
+        max: "".into(),
+    }))
+    .unwrap();
+    let setup = s.measures.setup.clone();
+    s.apply(Command::Reload).unwrap();
+    assert!(s.confirm().is_none());
+    assert_eq!(s.measures.setup, setup);
+    assert!(s.unsaved().unwrap().settings);
+    s.apply(Command::SaveMarkers).unwrap();
+    assert!(s.unsaved().is_none());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// clk rises at 50 + 100 k and falls at 100 k (k ≥ 1) over 1000 ticks; d changes at 120, 140, 250, 330.
 fn clock_and_data() -> wireskein_io::Capture {
     let clk: Vec<Tick> = (0..20).map(|k| 50 + 50 * k).collect();

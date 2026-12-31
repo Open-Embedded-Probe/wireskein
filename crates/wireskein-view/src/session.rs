@@ -119,8 +119,21 @@ pub struct Unsaved {
     pub markers: bool,
     /// notes added and in no file yet (`Document::add_note_held`)
     pub notes: bool,
+    /// the measurements' setup or the hints changed and not written back (`Document::settings_dirty`)
+    pub settings: bool,
     /// one captured with it moved in time, and its file does not have it yet (`Document::beside_moved`)
     pub moved: bool,
+}
+
+impl Unsaved {
+    /// Something only a WireSkein file can hold.
+    fn wants_wireskein(&self) -> bool {
+        self.markers || self.notes || self.settings || self.moved
+    }
+    /// The settings and nothing else: the session keeps them over the same file read again.
+    fn settings_alone(&self) -> bool {
+        self.settings && !(self.capture || self.markers || self.notes || self.moved)
+    }
 }
 
 /// What waits for the answer about an unsaved recording.
@@ -2049,14 +2062,16 @@ impl Session {
         };
         let markers = keeps && d.markers.dirty;
         let notes = keeps && d.notes_dirty;
+        let settings = keeps && d.settings_dirty;
         let moved = d.beside_moved();
-        (capture || markers || notes || moved).then(|| Unsaved {
+        (capture || markers || notes || settings || moved).then(|| Unsaved {
             title: d.title.clone(),
             capture,
             new_file: self.asks_path(),
             other_format: !capture && !d.in_wireskein(),
             markers,
             notes,
+            settings,
             moved,
         })
     }
@@ -2281,19 +2296,14 @@ impl Session {
                 let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
                 // (another format would let the markers and notes go: said, and still asked)
                 let kind = crate::document::kind_by_name(std::path::Path::new(p.trim()));
-                if (c.unsaved.markers || c.unsaved.notes || c.unsaved.moved) && kind != wireskein_io::Kind::WireSkein {
+                if c.unsaved.wants_wireskein() && kind != wireskein_io::Kind::WireSkein {
                     return Err(crate::text::tr("save.cannot_hold", self.lang).into());
                 }
                 self.save_captured(p.trim())?;
             }
             Answer::Save { .. } => {
                 // (a capture's: a cut held in memory, given as a file)
-                if c.unsaved.markers
-                    || c.unsaved.notes
-                    || c.unsaved.moved
-                    || c.unsaved.capture
-                    || c.reason == Reason::Changed
-                {
+                if c.unsaved.wants_wireskein() || c.unsaved.capture || c.reason == Reason::Changed {
                     match self.save_markers(false)? {
                         Some(o) => saved = o,
                         None => {
@@ -2441,6 +2451,7 @@ impl Session {
             other_format: false,
             markers: d.markers.dirty,
             notes: d.notes_dirty,
+            settings: d.settings_dirty,
             moved: d.beside_moved(),
         });
         self.confirm = Some(Confirm {
@@ -3025,6 +3036,8 @@ impl Session {
         // the one before when the channels are the same, else a fresh one; a frontend may put its own (the user's
         // settings) over a fresh one (`layout_from_file`)
         let again = self.doc.as_ref().is_some_and(|d| d.same_file(&doc));
+        // (the setup and the hints stay as the user left them, so what of them is unsaved stays so)
+        doc.settings_dirty |= again && self.doc.as_ref().is_some_and(|d| d.settings_dirty);
         let kept = doc
             .view_layout
             .as_ref()
@@ -3368,7 +3381,9 @@ impl Session {
     /// The hints changed: kept with the recording (written with its markers), the part read again.
     pub(crate) fn hints_changed(&mut self) -> Result<(), String> {
         let entry = self.hints_entry();
+        let none = self.hints.is_empty();
         let d = self.doc_mut()?;
+        d.settings_dirty |= d.view_hints.as_ref().map_or(!none, |h| *h != entry);
         d.view_hints = Some(entry);
         self.decode_manual()
     }
@@ -3923,6 +3938,7 @@ impl Session {
                     other_format: false,
                     markers: false,
                     notes: false,
+                    settings: false,
                     moved: false,
                 },
                 then: match cmd {
@@ -3936,6 +3952,7 @@ impl Session {
         if self.ask_unsaved
             && self.lets_go(&cmd)
             && let Some(u) = self.unsaved()
+            && !(matches!(cmd, C::Reload) && u.settings_alone())
         {
             // asked first (`confirm`); the command waits for the answer
             self.confirm = Some(Confirm {

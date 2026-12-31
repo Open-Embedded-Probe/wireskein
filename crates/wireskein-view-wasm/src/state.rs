@@ -683,7 +683,7 @@ pub fn state(s: &Session) -> Value {
         "reference": reference(s),
         "beside": beside(s),
         "edits": edits(s),
-        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes, "moved": u.moved})),
+        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes, "settings": u.settings, "moved": u.moved})),
         // something would be lost by closing: what is unsaved, or a capture under way
         "at_stake": s.at_stake(),
         "confirm": s.confirm().map(|c| {
@@ -701,6 +701,7 @@ pub fn state(s: &Session) -> Value {
                 "other_format": c.unsaved.other_format,
                 "markers": c.unsaved.markers,
                 "notes": c.unsaved.notes,
+                "settings": c.unsaved.settings,
                 "moved": c.unsaved.moved,
                 "cancel": c.can_cancel(),
                 "then": match &c.then {
