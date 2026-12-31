@@ -6,6 +6,11 @@ name: Release
 # wheels and the sdist. The same web app goes on GitHub Pages (build.yml's `pages`: the latest only), for a release
 # that is not a pre-release (a beta leaves the site as it is).
 # An app unchanged since the last release is released again under the new version.
+#
+# Actions other than GitHub's own (actions/*) are pinned, in every workflow, to the commit of the version in the
+# comment behind it: a tag moved later runs nothing here. To update one, take the new version's commit
+# (`git ls-remote https://github.com/OWNER/REPO 'refs/tags/vX.Y.Z*'`; the line ending in ^{} where there is one) and
+# change the commit and the comment in every workflow that uses it.
 
 on:
   workflow_dispatch:
@@ -49,7 +54,7 @@ jobs:
           python-version-file: ".python-version"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2   # no floating major tag since v8: the full version
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
 
       - name: Run release preparation
         id: prepare
@@ -185,7 +190,7 @@ jobs:
           ls -l
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5   # v3.1.1
         with:
           tag_name: "v${{ needs.prepare.outputs.version }}"
           body_path: release_body.md
@@ -217,4 +222,4 @@ jobs:
           path: dist
 
       - name: Publish to PyPI (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086   # v1.14.3
