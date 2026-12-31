@@ -537,7 +537,7 @@ pub struct App {
     config_saved: Instant,
     workers: Option<Workers>,
     /// capture tasks on threads of their own (None: run in the frame, the tests)
-    capture_threads: Option<crate::capture::CaptureThreads>,
+    pub(crate) capture_threads: Option<crate::capture::CaptureThreads>,
     /// the tabs, in order: the one in front holds nothing (it is `s`, `dock`, `opening` and the per-tab parts of
     /// `u`), the others are parked (`tabs`)
     pub tabs: Vec<crate::tabs::TabSlot>,
