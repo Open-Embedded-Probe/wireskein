@@ -171,7 +171,7 @@ jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' 
 1. `wireskein summary FILE`（MCP `summarize_file`）。まず `complete` を確かめます。データ欠落は失敗です（§4.3）。
 2. 期待したバスがすべてあり、確定しているなら 4 へ。足りないか `ambiguous` なら 3 へ。
 3. 絞り込みます。`--hint` でプロトコル、ボーレートやモードを伝えるか（`{"pins": {"TX": {"protocol": "uart", "baud": 115200}}}`）、配線がわかっていれば `decode --spec` で役割をそのまま指定します。`quality.undersampled` にそのバスがあれば、サンプリングレートが足りません。必要なレート（`least_rate_hz`、`best_rate_hz`）を伝えて取り込み直します（§3.3）。ヒントでは直りません。
-4. 中身を読みます。要約が指す所（`errors`、`unread`）を、`read_items`（または `analyze --select ... --window ...`）でページ単位に読みます。
+4. 中身を読みます。要約が指す所（まず `findings`、次に `errors`、`unread`）を、`read_items`（または `analyze --select ... --window ...`）でページ単位に読みます。
 5. 報告します。バスとその設定、通信の内容、各所見とその時刻、読めなかったもの（§4.4）。デスクトップアプリがあれば所見ごとにマーカーを付け（`gui_marker`、名前付き、`line` に該当するチャンネル）、人がそこへ飛べるようにします。コマンドラインでは `wireskein note FILE TEXT` で記録に残せます。
 
 バスを運ばないチャンネル（イネーブル、割り込み、PWM）は、`states FILE --pin P`（レベルと波形を 1 行ずつ）か `survey` で見ます。

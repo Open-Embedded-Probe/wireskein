@@ -141,7 +141,7 @@ The **rate and length** the app chooses from the device and the channels taken. 
 
 What *automatic* does depends on the kind of device.
 
-- **One that sends its samples over USB as it takes them** (an FX2, an OEP probe that streams) loses data more easily the nearer it is to its fastest. It takes at most half of the fastest these channels allow, and goes on **until you stop it**. An FX2 with 8 channels: 12 MS/s; with `D8` or above taken: 6 MS/s.
+- **One that sends its samples over USB as it takes them** (an FX2, an OEP probe that streams) loses data more easily the nearer it is to its fastest. It takes at most half of the fastest these channels allow, and goes on **until you stop it**. An FX2 with 8 channels: 12 MS/s; with `D8` or above taken: 6 MS/s. Only through sigrok-cli on Windows it does not go on: one capture of a set length.
 - **One that keeps them in its own memory** takes once, until its memory is full (10 seconds at most).
 - After a capture that lost data, the rate stays under the one it was lost at.
 
@@ -172,7 +172,7 @@ Settings you use often can be kept as a named preset (*Presets*), the buses and 
 Two devices or more can be captured together, for example to see a board's current beside its buses (in the desktop app only).
 
 1. Choose the device to take along, set it up, and keep it under a name in *Presets*.
-2. Choose the device you mainly look at, set it up, and give a `.wireskein` file in *Write to* (*All settings…*, *More settings*).
+2. Choose the device you mainly look at, set it up, and give a `.wireskein` file in *Write to* (*All settings…*, *More settings*). Each capture is a file of its own: when the name is taken, the next is `run-2.wireskein`, `run-3.wireskein`, and so on.
 3. Below it, in *At the same time*, tick the preset of step 1, and capture.
 
 Each device gets a file of its own: with `run.wireskein`, a PPK2's is `run.ppk2.wireskein` beside it. At the end the main device's recording opens, and under it, on the same time axis, every recording captured with it, however many. Each has a band with its name (its header), and zooming and the cursors work across all of them.

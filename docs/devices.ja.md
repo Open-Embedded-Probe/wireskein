@@ -96,7 +96,7 @@ Python からは、どの Rust ドライバーも `wireskein_core.capture_source
 - デスクトップアプリでは、「設定」→「デバイス」で、パスと名前（既定はファイル名）を入れて「追加」します。
 - または、ツールのファイル `<config>/wireskein/sigrok-cli.json`（`WIRESKEIN_CONFIG_DIR` やポータブル版の `wireskein-config` があればその中）（アプリが書き込むもの: `{"tools": [{"name": "u3", "path": "/opt/U3LogicAnalyzer/u3logicanalyzer-cli"}]}`）か、`WIRESKEIN_SIGROK_CLI`（PATH と同じ区切り文字で並べ、それぞれ `NAME=PATH` か `PATH`）で指定します。
 
-コマンドライン、Python、アプリはどれも同じツールの設定を読みます。`--list`（とアプリのデバイス一覧）は、それぞれのツールでスキャンし、見つかったデバイスは `sigrok:SPEC?cli=NAME` になります。ソースは `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]` で、`cli` がなければ、ドライバー一覧（`-L`）に DRIVER を含む最初のツールを使います。デバイスの能力は `-d DRIVER --show` から読みます（チャンネル、サンプリングレート、トリガー、プリトリガーのための capture ratio、`--threshold` のための `voltage_threshold` の段階）。取り込みはワンショットです（`--samples N`）。要求より少ないサンプルしか届かなければデータ欠落（取り込みは失敗し、届いた分は残す）になり、来ないトリガーはタイムアウトになります。取り込みの `meta.probe` にはツールの名前（`sigrok_cli`）とコマンドラインを記録し、ホストのパスは記録しません。
+コマンドライン、Python、アプリはどれも同じツールの設定を読みます。`--list`（とアプリのデバイス一覧）は、それぞれのツールでスキャンし、見つかったデバイスは `sigrok:SPEC?cli=NAME` になります。ソースは `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]` で、`cli` がなければ、ドライバー一覧（`-L`）に DRIVER を含む最初のツールを使います。デバイスの能力は `-d DRIVER --show` から読みます（チャンネル、サンプリングレート、トリガー、プリトリガーのための capture ratio、`--threshold` のための `voltage_threshold` の段階）。取り込みはワンショット（`--samples N`）です。取りながら送り続ける機材では、Linux と macOS に限り、ストリーミング（`--mode stream --duration T`）もできます。要求より少ないサンプルしか届かなければデータ欠落（取り込みは失敗し、届いた分は残す）になり、来ないトリガーはタイムアウトになります。取り込みの `meta.probe` にはツールの名前（`sigrok_cli`）とコマンドラインを記録し、ホストのパスは記録しません。
 
 デバイスについての注意: fx2lafw はボードを開くたびにファームウェアを転送し、ボードは別の USB アドレスで再接続されます（`conn=` が変わる）。ボードを 1 枚だけ接続している場合は、ソースに `conn` を付けないでおいてください。Kingst LA2016 には 0.5.2 より新しい libsigrok（その `kingst-la2016` ドライバー）と、メーカーのアプリケーションから取り出したファームウェアが必要です。古い sigrok-cli では認識されません。
 

@@ -45,7 +45,7 @@ The run is a directory, with each capture in a separate file, so that if the tes
 
 Each element of `checks` is an object `{"kind": ..., ...}`. `kind` is one of `becomes`, `square`, `level`, `starts`, `ends`, `only_moving`, `pulses`, `i2c`, `spi`, `qspi`, `uart`, `rs485`, `can`, `voltage`, `phase`, `skew`, `dead_time`, `i2c_timing`, `rgb_led`, `onewire`, `ir`, `lin`, `i2s`, `spdif`, `quadrature`, `sd_spi`, `protocol`. The keys and meaning of each check are in [Testing with captures](capture-test-guide.md) §4 (the functions of the same names in Python's `wireskein.runlog` build these objects).
 
-A key left out of a check takes the default of its builder (the function of the same name in `wireskein.runlog`): `{"kind": "square", "pin": "PA1", "freq_hz": 1000}` is judged as `square("PA1", 1000)` is, `freq_rel` 0.02 and so on. A key the builder cannot go without (`pin`, `freq_hz` here) must be given. So a run written by another tool, and `wireskein verify CAPTURE --checks`, need name only what they mean. A key the check does not take (`txt` for `text`), or a needed one left out, makes it `ng` and the reason says which: a part of a check is never left out in silence. `note` is free for a remark of your own, and read by nobody.
+A key left out of a check takes the default of its builder (the function of the same name in `wireskein.runlog`): `{"kind": "square", "pin": "PA1", "freq_hz": 1000}` is judged as `square("PA1", 1000)` is, `freq_rel` 0.02 and so on. A key the builder cannot go without (`pin`, `freq_hz` here) must be given. So a run written by another tool, and `wireskein verify CAPTURE --checks`, need name only what they mean. A key the check does not take (`txt` for `text`), or a needed one left out, makes it `ng` and the reason says which: a part of a check is never left out in silence. So is a value of another kind than the key takes (`"1000"` for `1000`, a `mode` of 4): the reason names the key and what it takes. `note` is free for a remark of your own, and read by nobody.
 
 Names of the values a check compares (one rule for every check):
 
@@ -81,6 +81,7 @@ Code on the probe may keep a log on its own clock (oep-probe-arduino's `OepProbe
 - A capture's boot is read from `meta.boot_id`, `meta.probe.boot_id`, or the `boot_id` of `meta.probe.clock`; `Recorder.capture(..., boot_id=...)` puts it in.
 - What the probe dropped of its lines (its buffer overflowed, marks skipped) becomes a `src: "lost"` line, and verification gives a `probe_log` `ng`: which segments are right is not known.
 - `Recorder.close()` also copies the probe's lines into each capture file's markers (`by: "probe-log"`, [file format](wireskein-format.md) §5.2), so a viewer shows them on the waveform.
+- `run.json` is written by `close()` only. A `Recorder` begun in a directory that holds an earlier run renames that one's log to `run.json.old`, so a run that ends before its `close()` is reported as having no `run.json`, not judged by the earlier one.
 - Expectations for a segment of the probe's lines are given with `Recorder.expect(path, [checks...])`.
 - **The host's headings on the probe's clock.** `Recorder.use_clock(clock, probe=...)` (or `clock=` / `probe=` of `section()` and `heading()`) reads the probe's clock (OEP core §7.7: oep-client-python's `Host.clock`) at each heading and writes it with `probe_ns` (the probe's reading), `boot_id` and `probe`, and `host_ns` the host time the reading stands for (the midpoint of the round trip). So a section the host opens and closes, changing the condition inside it (an op on the probe, a command over the console), is cut out of one long capture as above. The reading is exact on the probe's clock, and the probe handles what the host sends after it later, so the line has no `uncertainty_ns`. A clock that cannot be read leaves the heading without `probe_ns` and adds a `src: "lost"` line (`probe_log` `ng`): the section's bounds are not known.
 
@@ -106,7 +107,7 @@ Statuses:
 | --- | --- | --- |
 | `ok` | As expected | No |
 | `ng` | Differs from the expectation; also no segment, no capture, or lost data | Yes |
-| `unchecked` | Could not be checked (pin not in the capture, no voltage conversion, etc.) | **Yes** (No with `--allow-unchecked`) |
+| `unchecked` | Could not be checked (pin not in the capture, no voltage conversion, a limit on something the capture never shows, etc.) | **Yes** (No with `--allow-unchecked`) |
 | `measured` | Requested as measured only (`uart(baud=None)` etc.). Returns the measured value | No |
 
 - `unchecked` fails by default because most such cases are mistakes in the test or missing wiring or capture.

@@ -2,7 +2,7 @@
 
 [日本語](device-report.ja.md)
 
-Most devices WireSkein supports are tested against stand-ins made from their makers' documents. Not every model could be tried for real. If yours does not work, please send a **report**: a file with what WireSkein and the device said to each other. With it the cause can be found and put right by someone who does not have the device.
+Only OEP probes and FX2 boards have been tried for real with WireSkein. The other devices it supports are tested against stand-ins, made from their makers' documents for the most part. If yours does not work, please send a **report**: a file with what WireSkein and the device said to each other. With it the cause can be found and put right by someone who does not have the device.
 
 ## 1. What to do
 

@@ -14,7 +14,7 @@ The full reference of every option is [the command line and the Python API](inte
 
 | | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
-| What it is | The Python package's command (`pip install wireskein`; also `python -m wireskein`) | One binary in Rust, no Python (an archive per platform on each GitHub release: `wireskein-rs-VERSION-TARGET.tar.gz`, `.zip` on Windows, with `wireskein-gui` beside it) |
+| What it is | The Python package's command (`pip install wireskein`; also `python -m wireskein`) | One binary in Rust, no Python (an archive per platform on each GitHub release: `wireskein-VERSION-TARGET-portable.tar.gz`, `.zip` on Windows, with `wireskein-gui` beside it) |
 | Engine | The same Rust core, built into the wheel (`WIRESKEIN_ENGINE=python` for Python's) | The Rust core |
 | Output | The same stdout, stderr and exit codes for every subcommand both have (compared in tests/test_rust_cli.py) | |
 | Only here | `gui` (the web app in the browser), Python's API, `oep:` through oep-client-python (a broker, ...) | Nothing to install but the file |
@@ -108,7 +108,7 @@ The line says where it differs and how, and the exit code is 1: that is all a sc
 | `oep:oep://UNIT_ID` (or `?via=usb`, `cdc`, `net`, `tcp:HOST:PORT`, `tty:PATH`; or a serial port, `tcp://HOST:PORT`) | An OEP probe | The probe's channel names (`GPIO47`) or its ports' line labels (`x035.scl`) |
 | `sigrok:DRIVER` (`fx2lafw`, `dreamsourcelab-dslogic`, ...) | A device sigrok-cli supports | sigrok's names (`D0`, `A0`; an analog line in `--channels` or by `--analog`) |
 | `saleae:` or `saleae:SERIAL` | A Saleae Logic 8, Pro 8 or Pro 16 through Logic 2 with its automation server on, or a Logic MSO through the server alone ([how](devices.md#7-saleae-through-its-automation-server)) | `D0` ..., and `A0` ... by `--analog` |
-| `scope:HOST`, `scope:usb`, `scope:HOST?read=held` | An oscilloscope on the network or on USB, of seven makers ([how](devices.md#8-oscilloscopes-on-the-network-or-on-usb)) | `CH1` ... by `--analog`, and `D0` ... |
+| `scope:HOST`, `scope:usb`, `scope:HOST?read=held` | An oscilloscope on the network or on USB, of eight makers ([how](devices.md#8-oscilloscopes-on-the-network-or-on-usb)) | `CH1` ... by `--analog`, and `D0` ... |
 | `picoscope:`, `picoscope:SERIAL?A=2` | A PicoScope, through PicoSDK ([how](devices.md#9-picoscope-through-picosdk)) | `A` ... by `--analog`, and `D0` ... on an MSO |
 | `digilent:`, `digilent:SERIAL?CH1=2.5` | An Analog Discovery, Digital Discovery or ADP of Digilent, through WaveForms ([how](devices.md#10-digilent-through-waveforms)) | `D0` ..., and `CH1` ... by `--analog` |
 | `ikalogic:`, `ikalogic:SERIAL?at=HOST:PORT` | An SP209, SP259, SP1000G or SQ analyzer of Ikalogic, through ScanaStudio 6 ([how](devices.md#11-ikalogic-through-scanastudio)) | `CH1` ... |
@@ -254,7 +254,7 @@ wireskein analyze buses.wireskein --hint saved                                  
 
 A bus is written as `decode` takes it (§4.3); the rest of what a hint can say is JSON ([analysis format](analysis-format.md) §4.1). `--hint saved` takes the hints the recording keeps (`view/hints.json`): those given in the GUI ("not this reading", "these lines are one bus") are used on the command line as they were there (§11.2).
 
-A line named in a hint is read as the hint says or not at all. When nothing was read that way, a `note:` on stderr says so (`no uart read on TX (9600 baud)`): leave the hint out to see what the line holds.
+A line named in a hint is read as the hint says or not at all. When nothing was read that way, a `note:` on stderr says so (`no uart read on TX (data, 9600 baud)`): leave the hint out to see what the line holds.
 
 ### 4.3 decode: the buses you name
 

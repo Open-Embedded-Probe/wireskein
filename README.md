@@ -173,7 +173,7 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | `meter:NAME@PORT` | A multimeter, bench supply or electronic load on a serial port, one of those known or described in a file of yours ([devices](docs/devices.md) §13) | `Voltage`, `Current` and so on |
 | `readings:tcp:HOST:PORT`, `readings:-` | What a program of yours sends as lines of JSON, over TCP or by standard input ([extending](docs/extending.md) §7) | the lines it names |
 
-Most of these were tested against stand-ins made from the makers' documents, not on every real model. If yours does not work, `--report report.zip` writes down what it and WireSkein said to each other: [send that](docs/device-report.md), and it can be put right without the device.
+Only OEP probes and FX2 boards have been tried for real; the others were tested against stand-ins, made from the makers' documents for the most part. If yours does not work, `--report report.zip` writes down what it and WireSkein said to each other: [send that](docs/device-report.md), and it can be put right without the device.
 
 `--channels` names each logic channel (`NAME=ID`). On an OEP probe with capture format 1, a line that needs less than every sample can be reduced over intervals of D samples, written after the id as `MODE:D`: `CLK=6/sample:4` every 4th sample (`bits` with step 4 in the file), `CS=5/any_low:8` 0 for each 8 samples that held a 0 (`any_low`; `any_high` the other way), `EN=7/change_latch:64` per 64 samples its last level and whether it changed (`change_latch`) ([file format](docs/wireskein-format.md) §4.5). The checks answer only what a reduction makes sure (a count of pulses as a lower bound, a level read at the reduced level unchecked). `--glitch-filter NS` has the probe drop pulses shorter than NS on every logic line, for a steadier reading; the width it used is kept (`meta.probe.glitch_filter_ns`), and spikes under it are not judged ([capture-test-guide](docs/capture-test-guide.md) §4.11). `capture` prints the bytes the probe sent against what the setting makes of them (`data:`, kept in `meta.probe.data`), and a stream's bytes a second (`data rate:`, `meta.probe.data_rate`). `--mode stream --duration 2s` streams logic channels for longer than the probe's memory; if the probe drops data, `--on-loss stop` (the default) stops there and `--on-loss continue` goes on, and either way what was taken is kept but the capture fails (`INCOMPLETE`, exit 1; the file says `complete: false`). With `--analog`, a stream takes the analog channels too (both tracks started in one group; analog alone works too), each part holding the analog samples of its time. `--mode repeat --segments 20` takes 20 acquisitions of `--samples` into one file (OEP repeat), each read and released as it finishes, so more than the probe holds; with `--trigger` each starts on its own trigger (rearm) and the file is `layout: segments`, each part its own trigger and time (the viewer switches them as tabs); without, they run on as a timeline. `--analog NAME=ID[@FRONTEND],...` adds analog channels (`--analog-rate`, `--analog-samples`; by default as long as the logic capture). On an OEP probe, logic and analog are started together (capture-group); each analog channel keeps its own rate and start (the probe's estimate, with its uncertainty), raw values, input range, reference and the probe's factory calibration. With `--trigger` every track is cut on the one event (OEP capture §4.4's trigger source), each keeping its own pretrigger. An analog line can be the trigger too: `--trigger VDD:fall:2.9` (crossing down through 2.9 V) or `VDD:low:2.9` (staying below it); the event's time and uncertainty go to `meta.probe`. With sigrok, analog ids ride at the device's one rate.
 
@@ -194,7 +194,8 @@ without it, or for another host name, are refused. For a bench machine, forward 
 below the directory given. Served this way, the app does more than it can from a static host:
 
 - **Save writes back in place.** Markers, notes and the channel layout are written into the file it was opened from
-  (the server writes a temporary file beside it and renames it over the old one); elsewhere a save is a download.
+  (the server writes a temporary file beside it and renames it over the old one); elsewhere Chrome and Edge
+  write back to the file you opened, and other browsers download.
 - **Runs.** A run's directory opens as a run: its captures, its verification (made by the server with
   `wireskein verify`'s engine, in the background: the run panel shows its progress a section at a time, as the
   desktop app does), its sections as bands with OK / NG on the time axis, and the run panel (results, the next NG,
@@ -229,7 +230,9 @@ artifact `gui-bench-<run id>`; `python bench/gui_compare.py OLD_DIR NEW_DIR` com
 It is in each release's installers and portable archive, beside `wireskein-rs`. How to use it is in
 [Using the app](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/app.md), and a first walk through it in [Your first logic analyzer](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/tutorial.md). In short:
 
-- **Capture** from OEP probes, from the devices sigrok-cli supports, or from the demo device with no hardware. The
+- **Capture** from OEP probes, the devices sigrok-cli supports, Saleae, oscilloscopes on the network or on USB, PicoScope,
+  Digilent, Ikalogic and more ([the devices](docs/tutorial.md#31-the-devices-you-can-use)), or from the demo device with no
+  hardware. The
   settings are made from what the device opened can do. The waveform is drawn while it captures; a loss of data is
   shown as a failure, and what came is kept.
 - **Read**: buses are found by themselves, with how sure that is, why something could not be read, and the rate it would
@@ -283,7 +286,7 @@ each), a claim corrected and read again with its hints, terminals of the text re
 (JSON) and its annotations kept in the file, the command palette and keys, English and Japanese; exports are downloads (a
 list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
 file picker, a drop on the window or a URL; nothing reads a path. Served by `wireskein gui` it saves a recording back
-in place and opens test runs (above); from a static host a save is a download and runs stay in the desktop app.
+in place and opens test runs (above); from a static host Chrome and Edge write back to the file you opened, other browsers download, and runs stay in the desktop app.
 It captures from OEP probes on USB, over WebUSB, in a browser that has it (Chrome and Edge on a computer): *Add a USB
 probe…* once, and the probe is in the device list from then on. The page has to be served over HTTPS or from this
 computer (localhost). The probe's own serial port, TCP and sigrok's devices are the desktop app's, and the demo
@@ -460,7 +463,7 @@ Releases use GitHub Actions, the same way as pytest-embedded-arduino-cli.
 
 1. Update the `## Unreleased` section of `CHANGELOG.md`.
 2. Run the `Release` workflow manually and enter the version (`X.Y.Z`).
-3. The workflow does the rest. It updates the version in `pyproject.toml`, `src/wireskein/__init__.py` and the Rust crates, moves the changelog entries under the new version, runs the tests, commits, tags `v<version>`, then builds from the tag (`build.yml`: the wheels for five platforms and the sdist, the app's installers and portable archives by packaging/package.py with cargo-packager, checked for what they hold), creates a GitHub Release with them, and publishes the wheels and the sdist to PyPI. Nothing built is kept in git.
+3. The workflow does the rest. It updates the version in `pyproject.toml`, `src/wireskein/__init__.py` and the Rust crates, moves the changelog entries under the new version, runs the tests, commits, tags `v<version>`, then builds from the tag (`build.yml`: the wheels for four platforms and the sdist, the app's installers and portable archives by packaging/package.py with cargo-packager, checked for what they hold), creates a GitHub Release with them, and publishes the wheels and the sdist to PyPI. Nothing built is kept in git.
 
 PyPI publishing uses Trusted Publishing.
 

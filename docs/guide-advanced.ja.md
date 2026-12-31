@@ -14,7 +14,7 @@ GUI は入口です。取り込みデータに何が入っているかを見せ�
 
 | | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
-| 何か | Python パッケージのコマンド（`pip install wireskein`。`python -m wireskein` でも可） | Rust だけで書いた 1 つの実行ファイル。Python は不要（GitHub の各リリースにプラットフォームごとのアーカイブ `wireskein-rs-VERSION-TARGET.tar.gz`、Windows は `.zip`。`wireskein-gui` も同梱） |
+| 何か | Python パッケージのコマンド（`pip install wireskein`。`python -m wireskein` でも可） | Rust だけで書いた 1 つの実行ファイル。Python は不要（GitHub の各リリースにプラットフォームごとのアーカイブ `wireskein-VERSION-TARGET-portable.tar.gz`、Windows は `.zip`。`wireskein-gui` も同梱） |
 | エンジン | wheel に組み込んだ同じ Rust コア（`WIRESKEIN_ENGINE=python` で Python 版） | Rust コア |
 | 出力 | 両方にあるサブコマンドでは、標準出力・標準エラー出力・終了コードが同じです（tests/test_rust_cli.py で比べています） | |
 | こちらだけ | `gui`（ブラウザで開く Web アプリ）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
@@ -108,7 +108,7 @@ exit 1
 | `oep:oep://UNIT_ID`（`?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH` も可。シリアルポート、`tcp://HOST:PORT` でも可） | OEP プローブ | プローブのチャンネル名（`GPIO47`）か、ポートの線のラベル（`x035.scl`） |
 | `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`。アナログのチャンネルは `--channels` に入れても `--analog` でもよい） |
 | `saleae:`、`saleae:シリアル番号` | Saleae の Logic 8、Pro 8、Pro 16（自動化サーバーを有効にした Logic 2 を通す）と Logic MSO（画面のない公式サーバーを通す）。[使い方](devices.ja.md#7-saleae公式の自動化サーバー経由) | `D0`〜。`--analog` で `A0`〜 |
-| `scope:ホスト`、`scope:usb`、`scope:ホスト?read=held` | LAN か USB につないだオシロスコープ。7 社に対応（[使い方](devices.ja.md#8-lan-や-usb-につないだオシロスコープ)） | `--analog` で `CH1`〜。`D0`〜 |
+| `scope:ホスト`、`scope:usb`、`scope:ホスト?read=held` | LAN か USB につないだオシロスコープ。8 社に対応（[使い方](devices.ja.md#8-lan-や-usb-につないだオシロスコープ)） | `--analog` で `CH1`〜。`D0`〜 |
 | `picoscope:`、`picoscope:シリアル番号?A=2` | PicoScope。PicoSDK を通して使う（[使い方](devices.ja.md#9-picoscopepicosdk-を通して)） | `--analog` で `A`〜。MSO では `D0`〜 |
 | `digilent:`、`digilent:シリアル番号?CH1=2.5` | Digilent の Analog Discovery、Digital Discovery、ADP。WaveForms を通して使う（[使い方](devices.ja.md#10-digilentwaveforms-を通して)） | `D0`〜。`--analog` で `CH1`〜 |
 | `ikalogic:`、`ikalogic:シリアル番号?at=ホスト:ポート` | Ikalogic の SP209、SP259、SP1000G、SQ。ScanaStudio 6 を通して使う（[使い方](devices.ja.md#11-ikalogicscanastudio-を通して)） | `CH1`〜 |
@@ -254,7 +254,7 @@ wireskein analyze buses.wireskein --hint saved                                  
 
 バスの書き方は `decode` と同じです（§4.3）。ヒントで伝えられるほかのことは JSON で書きます（[解析結果の形式](analysis-format.ja.md) §4.1）。`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。アプリで与えたヒント（「このバスではない」「1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
 
-ヒントで指定した線は、指定のとおりに読むか、まったく読まないかのどちらかです。そのとおりに読めなかったときは、標準エラー出力の `note:` で知らせます（`no uart read on TX (9600 baud)`）。ヒントを外して解析すると、その線に何が流れているかが分かります。
+ヒントで指定した線は、指定のとおりに読むか、まったく読まないかのどちらかです。そのとおりに読めなかったときは、標準エラー出力の `note:` で知らせます（`no uart read on TX (data, 9600 baud)`）。ヒントを外して解析すると、その線に何が流れているかが分かります。
 
 ### 4.3 decode: 指定したバスを読む
 

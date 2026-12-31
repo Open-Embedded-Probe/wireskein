@@ -100,6 +100,7 @@
 | Nordic の Power Profiler Kit II | つなぐとデバイスの一覧に出ます。ボードの消費電流を測ります（[使い方](devices.ja.md#12-power-profiler-kit-ii)） | 100 kS/s で 10 分。1 秒あたりの値の数を減らせば何時間でも |
 | オシロスコープなど、ほかの機材 | そのソフトで取って CSV などで保存し、WireSkein で開きます | 機材による |
 
+- 実機で試したのは、OEP プローブと FX2 のボードだけです。ほかの機材は、メーカーの資料などから作った代役で試験しています。動かないときは、[報告書を送ってください](device-report.ja.md)。
 - OEP のファームウェアを書いたボードを、**OEP プローブ**と呼びます。アナログの入力があるボードなら、電圧も一緒に記録できます。
 - 機材ごとの違いは、サンプル集の[測る道具の選び方](https://open-embedded-probe.github.io/wireskein-samples/choosing/README.ja.html)で、波形で比べて説明しています。
 - メーカーが配る sigrok-cli の派生版も使えます（[取り込みデバイスの追加](devices.ja.md) §5）。
@@ -125,7 +126,7 @@
 | --- | --- | --- | --- |
 | UART 115200 bps | 8.7 µs | 0.6 MS/s | 1.2 MS/s |
 | I2C 100 kHz | 5 µs | 1 MS/s | 2 MS/s |
-| I2C 400 kHz | 1.25 µs（High と Low が半分ずつのとき） | 4 MS/s | 8 MS/s |
+| I2C 400 kHz | 0.6 µs（High のほうが短い） | 8 MS/s | 16 MS/s |
 | SPI 1 MHz | 0.5 µs | 10 MS/s | 20 MS/s |
 | SPI 10 MHz | 50 ns | 100 MS/s | 200 MS/s |
 

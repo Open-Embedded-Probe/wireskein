@@ -226,17 +226,17 @@ An argument a tool does not have is refused, with those it has; so is a value th
 | `gui_measure` | The measurements of a range (`scope`, or `t0` / `t1`, `from` / `to`; `lines`), with the limits checked |
 | `gui_set_limit` | A pass / fail limit typed in its unit (`line`, `quantity`, `min`, `max`; both empty: none), then the line measured |
 | `gui_periods`, `gui_delays`, `gui_pattern` | Every period, the delay between two lines, the pattern search: their commands applied first (`setup`; `run` searches), then what the panel shows |
-| `gui_command` | Any core command as JSON, or a list (`command`, `wait`, `timeout`, `save_to`) |
+| `gui_command` | Any core command as JSON, or a list (`command`, `wait`, `timeout`, `save_to`, `overwrite`) |
 | `gui_commands` | The catalogue of commands (`query` filters) |
-| `gui_screenshot` | A waveform view as an image (MCP image content, PNG): as shown, or `view`, `t0` / `t1` or `from` / `to`, `width` / `height`, `scale`; `panel` a panel instead (`persist`, `xy`, `stats`, ...); `save_to` writes it too. Works while the app's window is hidden or minimised |
+| `gui_screenshot` | A waveform view as an image (MCP image content, PNG): as shown, or `view`, `t0` / `t1` or `from` / `to`, `width` / `height`, `scale`; `panel` a panel instead (`persist`, `xy`, `stats`, ...); `save_to` writes it too (`overwrite`). Works while the app's window is hidden or minimised |
 | `gui_wait_event` | The app's events (§7.1's `/api/events`), waited for up to `timeout` seconds (`kinds`, `since`): `events`, `next`, `timeout` |
 | `gui_analyze` | The part analysed again with hints (`hints`, as `--hint` takes them), waited for; the claims |
 | `gui_marker` | A marker at a tick or a time, a span with `t1` / `end`; `name`, `note`, `line` (the channel it is on), `save` |
 | `gui_note` | A note appended to the recording's log |
-| `gui_export` | A table as CSV or JSON (`what`: `measures`, `limit_fails`, `periods`, `delays`, `pattern`, `terminal` with `term`, `list` with `list_id`; or `analysis`); its text, or `save_to` |
+| `gui_export` | A table as CSV or JSON (`what`: `measures`, `limit_fails`, `periods`, `delays`, `pattern`, `terminal` with `term`, `list` with `list_id`; or `analysis`); its text, or `save_to` (`overwrite`) |
 | `summarize_file` | `wireskein summary --json` on a recording or a run's directory, without the app (`path`, `part`, `window`, `hints`, `pins`, `threshold`, `allow_unchecked`): `wireskein-summary/1` |
 | `gui_summary` | The same for a tab of the app (`tab`; §7.1's `GET /api/summary`) |
-| `analyze_file` | `wireskein analyze` on a file, without the app (`path`, `hints` (`"saved"` too), `mode`, `select` (paths as `--select`'s; the mode `select`), `part`, `window`, `pins`, `threshold` (`{NAME: V or [LOW, HIGH]}`), `segment`, `depth`; `detail` `summary` / `full`, `max_items`, `out`). The summary gives each claim's layers with how many items each holds, in `all` mode too |
+| `analyze_file` | `wireskein analyze` on a file, without the app (`path`, `hints` (`"saved"` too), `mode`, `select` (paths as `--select`'s; the mode `select`), `part`, `window`, `pins`, `threshold` (`{NAME: V or [LOW, HIGH]}`), `segment`, `depth`; `detail` `summary` / `full`, `max_items`, `out`, `overwrite`). The summary gives each claim's layers with how many items each holds, in `all` mode too |
 | `decode_file` | `wireskein decode` on a file with a spec (`path`, `spec`: text as `i2c(SCL,SDA) uart(TX,115200)`, or the object; the rest as above) |
 | `read_items` | A claim's layer's items a page at a time, without the app (`path`, `claim`: the summary's index, `layer`: its name, by default the one the summary's `items` counts, an I2C's `transactions`, `from` / `to` times from the part's start, `first`, `count` 50 by default, `fields` keys to keep, `part`, and `hints`, `pins`, `threshold` as given to `summarize_file`): `{claim, protocol, layer, total, first, items}` |
 | `survey_file` | `wireskein survey --json` (`path`, `bins` 20 by default, `top` 5 by default, `pins`, `part`) |
@@ -245,7 +245,11 @@ An argument a tool does not have is refused, with those it has; so is a value th
 | `capture` | `wireskein capture`: a recording taken into `path` (`source`, `channels` as `{NAME: LINE}` or a list, `analog`, `rate`, `samples`, `mode`, `duration`, `segments`, `trigger`, `pretrigger`, `soft_trigger`, `post`, `threshold`, `analog_rate`, `analog_samples`, `on_loss`, `note`, `timeout`: the options of the same names; `together`: other devices at the same time, each an object with its own `source`, `path` and options, as `--and` takes them; `overwrite`). Answers `path`, `complete`, `said` (the command's lines) and `summary` (as `summarize_file`; `summary` false: none), and `together`, the other devices' files. Data lost: `complete` false, the capture failed and what was taken is kept |
 | `measure_file` | `wireskein measure --json` (`path`, `part`, `from`, `to`, `sections`, `section`, `setup`): `wireskein-measures/1` |
 
-`capture` drives hardware and writes a file, and says so in its annotations (`readOnlyHint` false, `openWorldHint` true): whether it runs, and whether the user is asked first, is the client's to decide by its permissions. It writes only a new file unless `overwrite` is given, and only to the device named in `source`: it never picks one by itself. The answer comes when the capture has ended, so a client's own limit on a tool's time has to be longer than `duration` or the wait for the trigger.
+`capture` drives hardware and writes a file, and says so in its annotations (`readOnlyHint` false, `openWorldHint` true): whether it runs, and whether the user is asked first, is the client's to decide by its permissions. It writes only a new file unless `overwrite` is given, and only to the device named in `source`: it never picks one by itself. A sigrok-cli given by its path (`sigrok:...?cli=/path`) is refused here: the name of one the user has set up is taken. The answer comes when the capture has ended, so a client's own limit on a tool's time has to be longer than `duration` or the wait for the trigger.
+
+The tools that can save their answer (`out` of `analyze_file` and `decode_file`, `save_to` of `gui_command`, `gui_screenshot` and `gui_export`) also have `readOnlyHint` false, and refuse a file that is there unless `overwrite` is true.
+
+Requests are answered one after another, in the order they came. A `ping` is answered at once, also while a long one runs. A request the client cancels (`notifications/cancelled`) gets no answer: one not begun is dropped, and the command line a running one waits for is stopped (a capture stopped so writes no file).
 
 Every `gui_` tool but `gui_tabs`, `gui_open`, `gui_tab`, `gui_commands` and `gui_wait_event` takes `tab` (an index of `gui_tabs`; the tab in front by default). Times are ticks of the part, or times typed from the part's start (`"1.5ms"`).
 

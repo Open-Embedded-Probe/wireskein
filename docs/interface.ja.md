@@ -226,17 +226,17 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 | `gui_measure` | 範囲の測定（`scope`、または `t0` / `t1`、`from` / `to`。`lines`）。リミットの合否付き |
 | `gui_set_limit` | 合否のリミットを単位付きで設定し（`line`、`quantity`、`min`、`max`。両方空ならリミットなし）、そのチャンネルを測定する |
 | `gui_periods`、`gui_delays`、`gui_pattern` | 全周期、2 つのチャンネル間の遅延、パターン検索: 先にそのコマンドを適用し（`setup`。`run` で検索する）、それからパネルの表示内容を返す |
-| `gui_command` | 任意のコアのコマンドを JSON で、またはそのリストで（`command`、`wait`、`timeout`、`save_to`） |
+| `gui_command` | 任意のコアのコマンドを JSON で、またはそのリストで（`command`、`wait`、`timeout`、`save_to`、`overwrite`） |
 | `gui_commands` | コマンドの一覧（`query` で絞り込む） |
-| `gui_screenshot` | 波形のビューを画像で（MCP の image コンテンツ、PNG）: 今の表示どおり、または `view`、`t0` / `t1` か `from` / `to`、`width` / `height`、`scale` を指定。`panel` で代わりにパネル（`persist`、`xy`、`stats` など）。`save_to` でファイルにも書く。アプリのウィンドウを隠していても最小化していても動く |
+| `gui_screenshot` | 波形のビューを画像で（MCP の image コンテンツ、PNG）: 今の表示どおり、または `view`、`t0` / `t1` か `from` / `to`、`width` / `height`、`scale` を指定。`panel` で代わりにパネル（`persist`、`xy`、`stats` など）。`save_to` でファイルにも書く（`overwrite`）。アプリのウィンドウを隠していても最小化していても動く |
 | `gui_wait_event` | アプリのイベント（§7.1 の `/api/events`）を最大 `timeout` 秒待つ（`kinds`、`since`）: `events`、`next`、`timeout` |
 | `gui_analyze` | ヒント（`hints`。`--hint` と同じ形式）を付けて区画を再解析し、完了を待って主張を返す |
 | `gui_marker` | tick か時刻にマーカーを置く。`t1` / `end` で範囲。`name`、`note`、`line`（付けるチャンネル）、`save` |
 | `gui_note` | 記録の履歴にメモを追加する |
-| `gui_export` | 表を CSV か JSON で（`what`: `measures`、`limit_fails`、`periods`、`delays`、`pattern`、`term` 付きの `terminal`、`list_id` 付きの `list`。または `analysis`）。テキストを返すか、`save_to` に書く |
+| `gui_export` | 表を CSV か JSON で（`what`: `measures`、`limit_fails`、`periods`、`delays`、`pattern`、`term` 付きの `terminal`、`list_id` 付きの `list`。または `analysis`）。テキストを返すか、`save_to` に書く（`overwrite`） |
 | `summarize_file` | アプリなしで記録かテスト実行のディレクトリに `wireskein summary --json` を実行する（`path`、`part`、`window`、`hints`、`pins`、`threshold`、`allow_unchecked`）: `wireskein-summary/1` |
 | `gui_summary` | アプリのタブについて同じもの（`tab`。§7.1 の `GET /api/summary`） |
-| `analyze_file` | アプリなしでファイルに `wireskein analyze` を実行する（`path`、`hints`（`"saved"` も）、`mode`、`select`（`--select` と同じパス。モードは `select`）、`part`、`window`、`pins`、`threshold`（`{NAME: V か [LOW, HIGH]}`）、`segment`、`depth`。`detail` は `summary` / `full`、`max_items`、`out`）。要約は主張ごとに層と項目の数を出す（`all` モードでも） |
+| `analyze_file` | アプリなしでファイルに `wireskein analyze` を実行する（`path`、`hints`（`"saved"` も）、`mode`、`select`（`--select` と同じパス。モードは `select`）、`part`、`window`、`pins`、`threshold`（`{NAME: V か [LOW, HIGH]}`）、`segment`、`depth`。`detail` は `summary` / `full`、`max_items`、`out`、`overwrite`）。要約は主張ごとに層と項目の数を出す（`all` モードでも） |
 | `decode_file` | 指定（spec）を使ってファイルに `wireskein decode` を実行する（`path`、`spec`: `i2c(SCL,SDA) uart(TX,115200)` のような文字列か、オブジェクト。ほかは上と同じ） |
 | `read_items` | アプリなしで主張の層の項目を 1 ページずつ読む（`path`、`claim`: 要約の番号、`layer`: 層の名前（既定は要約の `items` が数える層。I2C なら `transactions`）、`from` / `to`: 区画の始まりからの時刻、`first`、`count`（既定 50）、`fields`: 残すキー、`part`。`hints`、`pins`、`threshold` は `summarize_file` に渡したものと同じにする）: `{claim, protocol, layer, total, first, items}` |
 | `survey_file` | `wireskein survey --json`（`path`、`bins`（既定 20）、`top`（既定 5）、`pins`、`part`） |
@@ -245,7 +245,11 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 | `capture` | `wireskein capture`: `path` に取り込む（`source`、`channels`（`{名前: 線}` か、線の並び）、`analog`、`rate`、`samples`、`mode`、`duration`、`segments`、`trigger`、`pretrigger`、`soft_trigger`、`post`、`threshold`、`analog_rate`、`analog_samples`、`on_loss`、`note`、`timeout`: 同じ名前のオプション。`together`: 同時に取り込むほかのデバイスの並び。それぞれ `source`、`path` と自分のオプションを持ち、`--and` と同じに扱う。`overwrite`）。`path`、`complete`、`said`（コマンドの出力の行）、`summary`（`summarize_file` と同じ。`summary` を false にすると付かない）、`together`（ほかのデバイスのファイル）を返す。データが欠落すると `complete` は false で、取り込みは失敗。取れた分は残る |
 | `measure_file` | `wireskein measure --json`（`path`、`part`、`from`、`to`、`sections`、`section`、`setup`）: `wireskein-measures/1` |
 
-`capture` はハードウェアを動かし、ファイルを書きます。ツールの注釈でもそう伝えます（`readOnlyHint` は false、`openWorldHint` は true）。実行してよいか、先に利用者に確かめるかは、クライアントが権限の設定で決めます。`overwrite` を付けないかぎり新しいファイルにだけ書き、`source` で指定された機材だけを使います。機材を自分で選ぶことはありません。答えは取り込みが終わってから返るので、クライアントの側のツールの制限時間は、`duration` やトリガーを待つ時間より長くしてください。
+`capture` はハードウェアを動かし、ファイルを書きます。ツールの注釈でもそう伝えます（`readOnlyHint` は false、`openWorldHint` は true）。実行してよいか、先に利用者に確かめるかは、クライアントが権限の設定で決めます。`overwrite` を付けないかぎり新しいファイルにだけ書き、`source` で指定された機材だけを使います。機材を自分で選ぶことはありません。sigrok-cli をパスで指定すること（`sigrok:...?cli=/path`）はここではできません。利用者が設定したものの名前で指定します。答えは取り込みが終わってから返るので、クライアントの側のツールの制限時間は、`duration` やトリガーを待つ時間より長くしてください。
+
+答えをファイルに書けるツール（`analyze_file` と `decode_file` の `out`、`gui_command`、`gui_screenshot`、`gui_export` の `save_to`）も `readOnlyHint` は false で、`overwrite` を true にしないかぎり、すでにあるファイルには書きません。
+
+要求には届いた順に 1 つずつ答えます。`ping` には、長い要求の実行中でもすぐ答えます。クライアントが取り消した要求（`notifications/cancelled`）には答えを返しません。始まっていなければ捨て、実行中なら、待っているコマンドを止めます（こうして止めた取り込みはファイルを書きません）。
 
 `gui_tabs`、`gui_open`、`gui_tab`、`gui_commands`、`gui_wait_event` 以外の `gui_` ツールは `tab`（`gui_tabs` の index。既定は前面のタブ）を受け付けます。時刻は区画の tick、または区画の始まりからの時刻を文字列で書いたもの（`"1.5ms"`）です。
 

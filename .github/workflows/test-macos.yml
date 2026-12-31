@@ -29,6 +29,9 @@ on:
       - ".github/workflows/test-macos.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   rust-macos:
     runs-on: macos-15

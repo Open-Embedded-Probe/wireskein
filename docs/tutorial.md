@@ -100,6 +100,7 @@ That is once around. With a circuit of your own you do the same.
 | A Nordic Power Profiler Kit II | In the list of devices once connected; it takes the current a board draws ([how](devices.md#12-power-profiler-kit-ii)) | 100 kS/s; ten minutes, or hours at fewer values a second |
 | An oscilloscope, or any other | Capture with its own program, save as CSV or the like, and open that in WireSkein | depends on the device |
 
+- Only OEP probes and FX2 boards have been tried for real. The others are tested against stand-ins, made from the makers' documents for the most part. If yours does not work, [send a report](device-report.md).
 - A board with OEP firmware is called an **OEP probe**. One with analog inputs records voltages alongside.
 - [Choosing an instrument](https://open-embedded-probe.github.io/wireskein-samples/choosing/) in the sample collection compares the devices by their waveforms.
 - A vendor's own build of sigrok-cli works too ([adding a capture device](devices.md) §5).
@@ -125,7 +126,7 @@ Aim for **10 samples in the shortest time you look at (T)**, 5 at least. T is th
 | --- | --- | --- | --- |
 | UART 115200 bps | 8.7 µs | 0.6 MS/s | 1.2 MS/s |
 | I2C 100 kHz | 5 µs | 1 MS/s | 2 MS/s |
-| I2C 400 kHz | 1.25 µs (with a high and a low of equal length) | 4 MS/s | 8 MS/s |
+| I2C 400 kHz | 0.6 µs (its high is the shorter) | 8 MS/s | 16 MS/s |
 | SPI 1 MHz | 0.5 µs | 10 MS/s | 20 MS/s |
 | SPI 10 MHz | 50 ns | 100 MS/s | 200 MS/s |
 

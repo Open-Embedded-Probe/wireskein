@@ -631,6 +631,38 @@
 - (JA) 直した: アプリで「保存先」を指定して取り込んだ記録は、開き直すまで自分の ID が分からず、比較対象に保存した位置合わせが使われなかった。
 - (EN) Fixed: an I2C bus whose controller clocks once more before the STOP after a NACK (an EEPROM asked again and again while it writes) was not told as I2C.
 - (JA) 直した: NACK の後、STOP の前にクロックを 1 つ余分に出すコントローラーの I2C（書き込み中の EEPROM に繰り返し問い合わせる場合など）を、I2C と判定していなかった。
+- (EN) Fixed: in the app, closing a tab or the window while a capture was running let the capture go without a word. It asks first, and a capture started in a tab's own window is taken in a new tab (nothing happened).
+- (JA) 直した: アプリで、取り込み中のタブやウィンドウを閉じると、何も聞かずに取り込みを捨てていた。先に確かめる。タブだけのウィンドウで取り込みを始めても何も起きなかったのも、新しいタブに取り込むようにした。
+- (EN) Fixed: in the app, a capture with a file in *Write to* taken again wrote over the one before. The next is `run-2.wireskein`, `run-3.wireskein`, and so on.
+- (JA) 直した: アプリで「保存先」を指定して繰り返し取り込むと、前の記録に上書きしていた。2 回目からは `run-2.wireskein`、`run-3.wireskein` … に保存する。
+- (EN) Fixed: in the app, markers placed on a capture while it ran were gone when it ended.
+- (JA) 直した: アプリで、取り込み中に置いたマーカーが、取り込みが終わると消えていた。
+- (EN) Fixed: in the app, a recording compared with one that was then cut (*Keep only the selection*, *Delete before*, and their undo) was drawn at the wrong time.
+- (JA) 直した: アプリで、比較対象を開いたまま記録を切り詰める（「選択範囲だけを残す」「前を削除」と、その取り消し）と、比較対象がずれた時刻に表示されていた。
+- (EN) Fixed: the app started with every setting lost when one of them in its settings file could not be read. The others are kept, and the file as it was is kept beside it (`gui.json.bad`).
+- (JA) 直した: アプリの設定ファイルに読めない項目が 1 つあると、設定が全部初期値に戻っていた。ほかの項目はそのまま使い、元のファイルを隣に残す（`gui.json.bad`）。
+- (EN) Fixed: in the app, snapping a span's marker to an edge moved its start only; and many reasons for which a command was refused (*no hits*, *no range selected*) were in English on the Japanese screen.
+- (JA) 直した: アプリで、範囲のマーカーをエッジに合わせると始まりだけが動いていた。日本語の画面で、操作できない理由の多く（*no hits*、*no range selected* など）が英語のままだったのも日本語にした。
+- (EN) Fixed: in the browser version, a tab whose memory ran out waited for ever and could not be closed; files dropped in two lots, or a tab changed while a file was opening or being saved, could go to the wrong tab; a tab opened in a window that the browser blocked was closed; letters of shortcuts were taken by their place on a US keyboard; and in a text field Ctrl with an arrow key moved the waveform.
+- (JA) 直した: ブラウザ版で、メモリーが足りなくなったタブが待ち続けて閉じられなかった。ファイルを続けてドロップしたり、開いている途中・保存の途中でタブを切り替えたりすると、別のタブに入ることがあった。別ウィンドウで開くのをブラウザが止めると、元のタブだけが閉じていた。ショートカットの文字を US 配列の位置で判定していた。入力欄で Ctrl と矢印キーを押すと波形が動いていた。
+- (EN) Fixed: `wireskein verify` passed what it had not checked: a value of another kind in a check (`"1000"` for `1000`), a `square` that starts late or stops early, a `becomes` wave that stopped before the window's end, `pulses` with a period and fewer than two rising edges, an `spi` with bytes expected and no clock while CS was active. These are `ng`; a limit on something never seen (`setup_min_s`, an I2C time) is `unchecked`.
+- (JA) 直した: `wireskein verify` が、確かめていないものを合格にしていた: 値の種類が違うチェック（`1000` を `"1000"` と書いたなど）、始まりが遅い・途中で止まる `square`、時間窓の終わりより前に止まった `becomes` の波形、周期を指定したのに立ち上がりエッジが 2 つに満たない `pulses`、バイトを期待しているのに CS がアクティブのあいだクロックがない `spi`。どれも `ng` にする。一度も現れないものへの上限・下限（`setup_min_s`、I2C の時間など）は `unchecked` にする。
+- (EN) Fixed: a test run begun in a directory that held an earlier one, and ended before its `close()`, was judged by the earlier `run.json`. That one is renamed to `run.json.old` when a run begins.
+- (JA) 直した: 前のテスト実行が残っているディレクトリで始めて、`close()` の前に終わったテスト実行が、前の `run.json` で判定されていた。始めるときに前のものを `run.json.old` に変える。
+- (EN) Fixed: a recording written over a file, when the disk ran out or the conversion failed, left neither the old file nor the new one. A file is written beside it and takes its place once it is whole.
+- (JA) 直した: 既存のファイルに上書きするとき、ディスクが足りなかったり変換に失敗したりすると、元のファイルも新しいファイルも残らなかった。隣に書いて、全部書けてから置き換える。
+- (EN) Fixed: a capture that had lost data, converted to `.sr`, VCD or CSV and back, read as complete. What was lost goes with a `.sr`, and with the others the command says that it cannot. In a VCD an analog channel that starts before the recording kept its samples at the wrong times.
+- (JA) 直した: データが欠落した取り込みを `.sr`、VCD、CSV に変換すると、完全な記録として読まれていた。`.sr` には欠落の情報を付け、ほかの形式ではそれを残せないことをコマンドが伝える。記録より前から始まるアナログのチャンネルを VCD に書くと、時刻がずれていたのも直した。
+- (EN) Fixed: the MCP servers wrote over any file a tool was told to save to (`out`, `save_to`): an existing one needs `overwrite`. A `ping` was not answered while a tool ran, and a cancelled request ran on. A `wireskein` package in the directory the server was started from was run in place of the installed one.
+- (JA) 直した: MCP サーバーは、ツールの保存先（`out`、`save_to`）に既存のファイルがあっても上書きしていた。上書きには `overwrite` が必要になる。ツールの実行中に `ping` に答えず、取り消された要求も動き続けていた。サーバーを起動したディレクトリに `wireskein` というパッケージがあると、インストールしたものの代わりに実行していた。
+- (EN) Fixed: `wireskein gui` opened twice, on two ports, let the first screen go ("wrong token").
+- (JA) 直した: `wireskein gui` を 2 つのポートで開くと、先に開いた画面が使えなくなっていた（「wrong token」）。
+- (EN) Fixed: `wireskein capture` took options that did nothing in silence (`--samples` with a stream, `--post` without `--soft-trigger`, `--pretrigger` without a trigger) and found out that the output could not be written only after the capture. Both are said before it begins.
+- (JA) 直した: `wireskein capture` は、効かないオプション（ストリームでの `--samples`、`--soft-trigger` のない `--post`、トリガーのない `--pretrigger`）を黙って受け取り、出力先に書けないことも取り込みの後で分かっていた。どちらも始める前に伝える。
+- (EN) Fixed: a repeated capture from an OEP probe (`--segments`) that failed part of the way lost the segments already taken. They are kept, and the recording says how many of those asked for there are.
+- (JA) 直した: OEP プローブで繰り返し取り込む（`--segments`）途中で失敗すると、それまでに取れた区間も失われていた。取れた分は残し、頼んだ数のうちいくつあるかを記録する。
+- (EN) Fixed: a hint's `bit_order` was used for some buses only.
+- (JA) 直した: ヒントの `bit_order` が、一部のバスにしか効いていなかった。
 
 ## 0.1.5
 - (EN) Fix, capture from an OEP probe over USB: the IN transfers fit the host's usbfs limit, and a transfer refused for its memory is tried again (rust plan notes §92; [oep]'s WeAct LA V2 at 16 x 200 MS/s, `--keep losses` for 120 s, ended after 63 s with `the link failed: USB write: unknown (errno 12)` - usbfs_memory_mb was 16, shared by the host's processes, and 60 x 256 KiB IN transfers held 15 MiB of it). On Linux the depth and size come from `/sys/module/usbcore/parameters/usbfs_memory_mb` (the limit less a quarter of it, 2 MiB at least, and 64 KiB for the writes: 47 x 256 KiB at 16 MiB; a SuperSpeed device's transfers halved, to 32 KiB, before fewer than 16 fit; never more than before; not read, or 0, as before: `transport::urbs_within`); meta.probe.link.usb says `usbfs_limit_mb`, `urb_budget` and `plan`. An OUT write (a command, a keepalive) or an IN transfer refused with ENOMEM is tried again, 5-100 ms apart, for 2 s at most (`no_room`: `in_again`, `out_again`, `wait_ms`, `given_up`); only then does the write fail (its error now says usbfs had no room) or the IN side end (`failed`, and the link's error says why). The USB gaps (`gap_max_ms`, `gap_max_at_ms`, `gap_max_after`, `gap_tail_ms`) are a stream's only, from its start to its last byte: a keepalive's answers while the record was put together after it were counted (`gap_max_ms` 1011.6 at 85 s of a 30 s stream). New `gaps`: the five longest, each with the host's clock (`unix_ms`), where (`at_ms`, `after`) and the transfers queued through it and when it ended (`inflight_before`, `inflight_after`), so a host that stopped taking transfers back can be found later

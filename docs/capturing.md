@@ -18,17 +18,18 @@ remedies, and the analysis tells which one it is.
    | UART 115200 | 600 kS/s | 1.2 MS/s |
    | UART 1 Mbaud | 5 MS/s | 10 MS/s |
    | I2C 100 kHz | 1 MS/s | 2 MS/s |
-   | I2C 400 kHz | 5 MS/s | 10 MS/s |
+   | I2C 400 kHz (its high is short) | 8 MS/s | 16 MS/s |
    | SPI 1 MHz | 10 MS/s | 20 MS/s |
    | SPI 10 MHz | 100 MS/s | 200 MS/s |
    | SWD 4 MHz | 40 MS/s | 80 MS/s |
-   | WS2812B | 20 MS/s | 40 MS/s |
+   | WS2812B (its short high is 0.35 µs) | 15 MS/s | 30 MS/s |
 3. **Name the lines** by what they are (`--channels TX=D0,RX=D1`): every result uses the names.
 4. **Begin before the traffic does**: the idle line before it tells a bus's start for certain.
 5. **Capture, then see what the analysis says of the capture**: `speed:` means a rate too low, `noise:` the wiring.
 
-The table takes a clock high for half of its period; one whose high is much shorter than its low wants more (§2). The
-rest of this page says where the numbers come from and what to do when a bus still does not read.
+The table takes a clock high for half of its period unless it says so; one whose high is much shorter than its low wants
+more (§2). "5 to 10 times the clock" is often said too, and is enough to read what a bus says; the table has 10 to 20
+times, so that times can be measured as well. The rest of this page says where the numbers come from and what to do when a bus still does not read.
 
 ## 1. The flow
 
@@ -131,7 +132,7 @@ The usual causes, and what to do:
   (or every other wire of a ribbon), not one ground clip a hand away.
 - **A neighbouring line picked up (crosstalk).** Wires side by side couple: a fast data edge shows on the clock. Keep
   the clock apart from data, or a ground wire between them; shorter wires; twisted pairs (signal with ground).
-- **Reflection.** A wire longer than its edge (a few cm for edges of 1 ns) reflects at an end it does not match, and the
+- **Reflection.** A wire long enough that the trip there and back is not short beside the edge (from a few cm for edges of 1 ns) reflects at an end it does not match, and the
   line rings after each edge. Tap near the receiver (the target's pin), keep wires short; a series resistor
   (22-100 ohms) at the driver damps it, where the design allows.
 - **A floating or slow line.** An input left floating trembles; an open-drain line (I2C) rising slowly through the
