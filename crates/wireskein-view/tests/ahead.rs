@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wireskein_view::Session;
-use wireskein_view::ahead::{Ahead, Got, Opened, Reader};
+use wireskein_view::ahead::{Ahead, Fetch, Got, Opened, Reader};
 use wireskein_view::command::Command;
 use wireskein_view::document::Document;
 
@@ -46,6 +46,78 @@ fn next(r: &mut Reader) -> Got {
         assert!(t.elapsed() < Duration::from_secs(30), "nothing read");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A long file read again, or opened to compare with, is read on a thread first; what was read is what is opened.
+#[test]
+fn a_long_file_is_read_before_the_command_that_reads_it() {
+    let dir = folder("fetch");
+    let head = "$timescale 1 us $end
+$var wire 1 a A $end
+$enddefinitions $end
+";
+    let long: String = (0..150_000)
+        .map(|i| {
+            format!(
+                "#{}
+{}a
+",
+                i * 10,
+                i % 2
+            )
+        })
+        .collect();
+    let (long, short) = (
+        file(&dir, "long.vcd", &format!("{head}{long}")),
+        file(
+            &dir,
+            "short.vcd",
+            &format!(
+                "{head}#0
+0a
+#5
+1a
+#9
+"
+            ),
+        ),
+    );
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    let first = open(&mut s, &long).unwrap();
+    let beside = |p: &str| Command::OpenReference { path: p.into() };
+    assert_eq!(s.reads_long(&Command::Reload), Some((PathBuf::from(&long), 0)));
+    assert_eq!(s.reads_long(&beside(&long)), Some((PathBuf::from(&long), 0)));
+    assert_eq!(
+        (s.reads_long(&beside(&short)), s.reads_long(&Command::Fit)),
+        (None, None)
+    );
+    let fetch = |cmd: Command| {
+        let f = Fetch::start(cmd, PathBuf::from(&long), 0, Arc::new(|| {})).unwrap();
+        let t = Instant::now();
+        loop {
+            if let Some(read) = f.pump() {
+                return read;
+            }
+            assert!(t.elapsed() < Duration::from_secs(30), "nothing read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let read = fetch(Command::Reload);
+    let of = read[0].read.as_ref().unwrap().generation;
+    s.read_ahead(read);
+    s.apply(Command::Reload).unwrap();
+    assert!(of != first && s.doc.as_ref().unwrap().generation == of);
+    let read = fetch(beside(&long));
+    s.read_ahead(read);
+    s.apply(beside(&long)).unwrap();
+    assert!(s.reference.is_some());
+    // what is unsaved is asked about before the file is read
+    s.apply(Command::AddMarker { t: Some(5), name: None }).unwrap();
+    assert!(s.reads_long(&Command::Reload).is_some());
+    s.ask_unsaved = true;
+    assert_eq!(s.reads_long(&Command::Reload), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

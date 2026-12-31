@@ -742,6 +742,26 @@ fn a_long_file_is_read_while_the_window_is_drawn() {
     assert_eq!(h.state().u.reading, None);
     let (m, error, _) = h.state().u.status.clone().unwrap();
     assert!(error && m.contains("notes.txt"), "{m}");
+    // read again, and opened to compare with: each read the same way before it is done
+    let wait = |h: &mut Harness<'static, App>, done: &dyn Fn(&App) -> bool| {
+        let t = std::time::Instant::now();
+        while !done(h.state()) {
+            assert!(t.elapsed().as_secs() < 60, "still reading");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.run_steps(1);
+        }
+        settle(h);
+    };
+    let generation = |a: &App| a.s.doc.as_ref().unwrap().generation;
+    let first = generation(h.state());
+    assert!(h.state_mut().ctx().run(Command::Reload));
+    assert_eq!(generation(h.state()), first);
+    wait(&mut h, &|a| generation(a) != first);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "long.vcd");
+    assert!(h.state_mut().ctx().run(Command::OpenReference { path: long.clone() }));
+    assert!(h.state().s.reference.is_none());
+    wait(&mut h, &|a| a.s.reference.is_some());
+    h.state_mut().s.apply(Command::CloseReference).unwrap();
     // saved: written on a thread of its own, the window drawn meanwhile; nothing else left beside it
     h.state_mut().writer = Some(std::sync::Arc::new(|| {}));
     let to = dir.join("long.wireskein");

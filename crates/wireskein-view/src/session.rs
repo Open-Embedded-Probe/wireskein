@@ -2092,10 +2092,6 @@ impl Session {
         !self.capture.as_bytes && self.doc.as_ref().is_some_and(|d| d.saved_as_new())
     }
 
-    /// Whether the file of the recording open changed on its disk since it was read or written here (another tool
-    /// wrote it, or it is gone), and the user has not kept the recording over this change (`KeepOpenVersion`).
-    /// A stat of the file: a frontend asks every second or so and offers `Command::Reload` / `KeepOpenVersion`.
-    /// False when not a file on a disk (the web) or its stamp is not known.
     /// The file open looked at on its disk (a frontend asks every second or so instead of `file_changed_on_disk`):
     /// whether it changed and the user has not kept the recording over it (the bar to show). With `auto_reload`, a
     /// change is read again at once, once a change (`Command::Reload`: the part and views kept, what is unsaved
@@ -2105,6 +2101,16 @@ impl Session {
         if !self.file_changed_on_disk() {
             return (false, None);
         }
+        if self.reload_due() {
+            let err = self.apply(Command::Reload).err();
+            return (self.file_changed_on_disk(), err);
+        }
+        (true, None)
+    }
+
+    /// Whether the file that changed is to be read again by itself now: with `auto_reload`, once a change, and not while
+    /// a question waits. The caller reloads it (`watch_disk`, or a frontend that reads a long one ahead).
+    pub fn reload_due(&mut self) -> bool {
         #[cfg(feature = "native")]
         if self.auto_reload && self.confirm.is_none() {
             let now = match self.doc.as_ref().map(|d| &d.source) {
@@ -2113,13 +2119,16 @@ impl Session {
             };
             if now.is_some() && now != self.auto_tried {
                 self.auto_tried = now;
-                let err = self.apply(Command::Reload).err();
-                return (self.file_changed_on_disk(), err);
+                return true;
             }
         }
-        (true, None)
+        false
     }
 
+    /// Whether the file of the recording open changed on its disk since it was read or written here (another tool
+    /// wrote it, or it is gone), and the user has not kept the recording over this change (`KeepOpenVersion`).
+    /// A stat of the file: a frontend asks every second or so and offers `Command::Reload` / `KeepOpenVersion`.
+    /// False when not a file on a disk (the web) or its stamp is not known.
     pub fn file_changed_on_disk(&self) -> bool {
         #[cfg(feature = "native")]
         {
@@ -4014,7 +4023,10 @@ impl Session {
                     };
                     let p = p.clone();
                     // the same part when the file still has it
-                    let nd = Document::open_path(&p, d.part).or_else(|_| Document::open_path(&p, 0))?;
+                    let part = d.part;
+                    let nd = (self.taken_ahead(&p, part))
+                        .unwrap_or_else(|| Document::open_path(&p, part))
+                        .or_else(|_| Document::open_path(&p, 0))?;
                     let views: Vec<Viewport> = self.views.iter().map(|v| v.vp).collect();
                     self.open(nd);
                     self.disk_kept = None;
@@ -5719,13 +5731,41 @@ impl Session {
         self.ahead = read;
     }
 
+    /// The one of them that is this file's, unless it changed since it was read.
+    #[cfg(feature = "native")]
+    fn taken_ahead(&mut self, path: &std::path::Path, part: usize) -> Option<Result<Document, String>> {
+        let i = self.ahead.iter().position(|a| a.path == path && a.part == part)?;
+        let read = self.ahead.swap_remove(i).read;
+        Some(read).filter(|r| r.as_ref().map_or(true, |d| !d.disk_changed()))
+    }
+
+    /// The file, and its part, that a command would read here and now into the recording open, where it is a long one: a
+    /// frontend that is not to stand still meanwhile reads it on a thread (`ahead::Fetch`), and applies the command once
+    /// it is there. (None for a reload that asks first about what is unsaved: the question is not to wait.)
+    #[cfg(feature = "native")]
+    pub fn reads_long(&self, c: &Command) -> Option<(std::path::PathBuf, usize)> {
+        let (path, part) = match c {
+            Command::OpenReference { path } | Command::OpenBeside { path } => (path.into(), 0),
+            Command::Reload => {
+                let d = self.doc.as_ref()?;
+                let crate::document::Source::Path(p) = &d.source else {
+                    return None;
+                };
+                if self.ask_unsaved && self.unsaved().is_some_and(|u| !u.settings_alone()) {
+                    return None;
+                }
+                (p.clone(), d.part)
+            }
+            _ => return None,
+        };
+        let m = std::fs::metadata(&path).ok()?;
+        (m.is_file() && m.len() >= crate::ahead::LONG).then_some((path, part))
+    }
+
     /// The same for a file on disk.
     #[cfg(feature = "native")]
     fn recording_at(&mut self, path: &std::path::Path, part: usize) -> Result<Document, String> {
-        // the one read ahead, unless its file changed since
-        let ahead = self.ahead.iter().position(|a| a.path == path && a.part == part);
-        let read = ahead.map(|i| self.ahead.swap_remove(i).read);
-        let read = read.filter(|r| r.as_ref().map_or(true, |d| !d.disk_changed()));
+        let read = self.taken_ahead(path, part);
         read.unwrap_or_else(|| Document::open_path(path, part)).map_err(|e| {
             let name = path.file_name().map_or(path.to_string_lossy(), |n| n.to_string_lossy());
             let e = e.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&e);

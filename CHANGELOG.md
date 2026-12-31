@@ -665,8 +665,8 @@
 - (JA) 直した: ヒントの `bit_order` が、一部のバスにしか効いていなかった。
 - (EN) Fixed: measurement limits and settings, and analysis hints, changed and not saved were let go without a question when the recording was closed. They are asked about as markers are.
 - (JA) 直した: 測定の上限・下限などの設定と解析のヒントを変えて保存しないまま閉じると、確認なしに失われていた。マーカーと同じように、保存するかを聞く。
-- (EN) Fixed: the app's window did not respond while a large file was opened, or a long capture first saved. Both are done in the background.
-- (JA) 直した: 大きいファイルを開く間と、長い取り込みをはじめて保存する間、アプリの画面が止まっていた。どちらもバックグラウンドで行う。
+- (EN) Fixed: the app's window did not respond while a large file was opened, read again or opened to compare with, or a long capture first saved. All of it is done in the background.
+- (JA) 直した: 大きいファイルを開く間、読み直す間、比べる記録として開く間と、長い取り込みをはじめて保存する間、アプリの画面が止まっていた。どれもバックグラウンドで行う。
 - (EN) Fixed: far from the start, times were written too coarsely to tell two edges a tick apart (1.234567 s at 100 MHz). They have the digits a tick needs, to the ns.
 - (JA) 直した: 先頭から離れた所では時刻の桁が足りず、1 tick 違いのエッジが同じ時刻に見えた（100 MHz で 1.234567 s）。1 tick を区別できる桁まで（ns まで）書く。
 - (EN) Fixed: after a file was read again from the disk, *Undo* offered the edits made before it and refused each one. They are no longer offered.

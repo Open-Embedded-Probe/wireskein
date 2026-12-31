@@ -56,6 +56,8 @@ pub struct TabUi {
     /// its question answered "save", and the recording being written (`App::writes`): only "cancel" is taken
     pub saving: bool,
     pub after_confirm: Option<String>,
+    /// commands that read a long file into it, done once it is read (`App::take_fetched`)
+    pub to_read: Vec<(wireskein_view::command::Command, std::path::PathBuf, usize)>,
     pub disk_checked: Option<std::time::Instant>,
     pub disk_changed: bool,
     pub prompt: Option<crate::app::Prompt>,

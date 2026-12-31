@@ -269,6 +269,8 @@ pub struct Ui {
     /// the files being read before they are opened (`App::take_read`), and the reading stopped by the user
     pub reading: Option<String>,
     pub stop_reading: bool,
+    /// a command that reads a long file waits until it is read (`Ctx::run`, `App::take_fetched`)
+    pub reads_ahead: bool,
     /// the files being written (`App::writes`)
     pub writing: Option<String>,
     /// OS file dialogs (off in tests and the bench)
@@ -326,8 +328,18 @@ impl Ctx<'_> {
             t: self.t,
         }
     }
-    /// A command applied: its error said in the status line, its outcome handled. True when done.
+    /// A command applied: its error said in the status line, its outcome handled. True when done (or when it waits for
+    /// a long file it reads, which is read on a thread of its own first).
     pub fn run(&mut self, c: Command) -> bool {
+        if self.u.reads_ahead
+            && let Some((path, part)) = self.s.reads_long(&c)
+        {
+            self.t.to_read.push((c, path, part));
+            return true;
+        }
+        self.run_now(c)
+    }
+    fn run_now(&mut self, c: Command) -> bool {
         let r = self.s.apply(c);
         self.outcome(r)
     }
@@ -602,6 +614,8 @@ pub struct App {
     pub reader: Option<ahead::Reader>,
     /// what was read of the one being opened now, and when it was asked for (`take_read`)
     read: Option<(Instant, Vec<ahead::Ahead>)>,
+    /// the files read for a command that waits for them, each with its tab's key
+    fetches: Vec<(u64, ahead::Fetch)>,
     /// why some of those asked for together were not opened, until the last of them is read
     unread: Vec<String>,
     /// long recordings written on a thread of their own before they are saved: what asks for a frame once one is
@@ -839,6 +853,7 @@ impl App {
             recent: config.recent.clone(),
             reading: None,
             stop_reading: false,
+            reads_ahead: false,
             writing: None,
             dialogs: true,
             settings: Default::default(),
@@ -919,6 +934,7 @@ impl App {
             open_later: vec![],
             reader,
             read: None,
+            fetches: vec![],
             unread: vec![],
             writer,
             writes: vec![],
@@ -1011,6 +1027,7 @@ impl App {
             && let Some(r) = self.reader.as_mut()
         {
             r.stop();
+            self.fetches.clear();
             let why = std::mem::take(&mut self.unread);
             self.say_unopened(why);
         }
@@ -1036,15 +1053,67 @@ impl App {
                 }
             }
         }
+        self.take_fetched();
+        let name = |p: &std::path::Path| {
+            let n = p.file_name().unwrap_or(p.as_os_str());
+            n.to_string_lossy().to_string()
+        };
         self.u.reading = self.reader.as_ref().and_then(|r| r.reading()).map(|files| {
-            let name = |f: &String| {
-                let p = std::path::Path::new(f);
-                p.file_name().map_or(f.clone(), |n| n.to_string_lossy().into())
-            };
-            let names: Vec<String> = files.iter().take(3).map(name).collect();
+            let names: Vec<String> = (files.iter().take(3)).map(|f| name(std::path::Path::new(f))).collect();
             let more = if files.len() > names.len() { ", …" } else { "" };
             names.join(", ") + more
         });
+        if self.u.reading.is_none() {
+            self.u.reading = self.fetches.first().map(|(_, f)| name(&f.path));
+        }
+    }
+
+    /// The commands that wait for a long file (`Ctx::run`, any tab's) done once it is read.
+    fn take_fetched(&mut self) {
+        self.u.reads_ahead = self.reader.is_some();
+        for i in 0..self.tabs.len() {
+            let key = self.tabs[i].key;
+            let Some((cx, _)) = self.tab_parts(i) else { continue };
+            for (cmd, path, part) in std::mem::take(&mut cx.t.to_read) {
+                // (asked for again while it is read)
+                if self.fetches.iter().any(|(k, f)| *k == key && f.cmd == cmd) {
+                    continue;
+                }
+                let wake = self.writer.clone().unwrap_or_else(|| Arc::new(|| {}));
+                match ahead::Fetch::start(cmd.clone(), path, part, wake) {
+                    Some(f) => self.fetches.push((key, f)),
+                    None => {
+                        if let Some((mut cx, _)) = self.tab_parts(i) {
+                            cx.run_now(cmd);
+                        }
+                    }
+                }
+            }
+        }
+        let mut k = 0;
+        while k < self.fetches.len() {
+            let Some(read) = self.fetches[k].1.pump() else {
+                k += 1;
+                continue;
+            };
+            let (key, f) = self.fetches.remove(k);
+            // (its tab closed meanwhile, or another recording opened in it: let go)
+            let Some(i) = self.tabs.iter().position(|t| t.key == key) else {
+                continue;
+            };
+            let Some((mut cx, _)) = self.tab_parts(i) else { continue };
+            let open = cx.s.doc.as_ref().is_some_and(|d| match &d.source {
+                wireskein_view::document::Source::Path(p) => *p == f.path,
+                _ => false,
+            });
+            if f.cmd == Command::Reload && !open {
+                continue;
+            }
+            cx.s.read_ahead(read);
+            cx.run_now(f.cmd);
+            cx.s.read_ahead(vec![]);
+            cx.t.disk_checked = None;
+        }
     }
 
     /// Those of the files asked for that did not open, all said together.
@@ -1956,7 +2025,17 @@ impl App {
         }
         if self.t.disk_checked.is_none_or(|t| t.elapsed() >= DISK_POLL) {
             // read again by itself when that is on (what is unsaved asked about first)
-            let (changed, err) = self.s.watch_disk();
+            let long = self.u.reads_ahead && self.s.reads_long(&Command::Reload).is_some();
+            let (changed, err) = if long {
+                // (read on a thread of its own)
+                let changed = self.s.file_changed_on_disk();
+                if changed && self.s.reload_due() {
+                    self.ctx().run(Command::Reload);
+                }
+                (changed, None)
+            } else {
+                self.s.watch_disk()
+            };
             self.t.disk_changed = changed;
             if let Some(e) = err {
                 self.u.message(e, true);

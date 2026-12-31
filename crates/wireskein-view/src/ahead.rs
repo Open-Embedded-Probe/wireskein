@@ -2,6 +2,7 @@
 //! and handed to the session (`Session::read_ahead`), whose `OpenPath` then takes it as if it had read it just then.
 //! And the other way: a long recording written on a thread before it is saved (`Writing`, `Session::save_ahead`), whose
 //! save then only puts the file in its place. A frontend with a disk only (feature `native`).
+use crate::command::Command;
 use crate::document::Document;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -139,6 +140,40 @@ impl Reader {
     }
 }
 
+/// A file read on a thread of its own for a command that reads one into the recording open (`Session::reads_long`: read
+/// again from the disk, one to compare with, one beside it), which is done once it is there.
+pub struct Fetch {
+    pub cmd: Command,
+    pub path: PathBuf,
+    rx: Receiver<Ahead>,
+}
+
+impl Fetch {
+    /// None: no thread to be had.
+    pub fn start(cmd: Command, path: PathBuf, part: usize, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Fetch> {
+        let (tx, rx) = sync_channel(1);
+        let p = path.clone();
+        std::thread::Builder::new()
+            .name("wireskein-read".into())
+            .spawn(move || {
+                let _ = tx.send(one(p, part));
+                wake();
+            })
+            .ok()?;
+        Some(Fetch { cmd, path, rx })
+    }
+
+    /// What was read, to be handed to the session (`Session::read_ahead`) before the command: None while it is read;
+    /// nothing where its thread is gone (read as the command is done).
+    pub fn pump(&self) -> Option<Vec<Ahead>> {
+        match self.rx.try_recv() {
+            Ok(a) => Some(vec![a]),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(vec![]),
+        }
+    }
+}
+
 /// How many bytes the files are in all (a folder, or one that is not there: none).
 pub fn bytes_of(files: &[String]) -> u64 {
     (files.iter().filter_map(|f| std::fs::metadata(f).ok()))
@@ -240,19 +275,19 @@ impl Drop for Writing {
     }
 }
 
+fn one(path: PathBuf, part: usize) -> Ahead {
+    // (a fault in reading one is said as that one's, and the others are read)
+    let read = std::panic::catch_unwind(|| Document::open_path(&path, part))
+        .unwrap_or_else(|_| Err("its reading stopped by a fault".into()));
+    Ahead { path, part, read }
+}
+
 fn read(what: &Opened, part: usize) -> Vec<Ahead> {
-    let one = |p: &String, part: usize| {
-        let path = PathBuf::from(p);
-        // (a fault in reading one is said as that one's, and the others are read)
-        let read = std::panic::catch_unwind(|| Document::open_path(&path, part))
-            .unwrap_or_else(|_| Err("its reading stopped by a fault".into()));
-        Ahead { path, part, read }
-    };
     match what {
         Opened::Path(p) if is_run(Path::new(p)) => vec![],
-        Opened::Path(p) => vec![one(p, part)],
+        Opened::Path(p) => vec![one(p.into(), part)],
         Opened::Set(all) => (all.iter().enumerate())
-            .map(|(i, p)| one(p, if i == 0 { part } else { 0 }))
+            .map(|(i, p)| one(p.into(), if i == 0 { part } else { 0 }))
             .collect(),
         Opened::Made { .. } => vec![],
     }
