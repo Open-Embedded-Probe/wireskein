@@ -107,6 +107,15 @@ fn captures_saved_as_each_ends_and_started_again_twice() {
     // the last end taken: nothing again
     assert_eq!(s.automate(500.0), 0);
 
+    // the rules put in place from another tab, one more among them: the others' counts and logs are kept
+    let mut more = s.auto.rules.clone();
+    more.insert(0, rule(Event::MaskFail, vec![Action::Mark]));
+    auto(&mut s, AutoCmd::SetRules(more.clone())).unwrap();
+    let fired: Vec<u64> = s.auto.states.iter().map(|x| x.fired).collect();
+    assert_eq!((fired, s.auto.states[1].log.len()), (vec![0, 3, 2], 3));
+    auto(&mut s, AutoCmd::SetRules(more[1..].to_vec())).unwrap();
+    assert_eq!(s.auto.states[1].fired, 2);
+
     // a file there is not written over: the rule's log says why, and the actions after it are not done
     let again = s.command_for("capture.repeat").unwrap();
     auto(&mut s, AutoCmd::Remove(1)).unwrap();

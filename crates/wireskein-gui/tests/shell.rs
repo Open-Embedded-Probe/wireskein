@@ -732,7 +732,7 @@ fn a_long_file_is_read_while_the_window_is_drawn() {
         }
         settle(h);
     };
-    h.state_mut().open_paths(&[long.clone(), notes]);
+    h.state_mut().open_paths(&[notes, long.clone()]);
     assert!(h.state().s.doc.is_none());
     h.state_mut().open_paths(&[short]);
     assert_eq!(h.state().s.doc.as_ref().unwrap().title, "short.vcd");

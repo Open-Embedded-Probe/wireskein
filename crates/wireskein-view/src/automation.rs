@@ -731,7 +731,16 @@ impl Session {
                         r.enabled = false;
                     }
                 }
-                self.auto.states = vec![RuleState::default(); rules.len()];
+                // (one that stays as it was keeps its counts and its log)
+                let was = |r: &Rule| self.auto.rules.iter().position(|x| x == r);
+                self.auto.states = (rules.iter())
+                    .map(|r| {
+                        was(r)
+                            .and_then(|k| self.auto.states.get(k))
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .collect();
                 self.auto.rules = rules;
                 self.auto.seen.marked.1.clear();
             }

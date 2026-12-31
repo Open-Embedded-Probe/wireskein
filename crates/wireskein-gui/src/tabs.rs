@@ -292,7 +292,7 @@ impl App {
         }
         let shared = self.shared_settings();
         self.swap_front(i);
-        self.carry_settings(shared);
+        self.carry_settings(shared.but_rules_of(&self.s));
         let r = f(self);
         self.swap_front(a);
         r
@@ -758,6 +758,16 @@ impl Shared {
             system_notices: s.auto.system_notices,
             rules: s.auto.rules.clone(),
             presets: s.capture.presets.clone(),
+        }
+    }
+
+    /// The same, but for the rules and the capture forms, which stay `s`'s own: a tab behind that comes to the front for
+    /// a moment only, or gives what a rule of its own made, keeps its rules, their counts and which of them are over.
+    pub(crate) fn but_rules_of(self, s: &Session) -> Shared {
+        Shared {
+            rules: s.auto.rules.clone(),
+            presets: s.capture.presets.clone(),
+            ..self
         }
     }
 

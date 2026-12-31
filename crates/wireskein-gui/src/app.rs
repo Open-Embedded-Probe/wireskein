@@ -1749,7 +1749,7 @@ impl App {
             let name = self.tab_title(i).trim_end_matches(" •").to_string();
             let shared = self.shared_settings();
             let Some((mut cx, _)) = self.tab_parts(i) else { continue };
-            shared.carry_into(cx.s);
+            shared.but_rules_of(cx.s).carry_into(cx.s);
             while let Some(d) = cx.s.take_delivery() {
                 cx.delivered_from(d, Some(&name));
             }
