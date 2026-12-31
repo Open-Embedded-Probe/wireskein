@@ -145,6 +145,19 @@ def test_pulses_and_an_encoder():
     assert (does[3]["with"], does[4]["with"]) == ("B", "A")
 
 
+def test_a_signal_and_its_slower_sampling_are_no_encoder():
+    """One signal and what a slower rate makes of it: each change at the next of its samples."""
+    fast = [105 + 25 * k for k in range(32)]
+    for b, encoder in (([(x + 19) // 20 * 20 for x in fast], False), ([x + 12 for x in fast], True)):
+        does = other_lines.of(_cap([("A", 0, fast), ("B", 0, b)], rate=200e6))
+        assert [d["does"] == "encoder" for d in does] == [encoder] * 2, does
+    # (a slow one whose samples the signal's changes are all as far from; the other caught one of its spikes)
+    even = [1000 * k for k in range(1, 13)]
+    spike = sorted([x - 180 for x in even] + [3400, 3420])
+    does = other_lines.of(_cap([("A", 0, even), ("B", 0, spike)], rate=200e6))
+    assert all(d["does"] != "encoder" for d in does), does
+
+
 def test_a_contact_that_bounces_and_a_sensor_out_of_reach():
     """A press or a release is several changes that end at the other level; data come back to theirs."""
     bounces = [(100_000, [0, 40, 90, 300, 320]), (400_000, [0]), (900_000, [0, 1200, 1900]), (1_000_000, [0, 15, 60])]

@@ -331,6 +331,20 @@ def _fours(lines):
             yield from ((a, *x) for x in itertools.combinations(rest, 3))
 
 
+def _sampled(of, slow) -> bool:
+    """Whether `slow` is `of` sampled more slowly (the same signal recorded at two rates, to compare them): its changes
+    on a grid of time, not one apart each, and each where the other line's level is first another on that grid."""
+    e, x = np.asarray(slow.edges, np.int64), np.asarray(of.edges, np.int64)
+    d = np.diff(e)
+    grid = int(np.gcd.reduce(d)) if len(d) else 0
+    if grid < 2 or (d == d[0]).all():
+        return False
+    at, n = np.unique(x + (e[0] - x) % grid, return_counts=True)
+    seen = at[n % 2 == 1]
+    # (one more may be too near the end to be seen)
+    return len(e) <= len(seen) <= len(e) + 1 and bool((seen[:len(e)] == e).all())
+
+
 def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
     """The steps one way and the other of two lines a quarter of a period apart, as a rotary encoder's are; None where
     they are not. `steady`: both are a steady wave, a PWM's as likely."""
@@ -343,6 +357,8 @@ def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
     turn = of_b[1:] != of_b[:-1]
     if len(t) < QUARTER[0] or np.count_nonzero(turn) < QUARTER[1] * len(turn):
         return None
+    # (one line's changes all exactly as far apart: nothing turned by hand)
+    steady = steady or any((np.diff(e) == e[1] - e[0]).all() for e in (ea, eb))
     # (a change between two of the other line's, near the middle of them: two halves of a bridge change together)
     g = np.diff(t)
     amid = turn[1:] & turn[:-1]
@@ -350,6 +366,8 @@ def _encoder(a, b, steady: bool = False) -> tuple[int, int] | None:
     # (one turned by hand rests at each click, a few steps from the last)
     clicks = not steady and len(t) >= CLICKS[0] and np.count_nonzero(turn) >= CLICKS[1] * len(turn)
     if np.count_nonzero(near) < (CLICKS[2] if clicks else QUARTER[2]) * len(near):
+        return None
+    if _sampled(a, b) or _sampled(b, a):
         return None
     n = np.arange(1, len(t) + 1)
     la = (int(a.initial) + np.cumsum(~of_b)) % 2
@@ -375,7 +393,8 @@ def _bouncing_encoder(a, b, rate: float) -> dict | None:
         if min(len(x.edges), len(y.edges)) < SETTLED[0]:
             continue
         gaps = np.diff(np.sort(np.concatenate((x.edges, y.edges))))
-        if float(np.median(gaps)) >= SETTLED[1] * s * rate and (n := _encoder(x, y)):
+        if (float(np.median(gaps)) >= SETTLED[1] * s * rate and (n := _encoder(x, y))
+                and not _sampled(a, b) and not _sampled(b, a)):
             return {"steps": n, "bounce_s": _s(max(long, long_y), rate)}
     return None
 

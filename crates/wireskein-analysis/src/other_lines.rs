@@ -619,6 +619,32 @@ fn fours(at: &[usize], n: &[usize]) -> Vec<[usize; 4]> {
     out
 }
 
+/// Whether `slow` is `of` sampled more slowly (the same signal recorded at two rates, to compare them): its changes on a
+/// grid of time, not one apart each, and each where the other line's level is first another on that grid.
+fn sampled(of: &Line, slow: &Line) -> bool {
+    let e = &slow.edges;
+    let (mut grid, mut even) = (0, true);
+    for w in e.windows(2) {
+        let (mut a, mut b) = (w[1] - w[0], grid);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        even &= grid == 0 || w[1] - w[0] == e[1] - e[0];
+        grid = a;
+    }
+    if grid < 2 || even {
+        return false;
+    }
+    let at = |x: i64| x + (e[0] - x).rem_euclid(grid);
+    let mut seen = of
+        .edges
+        .chunk_by(|a, b| at(*a) == at(*b))
+        .filter(|c| c.len() % 2 == 1)
+        .map(|c| at(c[0]));
+    // (one more may be too near the end to be seen)
+    e.iter().all(|x| seen.next() == Some(*x)) && seen.count() <= 1
+}
+
 /// The steps one way and the other of two lines a quarter of a period apart, as a rotary encoder's are; None where they
 /// are not. `steady`: both are a steady wave, a PWM's as likely.
 fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
@@ -634,6 +660,9 @@ fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
     if (turn.iter().filter(|x| **x).count() as f64) < QUARTER.1 * turn.len() as f64 {
         return None;
     }
+    // (one line's changes all exactly as far apart: nothing turned by hand)
+    let even = |l: &Line| l.edges.windows(3).all(|w| w[1] - w[0] == w[2] - w[1]);
+    let steady = steady || even(a) || even(b);
     // (a change between two of the other line's, near the middle of them: two halves of a bridge change together)
     let amid: Vec<(i64, i64)> = (1..turn.len())
         .filter(|&k| turn[k] && turn[k - 1])
@@ -648,6 +677,9 @@ fn encoder(a: &Line, b: &Line, steady: bool) -> Option<(usize, usize)> {
     let middle = if steady { EVEN.2 } else { QUARTER.3 };
     let near = |x: &&(i64, i64)| x.0.min(x.1) as f64 >= middle * x.0.max(x.1) as f64;
     if (amid.iter().filter(near).count() as f64) < share * amid.len() as f64 {
+        return None;
+    }
+    if sampled(a, b) || sampled(b, a) {
         return None;
     }
     let (mut at, mut ahead) = ([a.initial & 1, b.initial & 1], 0);
@@ -685,6 +717,8 @@ fn bouncing_encoder(a: &Line, b: &Line, rate: f64) -> Option<((usize, usize), f6
         let gaps: Vec<i64> = t.windows(2).map(|w| w[1] - w[0]).collect();
         if middle(&gaps) >= SETTLED.1 * s * rate
             && let Some(n) = encoder(&x, &y, false)
+            && !sampled(a, b)
+            && !sampled(b, a)
         {
             return Some((n, secs(long.max(long_y) as f64, rate), s * rate));
         }
@@ -1590,6 +1624,31 @@ mod tests {
                 "  H, L: the two halves of a bridge, 1 kHz, both off for 5 us between if on is low (if it is high, both on for that long)",
             ]
         );
+    }
+
+    /// One signal and what a slower rate makes of it (each change at the next of its samples) are no encoder's lines.
+    #[test]
+    fn a_signal_and_its_slower_sampling_are_no_encoder() {
+        let fast: Vec<i64> = (0..32).map(|k| 105 + 25 * k).collect();
+        let slow: Vec<i64> = fast.iter().map(|x| (x + 19) / 20 * 20).collect();
+        // (a slow one whose samples the signal's changes are all as far from; the other caught one of its spikes)
+        let even: Vec<i64> = (1..13).map(|k| 1000 * k).collect();
+        let mut spike: Vec<i64> = even.iter().map(|x| x - 180).chain([3400, 3420]).collect();
+        spike.sort_unstable();
+        let both = of(&[line("A", 0, even), line("B", 0, spike)], &[], None, &[], 200e6);
+        assert!(both.iter().all(|d| d["does"] != "encoder"), "{both:?}");
+        let late: Vec<i64> = fast.iter().map(|x| x + 12).collect();
+        let does = |b: &Vec<i64>| {
+            of(
+                &[line("A", 0, fast.clone()), line("B", 0, b.clone())],
+                &[],
+                None,
+                &[],
+                200e6,
+            )
+        };
+        assert!(does(&slow).iter().all(|d| d["does"] != "encoder"), "{:?}", does(&slow));
+        assert!(does(&late).iter().all(|d| d["does"] == "encoder"), "{:?}", does(&late));
     }
 
     #[test]
