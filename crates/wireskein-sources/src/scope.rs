@@ -416,6 +416,10 @@ impl ScopeDevice {
             if !self.maker.stopped(l)? {
                 ran = true;
             } else if ran || el > settle {
+                if !ran {
+                    // (over before the first look at it, or never begun)
+                    ctl.idle();
+                }
                 return Ok(ran);
             }
             ctl.tell(&Progress {
@@ -644,6 +648,7 @@ impl Device for ScopeDevice {
         // the clock is the first line's, its first sample the start: a logic line's where there is one
         let mut chans = vec![];
         let mut short: Vec<String> = vec![];
+        let mut fewer: Vec<String> = vec![];
         let mut clock: Option<(f64, f64, u64)> = None;
         for (k, (name, id)) in logic.iter().chain(&analog).enumerate() {
             let mut line = read(&mut l, id)?;
@@ -667,6 +672,8 @@ impl Device for ScopeDevice {
             });
             if have < line.of {
                 short.push(format!("{id}: {have} of {} samples", line.of));
+            } else if let Some(set) = points(id).ok().filter(|set| have < *set && !s.thought) {
+                fewer.push(format!("{id}: the scope sends {have} samples, its memory set to {set}"));
             }
             if k < logic.len() {
                 let mut bits = vec![0u8; n.div_ceil(8) as usize];
@@ -702,6 +709,7 @@ impl Device for ScopeDevice {
             meta.insert("trigger_tick".into(), json!(trigger as i64));
         }
         meta.insert("probe".into(), Value::Object(self.facts()));
+        told.notes.extend(fewer);
         if !told.notes.is_empty() {
             meta.insert("capture_notes".into(), json!(told.notes));
         }

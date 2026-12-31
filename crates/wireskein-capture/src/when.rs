@@ -44,6 +44,9 @@ impl Seen {
     pub(crate) fn heard(&mut self) {
         self.heard.get_or_insert_with(Instant::now);
     }
+    pub(crate) fn idle(&mut self) {
+        self.taking = [None; 2];
+    }
     pub(crate) fn looked(&mut self, stage: Stage) {
         match stage {
             Stage::Taking => self.taking = [self.taking[1], Some(Instant::now())],

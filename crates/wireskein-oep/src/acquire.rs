@@ -777,7 +777,7 @@ impl Run<'_> {
         self.logic.start(&mut self.hst)?;
         let out: Result<()> = (|| {
             let (mut last, mut kept) = (Instant::now(), Instant::now());
-            while parts.len() < want {
+            while parts.len() < want && !self.ctl.stopped() {
                 if kept.elapsed() >= Duration::from_secs(1) && self.hst.session.is_some() {
                     self.hst.keepalive()?;
                     kept = Instant::now();
@@ -865,17 +865,38 @@ impl Run<'_> {
             Ok(())
         })();
         let _ = self.logic.stop(&mut self.hst);
-        out?;
+        // a failure part way: the segments before it are kept, the failure said as a loss that stopped the capture
+        let last = parts.len() as i64 - 1;
+        let mut lost = vec![];
+        match out {
+            Err(e) if parts.is_empty() => return Err(e),
+            Err(e) => {
+                let why = format!("the capture failed after {} of {want} segments: {e}", parts.len());
+                lost.push(Loss::new(last, why, true));
+            }
+            Ok(()) if parts.is_empty() => {
+                return Err(Error::Runtime(
+                    "the capture was stopped before its first segment".into(),
+                ));
+            }
+            Ok(()) => {}
+        }
         let read_s = t0.elapsed().as_secs_f64();
         self.probe.insert(
             "link".into(),
             Value::Object(link_info(&self.hst, self.open_s, received, read_s, false)),
         );
-        self.clock_after();
-        self.generation();
+        // (the link may be gone after a failure: nothing more is asked of it)
+        if lost.is_empty() {
+            self.clock_after();
+            self.generation();
+        }
         let mut meta = self.base_meta();
         meta.insert("probe".into(), Value::Object(std::mem::take(&mut self.probe)));
         let mut rep = json!({"segments": parts.len(), "triggered": req.trigger.is_some()});
+        if parts.len() < want {
+            rep["asked"] = json!(want);
+        }
         if req.trigger.is_some() {
             let without: Vec<usize> = parts
                 .iter()
@@ -893,7 +914,7 @@ impl Run<'_> {
             channels: parts[0].channels.clone(),
             meta,
             parts: Some(parts),
-            lost: vec![],
+            lost,
             layout: if req.trigger.is_some() { "segments" } else { "timeline" }.into(),
             temp_dir: None,
             samples: None,
@@ -2172,32 +2193,39 @@ impl Run<'_> {
                 }
                 let g = self.an.as_ref().and_then(|a| a.generation);
                 got.collect(&mut self.hst.link, afn, g)?;
-                if req.on_loss_stop && got.lost() {
+                if req.on_loss_stop && got.lost() || self.ctl.stopped() {
                     break;
                 }
             }
             Ok(())
         })();
         let stopped = self.an.as_mut().expect("analog").stop(&mut self.hst);
-        collected?;
-        stopped?;
-        {
+        // a failure part way: what came before it is kept, the failure said as a loss that stopped the stream (nothing
+        // more is asked of the link, which may be gone)
+        let ended: Result<capture::Status> = collected.and(stopped).and_then(|_| {
             let an = self.an.as_mut().expect("analog");
             finish_received(&mut self.hst, an, &mut got)?;
-        }
+            an.status(&mut self.hst)
+        });
         self.hst.link.t.stats.stream_ends();
         let read_s = t_read.elapsed().as_secs_f64();
-        let st = self.an.as_mut().expect("analog").status(&mut self.hst)?;
-        let drops_line = self.note_status(&st);
-        let error = st.state == capture::STATE_ERROR;
+        let (st, failure) = match ended {
+            Ok(st) => (Some(st), None),
+            Err(e) => (None, Some(e)),
+        };
+        let drops_line = st.as_ref().map(|st| self.note_status(st)).unwrap_or_default();
+        let error = st.as_ref().is_some_and(|st| st.state == capture::STATE_ERROR);
         let end = got.reached();
-        let tail = (!error && st.write_pos > end).then(|| st.write_pos - end);
+        let wrote = st.as_ref().filter(|_| !error).map_or(0, |st| st.write_pos);
+        let tail = (wrote > end).then(|| wrote - end);
         self.probe.insert(
             "link".into(),
             Value::Object(link_info(&self.hst, self.open_s, got.data.len() as u64, read_s, false)),
         );
-        self.clock_after();
-        self.generation();
+        if failure.is_none() {
+            self.clock_after();
+            self.generation();
+        }
         if !calib.factory.is_empty() {
             self.probe.insert("calibration".into(), calibration_json(&calib));
         }
@@ -2217,6 +2245,9 @@ impl Run<'_> {
         );
         // the parts: each gapless stretch
         if got.data.is_empty() || got.segments.is_empty() {
+            if let Some(e) = failure {
+                return Err(e);
+            }
             return Err(Error::Runtime(format!(
                 "the stream brought no data{}",
                 if got.gaps.is_empty() {
@@ -2313,13 +2344,16 @@ impl Run<'_> {
             return Err(Error::Runtime("the stream brought no whole sample".into()));
         }
         let last = parts.len() as i64 - 1;
-        if error {
+        if let Some(e) = &failure {
+            lost.push(Loss::new(last, format!("the stream failed: {e}"), true));
+        }
+        if let Some(st) = st.as_ref().filter(|_| error) {
             lost.push(Loss::new(
                 last,
                 format!("the probe stopped in error ({})", st.error_name()),
                 true,
             ));
-        } else if st.dropped() && lost.is_empty() {
+        } else if st.as_ref().is_some_and(|st| st.dropped()) && lost.is_empty() {
             lost.push(Loss::new(last, "the probe dropped data (status flags bit 0)", false));
         }
         if let Some(t) = tail {

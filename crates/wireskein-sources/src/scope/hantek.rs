@@ -20,6 +20,7 @@ pub(super) struct Hantek {
 const ALL: &str = ":WAVeform:DATA:ALL?";
 /// The header of the first packet, and of each after it.
 const HEAD: [usize; 2] = [128, 29];
+const RATE: &str = "Sa/s with the samples";
 /// The first packet's header, kept beside the lines' samples.
 const FIRST: &str = "first";
 /// The screen's divisions at the most, which it keeps where its memory is set to AUTO.
@@ -164,11 +165,24 @@ fn every(l: &mut Link, hrdo: bool, told: &mut Told) -> Result<HashMap<String, Ve
         };
         parts.iter_mut().for_each(|p| p.truncate(p.len() - n));
     }
-    // (whether it counts the headers is not said)
-    if !hrdo && got + HEAD[0] + HEAD[1] * parts.len() < total {
-        return Err(Error::Protocol(format!(
-            "the scope sends {got} bytes of the {total} it says it holds"
-        )));
+    // (whether it counts the headers is not said: with them all, with the first one's, or without)
+    let full = parts.iter().filter(|p| !p.is_empty()).count().max(1);
+    let heads = [
+        0,
+        HEAD[0],
+        HEAD[0] - HEAD[1],
+        HEAD[0] + HEAD[1] * (full - 1),
+        HEAD[1] * full,
+    ];
+    if !hrdo && got < total && !heads.contains(&(total - got)) {
+        if got + HEAD[0] + HEAD[1] * parts.len() < total {
+            return Err(Error::Protocol(format!(
+                "the scope sends {got} bytes of the {total} it says it holds"
+            )));
+        }
+        told.notes.push(format!(
+            "the scope sends {got} bytes and says it holds {total}: the end of the samples may be missing"
+        ));
     }
     let all = parts.concat();
     if lines.is_empty() || all.is_empty() {
@@ -212,6 +226,11 @@ impl Reading {
             code as f64 - 128.0
         };
         c * scale / self.per + if self.plus { offset } else { -offset }
+    }
+    /// How many of `codes` are the least and the greatest a sample can be: a signal cut there goes further.
+    fn ends(&self, codes: &[u8]) -> [usize; 2] {
+        let (low, high) = if self.signed { (0x80, 0x7F) } else { (0, 0xFF) };
+        [low, high].map(|end| codes.iter().filter(|c| **c == end).count())
     }
     /// How far the lowest and highest of `codes` are from those measured.
     fn off(&self, codes: &[u8], scale: f64, offset: f64, measured: (f64, f64)) -> f64 {
@@ -334,6 +353,18 @@ impl Maker for Hantek {
         }
         let off = || Error::Runtime(format!("the scope sends no samples of {id}"));
         let rate = rate(l)?;
+        // (its samples say the rate too: set anew since they were taken, they are not of this one)
+        let said = pods.1[FIRST]
+            .get(79..88)
+            .map(|b| String::from_utf8_lossy(b).replace(',', ""));
+        if let Some(own) = said.and_then(|s| number(&s)).filter(|r| *r > 0.0)
+            && (own / rate - 1.0).abs() > 0.01
+            && !told.notes.iter().any(|n| n.contains(RATE))
+        {
+            told.notes.push(format!(
+                "the scope says {rate} Sa/s, and {own} {RATE}: compare the times with its screen"
+            ));
+        }
         let first = if self.hrdo {
             let long = pods
                 .1
@@ -377,8 +408,33 @@ impl Maker for Hantek {
                 Reading::all().next().expect("some")
             }
         };
+        for (n, end) in r.ends(codes).into_iter().zip(["bottom", "top"]) {
+            // (one or two may be noise at the very end of it)
+            if n > 2 {
+                told.notes.push(format!(
+                    "{id}: cut at the {end} of what the scope measures ({n} samples): the signal goes further; more \
+                     volts a division, or another offset, show it whole"
+                ));
+            }
+        }
         let volts: Vec<f64> = codes.iter().map(|c| r.volts(*c, scale, offset)).collect();
         let whole = volts.len() as u64;
         Ok(Line::volts(first, rate, volts, n.min(whole)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_at_the_ends_of_the_converter_are_counted() {
+        let by = |signed| Reading {
+            signed,
+            per: 24.0,
+            plus: false,
+        };
+        assert_eq!(by(false).ends(&[0, 1, 128, 255, 255, 254]), [1, 2]);
+        assert_eq!(by(true).ends(&[0x80, 0x80, 0, 255, 0x7F]), [2, 1]);
     }
 }

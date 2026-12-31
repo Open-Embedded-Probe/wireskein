@@ -489,7 +489,11 @@ impl Api {
         let unit = self.unit(h);
         // (one on USB power, or not on USB 3: open once that is said to be all right)
         if self.series.power && matches!(got, NO_POWER_SUPPLY | NOT_USB3) {
-            let got = call!(self, "ChangePowerSource", h => i16, got => u32);
+            let mut got = call!(self, "ChangePowerSource", h => i16, got => u32);
+            // (both: the other is told once the one is said to be all right)
+            if matches!(got, NO_POWER_SUPPLY | NOT_USB3) {
+                got = call!(self, "ChangePowerSource", h => i16, got => u32);
+            }
             self.done("starting it on USB power", got)?;
         } else if !(self.series.later && got == NOT_USB3) {
             self.done("opening it", got)?;

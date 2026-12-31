@@ -322,6 +322,17 @@ impl Driver for Pico {
         if all.is_empty() {
             return Err(Error::NotFound(format!("picoscope: {}", missing())));
         }
+        if at.serial.is_empty() {
+            let there: Vec<String> = all.iter().flat_map(|a| a.connected().unwrap_or_default()).collect();
+            if there.len() > 1 {
+                let each: Vec<String> = there.iter().map(|s| format!("picoscope:{s}")).collect();
+                return Err(Error::Value(format!(
+                    "picoscope: {} are connected, say which: {}",
+                    there.len(),
+                    each.join(", ")
+                )));
+            }
+        }
         let mut why = None;
         for api in &all {
             match api.open(&at.serial) {
@@ -728,7 +739,8 @@ impl Scope {
                 continue;
             };
             self.unit.stop()?;
-            // those taken before that are there
+            // those taken before that are there (the last of them over some time before it was stopped)
+            ctl.idle();
             let n = if parts > 1 { self.unit.filled()?.min(parts) } else { 0 };
             return match short {
                 _ if n > 0 => Ok((n, Some(short))),

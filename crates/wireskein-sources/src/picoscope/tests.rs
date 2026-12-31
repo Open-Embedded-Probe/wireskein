@@ -239,8 +239,12 @@ unsafe extern "system" fn open5(h: *mut i16, serial: *const c_char, resolution: 
     opened(5, h, serial)
 }
 unsafe extern "system" fn power(h: i16, status: u32) -> u32 {
-    with(h, |s| s.powered = Some(status));
-    0
+    // (no supply, and then not on USB 3: each said to be all right by itself)
+    with(h, |s| match (s.powered.replace(status), status) {
+        (None, 0x11A) => 0x11E,
+        (Some(0x11A), 0x11E) => 0,
+        x => panic!("{x:x?}"),
+    })
 }
 unsafe extern "system" fn close(h: i16) -> u32 {
     with(h, |s| s.closed = true);
@@ -1491,7 +1495,7 @@ fn each_series_is_called_by_its_own_functions() {
             + 1;
         assert_eq!(s.digital, Some((line[1..].parse().unwrap(), dir)));
         assert!(s.condition);
-        assert_eq!(s.powered, (of == "T3/power").then_some(0x11A));
+        assert_eq!(s.powered, (of == "T3/power").then_some(0x11E));
     }
 }
 

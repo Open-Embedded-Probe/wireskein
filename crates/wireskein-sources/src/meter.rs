@@ -807,7 +807,7 @@ impl Meter {
         let mut early = std::mem::take(&mut self.early);
         let (mut heard, mut read, mut bytes, mut told) = (t0, 0u64, 0u64, t0);
         let mut lost: Option<String> = None;
-        let end = loop {
+        let end = 'taken: loop {
             let now = Instant::now();
             let at = (now - t0).as_secs_f64() * hz as f64;
             if let Some(n) = want.filter(|n| at >= *n as f64) {
@@ -845,6 +845,15 @@ impl Meter {
                             Said::At(s) => {
                                 let by = *theirs.get_or_insert(t / hz as f64 - s);
                                 t = ((s + by) * hz as f64).max(0.0);
+                                // (a clock that jumped: no room for all the time up to there)
+                                if t * req.analog.len() as f64 > MOST as f64 {
+                                    let last = tracks.values().filter_map(|t| t.last).fold(0.0, |a, b| b.0.max(a));
+                                    lost = Some(format!(
+                                        "a reading's time is {} s after the start, more than a recording holds",
+                                        (t / hz as f64).round()
+                                    ));
+                                    break 'taken (last.ceil() as u64).max(1);
+                                }
                             }
                             Said::Value(line, v) => {
                                 tracks.entry(line).or_default().put(t, v, holds);

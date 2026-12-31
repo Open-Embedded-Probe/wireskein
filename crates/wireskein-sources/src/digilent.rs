@@ -386,6 +386,14 @@ impl Driver for Digilent {
             .filter(|s| serial.is_empty() || s.serial == serial)
             .peekable();
         let there = of.peek().is_some();
+        if serial.is_empty() && all.len() > 1 {
+            let each: Vec<String> = all.iter().map(|s| format!("digilent:{}", s.serial)).collect();
+            return Err(Error::Value(format!(
+                "digilent: {} are connected, say which: {}",
+                all.len(),
+                each.join(", ")
+            )));
+        }
         let Some(seen) = of.find(|s| !s.used).cloned() else {
             let which = if serial.is_empty() { "device" } else { serial };
             return Err(if there {

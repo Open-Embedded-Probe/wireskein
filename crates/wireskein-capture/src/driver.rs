@@ -695,6 +695,18 @@ impl Caps {
                 ));
             }
         }
+        // (a device that only sends as it takes, asked for so many samples)
+        if !stream
+            && self.memory.is_none()
+            && req.trigger.is_some()
+            && req.pretrigger.is_some_and(|p| p > 0)
+            && !self.pretrigger()
+        {
+            return Err(Refused::new(
+                Field::Pretrigger,
+                "a pretrigger: this device keeps no samples before its trigger",
+            ));
+        }
         self.external_check(req)?;
         if let Some((_, kind)) = req.trigger.as_ref().filter(|_| !req.external())
             && req.trigger_volts.is_none()
@@ -943,6 +955,10 @@ impl Ctl {
     /// What it gives was taken before it was asked for (a trace an oscilloscope holds): when is not known.
     pub fn taken_before(&self) {
         self.see(|s| *s = Default::default())
+    }
+    /// It was seen waiting, not taking: until when it still took its samples is not known.
+    pub fn idle(&self) {
+        self.see(|s| s.idle())
     }
     /// Its first samples are here.
     pub(crate) fn heard(&self) {

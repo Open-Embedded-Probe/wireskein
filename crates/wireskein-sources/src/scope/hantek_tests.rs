@@ -288,6 +288,10 @@ fn what_is_short_or_may_be_old_is_said() {
     let (_, at) = Mpo { lacks: 6000, ..USUAL }.at();
     let e = take(&at, &req(&[], &["CH1"], N as u64)).err().unwrap().to_string();
     assert!(e.contains("sends 96000 bytes of the 102000"), "{e}");
+    // (some that are no header's: taken, and said)
+    let (_, at) = Mpo { lacks: 100, ..USUAL }.at();
+    let a = take(&at, &req(&[], &["CH1"], N as u64)).unwrap();
+    assert!(a.meta["capture_notes"][0].as_str().unwrap().contains("may be missing"));
     // (a header or more counted with them is none of them)
     let (_, at) = Mpo { lacks: 128, ..USUAL }.at();
     take(&at, &req(&[], &["CH1"], N as u64)).unwrap();

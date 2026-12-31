@@ -416,11 +416,14 @@ impl Link {
         }
         let mut got = std::mem::take(&mut self.got);
         over.push(got.len().saturating_sub(long));
-        // (a newline that ends a message is no sample: beyond a header's length)
+        // (a newline that ends a message is no sample, nor the one put after it over USB: beyond a header's length)
         let beyond = |n: usize| [0, 11, 29, 128].contains(&n);
         let more = got.len().saturating_sub(long);
-        if got.last() == Some(&b'\n') && !beyond(more) && more > 0 && beyond(more - 1) {
-            got.pop();
+        let ends = got.iter().rev().take_while(|b| **b == b'\n').count().min(more).min(2);
+        if !beyond(more)
+            && let Some(k) = (1..=ends).find(|k| beyond(more - k))
+        {
+            got.truncate(got.len() - k);
         }
         Ok(got)
     }
