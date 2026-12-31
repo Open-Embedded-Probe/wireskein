@@ -39,11 +39,17 @@ pub(super) fn of(maker: &str, model: &str) -> Option<&'static Hantek> {
 }
 
 /// Whether a packet is a first one, or the first again: by how far it says it is; an HRDO2000's, where that is
-/// reserved, by the lines that are on and the rate its header has.
-fn begins(p: &[u8], hrdo: bool) -> Result<bool> {
+/// reserved, and any that is to be `sure`, by the lines that are on and the rate its header has.
+fn begins(p: &[u8], hrdo: bool, sure: bool) -> Result<bool> {
     if !hrdo {
         let n = field(p, 20..29)?;
-        return Ok(n == 0 || n == field(p, 2..11)?);
+        if n > 0 && n != field(p, 2..11)? {
+            return Ok(false);
+        }
+        // (so says one after a first without samples, too, or after one as long as itself: which lines are on tells)
+        if !sure || p.len() < HEAD[0] {
+            return Ok(true);
+        }
     }
     field(p, 11..20)?;
     let rate = p.get(79..88).map(|b| String::from_utf8_lossy(b).replace(',', ""));
@@ -93,7 +99,8 @@ fn every(l: &mut Link, hrdo: bool, told: &mut Told) -> Result<HashMap<String, Ve
     let mut p = next(l)?;
     // (a program before this one may have left off in the middle: on to the next beginning)
     let mut past = 0;
-    while !begins(&p, hrdo)? {
+    // (once around for a header of the guide's form, and once more for one that only says it is the first)
+    while !begins(&p, hrdo, past <= field(&p, 11..20)? + HEAD[0] + p.len())? {
         past += p.len();
         if past > 2 * (field(&p, 11..20)? + HEAD[0]) + p.len() * 2 {
             return Err(Error::Protocol(
@@ -129,7 +136,7 @@ fn every(l: &mut Link, hrdo: bool, told: &mut Told) -> Result<HashMap<String, Ve
     while !whole(&parts, got) && none < 2 {
         let p = next(l)?;
         let again = if hrdo {
-            begins(&p, hrdo)?
+            begins(&p, hrdo, true)?
         } else {
             field(&p, 20..29)? == 0
         };
@@ -156,6 +163,12 @@ fn every(l: &mut Link, hrdo: bool, told: &mut Told) -> Result<HashMap<String, Ve
             }
         };
         parts.iter_mut().for_each(|p| p.truncate(p.len() - n));
+    }
+    // (whether it counts the headers is not said)
+    if !hrdo && got + HEAD[0] + HEAD[1] * parts.len() < total {
+        return Err(Error::Protocol(format!(
+            "the scope sends {got} bytes of the {total} it says it holds"
+        )));
     }
     let all = parts.concat();
     if lines.is_empty() || all.is_empty() {
@@ -268,6 +281,7 @@ impl Maker for Hantek {
         }
         let rate = rate(l)?;
         let deep = l.ask(":ACQuire:MDEPth?")?.replace(',', "");
+        s.thought = number(&deep).is_none();
         let n = match number(&deep) {
             Some(n) => n,
             // (AUTO)
@@ -281,6 +295,12 @@ impl Maker for Hantek {
 
     fn single(&self, l: &mut Link) -> Result<()> {
         l.say(":SINGle")
+    }
+    fn unseen(&self) -> Option<&'static str> {
+        Some(
+            "the scope was not seen to run: it takes nothing new while its waveform recording or playback is on, and this \
+             would be what it held before",
+        )
     }
     fn stop(&self, l: &mut Link) -> Result<()> {
         l.say(if self.hrdo { ":RUNing OFF" } else { ":STOP" })

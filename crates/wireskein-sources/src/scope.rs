@@ -50,6 +50,10 @@ trait Maker: Sync {
     fn single(&self, l: &mut Link) -> Result<()>;
     fn stop(&self, l: &mut Link) -> Result<()>;
     fn stopped(&self, l: &mut Link) -> Result<bool>;
+    /// What may be so where it was not seen to run for an acquisition asked for.
+    fn unseen(&self) -> Option<&'static str> {
+        None
+    }
     /// What is said once before its lines are read, and what of its settings they cannot be read with.
     fn ready(&self, _l: &mut Link) -> Result<()> {
         Ok(())
@@ -201,6 +205,8 @@ struct State {
     /// samples a second and how many it keeps, of the analog channels and of the logic lines (None: none on)
     analog: Option<(f64, u64)>,
     logic: Option<(f64, u64)>,
+    /// how many is not said (a memory set to AUTO): thought from its screen
+    thought: bool,
 }
 
 impl State {
@@ -386,8 +392,8 @@ impl ScopeDevice {
         Ok(())
     }
 
-    /// The scope stopped, with what is wanted in its memory.
-    fn acquire(&self, l: &mut Link, seconds: f64, req: &Request, ctl: &Ctl) -> Result<()> {
+    /// The scope stopped, with what is wanted in its memory; whether it was seen to run for it.
+    fn acquire(&self, l: &mut Link, seconds: f64, req: &Request, ctl: &Ctl) -> Result<bool> {
         let t0 = Instant::now();
         if self.at.held {
             // (what it holds was taken before now: when, it does not say)
@@ -395,7 +401,7 @@ impl ScopeDevice {
             if !self.maker.stopped(l)? {
                 self.stop(l)?;
             }
-            return Ok(());
+            return Ok(true);
         }
         ctl.starting();
         self.maker.single(l)?;
@@ -403,12 +409,14 @@ impl ScopeDevice {
         let settle = 0.5 + seconds;
         let mut ran = false;
         loop {
-            std::thread::sleep(Duration::from_millis(50));
+            // (a short one is over soon: looked for closely at first)
+            let soon = t0.elapsed() < Duration::from_millis(200);
+            std::thread::sleep(Duration::from_millis(if soon { 2 } else { 50 }));
             let el = t0.elapsed().as_secs_f64();
             if !self.maker.stopped(l)? {
                 ran = true;
             } else if ran || el > settle {
-                return Ok(());
+                return Ok(ran);
             }
             ctl.tell(&Progress {
                 stage: Stage::Taking,
@@ -600,7 +608,7 @@ impl Device for ScopeDevice {
         let s = self.state(&mut l)?;
         self.allows(req, &s)?;
         let (rate, own) = self.own(&s)?;
-        self.acquire(&mut l, own as f64 / rate, req, ctl)?;
+        let ran = self.acquire(&mut l, own as f64 / rate, req, ctl)?;
         // (the memory may be as long as the trigger left it: asked again)
         let s = if self.at.held { s } else { self.state(&mut l)? };
         self.maker.ready(&mut l)?;
@@ -622,6 +630,8 @@ impl Device for ScopeDevice {
             of,
             notes: vec![],
         };
+        told.notes
+            .extend(self.maker.unseen().filter(|_| !ran).map(String::from));
         let mut pods = Pods::default();
         let mut read = |l: &mut Link, id: &str| -> Result<Line> {
             let n = points(id)?;
@@ -646,7 +656,14 @@ impl Device for ScopeDevice {
                 // (by the rate the scope was said to have: a GW Instek's is known only from its samples)
                 let said = if k < logic.len() { s.logic } else { s.analog };
                 let want = req.samples as f64 / req.rate_hz.max(1) as f64 * said.map_or(line.rate, |o| o.0);
-                (line.first, line.rate, have.min(want.round().max(1.0) as u64))
+                // (all that was thought to be there: all there is)
+                let all = s.thought && said.is_some_and(|o| want.round() as u64 >= o.1);
+                let n = if all {
+                    have
+                } else {
+                    have.min(want.round().max(1.0) as u64)
+                };
+                (line.first, line.rate, n)
             });
             if have < line.of {
                 short.push(format!("{id}: {have} of {} samples", line.of));
@@ -742,7 +759,7 @@ impl ScopeDevice {
                 req.rate_hz
             ));
         };
-        if req.samples > n {
+        if req.samples > n && !s.thought {
             return no(format!(
                 "{} samples: the scope keeps {n} at {rate} Hz as it is set: change its memory or time base there",
                 req.samples

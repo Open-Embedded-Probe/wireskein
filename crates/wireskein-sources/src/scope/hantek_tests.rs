@@ -26,6 +26,12 @@ struct Mpo {
     who: &'static str,
     /// an HRDO2000
     hrdo: bool,
+    /// its memory's length as it is set
+    depth: &'static str,
+    /// it stays stopped, whatever it is told
+    deaf: bool,
+    /// it says it holds so many bytes more than it sends
+    lacks: usize,
 }
 
 const USUAL: Mpo = Mpo {
@@ -39,6 +45,9 @@ const USUAL: Mpo = Mpo {
     mode: "MAIN",
     who: "HANTEK,MPO6084D,CN2030000000001,3.0.0",
     hrdo: false,
+    depth: "16000",
+    deaf: false,
+    lacks: 0,
 };
 const HRDO: Mpo = Mpo {
     per: 24.0,
@@ -95,7 +104,7 @@ impl Mpo {
         }
         let long = 29 + p.len() - self.beyond;
         [
-            format!("#9{long:09}{:09}{:09}", all.len(), from(k)).into_bytes(),
+            format!("#9{long:09}{:09}{:09}", all.len() + self.lacks, from(k)).into_bytes(),
             p,
             b"\n".to_vec(),
         ]
@@ -111,7 +120,7 @@ impl Mpo {
             match q {
                 "*IDN?" => line(self.who.into()),
                 ":SINGle" => {
-                    *runs.lock().unwrap() = true;
+                    *runs.lock().unwrap() = !self.deaf;
                     None
                 }
                 ":STOP" if self.hrdo => panic!("{q}"),
@@ -129,7 +138,9 @@ impl Mpo {
                 ":CHANnel2:DISPlay?" | ":CHANnel4:DISPlay?" => line("0".into()),
                 q if q.starts_with(":LA:POD") => line("1".into()),
                 ":ACQuire:SRATe?" => line("1,000,000".into()),
-                ":ACQuire:MDEPth?" => line(N.to_string()),
+                ":ACQuire:MDEPth?" => line(self.depth.into()),
+                // (12 of them are 12,000 samples)
+                ":TIMebase:MAIN:SCALe?" => line("1.000e-03".into()),
                 ":ACQuire:TYPE?" => line("NORM".into()),
                 ":TIMebase:MODE?" => line(self.mode.into()),
                 ":TRIGger:POSition?" => line("4000".into()),
@@ -179,6 +190,14 @@ fn every_line_is_told_from_the_packets_and_its_volts_by_what_the_scope_measures(
             ..USUAL
         },
         HRDO,
+        // (left off after the first: the next says as much as a first one)
+        Mpo { left: 1, ..USUAL },
+        Mpo {
+            left: 1,
+            full: true,
+            beyond: 0,
+            ..USUAL
+        },
         Mpo { left: 7, ..HRDO },
         Mpo { full: true, ..HRDO },
         // (no newline after a packet)
@@ -251,4 +270,28 @@ fn samples_that_are_not_what_it_measures_are_refused() {
             .unwrap()
             .contains("compare them with its screen")
     );
+}
+
+#[test]
+fn a_memory_set_to_auto_is_read_whole() {
+    let (_, at) = Mpo { depth: "AUTO", ..USUAL }.at();
+    let s = settled(&format!("scope:{at}")).unwrap().unwrap();
+    assert_eq!(s.samples, 12_000);
+    let of = |n: u64| take(&at, &req(&["D0"], &["CH1"], n)).unwrap();
+    assert_eq!(of(12_000).samples, Some(N as u64));
+    assert_eq!(of(50_000).samples, Some(N as u64));
+    assert_eq!(of(9000).samples, Some(9000));
+}
+
+#[test]
+fn what_is_short_or_may_be_old_is_said() {
+    let (_, at) = Mpo { lacks: 6000, ..USUAL }.at();
+    let e = take(&at, &req(&[], &["CH1"], N as u64)).err().unwrap().to_string();
+    assert!(e.contains("sends 96000 bytes of the 102000"), "{e}");
+    // (a header or more counted with them is none of them)
+    let (_, at) = Mpo { lacks: 128, ..USUAL }.at();
+    take(&at, &req(&[], &["CH1"], N as u64)).unwrap();
+    let (_, at) = Mpo { deaf: true, ..USUAL }.at();
+    let a = take(&at, &req(&[], &["CH1"], N as u64)).unwrap();
+    assert!(a.meta["capture_notes"][0].as_str().unwrap().contains("not seen to run"));
 }

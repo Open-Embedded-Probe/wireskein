@@ -76,7 +76,8 @@ impl Frames {
 
 /// A number as a scope writes it: `1.00E+09`, `10M`, `1.00GSa/s`, `3.58ns`.
 pub(super) fn number(s: &str) -> Option<f64> {
-    let s = s.trim();
+    // (Hantek's guide has `1.000e + 00`)
+    let s = &s.trim().replace("e + ", "e+").replace("e - ", "e-");
     let is_part = |(k, c): &(usize, char)| {
         let after_e = *k > 0 && matches!(s.as_bytes()[k - 1], b'e' | b'E');
         c.is_ascii_digit() || *c == '.' || matches!(c, 'e' | 'E') || matches!(c, '+' | '-') && (*k == 0 || after_e)
