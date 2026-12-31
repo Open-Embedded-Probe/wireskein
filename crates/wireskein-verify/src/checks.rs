@@ -288,7 +288,175 @@ pub fn wrong_keys(kind: &str, x: &J) -> Option<String> {
         ));
     }
     let miss: Vec<&str> = names("needs").into_iter().filter(|k| x.get(k).is_null()).collect();
-    (!miss.is_empty()).then(|| format!("{kind} needs {}", miss.join(", ")))
+    if !miss.is_empty() {
+        return Some(format!("{kind} needs {}", miss.join(", ")));
+    }
+    wrong_values(kind, x)
+}
+
+fn is_number(v: &J) -> bool {
+    matches!(v, J::Int(_)) || matches!(v, J::Float(f) if !f.is_nan())
+}
+
+fn is_level(v: &J) -> bool {
+    matches!(v, J::Int(0 | 1) | J::Bool(_))
+}
+
+/// What a value of a kind is to be, in words, when it is not (`_VALUES`).
+fn not_a(what: &str, v: &J) -> Option<&'static str> {
+    let whole = matches!(v, J::Int(i) if *i >= 0);
+    let (ok, said) = match what {
+        "number" => (is_number(v), "a number"),
+        "positive" => (is_number(v) && v.f() > Some(0.0), "a number above 0"),
+        "share" => (
+            is_number(v) && v.f().is_some_and(|f| (0.0..=1.0).contains(&f)),
+            "a share from 0 to 1",
+        ),
+        "whole" => (whole, "a whole number, 0 or more"),
+        "integer" => (matches!(v, J::Int(_)), "a whole number"),
+        "level" => (is_level(v), "0 or 1"),
+        "flag" => (matches!(v, J::Bool(_)), "true or false"),
+        "text" => (v.s().is_some(), "text"),
+        "texts" => (
+            matches!(v, J::List(l) if l.iter().all(|p| p.s().is_some())),
+            "a list of names",
+        ),
+        "list" => (matches!(v, J::List(_)), "a list"),
+        "object" => (matches!(v, J::Dict(_)), "an object"),
+        "levels" => (
+            !v.items().is_empty() && v.items().iter().all(|(_, l)| is_level(l)),
+            "an object of a 0 or 1 by pin",
+        ),
+        "pair" => (v.list().len() == 2 && v.list().iter().all(is_number), "two numbers"),
+        _ => (true, ""),
+    };
+    (!ok).then_some(said)
+}
+
+/// What is wrong with a check's values (`_wrong_values`): one of another kind than its key takes ("1000" for 1000) is
+/// no limit to judge by, and would leave that part of the check out.
+fn wrong_values(kind: &str, x: &J) -> Option<String> {
+    static TYPES: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../src/wireskein/decl/check_types.json"))
+            .expect("the table of the values")
+    });
+    let table = TYPES.as_object()?;
+    // (what a key's value is: the kind's own word first, `skew.edge`)
+    let of = |k: &str| -> Option<(&str, Option<&Vec<serde_json::Value>>)> {
+        if let Some(w) = table["words"].get(k) {
+            return Some(("words", w.as_array()));
+        }
+        let has = |v: &serde_json::Value| v.as_array().is_some_and(|a| a.iter().any(|n| n == k));
+        table
+            .iter()
+            .find(|(what, keys)| *what != "words" && has(keys))
+            .map(|(what, _)| (what.as_str(), None))
+    };
+    for (k, v) in x.items() {
+        let Some((what, words)) = of(&format!("{kind}.{k}")).or_else(|| of(k)) else {
+            continue;
+        };
+        if v.is_null() {
+            continue;
+        }
+        if let Some(words) = words {
+            let is = |w: &serde_json::Value| match v {
+                J::Str(s) => w.as_str() == Some(s),
+                J::Int(i) => w.as_i64() == Some(*i),
+                _ => false,
+            };
+            if !words.iter().any(is) {
+                let said: Vec<String> = words
+                    .iter()
+                    .map(|w| w.as_str().map_or_else(|| w.to_string(), String::from))
+                    .collect();
+                return Some(format!("{kind}: {k} is {}, not one of {}", v.repr(), said.join(", ")));
+            }
+        } else if let Some(said) = not_a(what, v) {
+            return Some(format!("{kind}: {k} is {}, not {said}", v.repr()));
+        }
+    }
+    let given = |k: &str| !x.get(k).is_null();
+    if kind == "becomes" && given("level") == (given("freq_hz") || given("period_s")) {
+        return Some("becomes: a level, or a wave (freq_hz or period_s), one of the two".into());
+    }
+    if kind == "i2c_timing" {
+        for (k, v) in x.get("limits").items() {
+            let time = k.strip_suffix("_min_s").or_else(|| k.strip_suffix("_max_s"));
+            if k != "f_scl_max_hz" && !time.is_some_and(|t| timing::I2C_TIMES.contains(&t)) {
+                return Some(format!(
+                    "i2c_timing: no limit {k} (there are f_scl_max_hz, and _min_s and _max_s of {})",
+                    timing::I2C_TIMES.join(", ")
+                ));
+            }
+            if !v.is_null() && !is_number(v) {
+                return Some(format!("i2c_timing: {k} is {}, not a number", v.repr()));
+            }
+        }
+    }
+    if kind == "qspi" { wrong_phases(x) } else { None }
+}
+
+/// What is wrong with the phases of a qspi check's transfers (`_wrong_phases`).
+fn wrong_phases(x: &J) -> Option<String> {
+    let n = x.get("io").list().len() as i64;
+    let whole = |v: &J| matches!(v, J::Int(i) if *i >= 0);
+    for (i, phases) in x.get("transfers").list().iter().enumerate() {
+        let J::List(phases) = phases else {
+            return Some(format!(
+                "qspi: transfer #{i} is {}, not a list of phases",
+                phases.repr()
+            ));
+        };
+        for (k, ph) in phases.iter().enumerate() {
+            let at = format!("qspi: transfer #{i} phase #{k}");
+            if !matches!(ph, J::Dict(_)) {
+                return Some(format!("{at} is {}, not an object", ph.repr()));
+            }
+            let keys = ["dummy", "width", "lines", "bits", "hex"];
+            let odd: Vec<&str> = ph.items().iter().map(|(q, _)| q.as_str()).collect();
+            let odd: Vec<&str> = odd.into_iter().filter(|q| !keys.contains(q)).collect();
+            if !odd.is_empty() {
+                return Some(format!(
+                    "{at} has no key {} (it takes: {})",
+                    odd.join(", "),
+                    keys.join(", ")
+                ));
+            }
+            for q in ["dummy", "bits", "width"] {
+                if !ph.get(q).is_null() && !whole(ph.get(q)) {
+                    return Some(format!(
+                        "{at}: {q} is {}, not a whole number, 0 or more",
+                        ph.get(q).repr()
+                    ));
+                }
+            }
+            if !ph.get("hex").is_null() && ph.get("hex").s().is_none() {
+                return Some(format!("{at}: hex is {}, not text", ph.get("hex").repr()));
+            }
+            if !ph.get("dummy").is_null() {
+                continue;
+            }
+            let ok = if ph.has("lines") {
+                let l = ph.get("lines").list();
+                !l.is_empty() && l.iter().all(|v| matches!(v, J::Int(i) if (0..n).contains(i)))
+            } else {
+                let w = if ph.has("width") {
+                    ph.get("width").i().unwrap_or(0)
+                } else {
+                    1
+                };
+                (1..=n).contains(&w)
+            };
+            if !ok {
+                return Some(format!("{at}: its lines are not among the {n} of io"));
+            }
+            if ph.get("hex").is_null() && ph.get("bits").is_null() && k + 1 < phases.len() {
+                return Some(format!("{at} needs hex or bits, as it is not the last one"));
+            }
+        }
+    }
+    None
 }
 
 /// The notice kinds a check finds (`NOTICES`).
@@ -733,6 +901,9 @@ fn check_pulses(cap: &Cap, x: &J) -> Out {
             ok = Some(false);
             why.push(format!("period {:.2} us vs {:.2} us", per * 1e6, ps * 1e6));
         }
+    } else if !x.get("period_s").is_null() && x.get("count").is_null() {
+        ok = Some(false);
+        why.push(format!("{n} rising edges: no period to measure"));
     }
     out(V::of(ok), got, why.join("; "))
 }
@@ -854,9 +1025,20 @@ fn check_square(cap: &Cap, x: &J) -> Out {
         })
         .collect();
     let nbad = bad.iter().filter(|&&b| b).count();
-    p.set("freq_error", ferr);
-    p.set("outliers", nbad);
     let rises: Vec<f64> = ch.rises().iter().map(|&v| v as f64).collect();
+    // it goes on through the whole window: a wave that starts late in it, or stops, has a period out there too
+    let ends = [
+        ("in the first", rises[0]),
+        ("in the last", cap.n as f64 - rises[rises.len() - 1]),
+    ];
+    let still: Vec<String> = ends
+        .iter()
+        .filter(|(_, gap)| *gap > (1.0 + freq_rel) * per + tol)
+        .map(|(side, gap)| format!("none {side} {:.3} ms", gap / cap.rate * 1e3))
+        .collect();
+    let off = nbad + still.len();
+    p.set("freq_error", ferr);
+    p.set("outliers", off);
     if rises.len() >= 2 {
         let n: Vec<f64> = rises.iter().map(|r| ((r - rises[0]) / per).round_ties_even()).collect();
         let dev: Vec<f64> = rises.iter().zip(&n).map(|(r, k)| r - rises[0] - k * per).collect();
@@ -882,16 +1064,24 @@ fn check_square(cap: &Cap, x: &J) -> Out {
             ));
         }
     }
-    if nbad as i64 > x.get("outliers_max").i().unwrap_or(0) {
+    if off as i64 > x.get("outliers_max").i().unwrap_or(0) {
         ok = false;
-        let r = rows[bad.iter().position(|&b| b).unwrap()];
-        why.push(format!(
-            "{nbad} of {} periods out of tolerance (first at {:.3} ms: high {:.1} us, period {:.1} us)",
-            rows.len(),
-            r[0] as f64 / cap.rate * 1e3,
-            r[1] as f64 / cap.rate * 1e6,
-            r[2] as f64 / cap.rate * 1e6
-        ));
+        if let Some(k) = bad.iter().position(|&b| b) {
+            let r = rows[k];
+            why.push(format!(
+                "{nbad} of {} periods out of tolerance (first at {:.3} ms: high {:.1} us, period {:.1} us)",
+                rows.len(),
+                r[0] as f64 / cap.rate * 1e3,
+                r[1] as f64 / cap.rate * 1e6,
+                r[2] as f64 / cap.rate * 1e6
+            ));
+        }
+        if !still.is_empty() {
+            why.push(format!(
+                "the wave does not go through the whole window: {}",
+                still.join(", ")
+            ));
+        }
     }
     out(V::of(Some(ok)), p, why.join("; "))
 }
@@ -1033,6 +1223,12 @@ fn check_dead_time(cap: &Cap, x: &J) -> Out {
                 x.get(&format!("{side}_max_s")).f(),
                 cap.rate,
             ));
+        } else if ["min", "max"]
+            .iter()
+            .any(|m| !x.get(&format!("{side}_{m}_s")).is_null())
+        {
+            let why = format!("{side}: never switched that way, its limits are not judged");
+            parts.push((None, why));
         }
     }
     if parts.is_empty() {
@@ -1241,6 +1437,12 @@ fn check_becomes(cap: &Cap, x: &J) -> Out {
                     b[2] as f64 / rate * 1e6
                 );
             }
+            return out(V::Ng, got, why);
+        }
+        let end = tail[tail.len() - 1];
+        let left = (n - end[0] - end[2]) as f64;
+        if left > per + ptol {
+            let why = format!("the wave stopped: none in the last {:.3} ms", left / rate * 1e3);
             return out(V::Ng, got, why);
         }
         let t = tail[0][0];

@@ -1935,6 +1935,11 @@ fn check_i2c_timing(cap: &Cap, x: &J) -> Out {
             && !v.is_empty()
         {
             parts.extend(limit_of(k, &fp(v), res, *lo, *hi, rate));
+        } else if ["min", "max"]
+            .iter()
+            .any(|m| !x.get("limits").get(&format!("{k}_{m}_s")).is_null())
+        {
+            parts.push((None, format!("{k}: none on the bus, its limit is not judged")));
         }
     }
     let (v, why) = verdicts(&parts);

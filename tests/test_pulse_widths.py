@@ -42,18 +42,19 @@ def test_low_pulses():
 
 def test_square_on_its_grid_and_a_sample_off():
     # 1 kHz from tick 37: every rising edge on the grid of exactly 1000 ticks, then one a tick late, then two
+    n = 200_037                                                   # (the wave goes through the whole window)
     rises = 37 + 1000 * np.arange(200)
     e = np.sort(np.concatenate((rises, rises + 500)))
-    ok, got, why = check_square(cap(e), square("P", 1000, 0.5, grid_abs_s=1 / RATE))
+    ok, got, why = check_square(cap(e, n=n), square("P", 1000, 0.5, grid_abs_s=1 / RATE))
     assert ok and got["grid_max_s"] == 0, why
     late = rises.copy()
     late[100:] += 1
     e = np.sort(np.concatenate((late, late + 500)))
-    ok, got, _ = check_square(cap(e), square("P", 1000, 0.5, grid_abs_s=1 / RATE))
+    ok, got, _ = check_square(cap(e, n=n), square("P", 1000, 0.5, grid_abs_s=1 / RATE))
     assert ok and abs(got["grid_max_s"] - 1e-6) < 1e-12
     late[150:] += 1
     e = np.sort(np.concatenate((late, late + 500)))
-    ok, got, why = check_square(cap(e), square("P", 1000, 0.5, grid_abs_s=1 / RATE))
+    ok, got, why = check_square(cap(e, n=n), square("P", 1000, 0.5, grid_abs_s=1 / RATE))
     assert ok is False and "off the grid" in why
 
 

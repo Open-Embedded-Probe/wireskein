@@ -223,10 +223,15 @@ def check_square(cap, x):
     bad = np.abs(rows[:, 2] - per) > x["freq_rel"] * per + ch.step + 1
     if x.get("duty") is not None:                   # the duty of each period: its high against its own period
         bad |= np.abs(rows[:, 1] - x["duty"] * rows[:, 2]) > x["duty_abs"] * rows[:, 2] + ch.step + 1
-    out = {**p, "freq_error": ferr, "outliers": int(np.sum(bad))}
     # against an ideal grid: the nominal period from the first rising edge, and the period that fits best
     e = np.asarray(ch.edges)
     rises = (e[0::2] if ch.initial == 0 else e[1::2]).astype(np.float64)
+    # and it goes on through the whole window: a wave that starts late in it, or stops, has a period out there too
+    still = [f"none {side} {gap / cap.rate * 1e3:.3f} ms" for side, gap in
+             (("in the first", rises[0]), ("in the last", cap.n_samples - rises[-1]))
+             if gap > (1 + x["freq_rel"]) * per + ch.step + 1]
+    off = int(np.sum(bad)) + len(still)
+    out = {**p, "freq_error": ferr, "outliers": off}
     if len(rises) >= 2:
         n = np.round((rises - rises[0]) / per)
         dev = rises - rises[0] - n * per
@@ -240,11 +245,15 @@ def check_square(cap, x):
             k = int(np.argmax(np.abs(dev)))
             why.append(f"rising edge at {rises[k] / cap.rate * 1e3:.4f} ms is {dev[k] / cap.rate * 1e9:+.1f} ns off the grid "
                        f"(over {x['grid_abs_s'] * 1e9:.1f} ns)")
-    if np.sum(bad) > x.get("outliers_max", 0):
+    if off > x.get("outliers_max", 0):
         ok = False
-        r = rows[np.argmax(bad)]
-        why.append(f"{int(np.sum(bad))} of {len(rows)} periods out of tolerance (first at {r[0] / cap.rate * 1e3:.3f} ms:"
-                   f" high {r[1] / cap.rate * 1e6:.1f} us, period {r[2] / cap.rate * 1e6:.1f} us)")
+        if np.any(bad):
+            r = rows[np.argmax(bad)]
+            why.append(f"{int(np.sum(bad))} of {len(rows)} periods out of tolerance (first at "
+                       f"{r[0] / cap.rate * 1e3:.3f} ms: high {r[1] / cap.rate * 1e6:.1f} us, period "
+                       f"{r[2] / cap.rate * 1e6:.1f} us)")
+        if still:
+            why.append("the wave does not go through the whole window: " + ", ".join(still))
     return ok, out, "; ".join(why)
 
 
@@ -381,6 +390,9 @@ def check_pulses(cap, x):
         if abs(per / x["period_s"] - 1) > x["period_rel"]:
             ok = False
             why.append(f"period {per * 1e6:.2f} us vs {x['period_s'] * 1e6:.2f} us")
+    elif x.get("period_s") is not None and x.get("count") is None:
+        ok = False
+        why.append(f"{len(rises)} rising edges: no period to measure")
     return ok, got, "; ".join(why)
 
 
@@ -742,6 +754,10 @@ def check_spi(cap, x):
         if missing and edge is not None:
             hexes.update(timing.spi_read(cap.channel(x["clk"]), missing, edge, cap.n_samples,
                                          lsb=x.get("bit_order", "msb") == "lsb"))
+    if x.get("cs") and not any(x.get(f"{r}_bytes") == "" for r in ("mosi", "miso")):
+        clk_, act_ = np.asarray(cap.channel(x["clk"]).edges, np.int64), x.get("cs_active", 0)
+        if not len(clk_) or not np.any(cap.channel(x["cs"]).level_at(clk_) == act_):
+            return False, {"bytes": hexes}, "SCK never moved while CS was active: nothing was sent"
     got = {"mode": n.metrics.get("mode") if n is not None else None, "bytes": hexes,
            "sck_hz": _burst_hz(cap.channel(x["clk"]), cap.rate)}
     if cs_sample_s is not None:
@@ -779,6 +795,9 @@ def check_spi(cap, x):
             if lim is not None and mg[f"{k}_s"] is not None and mg[f"{k}_s"] < lim:
                 ok = False
                 why.append(f"{pin} {k} {mg[f'{k}_s'] * 1e9:.0f} ns at the sampling edges, want {lim * 1e9:.0f} ns")
+    # a bound with nothing measured to hold to it is not one that holds
+    open_ = [f"{k}_min_s: no {k} was measured" + ("" if x.get("cs") else " (it needs cs)") for k in ("setup", "hold")
+             if x.get(f"{k}_min_s") is not None and all(mg[f"{k}_s"] is None for mg in margins.values())]
     if "modes" in got:
         # the modes a receiver reads the given bytes in (all the readable ones when no bytes are given): the mode
         # asked for must be one of them; more than one is a notice, not a failure
@@ -803,9 +822,9 @@ def check_spi(cap, x):
     if x.get("cs"):
         cs_end = _level_at(cap.channel(x["cs"]), cap.n_samples - 1)
         got["cs_end"] = cs_end
-        if cs_end != 1:
+        if cs_end == x.get("cs_active", 0):
             ok = False
-            why.append("CS not high at the end")
+            why.append(f"CS not {'low' if cs_end else 'high'} at the end")
         frames, outside, shortest, half, found = _spi_clocks(cap.channel(x["clk"]), cap.channel(x["cs"]),
                                                              cap.n_samples, x.get("cs_active", 0))
         got.setdefault("notices", []).extend(found)
@@ -821,6 +840,8 @@ def check_spi(cap, x):
             ok = False
             why.append(f"SCK held a level {shortest / cap.rate * 1e9:.0f} ns while CS was active, its half period "
                        f"{half / cap.rate * 1e9:.0f} ns: a glitch")
+    if ok and open_:
+        return None, got, "; ".join(open_)
     return ok, got, "; ".join(why)
 
 
@@ -1071,6 +1092,8 @@ def check_dead_time(cap, x):
             # both directions' limits and this direction's own (an asymmetric dead time) apply alike
             parts += _limit_of(side, r[side], res, x.get("dead_min_s"), x.get("dead_max_s"), cap.rate)
             parts += _limit_of(side, r[side], res, x.get(f"{side}_min_s"), x.get(f"{side}_max_s"), cap.rate)
+        elif x.get(f"{side}_min_s") is not None or x.get(f"{side}_max_s") is not None:
+            parts.append((None, f"{side}: never switched that way, its limits are not judged"))
     if not parts:
         return MEASURED, got, ""
     ok, why = _verdicts(parts)
@@ -1105,6 +1128,8 @@ def check_i2c_timing(cap, x):
                                  f"{hi / 1e3:.4g} kHz at {_si(at / cap.rate)}"))
         elif r.get(k):
             parts += _limit_of(k, r[k], res, lo, hi, cap.rate)
+        elif any(v is not None and q[:-6] == k for q, v in (x.get("limits") or {}).items()):
+            parts.append((None, f"{k}: none on the bus, its limit is not judged"))
     ok, why = _verdicts(parts)
     return ok, got, why
 
@@ -2196,6 +2221,9 @@ def check_becomes(cap, x):
             return False, got, (f"{len(tail)} whole periods in the state at the end, want {x['min_periods']}"
                                 + (f" (last other pulse: high {bad[1] / rate * 1e6:.1f} us, period "
                                    f"{bad[2] / rate * 1e6:.1f} us)" if bad is not None else ""))
+        rest_ = n - int(tail[-1, 0] + tail[-1, 2])
+        if rest_ > per + ptol:
+            return False, got, f"the wave stopped: none in the last {rest_ / rate * 1e3:.3f} ms"
         t = int(tail[0, 0])
         before = rows[:k]
         last_high = None
@@ -2492,13 +2520,22 @@ def with_defaults(x: dict) -> dict:
             if n not in x:
                 return x                         # a key it cannot go without: the check says so
             args[n] = x[n]
-    try:
-        full = f(**args)
-    except Exception:                            # noqa: BLE001 (values the builder refuses: the check judges them)
+    # (`becomes` takes one of several: its builder goes by all that is given)
+    params = inspect.signature(f).parameters
+    for given in (args, {k: v for k, v in x.items() if k in params}):
+        try:
+            full = f(**given)
+            break
+        except Exception:                        # noqa: BLE001 (values the builder refuses: the check judges them)
+            continue
+    else:
         return x
     if not isinstance(full, dict) or full.get("kind") != x["kind"]:
         return x
-    return {**full, **x}
+    # (a key given as null where its builder takes no None is one left out)
+    left = {n for n, v in x.items() if v is None and full.get(n) is not None and n in params
+            and "None" not in str(params[n].annotation)}
+    return {**full, **{n: v for n, v in x.items() if n not in left}}
 
 
 # the keys any check takes beside its own (runlog.trim's, the notices' limits, and a note, read by nobody)
@@ -2515,14 +2552,107 @@ def _check_keys() -> dict:
 def _wrong_keys(x: dict) -> str | None:
     """What is wrong with a check's keys, or None: one it does not take (a slip of the pen would otherwise leave that
     part of the check out, and the rest OK), or one it cannot go without."""
-    of = _check_keys().get(x["kind"])
+    of = _check_keys().get(x["kind"]) if isinstance(x["kind"], str) else None
     if of is None:
         return None
     odd = [k for k in x if k not in of["takes"] and k not in ANY_CHECK]
     if odd:
         return f"no key {', '.join(odd)} in {x['kind']} (it takes: {', '.join(of['takes'])})"
     miss = [k for k in of["needs"] if x.get(k) is None]
-    return f"{x['kind']} needs {', '.join(miss)}" if miss else None
+    return f"{x['kind']} needs {', '.join(miss)}" if miss else _wrong_values(x)
+
+
+@functools.cache
+def _check_types() -> dict[str, tuple[str, list | None]]:
+    """By key ("kind.key" where a kind takes another): (what its value is, the words it may be). The Rust verify's too;
+    tests/test_verify.py holds every key of every check to be in it."""
+    doc = json.loads((Path(__file__).parent / "decl/check_types.json").read_text(encoding="utf-8"))
+    out: dict[str, tuple[str, list | None]] = {k: ("words", w) for k, w in doc.pop("words").items()}
+    return {**{k: (what, None) for what, keys in doc.items() for k in keys}, **out}
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+
+
+def _is_whole(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_level(v) -> bool:
+    return isinstance(v, int) and v in (0, 1)
+
+
+# what a value is to be, in words, and whether one is
+_VALUES = {
+    "number": ("a number", _is_number),
+    "positive": ("a number above 0", lambda v: _is_number(v) and v > 0),
+    "share": ("a share from 0 to 1", lambda v: _is_number(v) and 0 <= v <= 1),
+    "whole": ("a whole number, 0 or more", lambda v: _is_whole(v) and v >= 0),
+    "integer": ("a whole number", _is_whole),
+    "level": ("0 or 1", _is_level),
+    "flag": ("true or false", lambda v: isinstance(v, bool)),
+    "text": ("text", lambda v: isinstance(v, str)),
+    "texts": ("a list of names", lambda v: isinstance(v, list) and all(isinstance(p, str) for p in v)),
+    "list": ("a list", lambda v: isinstance(v, list)),
+    "object": ("an object", lambda v: isinstance(v, dict)),
+    "levels": ("an object of a 0 or 1 by pin",
+               lambda v: isinstance(v, dict) and bool(v) and all(map(_is_level, v.values()))),
+    "pair": ("two numbers", lambda v: isinstance(v, list) and len(v) == 2 and all(map(_is_number, v))),
+}
+
+
+def _wrong_values(x: dict) -> str | None:
+    """What is wrong with a check's values, or None: one of another kind than its key takes ("1000" for 1000) is no
+    limit to judge by, and would leave that part of the check out."""
+    kind = x["kind"]
+    for k, v in x.items():
+        what, words = _check_types().get(f"{kind}.{k}") or _check_types().get(k, ("any", None))
+        if v is None or what == "any":
+            continue
+        if what == "words":
+            if isinstance(v, bool) or v not in words:
+                return f"{kind}: {k} is {v!r}, not one of {', '.join(map(str, words))}"
+        elif not _VALUES[what][1](v):
+            return f"{kind}: {k} is {v!r}, not {_VALUES[what][0]}"
+    if kind == "becomes" and (x.get("level") is None) == (x.get("freq_hz") is None and x.get("period_s") is None):
+        return "becomes: a level, or a wave (freq_hz or period_s), one of the two"
+    if kind == "i2c_timing":
+        for k, v in (x.get("limits") or {}).items():
+            if k != "f_scl_max_hz" and (k[:-6] not in timing.I2C_TIMES or k[-6:] not in ("_min_s", "_max_s")):
+                return (f"i2c_timing: no limit {k} (there are f_scl_max_hz, and _min_s and _max_s of "
+                        f"{', '.join(timing.I2C_TIMES)})")
+            if v is not None and not _is_number(v):
+                return f"i2c_timing: {k} is {v!r}, not a number"
+    return _wrong_phases(x) if kind == "qspi" else None
+
+
+def _wrong_phases(x: dict) -> str | None:
+    """What is wrong with the phases of a qspi check's transfers, or None."""
+    n = len(x.get("io") or [])
+    for i, phases in enumerate(x.get("transfers") or []):
+        if not isinstance(phases, list):
+            return f"qspi: transfer #{i} is {phases!r}, not a list of phases"
+        for k, ph in enumerate(phases):
+            at = f"qspi: transfer #{i} phase #{k}"
+            if not isinstance(ph, dict):
+                return f"{at} is {ph!r}, not an object"
+            if odd := [q for q in ph if q not in ("dummy", "width", "lines", "bits", "hex")]:
+                return f"{at} has no key {', '.join(odd)} (it takes: dummy, width, lines, bits, hex)"
+            for q in ("dummy", "bits", "width"):
+                if ph.get(q) is not None and not (_is_whole(ph[q]) and ph[q] >= 0):
+                    return f"{at}: {q} is {ph[q]!r}, not a whole number, 0 or more"
+            if ph.get("hex") is not None and not isinstance(ph["hex"], str):
+                return f"{at}: hex is {ph['hex']!r}, not text"
+            if ph.get("dummy") is not None:
+                continue
+            w = ph.get("width", 1)
+            lines = ph["lines"] if "lines" in ph else list(range(w or 0))
+            if not isinstance(lines, list) or not lines or not all(_is_whole(v) and 0 <= v < n for v in lines):
+                return f"{at}: its lines are not among the {n} of io"
+            if ph.get("hex") is None and ph.get("bits") is None and k < len(phases) - 1:
+                return f"{at} needs hex or bits, as it is not the last one"
+    return None
 
 
 def _judge(cap: Capture, x: dict, pins: set[str]):
@@ -2749,11 +2879,13 @@ def _verify(run_dir: Path, step=None) -> dict:
     doc = _run_doc(run_dir)
     if doc.get("format") != FORMAT:
         raise ValueError(f"{run_dir}: format {doc.get('format')!r}, expected {FORMAT!r}")
+    if not isinstance(doc.get("expect") or {}, dict):
+        raise ValueError(f"{run_dir}/run.json: expect is not an object (of a section's checks by its path)")
     tree = segment_tree(doc)
     segs = {s.path(): s for s in tree.walk() if s.kind != "root"}
     caps = [(c, c["host_ns"] // 1000) for c in doc["captures"]]
     results: list[Result] = []
-    expect = list(doc["expect"].items())
+    expect = list((doc.get("expect") or {}).items())
     _go(step, 0, len(expect))
     for done, (path, spec) in enumerate(expect):
         if done:
@@ -2761,6 +2893,12 @@ def _verify(run_dir: Path, step=None) -> dict:
         seg = segs.get(path)
         if seg is None:
             results.append(Result(path, None, "segment", False, reason="no segment with this path in the log"))
+            continue
+        # (what is not a list of checks would check nothing, and say nothing)
+        checks = spec.get("checks") if isinstance(spec, dict) and set(spec) <= {"checks"} else None
+        if not isinstance(checks, list):
+            results.append(Result(path, None, "expect", False,
+                                  reason="not {\"checks\": [...]}: nothing of it is checked"))
             continue
         loaded, why = _segment_captures(run_dir, doc, caps, path, seg)
         if not loaded:
@@ -2770,7 +2908,11 @@ def _verify(run_dir: Path, step=None) -> dict:
             first = next(cap for cc, cap, *_ in loaded if cc["file"] == c)
             if not first.meta.get("complete", True):
                 results.append(Result(path, c, "capture", False, reason=_lost(first)))
-        for x in spec["checks"]:
+        for x in checks:
+            if not isinstance(x, dict) or not isinstance(x.get("kind"), str):
+                results.append(Result(path, None, "expect", False,
+                                      reason=f"not a check (an object with a kind): {x!r}"))
+                continue
             if (wrong := _wrong_keys(x)) is not None:
                 results.append(Result(path, None, x["kind"], False, x, reason=wrong))
                 continue

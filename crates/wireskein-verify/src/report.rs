@@ -355,6 +355,12 @@ pub fn verify_with(run_dir: &Path, step: impl FnMut(usize, usize) -> bool) -> Re
 /// `verify_with` of a run wherever its files are.
 pub fn verify_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) -> Result<J, String> {
     let doc = read_run(run)?;
+    if !matches!(doc.get("expect"), J::Null | J::Dict(_)) {
+        return Err(format!(
+            "{}/run.json: expect is not an object (of a section's checks by its path)",
+            run.name()
+        ));
+    }
     let t = tree::segment_tree(&doc);
     let mut segs: Vec<(String, usize)> = vec![];
     for i in t.walk() {
@@ -393,6 +399,16 @@ pub fn verify_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) ->
             ));
             continue;
         };
+        // (what is not a list of checks would check nothing, and say nothing)
+        let malformed = |why: String| Res::new(path, None, "expect", V::Ng, J::dict(), J::dict(), why);
+        let checks = match spec {
+            J::Dict(v) if v.iter().all(|(k, _)| k == "checks") => spec.get("checks"),
+            _ => &J::Null,
+        };
+        let J::List(checks) = checks else {
+            results.push(malformed("not {\"checks\": [...]}: nothing of it is checked".into()));
+            continue;
+        };
         let (loaded, why) = segment_captures(&mut ctx, &doc, &t, path, seg)?;
         if loaded.is_empty() {
             results.push(Res::new(path, None, "capture", V::Ng, J::dict(), J::dict(), why));
@@ -418,8 +434,11 @@ pub fn verify_of(run: &dyn Files, mut step: impl FnMut(usize, usize) -> bool) ->
                 ));
             }
         }
-        for x in spec.get("checks").list() {
-            let kind = x.get("kind").s().unwrap_or("").to_string();
+        for x in checks {
+            let Some(kind) = x.get("kind").s().map(String::from) else {
+                results.push(malformed(format!("not a check (an object with a kind): {}", x.repr())));
+                continue;
+            };
             if let Some(wrong) = checks::wrong_keys(&kind, x) {
                 results.push(Res::new(path, None, &kind, V::Ng, x.clone(), J::dict(), wrong));
                 continue;

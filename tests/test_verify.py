@@ -180,6 +180,109 @@ def test_the_keys_of_the_checks_are_their_builders():
         assert set(params) - {"threshold"} <= set(of["takes"]) and set(of["needs"]) <= set(of["takes"]), kind
 
 
+def made(d):
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def test_a_value_of_another_kind_is_said(tmp_path):
+    """A limit given as text, a level of 2, a phase without its length: said, not left out of the verdict."""
+    import inspect
+    from wireskein import runlog, verify as v
+    from wireskein._fileformat import Channel, pack, write
+    types = v._check_types()
+    for kind, of in v._check_keys().items():
+        assert not [k for k in of["takes"] if k not in types and f"{kind}.{k}" not in types], kind
+        given = {k: p.default for k, p in inspect.signature(getattr(runlog, kind)).parameters.items()
+                 if k in of["takes"] and p.default is not p.empty}
+        if kind != "becomes":
+            assert v._wrong_values({"kind": kind, **given}) is None, kind
+    square = bytes((t // 5) % 2 for t in range(1000))
+    write(tmp_path / "a.wireskein", 1e6, [Channel("P", pack(square), 1000), Channel("Q", pack(bytes(1000)), 1000)])
+    wrong = [({"kind": "level", "pin": "Q", "value": "0"}, "level: value is '0', not 0 or 1"),
+             ({"kind": "level", "pin": "Q", "value": 2}, "level: value is 2, not 0 or 1"),
+             ({"kind": "square", "pin": "P", "freq_hz": "100000"}, "square: freq_hz is '100000', not a number above 0"),
+             ({"kind": "square", "pin": "P", "freq_hz": 1e5, "duty": 50},
+              "square: duty is 50, not a share from 0 to 1"),
+             ({"kind": "pulses", "pin": "P", "count": 99.5}, "pulses: count is 99.5, not a whole number, 0 or more"),
+             ({"kind": "ends", "levels": {}}, "ends: levels is {}, not an object of a 0 or 1 by pin"),
+             ({"kind": "becomes", "pin": "Q"}, "becomes: a level, or a wave (freq_hz or period_s), one of the two"),
+             ({"kind": "becomes", "pin": "Q", "level": 0, "freq_hz": 10}, "becomes: a level, or a wave"),
+             ({"kind": "skew", "a": "P", "b": "P", "delay_abs_s": 1e-6, "edge": "rising"},
+              "skew: edge is 'rising', not one of both, rise, fall"),
+             ({"kind": "i2c_timing", "scl": "P", "sda": "Q", "limits": {"t_lw_min_s": 1e-6}},
+              "i2c_timing: no limit t_lw_min_s"),
+             ({"kind": "i2c_timing", "scl": "P", "sda": "Q", "limits": {"t_low_min_s": "1"}},
+              "i2c_timing: t_low_min_s is '1', not a number"),
+             ({"kind": "qspi", "clk": "P", "cs": "Q", "io": ["P"], "transfers": [[{"hx": "9f"}]]},
+              "qspi: transfer #0 phase #0 has no key hx"),
+             ({"kind": "qspi", "clk": "P", "cs": "Q", "io": ["P"], "transfers": [[{"hex": "9f", "width": 4}]]},
+              "qspi: transfer #0 phase #0: its lines are not among the 1 of io"),
+             ({"kind": "level", "pin": "Q", "value": 0, "trim_s": 1}, "level: trim_s is 1, not two numbers"),
+             ("level", "not a check (an object with a kind): 'level'")]
+    rs = verify(v.checks_run(tmp_path / "a.wireskein", [x for x, _ in wrong], made(tmp_path / "run")))["results"]
+    for r, (x, why) in zip(rs, wrong, strict=True):
+        assert r["status"] == "ng" and r["reason"].startswith(why), (x, r["reason"])
+    # and one that is given as null where there is a default is one left out
+    ok = [{"kind": "square", "pin": "P", "freq_hz": 1e5, "freq_rel": None},
+          {"kind": "level", "pin": "Q", "value": False}]
+    rs = verify(v.checks_run(tmp_path / "a.wireskein", ok, made(tmp_path / "run2")))["results"]
+    assert [r["status"] for r in rs] == ["ok", "ok"], rs
+
+
+def test_an_expectation_that_is_no_list_of_checks_is_said(tmp_path):
+    from wireskein import verify as v
+    from wireskein._fileformat import Channel, pack, write
+    write(tmp_path / "a.wireskein", 1e6, [Channel("P", pack(bytes(1000)), 1000)])
+    x = {"kind": "level", "pin": "P", "value": 1}
+    for k, spec in enumerate([{"check": [x]}, {"checks": x}, [x], {"checks": [x], "trim": 1}]):
+        run = v.checks_run(tmp_path / "a.wireskein", [], made(tmp_path / f"r{k}"))
+        doc = json.loads((run / "run.json").read_text())
+        doc["expect"] = {"a": spec}
+        (run / "run.json").write_text(json.dumps(doc))
+        r, = verify(run)["results"]
+        assert r["status"] == "ng" and r["reason"].startswith('not {"checks": [...]}'), (spec, r)
+    doc["expect"] = [x]
+    (run / "run.json").write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="expect is not an object"):
+        verify(run)
+
+
+def test_a_wave_that_stops_and_a_bus_at_rest_are_not_ok(tmp_path):
+    from wireskein import verify as v
+    from wireskein._fileformat import Channel, pack, write
+    n = 100_000
+    def wave(a, b):
+        return pack(bytes(int(a <= t < b and t % 1000 < 500) for t in range(n)))
+    rest = {name: Channel(name, pack(bytes([level]) * n), n) for name, level in (("LOW", 0), ("CS", 1), ("D", 1))}
+    write(tmp_path / "a.wireskein", 1e6, [Channel("STOPS", wave(0, 10_000), n), Channel("LATE", wave(90_000, n), n),
+                                          Channel("RUNS", wave(0, n), n), Channel("ONE", wave(0, 1000), n),
+                                          *rest.values()])
+    def said(kind, **x):
+        r, = verify(v.checks_run(tmp_path / "a.wireskein", [{"kind": kind, **x}], made(tmp_path / "run")))["results"]
+        return r["status"], r["reason"]
+    assert said("square", pin="RUNS", freq_hz=1000) == ("ok", "")
+    assert said("square", pin="STOPS", freq_hz=1000) == \
+        ("ng", "the wave does not go through the whole window: none in the last 91.000 ms")
+    assert said("square", pin="LATE", freq_hz=1000) == \
+        ("ng", "the wave does not go through the whole window: none in the first 90.000 ms")
+    assert said("square", pin="LATE", freq_hz=1000, outliers_max=1) == ("ok", "")
+    assert said("becomes", pin="LATE", freq_hz=1000)[0] == "ok"
+    assert said("becomes", pin="STOPS", freq_hz=1000) == ("ng", "the wave stopped: none in the last 91.000 ms")
+    assert said("pulses", pin="ONE", period_s=1e-3) == ("ng", "0 rising edges: no period to measure")
+    assert said("pulses", pin="STOPS", period_s=1e-3)[0] == "ok"      # (pulses may stop: their count and period)
+    dead = dict(clk="LOW", mosi="D", cs="CS")
+    assert said("spi", **dead, mode=0) == ("ng", "SCK never moved while CS was active: nothing was sent")
+    assert said("spi", clk="LOW", mosi="D", mode=0)[0] == "ng"
+    # an asymmetric dead time with a limit for a change that never came
+    write(tmp_path / "b.wireskein", 1e6, [Channel("H", pack(bytes(int(t < 500) for t in range(1000))), 1000),
+                                          Channel("L", pack(bytes(int(t >= 510) for t in range(1000))), 1000)])
+    x = {"kind": "dead_time", "hi": "H", "lo": "L", "hi_to_lo_min_s": 5e-6}
+    for more, want in (({}, "ok"), ({"lo_to_hi_min_s": 5e-6}, "unchecked")):
+        r, = verify(v.checks_run(tmp_path / "b.wireskein", [{**x, **more}], made(tmp_path / "run")))["results"]
+        assert r["status"] == want, r
+
+
 def test_an_ng_says_the_likely_slip(tmp_path):
     """Another baud, SCL and SDA the other way round: on the demo device's buses, known (not a DUT's output)."""
     from wireskein import sources

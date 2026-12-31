@@ -1349,6 +1349,17 @@ fn check_spi(cap0: &Cap, x: &J) -> Out {
     } else {
         return out(V::Ng, J::dict(), "nothing decoded as SPI on these pins");
     }
+    let nothing = ["mosi_bytes", "miso_bytes"].iter().any(|k| x.get(k).s() == Some(""));
+    if let Some(cs) = cs
+        && !nothing
+        && !clk.edges.iter().any(|&t| cs.level_at(t) == act)
+    {
+        return out(
+            V::Ng,
+            jd! {"bytes" => hexes},
+            "SCK never moved while CS was active: nothing was sent",
+        );
+    }
     let decoded_mode = n.and_then(|c| c.evidence.get("mode").and_then(|v| v.as_i64()));
     let mut got = jd! {"mode" => decoded_mode, "bytes" => hexes.clone(), "sck_hz" => burst_hz(clk, rate)};
     if let Some(cs_s) = cs_sample_s {
@@ -1431,6 +1442,16 @@ fn check_spi(cap0: &Cap, x: &J) -> Out {
             }
         }
     }
+    // a bound with nothing measured to hold to it is not one that holds
+    let open: Vec<String> = ["setup", "hold"]
+        .iter()
+        .filter(|k| !x.get(&format!("{k}_min_s")).is_null())
+        .filter(|k| margins.iter().all(|(_, mg)| mg.get(&format!("{k}_s")).is_null()))
+        .map(|k| {
+            let needs = if has_cs { "" } else { " (it needs cs)" };
+            format!("{k}_min_s: no {k} was measured{needs}")
+        })
+        .collect();
     if got.has("modes") {
         let want: Vec<(String, Option<String>)> = ["mosi", "miso"]
             .iter()
@@ -1500,9 +1521,9 @@ fn check_spi(cap0: &Cap, x: &J) -> Out {
     if let Some(cs) = cs {
         let cs_end = cs.level_at(cap.n - 1);
         got.set("cs_end", cs_end);
-        if cs_end != 1 {
+        if cs_end == act {
             ok = false;
-            why.push("CS not high at the end".into());
+            why.push(format!("CS not {} at the end", if act == 1 { "low" } else { "high" }));
         }
         let (frames, outside, shortest, half, found) = spi_clocks(clk, cs, cap.n, act);
         for f in found {
@@ -1551,6 +1572,9 @@ fn check_spi(cap0: &Cap, x: &J) -> Out {
                 h / rate * 1e9
             ));
         }
+    }
+    if ok && !open.is_empty() {
+        return out(V::Unchecked, got, open.join("; "));
     }
     out(V::of(Some(ok)), got, why.join("; "))
 }

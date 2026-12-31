@@ -1,0 +1,22 @@
+{
+ "number": ["baud_rel", "bitrate_rel", "break_min_bits", "carrier_rel", "cycles", "dead_max_s", "dead_min_s", "delay_abs_s", "delay_s", "duty_abs", "freq_rel", "fs_rel", "grid_abs_s", "hi_to_lo_max_s", "hi_to_lo_min_s", "high_abs_s", "high_rel", "high_s", "hold_min_s", "jitter_max", "latch_safe_s", "lead_max_s", "lead_min_s", "level_abs_v", "level_max_v", "level_min_v", "level_v", "lo_to_hi_max_s", "lo_to_hi_min_s", "period_max_s", "period_min_s", "period_rel", "phase_abs_deg", "phase_deg", "reset_min_s", "ripple_max_v", "setup_min_s", "spike_max_s", "stop", "stretch_min", "t0h_max_s", "t0h_min_s", "t1h_max_s", "t1h_min_s", "tail_max_s", "tail_min_s", "timing_rel", "width_max_s", "width_min_s", "within_s"],
+ "positive": ["baud", "bitrate", "carrier_hz", "freq_hz", "fs_hz", "period_s"],
+ "share": ["duty", "sample_point"],
+ "whole": ["bits", "checks_failed_max", "count", "errors_max", "irregular_max", "irregular_min", "min_periods", "ncr_max_bytes", "outliers_max", "slot_bits", "status", "status_b"],
+ "integer": ["steps"],
+ "level": ["active", "cs_active", "de_active", "idle", "left_ws", "level", "value"],
+ "flag": ["ack", "allow_overlap", "presence", "released"],
+ "text": ["a", "b", "bclk", "bus", "clk", "cs", "data", "de", "hi", "lo", "miso", "miso_bytes", "mosi", "mosi_bytes", "name", "pin", "scl", "sd", "sda", "text", "tx", "ws"],
+ "texts": ["io", "pins"],
+ "list": ["commands", "frames", "messages", "samples", "transactions", "transfers"],
+ "object": ["audio", "errors", "limits", "notices", "roles"],
+ "levels": ["levels"],
+ "pair": ["trim_periods", "trim_s"],
+ "any": ["kind", "note", "onewire.data", "rgb_led.data", "spi.bits", "threshold"],
+ "words": {
+  "bit_order": ["msb", "lsb"], "checksum": ["auto", "classic", "enhanced"], "direction": ["forward", "backward"],
+  "edge": ["rise", "fall"], "skew.edge": ["both", "rise", "fall"], "edge_sample": ["before"], "format": ["i2s", "left", "right"],
+  "i2c_timing.mode": ["standard", "fast", "fast-plus"], "mode": [0, 1, 2, 3], "parity": ["none", "even", "odd"],
+  "protocol": ["nec"], "speed": ["standard", "overdrive"]
+ }
+}
