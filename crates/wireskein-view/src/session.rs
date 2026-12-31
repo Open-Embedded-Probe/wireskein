@@ -147,6 +147,8 @@ pub enum Reason {
     /// capture written over it): overwrite it anyway (`Answer::Overwrite`) / save a copy (`Answer::SaveCopy`: the
     /// web, a download; native, another file) / cancel. Nothing is written until answered.
     Changed,
+    /// a capture is under way: closing stops it and lets go what it took (`Answer::Discard`) / cancel
+    Capturing,
 }
 
 /// The session asks before an unsaved recording is let go, or before a save writes over a changed file
@@ -379,6 +381,15 @@ impl Default for Session {
     fn default() -> Self {
         Session::new()
     }
+}
+
+/// How a reference lay on the recording open (`Session::reference_held`).
+pub(crate) struct ReferenceHeld {
+    generation: u64,
+    offset: f64,
+    scale: f64,
+    by: crate::compare::AlignBy,
+    cut_at: Tick,
 }
 
 impl Session {
@@ -1825,7 +1836,7 @@ impl Session {
     /// opened while it ran) asks first (`confirm`, `Then::OpenCaptured`: save or discard, no cancel), as opening
     /// it by hand would; its recording is opened once answered (false here then).
     pub fn finish_capture_task(&mut self, task: CaptureTask) -> bool {
-        let out = self.capture.finish(task);
+        let out = self.capture.finish(task).map(|c| self.with_marks_placed(c));
         let ended = self.capture.ended.take();
         match out {
             Some(c) => {
@@ -1855,12 +1866,48 @@ impl Session {
         }
     }
 
+    /// A capture's recording with the markers placed on its growing one while it ran. Where a software trigger's
+    /// windows, or a ring's, lie on the growing one's time is not told: none is put on them, and that is said.
+    fn with_marks_placed(&mut self, mut c: crate::capture::Captured) -> crate::capture::Captured {
+        let live = |d: &&Document| matches!(d.source, crate::document::Source::Live { .. });
+        let Some(d) = self.doc.as_ref().filter(live).filter(|d| !d.markers.is_empty()) else {
+            return c;
+        };
+        let windows = |s: &crate::capture::Settings| s.soft.is_some() || s.mode == crate::capture::CaptureMode::Ring;
+        let none = self.capture.run.as_ref().is_some_and(|r| windows(&r.settings));
+        let mut left = false;
+        let k = c.doc.tick_hz / d.tick_hz;
+        let at = |t: Tick| (t as f64 * k).round() as Tick;
+        for m in d.markers.iter() {
+            let (t, end) = (at(m.t), m.end.map(at));
+            // (of a part after a stretch lost, say: another recording's time)
+            if none || end.unwrap_or(t) > c.doc.n_ticks {
+                left = true;
+                continue;
+            }
+            let id = c.doc.markers.add(Some(&m.name), t, end);
+            let was = m.clone();
+            c.doc
+                .markers
+                .edit(id, |x| *x = crate::markers::Marker { id, t, end, ..was });
+        }
+        if left {
+            let said = crate::text::tr("cap.marks_not_kept", self.lang).into();
+            self.push_delivery(Delivery::Failed(said));
+        }
+        c
+    }
+
     /// A capture's recording opened, and under it those of the devices taken with it (`capture::Settings::also`).
     fn open_captured(&mut self, c: crate::capture::Captured) {
         self.drop_run();
         let look = std::mem::replace(&mut self.with_beside, false);
         self.open(c.doc);
         self.with_beside = look;
+        if let Some((path, why)) = c.unwritten {
+            let said = crate::text::tr("cap.unwritten", self.lang);
+            self.push_delivery(Delivery::Failed(said.replace("{path}", &path).replace("{why}", &why)));
+        }
         #[cfg(feature = "native")]
         for p in c.beside {
             let there = self.recording_at(std::path::Path::new(&p), 0);
@@ -1889,6 +1936,7 @@ impl Session {
             match self.live_before.take() {
                 Some(d) => {
                     let _ = self.open_inner(d, false);
+                    self.queue_missing();
                 }
                 None => self.tiles.clear(),
             }
@@ -2067,6 +2115,17 @@ impl Session {
         self.confirm.as_ref()
     }
 
+    /// Whether closing now would lose something: what is unsaved, or a capture under way.
+    pub fn at_stake(&self) -> bool {
+        self.unsaved().is_some() || self.capture.under_way()
+    }
+
+    /// The app stays open after all: what was answered "discard" on the way to closing is asked about again.
+    pub fn stay_open(&mut self) {
+        self.discard_ok = None;
+        self.quit = false;
+    }
+
     /// Whether the app may close now (`Command::Quit` with nothing unsaved, or answered); asked once.
     pub fn take_quit(&mut self) -> bool {
         std::mem::take(&mut self.quit)
@@ -2182,6 +2241,28 @@ impl Session {
     fn answer(&mut self, a: Answer) -> Result<Outcome, String> {
         let c = self.confirm.clone().ok_or("nothing asked")?;
         let mut saved = Outcome::None;
+        if c.reason == Reason::Capturing {
+            return match a {
+                Answer::Cancel => {
+                    self.confirm = None;
+                    Ok(Outcome::None)
+                }
+                Answer::Discard => {
+                    self.confirm = None;
+                    self.capture.abandon();
+                    // (the recording open before it, where it was taken in place: asked about as any)
+                    if let Some(d) = self.live_before.take() {
+                        self.open_inner(d, false);
+                    }
+                    match c.then {
+                        Then::Command(cmd) => self.apply_inner(*cmd),
+                        _ => self.apply_inner(Command::Quit),
+                    }
+                }
+                _ => Err(crate::text::tr("cap.running", self.lang).into()),
+            };
+        }
+        let discarded = a == Answer::Discard;
         match a {
             Answer::Cancel => {
                 if !c.can_cancel() {
@@ -2240,7 +2321,14 @@ impl Session {
                 Ok(Outcome::None)
             }
             Then::Stay => Ok(Outcome::None),
-            Then::Command(cmd) => self.apply_inner(*cmd),
+            Then::Command(cmd) => {
+                let done = self.apply_inner(*cmd);
+                // (still open: it could not be done, and what is unsaved is asked about again)
+                if discarded {
+                    self.discard_ok = None;
+                }
+                done
+            }
             Then::OpenCaptured => {
                 if let Some(c) = self.captured.take() {
                     self.open_captured(c);
@@ -2469,6 +2557,7 @@ impl Session {
         doc.title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
         doc.cut_at = d.cut_at + a.min(b).clamp(0, d.n_ticks);
         let state = (self.views.clone(), self.selection, self.cursors);
+        let held = self.reference_held();
         self.drop_run();
         // (the journal is kept across this opening: the edits before the cut are undone after its undo)
         let edits = std::mem::take(&mut self.edits);
@@ -2476,6 +2565,7 @@ impl Session {
         if let Some(b) = before.as_mut() {
             self.bring_beside(b);
         }
+        self.keep_reference(held);
         self.edits = edits;
         if let (Some(before), Some(now)) = (before, self.doc.as_ref()) {
             self.edits.made(
@@ -2764,6 +2854,41 @@ impl Session {
         self.cancel_where(|k, _| k == JobKind::Compare);
         self.differences = None;
         self.difference = None;
+    }
+
+    /// How the reference lies on the recording open, for `keep_reference`: whose, its alignment, and where the
+    /// recording was cut from.
+    pub(crate) fn reference_held(&self) -> Option<ReferenceHeld> {
+        let (d, r) = (self.doc.as_ref()?, self.reference.as_ref()?);
+        Some(ReferenceHeld {
+            generation: r.doc.generation,
+            offset: r.offset,
+            scale: r.scale,
+            by: r.by.clone(),
+            cut_at: d.cut_at,
+        })
+    }
+
+    /// The reference left where it was on the signal, once the recording was cut or put back whole (opening aligns
+    /// it afresh by what each says of its tick 0, which an offset given by hand or a marker does not follow).
+    pub(crate) fn keep_reference(&mut self, held: Option<ReferenceHeld>) {
+        let (Some(h), Some(d)) = (held, self.doc.as_ref()) else {
+            return;
+        };
+        let (on, hz) = ((d.cut_at - h.cut_at) as f64, d.tick_hz);
+        let Some(r) = self.reference.as_mut().filter(|r| r.doc.generation == h.generation) else {
+            return;
+        };
+        r.offset = h.offset - on;
+        r.scale = h.scale;
+        r.by = match h.by {
+            crate::compare::AlignBy::Offset { .. } => crate::compare::AlignBy::Offset { seconds: r.offset / hz },
+            by => by,
+        };
+        if matches!(r.asked, crate::compare::AlignBy::Offset { .. }) {
+            r.asked = r.by.clone();
+        }
+        self.compare_again();
     }
 
     /// The differences of the main recording and the reference looked for again (the ones before let go).
@@ -3773,7 +3898,7 @@ impl Session {
         }
         let by = crate::detail::chosen_by(&cmd);
         let was = crate::detail::Before::of(self);
-        let r = self.apply_journaled(cmd);
+        let r = self.apply_journaled(cmd).map_err(|e| crate::text::said(&e, self.lang));
         if r.is_ok() {
             self.choose_after(by, was);
         }
@@ -3787,6 +3912,26 @@ impl Session {
         if self.captured.is_some() && self.lets_go(&cmd) {
             // a capture's recording waits for the answer about the one open
             return Err(crate::text::tr("unsaved.answer_first", self.lang).into());
+        }
+        if self.ask_unsaved && matches!(cmd, C::Close | C::Quit) && self.capture.under_way() {
+            let title = self.capture.run.as_ref().map(|r| r.name.clone()).unwrap_or_default();
+            self.confirm = Some(Confirm {
+                unsaved: Unsaved {
+                    title,
+                    capture: false,
+                    new_file: false,
+                    other_format: false,
+                    markers: false,
+                    notes: false,
+                    moved: false,
+                },
+                then: match cmd {
+                    C::Quit => Then::Quit,
+                    c => Then::Command(Box::new(c)),
+                },
+                reason: Reason::Capturing,
+            });
+            return Ok(Outcome::None);
         }
         if self.ask_unsaved
             && self.lets_go(&cmd)
@@ -4789,8 +4934,11 @@ impl Session {
             C::SnapMarker { id, line } => {
                 let d = self.doc()?;
                 let m = d.markers.get(id).ok_or("no such marker")?;
-                let t = measure::nearest_edge(d, line, m.t, d.n_ticks).ok_or("no edge to snap to")?;
-                self.edit_marker(id, |m| m.t = t)?
+                let near = |t: Tick| measure::nearest_edge(d, line, t, d.n_ticks).ok_or("no edge to snap to");
+                let t = near(m.t)?;
+                // (a span: its end to its own edge; both on one edge, as long as it was)
+                let end = (m.end).map(|e| near(e).ok().filter(|x| *x > t).unwrap_or(t + e - m.t));
+                self.edit_marker(id, |m| (m.t, m.end) = (t, end))?
             }
             C::SetSnap(on) => self.snap = on,
             C::SetAutoReload(on) => self.auto_reload = on,

@@ -196,6 +196,7 @@ impl Watch {
                     "reason": match c.reason {
                         crate::session::Reason::Unsaved => "unsaved",
                         crate::session::Reason::Changed => "changed",
+                        crate::session::Reason::Capturing => "capturing",
                     },
                     "title": c.unsaved.title, "cancel": c.can_cancel(),
                 }));

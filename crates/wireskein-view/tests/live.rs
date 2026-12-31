@@ -73,6 +73,12 @@ fn a_capture_drawn_as_it_comes_then_replaced_by_its_recording() {
             "a growing capture is not a recording to save yet"
         );
         let srcs: Vec<Arc<dyn EdgeSource>> = d.lines.iter().map(|l| l.src.clone()).collect();
+        // (a marker placed while it runs)
+        s.apply(Command::AddMarker {
+            t: Some(1234),
+            name: Some("here".into()),
+        })
+        .unwrap();
         let mut t = s.take_capture_task().unwrap();
         let th = std::thread::spawn(move || {
             t.run();
@@ -100,6 +106,8 @@ fn a_capture_drawn_as_it_comes_then_replaced_by_its_recording() {
         assert!(s.finish_capture_task(t));
         let d = s.doc.as_ref().unwrap();
         assert!(!matches!(d.source, Source::Live { .. }));
+        let marks: Vec<(&str, Tick)> = d.markers.iter().map(|m| (&m.name[..], m.t)).collect();
+        assert_eq!((marks, d.markers.dirty), (vec![("here", 1234)], true));
         if !drop {
             assert_eq!(told, d.n_ticks);
             for (k, src) in srcs.iter().enumerate() {

@@ -643,7 +643,7 @@ impl Document {
                 Ok(d)
             }
             Source::Memory(cap) => {
-                let file = self.markers.to_file(None);
+                let file = self.markers.to_file(Some(self.part_number()));
                 let notes: Vec<J> = self.notes.iter().map(|n| n.raw.clone()).collect();
                 let mut d =
                     Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &notes)?;

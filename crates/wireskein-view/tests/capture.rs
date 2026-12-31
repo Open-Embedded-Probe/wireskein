@@ -1486,3 +1486,108 @@ fn what_was_said_to_the_device_is_saved_after_a_capture() {
     assert!(zip.starts_with(b"PK") && zip.windows(10).any(|w| w == b"report.txt"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Capturing again with a file to write to set takes the next free name; one that cannot be written is held in memory,
+/// said, and to be saved.
+#[test]
+#[cfg(feature = "native")]
+fn a_capture_is_never_written_over_another_nor_lost_with_its_folder() {
+    let dir = scratch("again");
+    let out = dir.join("run.wireskein");
+    let mut s = session();
+    open(&mut s, "demo:counter");
+    cap(&mut s, K::SetLength(Length::Samples(4000))).unwrap();
+    cap(&mut s, K::SetSaveTo(out.to_string_lossy().into())).unwrap();
+    for name in ["run.wireskein", "run-2.wireskein", "run-3.wireskein"] {
+        cap(&mut s, K::Start).unwrap();
+        assert!(s.step_capture_tasks());
+        assert_eq!(s.doc.as_ref().unwrap().title, name);
+        assert!(dir.join(name).exists());
+    }
+    assert_eq!(s.capture.settings.save_to, out.to_string_lossy());
+    // the folder gone while it captures
+    cap(&mut s, K::Start).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(s.step_capture_tasks());
+    assert_eq!(s.doc.as_ref().unwrap().n_ticks, 4000);
+    assert!(s.unsaved().is_some_and(|u| u.capture));
+    let Some(wireskein_view::session::Delivery::Failed(e)) = s.take_delivery() else {
+        panic!("not said");
+    };
+    assert!(e.contains("run-4.wireskein"), "{e}");
+    // and before it starts: said at once
+    let e = cap(&mut s, K::Start).unwrap_err();
+    assert!(e.contains("no such folder"), "{e}");
+    assert_eq!(s.capture.refused.as_ref().unwrap().field, Field::SaveTo);
+}
+
+/// Closing while a capture is under way asks; let go, it is stopped and what it gives is dropped.
+#[test]
+fn closing_asks_about_a_capture_under_way() {
+    use wireskein_view::session::{Answer, Reason};
+    let mut s = Session::new();
+    s.set_capture_registry(demo());
+    open(&mut s, "demo:counter");
+    cap(&mut s, K::SetLength(Length::Samples(4000))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    assert!(s.at_stake() && s.unsaved().is_none());
+    s.apply(Command::Close).unwrap();
+    assert_eq!(s.confirm().unwrap().reason, Reason::Capturing);
+    s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+    assert!(s.capture.capturing());
+    let task = s.take_capture_task().unwrap();
+    s.apply(Command::Quit).unwrap();
+    assert!(!s.take_quit());
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert!(s.take_quit() && !s.capture.capturing() && !s.at_stake());
+    assert!(!s.finish_capture_task(task), "what it gave is not opened");
+    // (stopped by the user already: it ends by itself, nothing to ask)
+    cap(&mut s, K::Start).unwrap();
+    let _running = s.take_capture_task().unwrap();
+    cap(&mut s, K::Stop).unwrap();
+    assert!(!s.at_stake());
+}
+
+/// "Discard" is an answer for that once: where the recording stays after all, it is asked about again.
+#[test]
+fn what_was_let_go_and_stays_is_asked_about_again() {
+    use wireskein_view::session::Answer;
+    let mut s = Session::new();
+    s.set_capture_registry(demo());
+    open(&mut s, "demo:counter");
+    cap(&mut s, K::SetLength(Length::Samples(4000))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    s.apply(Command::Quit).unwrap();
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert!(s.take_quit() && s.unsaved().is_none());
+    s.stay_open();
+    assert!(s.unsaved().is_some_and(|u| u.capture));
+    #[cfg(feature = "native")]
+    {
+        let path = "/no/such/recording.wireskein".to_string();
+        s.apply(Command::OpenPath { path, part: 0 }).unwrap();
+        assert!(s.apply(Command::Unsaved(Answer::Discard)).is_err());
+        assert!(s.unsaved().is_some_and(|u| u.capture));
+    }
+}
+
+/// A marker on a later part of a capture held in memory stays on it.
+#[test]
+fn a_marker_stays_on_its_part_of_a_capture_in_memory() {
+    let mut s = session();
+    open(&mut s, "demo:counter");
+    cap(&mut s, K::SetMode(CaptureMode::Repeat)).unwrap();
+    cap(&mut s, K::SetSegments(3)).unwrap();
+    cap(&mut s, K::SetLength(Length::Samples(4000))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    let count = |s: &Session| s.doc.as_ref().unwrap().markers.len();
+    s.apply(Command::OpenPart(1)).unwrap();
+    let (t, name) = (Some(100), Some("here".to_string()));
+    s.apply(Command::AddMarker { t, name }).unwrap();
+    s.apply(Command::OpenPart(0)).unwrap();
+    assert_eq!(count(&s), 0);
+    s.apply(Command::OpenPart(1)).unwrap();
+    assert_eq!(count(&s), 1);
+}

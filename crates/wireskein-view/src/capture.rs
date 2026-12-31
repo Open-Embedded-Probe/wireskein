@@ -926,6 +926,8 @@ impl ProgressView {
 pub struct Captured {
     pub doc: Document,
     pub saved: Option<String>,
+    /// why it could not be written to the file asked for (the path, the reason): `doc` is held in memory then
+    pub unwritten: Option<(String, String)>,
     /// the recordings taken beside it (`Settings::also`), for the session to show under it
     pub beside: Vec<String>,
 }
@@ -1045,7 +1047,8 @@ impl CaptureTask {
                 let save_to = save_to.as_deref();
                 let (got, told) = reported(|| take(reg, source, req, owner, ctl, others), |r| r.0.as_mut().err());
                 let kept = got.and_then(|got| kept(got, name, source, req, save_to, extras, *as_bytes));
-                let beside = laid(others, told, save_to.filter(|_| kept.is_ok()));
+                let written = kept.as_ref().is_ok_and(|c| c.unwritten.is_none());
+                let beside = laid(others, told, save_to.filter(|_| written));
                 let kept = kept.map(|mut c| {
                     // what the form asked: the analysis's hints and the pass conditions, as the file keeps them
                     c.doc.view_hints = view.0.clone();
@@ -1174,12 +1177,22 @@ fn kept(
                 // (its id is the file's: another recording's alignment names it)
                 let mut cap = cap;
                 cap.id.get_or_insert_with(wireskein_io::write::new_id);
-                wireskein_io::write::write(&p, &cap, extras).map_err(|e| format!("{path}: {e}"))?;
+                if let Err(e) = wireskein_io::write::write(&p, &cap, extras) {
+                    // (what was taken is not lost with it: kept in memory, to be saved elsewhere)
+                    let doc = Document::from_capture(cap.clone(), &title, Source::Memory(Arc::new(cap)), 0, &[], &[])?;
+                    return Ok(Captured {
+                        doc,
+                        saved: None,
+                        unwritten: Some((path.into(), e)),
+                        beside: vec![],
+                    });
+                }
                 let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(title);
                 let doc = Document::from_capture(cap, &name, Source::Path(p), 0, &[], &[])?;
                 Ok(Captured {
                     doc,
                     saved: Some(path.into()),
+                    unwritten: None,
                     beside: vec![],
                 })
             }
@@ -1198,6 +1211,7 @@ fn kept(
             Ok(Captured {
                 doc,
                 saved: None,
+                unwritten: None,
                 beside: vec![],
             })
         }
@@ -1206,10 +1220,27 @@ fn kept(
             Ok(Captured {
                 doc,
                 saved: None,
+                unwritten: None,
                 beside: vec![],
             })
         }
     }
+}
+
+/// The path a capture is written to where `path` is asked for: another capture's file is never written over, the next
+/// free name taken (`run.wireskein`, `run-2.wireskein`, ...).
+fn free(path: &str) -> String {
+    let p = std::path::Path::new(path);
+    if path.is_empty() || !p.exists() {
+        return path.into();
+    }
+    let part = |s: Option<&std::ffi::OsStr>| s.map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let (stem, ext) = (part(p.file_stem()), part(p.extension()));
+    let ext = if ext.is_empty() { ext } else { format!(".{ext}") };
+    (2..)
+        .map(|n| p.with_file_name(format!("{stem}-{n}{ext}")))
+        .find(|p| !p.exists())
+        .map_or_else(|| path.into(), |p| p.to_string_lossy().into_owned())
 }
 
 /// Captures started in this app so far (the number in their recordings' names, `capture_name`): one count for
@@ -1778,18 +1809,29 @@ impl CaptureModel {
             self.device_for(&self.settings.source).map(|d| &d.caps),
             lang,
         )
-        .and_then(|r| self.others(lang).map(|_| r))
+        .and_then(|r| {
+            let to = self.settings.save_to.trim();
+            // (said now, not when an hour's wait for a trigger is over)
+            let dir = std::path::Path::new(to).parent();
+            if cfg!(feature = "native") && dir.is_some_and(|d| !d.as_os_str().is_empty() && !d.is_dir()) {
+                return Err(Problem {
+                    field: Field::SaveTo,
+                    text: format!("{}: {to}", tr("cap.no_dir", lang)),
+                });
+            }
+            self.others(lang, to).map(|_| r)
+        })
     }
 
     /// The devices taken at the same time (`Settings::also`), each by its preset's name and as it asks, its file
-    /// beside the form's own; or the first problem with them.
-    fn others(&self, lang: Lang) -> Result<Vec<(String, Job)>, Problem> {
+    /// beside the form's own (`to`); or the first problem with them.
+    fn others(&self, lang: Lang, to: &str) -> Result<Vec<(String, Job)>, Problem> {
         let s = &self.settings;
         let mut out: Vec<(String, Job)> = vec![];
         if s.also.is_empty() {
             return Ok(out);
         }
-        let first = std::path::Path::new(s.save_to.trim());
+        let first = std::path::Path::new(to);
         let mut taken = vec![first.to_path_buf()];
         for name in &s.also {
             let wrong = |text: &str| Problem {
@@ -1815,7 +1857,7 @@ impl CaptureModel {
             };
             out.push((name.clone(), job));
         }
-        if s.save_to.trim().is_empty() || !wireskein_io::write::writes_wireskein(first) {
+        if to.is_empty() || !wireskein_io::write::writes_wireskein(first) {
             return Err(Problem {
                 field: Field::SaveTo,
                 text: tr("cap.also_file", lang).into(),
@@ -2454,7 +2496,8 @@ impl CaptureModel {
         if self.capturing() {
             return Err(tr("cap.running", lang).into());
         }
-        let (req, others) = match self.check(lang).and_then(|r| Ok((r, self.others(lang)?))) {
+        let to = free(self.settings.save_to.trim());
+        let (req, others) = match self.check(lang).and_then(|r| Ok((r, self.others(lang, &to)?))) {
             Ok(r) => r,
             Err(p) => {
                 let text = p.text.clone();
@@ -2463,7 +2506,7 @@ impl CaptureModel {
             }
         };
         let s = self.settings.clone();
-        let save_to = Some(s.save_to.trim().to_string()).filter(|p| !p.is_empty());
+        let save_to = Some(to).filter(|p| !p.is_empty());
         let heard = Arc::new(Mutex::new(Heard::default()));
         let h = heard.clone();
         // what it takes, as it comes: put on a bounded queue (the oldest dropped), never waiting
@@ -2545,6 +2588,18 @@ impl CaptureModel {
         });
         self.last = Some(s);
         Ok(())
+    }
+
+    /// A capture under way that was not told to stop: closing now would lose it.
+    pub(crate) fn under_way(&self) -> bool {
+        self.capturing() && self.run.as_ref().is_some_and(|r| !r.stopping)
+    }
+
+    /// The capture under way stopped, and what it gives when it ends let go.
+    pub(crate) fn abandon(&mut self) {
+        self.stop();
+        self.run = None;
+        self.live = None;
     }
 
     fn stop(&mut self) {

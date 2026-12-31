@@ -115,6 +115,7 @@ pub mod tables;
 pub mod terminal;
 pub mod text;
 pub mod text_checks;
+pub mod text_errors;
 pub mod text_findings;
 pub mod text_more;
 pub mod text_options;

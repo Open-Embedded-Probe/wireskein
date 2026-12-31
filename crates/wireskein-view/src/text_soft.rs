@@ -2,6 +2,11 @@
 //! (key, English, Japanese), as `crate::text`'s.
 
 pub const TEXTS: &[(&str, &str, &str)] = &[
+    (
+        "cap.marks_not_kept",
+        "Markers placed while capturing are not on it (where they lie in what was kept is not known)",
+        "取り込み中に置いたマーカーは付けていません（残した範囲の中での位置が決まりません）",
+    ),
     ("soft.trigger", "Software trigger", "ソフトウェアトリガー"),
     (
         "soft.hint",

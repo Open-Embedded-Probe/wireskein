@@ -31,6 +31,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "新しいウィンドウで開けるのは、URL から開いた記録だけです",
     ),
     (
+        "tab.detach_blocked",
+        "The browser did not open a new window: allow pop-ups for this page",
+        "ブラウザが新しいウィンドウを止めました。このページのポップアップを許可してください",
+    ),
+    (
         "tab.detach_unsaved",
         "Opened in a new window; this tab stays (something in it is not saved)",
         "新しいウィンドウで開きました。未保存の内容があるため、このタブは残しています",

@@ -52,6 +52,8 @@ pub struct CaptureThreads {
     tx: Sender<(u64, wireskein_view::capture::CaptureTask)>,
     rx: Receiver<(u64, wireskein_view::capture::CaptureTask)>,
     ctx: Option<egui::Context>,
+    /// the tabs closed: what comes back for them is dropped
+    gone: std::collections::HashSet<u64>,
 }
 
 impl CaptureThreads {
@@ -62,13 +64,20 @@ impl CaptureThreads {
             tx,
             rx,
             ctx,
+            gone: Default::default(),
         }
+    }
+    /// The tab of key `key` is closed.
+    pub fn forget(&mut self, key: u64) {
+        self.gone.insert(key);
+        self.done.retain(|(k, _)| *k != key);
     }
     /// The tasks of the tab of key `key` given back (true when a capture's recording was opened); its queued ones
     /// started.
     pub fn pump(&mut self, key: u64, s: &mut Session) -> bool {
         let mut opened = false;
-        self.done.extend(self.rx.try_iter());
+        self.done
+            .extend(self.rx.try_iter().filter(|(k, _)| !self.gone.contains(k)));
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.done).into_iter().partition(|(k, _)| *k == key);
         self.done = rest;
         for (_, t) in mine {

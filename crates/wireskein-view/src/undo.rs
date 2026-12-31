@@ -459,10 +459,12 @@ impl Session {
             let st = slot.take().ok_or("nothing kept to put back")?;
             let (views, selection, cursors) = (self.views.clone(), self.selection, self.cursors);
             let edits = std::mem::take(&mut self.edits);
+            let held = self.reference_held();
             let now = self.open_inner(st.doc, false);
             self.edits = edits;
             let mut now = now.ok_or("no recording open")?;
             self.bring_beside(&mut now);
+            self.keep_reference(held);
             for v in &mut self.views {
                 if let Some(o) = st.views.iter().find(|o| o.id == v.id) {
                     v.vp = Viewport {

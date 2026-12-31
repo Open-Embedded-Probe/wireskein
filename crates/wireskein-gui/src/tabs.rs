@@ -83,6 +83,8 @@ pub enum WindowAsk {
     Close,
     /// shown in its window (its tab clicked in the window's bar)
     Front,
+    /// the capture it was asked for taken in a new tab
+    Capture,
 }
 
 /// A window of tabs of its own: its key, the tab it shows (its key), and where it opened (kept the same while it is
@@ -399,7 +401,8 @@ impl App {
         }
         self.switch_tab(i);
         let key = self.active_key();
-        if self.s.doc.is_some() || self.s.run.is_some() {
+        // (a capture that waits for its trigger holds nothing yet: asked about too)
+        if self.s.doc.is_some() || self.s.run.is_some() || self.s.at_stake() {
             self.keep_channels();
             self.closing_tab = Some(key);
             let _ = self.s.apply(Command::Close);
@@ -421,7 +424,7 @@ impl App {
             return;
         }
         self.closing_tab = None;
-        if self.s.doc.is_some() {
+        if self.s.doc.is_some() || self.s.at_stake() {
             return;
         }
         let _ = self.s.apply(Command::CloseRun);
@@ -433,8 +436,11 @@ impl App {
         let next = if a + 1 < self.tabs.len() { a + 1 } else { a - 1 };
         self.switch_tab(next);
         if let Some(mut p) = self.tabs.remove(a).parked {
-            // its jobs stopped (those on a thread are dropped when they come back: no tab has their key)
+            // its jobs stopped (those on a thread are dropped when they come back)
             let _ = p.s.apply(Command::CancelAllJobs);
+            if let Some(c) = self.capture_threads.as_mut() {
+                c.forget(key);
+            }
         }
     }
 
@@ -450,7 +456,12 @@ impl App {
         if self.quit_asked == Some(key) {
             self.quit_asked = None;
             if !self.s.take_quit() {
-                // cancelled: the app stays
+                // cancelled: the app stays, and what was let go in the tabs before is asked about again
+                for i in 0..self.tabs.len() {
+                    if let Some((cx, _)) = self.tab_parts(i) {
+                        cx.s.stay_open();
+                    }
+                }
                 return;
             }
             left.retain(|k| *k != key);
@@ -460,7 +471,7 @@ impl App {
                 left.remove(0);
                 continue;
             };
-            if self.tab_session(i).is_none_or(|s| s.unsaved().is_none()) {
+            if self.tab_session(i).is_none_or(|s| !s.at_stake()) {
                 left.remove(0);
                 continue;
             }
@@ -479,9 +490,9 @@ impl App {
         self.quitting = Some(self.tabs.iter().map(|t| t.key).collect());
     }
 
-    /// Whether any tab has something unsaved.
+    /// Whether any tab has something that closing would lose.
     pub fn any_unsaved(&self) -> bool {
-        (0..self.tabs.len()).any(|i| self.tab_session(i).is_some_and(|s| s.unsaved().is_some()))
+        (0..self.tabs.len()).any(|i| self.tab_session(i).is_some_and(|s| s.at_stake()))
     }
 
     /// The channel layout of every tab's recording kept for the next time (on exit).
@@ -726,6 +737,9 @@ pub(crate) struct Shared {
     drafts: Vec<wireskein_view::hints::DefinitionFile>,
     /// the rules' notices by the system's notifications too
     system_notices: bool,
+    /// the rules, and the capture forms kept by name: the app's too
+    rules: Vec<wireskein_view::automation::Rule>,
+    presets: Vec<wireskein_view::capture::Preset>,
 }
 
 impl Shared {
@@ -738,6 +752,8 @@ impl Shared {
             defs: s.definitions.iter().map(|d| d.dir.clone()).collect(),
             drafts: s.drafts.clone(),
             system_notices: s.auto.system_notices,
+            rules: s.auto.rules.clone(),
+            presets: s.capture.presets.clone(),
         }
     }
 
@@ -751,7 +767,15 @@ impl Shared {
             defs,
             drafts,
             system_notices,
+            rules,
+            presets,
         } = self;
+        if s.auto.rules != rules {
+            let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SetRules(rules)));
+        }
+        if s.capture.presets != presets {
+            let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(presets)));
+        }
         if s.auto.system_notices != system_notices {
             let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(
                 system_notices,
@@ -914,6 +938,7 @@ impl App {
             match ask {
                 WindowAsk::Back => self.attach_tab(i),
                 WindowAsk::Close => self.close_tab(i),
+                WindowAsk::Capture => self.capture_in_new_tab(i),
                 WindowAsk::Front => {
                     if let Some(win) = self.tabs[i].window
                         && let Some(w) = self.windows.iter_mut().find(|w| w.id == win)

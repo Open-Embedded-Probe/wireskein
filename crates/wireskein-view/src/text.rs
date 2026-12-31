@@ -1198,6 +1198,27 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "同じ名前のファイルがあります。上書きされます",
     ),
     ("unsaved.save", "Save", "保存"),
+    (
+        "unsaved.capturing",
+        "A capture is running. Closing stops it, and what it has taken so far is lost.",
+        "取り込みの途中です。閉じると取り込みを止め、ここまでに取った記録は残りません。",
+    ),
+    ("unsaved.stop_close", "Stop and close", "止めて閉じる"),
+    (
+        "cap.unwritten",
+        "Not written to {path} ({why}): the recording is held in memory here, not saved yet",
+        "{path} に書き込めませんでした（{why}）。記録は、まだ保存されていない状態でここに残っています",
+    ),
+    (
+        "cap.no_dir",
+        "There is no such folder to write to",
+        "保存先のフォルダがありません",
+    ),
+    (
+        "ui.config_unread",
+        "Some of the settings could not be read and were left out; the file as it was is kept as {path}",
+        "設定の一部を読めなかったので、その分は既定に戻しました。元のファイルは {path} に残しています",
+    ),
     ("unsaved.discard", "Discard", "保存しない"),
     (
         "unsaved.need_path",
@@ -1533,6 +1554,7 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
         .chain(crate::text_tips::TEXTS)
         .chain(crate::text_range::TEXTS)
         .chain(crate::text_findings::TEXTS)
+        .chain(crate::text_errors::TEXTS)
 }
 
 /// A result field's title in a list's head where its key is terse (`a`, `rnw`, `apndp`): None for the others,
@@ -1544,6 +1566,25 @@ pub fn field_title(key: &str, lang: Lang) -> Option<&'static str> {
 /// The string of `key` in `lang` (the key itself when no table holds it).
 pub fn tr(key: &str, lang: Lang) -> &str {
     find(key, lang).unwrap_or(key)
+}
+
+/// A command's refusal in `lang` (`text_errors`); one not in that table as it is.
+pub fn said(why: &str, lang: Lang) -> String {
+    if lang == Lang::En {
+        return why.into();
+    }
+    for (k, en, _) in crate::text_errors::TEXTS {
+        match en.strip_suffix("{t}") {
+            None if *en == why => return tr(k, lang).into(),
+            Some(head) => {
+                if let Some(t) = why.strip_prefix(head) {
+                    return tr(k, lang).replace("{t}", t);
+                }
+            }
+            None => {}
+        }
+    }
+    why.into()
 }
 
 /// Every key a catalogue can hold with its English: the tables', the commands' (their ids) and the bus settings'
@@ -1574,6 +1615,14 @@ mod tests {
         assert_eq!(tr("panel.wave", Lang::En), "Waveform");
         assert_eq!(tr("no.such", Lang::Ja), "no.such");
         assert_eq!(Lang::of_locale("ja_JP.UTF-8"), Lang::Ja);
+    }
+
+    #[test]
+    fn a_refusal_is_said_in_the_language() {
+        assert_eq!(said("no hits", Lang::Ja), "見つかった場所がありません");
+        assert_eq!(said("no hits", Lang::En), "no hits");
+        assert_eq!(said("not a value: 3x", Lang::Ja), "値として読めません: 3x");
+        assert_eq!(said("PA1: no such line", Lang::Ja), "PA1: no such line");
     }
 
     #[test]

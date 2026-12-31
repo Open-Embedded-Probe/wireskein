@@ -340,6 +340,24 @@ fn aligned_by_the_wall_clock_markers_the_files_and_by_hand() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A cut of the main recording leaves the reference where it was on the signal, and so does the cut undone.
+#[test]
+fn the_reference_stays_on_the_signal_across_a_cut() {
+    let mut s = session();
+    open_ref(&mut s, &ref_cap(json!({})), "r.wireskein");
+    s.apply(Command::AlignReference(AlignBy::Offset { seconds: 0.002 }))
+        .unwrap();
+    let at = |s: &Session| s.reference.as_ref().unwrap().offset;
+    let whole = at(&s);
+    s.apply(Command::SelectRange { t0: 1000, t1: 20_000 }).unwrap();
+    s.apply(Command::CropToRange).unwrap();
+    assert!((at(&s) - (whole - 1000.0)).abs() < 1e-6, "{} {whole}", at(&s));
+    s.apply(Command::Undo).unwrap();
+    assert!((at(&s) - whole).abs() < 1e-6, "{} {whole}", at(&s));
+    s.apply(Command::Redo).unwrap();
+    assert!((at(&s) - (whole - 1000.0)).abs() < 1e-6, "{} {whole}", at(&s));
+}
+
 #[test]
 fn the_reference_kept_and_aligned_again_when_the_main_one_changes() {
     let mut s = session();

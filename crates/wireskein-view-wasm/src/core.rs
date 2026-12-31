@@ -493,13 +493,12 @@ impl Core {
                 // (taken out, not copied: a long recording's is hundreds of megabytes)
                 None => Ok(v.get_mut("doc").map(Value::take).unwrap_or_default()),
             });
-        // the recording it was for: the reference's analysis read with the reference's lines
+        // the recording it was for: one's shown under the one open read with its own lines
         let of = self
             .s
-            .reference
-            .as_ref()
-            .map(|r| &r.doc)
-            .filter(|d| d.generation == job.generation)
+            .others()
+            .map(|(_, r)| &r.doc)
+            .find(|d| d.generation == job.generation)
             .or(self.s.doc.as_ref());
         let (part, names) = match of {
             Some(d) => (

@@ -684,6 +684,8 @@ pub fn state(s: &Session) -> Value {
         "beside": beside(s),
         "edits": edits(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes, "moved": u.moved})),
+        // something would be lost by closing: what is unsaved, or a capture under way
+        "at_stake": s.at_stake(),
         "confirm": s.confirm().map(|c| {
             use wireskein_view::session::{Reason, Then};
             json!({
@@ -692,6 +694,7 @@ pub fn state(s: &Session) -> Value {
                 "reason": match c.reason {
                     Reason::Unsaved => "unsaved",
                     Reason::Changed => "changed",
+                    Reason::Capturing => "capturing",
                 },
                 "title": c.unsaved.title,
                 "capture": c.unsaved.capture,

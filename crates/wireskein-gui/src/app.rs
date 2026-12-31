@@ -714,7 +714,7 @@ impl App {
     }
 
     fn with(ctx: &egui::Context, args: Args, font: JpFont, threads: bool, config_path: Option<PathBuf>) -> App {
-        let mut config = config_path.as_deref().map(Config::load_from).unwrap_or_default();
+        let (mut config, unread) = config_path.as_deref().map(Config::start_with).unwrap_or_default();
         let mut s = Session::new();
         let lang = args
             .lang
@@ -753,6 +753,9 @@ impl App {
             && let Err(e) = s.apply(Command::SetDrafts(config.drafts.clone()))
         {
             s.last_error = Some(e);
+        }
+        if let Some(p) = unread {
+            s.last_error = Some(tr("ui.config_unread", lang).replace("{path}", &p.to_string_lossy()));
         }
         s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
@@ -1091,6 +1094,18 @@ impl App {
         let _ = self.s.apply(Command::Fit);
     }
 
+    /// A capture started while a recording is open (in tab i): taken in a new tab after the one in front, the
+    /// recording open stays as it is.
+    pub(crate) fn capture_in_new_tab(&mut self, i: usize) {
+        let h = self.tab_parts(i).and_then(|(cx, _)| cx.s.take_capture_handoff());
+        if let Some(h) = h {
+            self.new_tab();
+            if let Err(e) = self.s.apply(Command::Capture(CaptureCmd::StartFrom(Box::new(h)))) {
+                self.u.message(e, true);
+            }
+        }
+    }
+
     /// The rules of automated actions kept for the user (when they changed in the tab in front: added, turned on or
     /// off, off by their times).
     fn keep_rules(&mut self) {
@@ -1190,11 +1205,11 @@ impl App {
         // in a tab's own window: what changes the tabs or the main window's lists is the main window's
         if let Some(key) = window {
             match a {
-                UiAction::NewTab
-                | UiAction::NextTab
-                | UiAction::PrevTab
-                | UiAction::DetachList
-                | UiAction::CaptureInTab => return,
+                UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => return,
+                UiAction::CaptureInTab => {
+                    self.tab_window_asks.push((key, crate::tabs::WindowAsk::Capture));
+                    return;
+                }
                 UiAction::CloseTab => {
                     self.tab_window_asks.push((key, crate::tabs::WindowAsk::Close));
                     return;
@@ -1220,15 +1235,7 @@ impl App {
                 return;
             }
             UiAction::CaptureInTab => {
-                // a capture started while a recording is open (in the tab that asked): taken in a new tab after
-                // the one in front, the recording open stays as it is
-                let h = self.tab_parts(i).and_then(|(cx, _)| cx.s.take_capture_handoff());
-                if let Some(h) = h {
-                    self.new_tab();
-                    if let Err(e) = self.s.apply(Command::Capture(CaptureCmd::StartFrom(Box::new(h)))) {
-                        self.u.message(e, true);
-                    }
-                }
+                self.capture_in_new_tab(i);
                 return;
             }
             UiAction::CloseTab => {
@@ -2438,6 +2445,23 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
     let changed = c.reason == Reason::Changed;
     let lang = cx.s.lang;
     let t = |k: &'static str| tr(k, lang);
+    if c.reason == Reason::Capturing {
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading(RichText::new(&c.unsaved.title).strong());
+            ui.label(RichText::new(t("unsaved.capturing")).color(cx.u.pal.alert));
+            ui.horizontal(|ui| {
+                if ui.button(t("unsaved.stop_close")).clicked() {
+                    answer = Some(Answer::Discard);
+                }
+                if ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(Answer::Cancel);
+                }
+            });
+        });
+        return answer;
+    }
     let opened = cx.s.doc.as_ref().and_then(|d| match &d.source {
         wireskein_view::document::Source::Path(p) => Some(p.clone()),
         _ => None,

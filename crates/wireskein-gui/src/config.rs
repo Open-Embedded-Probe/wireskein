@@ -5,7 +5,8 @@
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
 //! the capture form and its presets, what the devices opened were found to be, the rules of automated actions, the definitions directories of the analysis, the names given to the tabs of
 //! the recordings opened, where the main window and the last window of tabs were and how large.
-//! A file that cannot be read is left alone and the defaults are used.
+//! What cannot be read of it (damaged, or of another version) is left out, the rest used, and the file as it was kept
+//! beside it (`gui.json.bad`).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -176,10 +177,40 @@ pub fn place() -> Option<(PathBuf, &'static str)> {
 
 impl Config {
     pub fn load_from(p: &std::path::Path) -> Config {
-        std::fs::read(p)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Self::read_from(p).0
+    }
+    /// The settings of a file, and whether some of it could not be read (left out: the defaults there).
+    fn read_from(p: &std::path::Path) -> (Config, bool) {
+        let Ok(b) = std::fs::read(p) else {
+            return Default::default();
+        };
+        if let Ok(c) = serde_json::from_slice(&b) {
+            return (c, false);
+        }
+        // each setting by itself, those that cannot be read left out
+        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&b).unwrap_or_default();
+        let mut kept = serde_json::Map::new();
+        for (k, v) in all {
+            let one = serde_json::Map::from_iter([(k.clone(), v.clone())]);
+            if serde_json::from_value::<Config>(one.into()).is_ok() {
+                kept.insert(k, v);
+            }
+        }
+        (serde_json::from_value(kept.into()).unwrap_or_default(), true)
+    }
+    /// The settings the app starts with; where some could not be read, the file as it was is copied beside it before
+    /// it is written again: the copy.
+    pub fn start_with(p: &std::path::Path) -> (Config, Option<PathBuf>) {
+        let (c, unread) = Self::read_from(p);
+        let copy = |n: usize| {
+            p.with_extension(if n < 2 {
+                "json.bad".into()
+            } else {
+                format!("json.bad{n}")
+            })
+        };
+        let free = (1..100).map(copy).find(|q| !q.exists()).filter(|_| unread);
+        (c, free.filter(|q| std::fs::copy(p, q).is_ok()))
     }
     pub fn save_to(&self, p: &std::path::Path) -> Result<(), String> {
         if let Some(d) = p.parent() {
@@ -288,6 +319,13 @@ mod tests {
         // a broken file: the defaults
         std::fs::write(&p, "{nope").unwrap();
         assert!(Config::load_from(&p).recent.is_empty());
+        // one setting that cannot be read: the others kept, and the file as it was
+        std::fs::write(&p, r#"{"recent": ["a"], "snap": "sometimes"}"#).unwrap();
+        let (c, copy) = Config::start_with(&p);
+        assert_eq!(c.recent, ["a"]);
+        assert!(std::fs::read_to_string(copy.unwrap()).unwrap().contains("sometimes"));
+        c.save_to(&p).unwrap();
+        assert_eq!(Config::start_with(&p).1, None);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
