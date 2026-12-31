@@ -59,6 +59,8 @@ export interface Renderer {
   /** `n` instances of `inst` drawn over a canvas `w` x `h` CSS px (its own size set by the caller). */
   draw(inst: Float32Array, n: number, w: number, h: number, pal: Float32Array): void;
   dispose(): void;
+  /** Once what it draws with is gone (the driver started again, too many pages' contexts): another is to be made. */
+  lost: Promise<void>;
 }
 
 const WGSL = /* wgsl */ `
@@ -105,6 +107,8 @@ export function gpuDevice() {
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
         if (!adapter) return null;
         const device = await adapter.requestDevice();
+        // (lost: the next one asked for is a new one)
+        void device.lost.then(() => (devicePromise = null));
         const i = adapter.info;
         const info = [i?.vendor, i?.architecture, i?.description].filter((x) => x).join(' ') || 'adapter';
         return { device, info };
@@ -123,6 +127,7 @@ export let gpuUsed = '';
 
 class GpuRenderer implements Renderer {
   readonly kind = 'WebGPU' as const;
+  readonly lost: Promise<void>;
   private ctx: GPUCanvasContext;
   private pipeline: GPURenderPipeline;
   private ubuf: GPUBuffer;
@@ -137,6 +142,7 @@ class GpuRenderer implements Renderer {
     canvas: HTMLCanvasElement,
   ) {
     this.ctx = canvas.getContext('webgpu') as GPUCanvasContext;
+    this.lost = device.lost.then(() => {});
     const format = navigator.gpu.getPreferredCanvasFormat();
     this.ctx.configure({ device, format, alphaMode: 'opaque' });
     const module = device.createShaderModule({ code: WGSL });
@@ -250,6 +256,7 @@ precision mediump float; in vec4 c; out vec4 o; void main() { o = c; }`;
 
 class GlRenderer implements Renderer {
   readonly kind = 'WebGL2' as const;
+  readonly lost: Promise<void>;
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private vao: WebGLVertexArrayObject;
@@ -260,6 +267,11 @@ class GlRenderer implements Renderer {
     const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: true, alpha: false, preserveDrawingBuffer: true });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
+    this.lost = new Promise((done) => {
+      // (kept from being lost for good: drawn with again once the browser gives it back)
+      canvas.addEventListener('webglcontextlost', (e) => e.preventDefault(), { once: true });
+      canvas.addEventListener('webglcontextrestored', () => done(), { once: true });
+    });
     const sh = (t: number, src: string) => {
       const s = gl.createShader(t)!;
       gl.shaderSource(s, src);

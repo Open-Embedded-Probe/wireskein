@@ -119,6 +119,13 @@ async function reads(l: Link, ep: number, s: { transfer: number; depth: number }
 let kept: Record<string, string> = {};
 export const setKept = (all: Record<string, string>) => void (kept = all);
 
+/** The probe held let go, by a task that stopped without letting it go (a fault in it): else it is out of reach until the
+ * page is loaded again. */
+export function dropLink() {
+  const l = link;
+  if (l) (globalThis as unknown as { wskUsb: { close(id: number): void } }).wskUsb.close(l.id);
+}
+
 /** What the Rust side calls. `tell`: the window told of a session's id to keep. */
 export function giveUsb(tell: (unit: string, text: string) => void) {
   (globalThis as unknown as { wskUsb: object }).wskUsb = {

@@ -4,7 +4,7 @@
 // back to its file. A test run: runs.ts.
 
 import { createSignal } from 'solid-js';
-import { cmd, frontStateNow, markerFile, laidOf, newTab, openBeside, openBytes, openReference, rangeBytes, sayNotOpened, setsOf, tabRangeBytes, setLastError, setNotice, st, t, tabToOpenIn, together } from './core';
+import { activeKey, cmd, cmdOf, inTurn, markerFile, laidOf, newTab, openBeside, openBytes, openReference, rangeBytes, sayNotOpened, setsOf, tabRangeBytes, setLastError, setNotice, st, t, tabStateNow, tabToOpenIn, together } from './core';
 import { askPlace, asFile, droppedOf, type Folder, folderAt, type Found, isFolder, keepHandle, pickHandles, placeOf, stampOf } from './places';
 import { lately, recentPlace } from './recent';
 import { openFolder } from './runs';
@@ -22,19 +22,19 @@ export function download(name: string, data: BlobPart, mime: string) {
 
 /** A file of the user's opened in a tab of its own, with its place when the browser gave it (a save goes back there);
  * one the browser cannot read (a folder dropped, a file gone since) is said so there. Gives why it did not open, or
- * null. */
-export async function openFile(from: Found): Promise<string | null> {
+ * null. `at`: the tab it opens in, when that was looked for already. */
+export async function openFile(from: Found, at?: number): Promise<string | null> {
   try {
     const f = await asFile(from);
     const bytes = await f.arrayBuffer();
-    const o = await openBytes(f.name, bytes, 0, openedAt(from, f));
+    const o = await openBytes(f.name, bytes, 0, openedAt(from, f), at);
     if (o.ok && !(from instanceof File)) void lately(from);
     return o.ok ? null : (o.error ?? null);
   } catch (e) {
-    await tabToOpenIn();
+    const tab = at ?? (await tabToOpenIn());
     const gone = !(from instanceof File) && (e as DOMException)?.name === 'NotFoundError';
     const why = t('file.unread').replace('{name}', from.name).replace('{why}', t(gone ? 'file.missing' : 'file.no_bytes'));
-    sayNotOpened(why);
+    sayNotOpened(why, tab);
     return why;
   }
 }
@@ -96,13 +96,14 @@ async function capturedTogether(files: ToOpen[]): Promise<ToOpen[]> {
 
 /** Recordings captured together opened in one tab, the others of them under the first; why one of them did not. */
 async function openSet(first: Found, under: Found[]): Promise<string | null> {
-  const w = await openFile(first);
+  const tab = await tabToOpenIn();
+  const w = await openFile(first, tab);
   if (w) return w;
   const why: string[] = [];
   for (const f of under) {
     try {
       const file = await asFile(f);
-      const o = await openBeside(f.name, await file.arrayBuffer(), openedAt(f, file));
+      const o = await openBeside(tab, f.name, await file.arrayBuffer(), openedAt(f, file));
       if (!o.ok) why.push(o.error ?? f.name);
     } catch {
       why.push(t('file.unread').replace('{name}', f.name).replace('{why}', t('file.no_bytes')));
@@ -113,10 +114,14 @@ async function openSet(first: Found, under: Found[]): Promise<string | null> {
 
 /** Files opened one after another, each in a tab of its own (a folder: `openFolder`). Those that did not open are
  * said together at the end: one that opens after them, in the tab they left empty, would hide why. */
-export async function openFiles(files: Iterable<Found | Folder>) {
-  sayNotOpened(null);
-  const why = await openEach([...files]);
-  if (why.length) sayNotOpened(why.join('\n'));
+export function openFiles(files: Iterable<Found | Folder>) {
+  const all = [...files];
+  // (after those still opening: two lots at once would each take the same empty tab)
+  return inTurn(async () => {
+    sayNotOpened(null);
+    const why = await openEach(all);
+    if (why.length) sayNotOpened(why.join('\n'));
+  });
 }
 
 /** The same, telling why those that did not open did not. */
@@ -157,9 +162,11 @@ export function pickReference() {
   const i = document.createElement('input');
   i.type = 'file';
   i.accept = '.wireskein,.sr,.vcd,.csv,.isf,.trc,.bin,application/zip';
+  // (compared with the one it was asked for)
+  const tab = activeKey();
   i.onchange = async () => {
     const f = i.files?.[0];
-    if (f) openReference(f.name, await f.arrayBuffer());
+    if (f) openReference(f.name, await f.arrayBuffer(), tab);
   };
   i.click();
 }
@@ -170,7 +177,15 @@ export function originOf(url: string): string | undefined {
   return u.origin === location.origin ? u.pathname : undefined;
 }
 
-const nameOf = (url: string) => decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'recording');
+/** The file name at the end of a URL (as it is written there when it is no percent-encoding: `50%.sr`). */
+export function nameOf(url: string): string {
+  const last = new URL(url, location.href).pathname.split('/').pop() || 'recording';
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
 
 /** What tells each recording's file as it was read from as it is now, by the recording's place (`Document::origin`;
  * `Place::stamp`): checked when it is saved there, so that a file another tool changed since is not written over (the
@@ -205,17 +220,19 @@ export async function fetched(url: string, tell: (why: string) => void = sayNotO
 /** A recording fetched from a URL, opened in a tab of its own (`inPlace`: in the one in front, through its
  * question about what is unsaved). */
 export async function openUrl(url: string, part = 0, inPlace = false) {
+  const at = inPlace ? activeKey() : undefined;
   const r = await fetched(url);
   if (!r) return;
   keepEtag(url, r);
-  return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url), inPlace);
+  return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url), at);
 }
 
 /** A recording fetched from a URL opened as the reference beside the one open (`?ref=`, the list's compare). */
 export async function openReferenceUrl(url: string) {
+  const tab = activeKey();
   const r = await fetched(url, setLastError);
   if (!r) return;
-  return openReference(nameOf(url), await r.arrayBuffer());
+  return openReference(nameOf(url), await r.arrayBuffer(), tab);
 }
 
 /** A question about what is unsaved being answered: what it saves is a download when it has no place, not asked about
@@ -231,15 +248,16 @@ export async function answerUnsaved(a: unknown) {
 }
 
 /** A recording saved for the first time (a capture, a file without its place, another format's made a WireSkein
- * one): the user asked where, and the next saves go back there. False when there is no asking here: a download. */
-async function saveFirst(f: { name: string; bytes: ArrayBuffer }): Promise<boolean> {
-  const d = (await frontStateNow())?.doc;
+ * one): the user asked where, and the next saves go back there. False when there is no asking here: a download.
+ * `tab`: the one it is of (the place is told to it, not to the one brought to the front while it was asked). */
+async function saveFirst(f: { name: string; bytes: ArrayBuffer }, tab: number): Promise<boolean> {
+  const d = (await tabStateNow(tab))?.doc;
   // (a copy of a recording that has its place is a download, as its button says)
   if (!d || d.origin || d.title !== f.name) return false;
   const h = await askPlace(f.name);
   if (h === undefined) return false;
   if (h === null) {
-    await cmd({ SavedTo: { origin: null } });
+    await cmdOf(tab, { SavedTo: { origin: null } });
     return true;
   }
   const key = keepHandle(h);
@@ -249,7 +267,7 @@ async function saveFirst(f: { name: string; bytes: ArrayBuffer }): Promise<boole
     return false;
   }
   if (w.stamp) stamps.set(key, w.stamp);
-  await cmd({ SavedTo: { origin: key, name: h.name } });
+  await cmdOf(tab, { SavedTo: { origin: key, name: h.name } });
   void lately(h);
   setNotice(`${t('web.saved')} ${h.name}`);
   return true;
@@ -268,15 +286,15 @@ interface Kept {
  * chosen or dropped where the browser gives its place); at its first save, to where the user says (`saveFirst`);
  * otherwise, or when that fails, a download (what was saved is never lost). Only while the file is as it was read:
  * when another tool changed it since, nothing is written and the core asks (`SaveRefused`: overwrite anyway / a
- * download / cancel). */
-export async function keepFile(f: Kept) {
+ * download / cancel). `tab`: the one it is of. */
+export async function keepFile(f: Kept, tab: number) {
   const place = placeOf(f.origin);
   if (place && f.origin) {
     const origin = f.origin;
     const w = await place.write(f.bytes, f.overwrite ? null : (stamps.get(origin) ?? null)).catch((e) => ({ error: String(e) }));
     if (w === 'changed') {
       // changed since it was read: nothing written; the core asks what to do
-      const o = await cmd({ SaveRefused: { origin } });
+      const o = await cmdOf(tab, { SaveRefused: { origin } }).catch((e): { ok: boolean; error?: string } => ({ ok: false, error: String(e) }));
       if (o.ok) return;
       // the recording from there is no longer open (or another question waits): kept as a download
       setLastError(`${t('web.save_failed')}: ${o.error ?? place.name}`);
@@ -288,7 +306,7 @@ export async function keepFile(f: Kept) {
       setNotice(`${t('web.saved')} ${place.name}`);
       return;
     }
-  } else if (!f.origin && !answering && (await saveFirst(f))) {
+  } else if (!f.origin && !answering && (await saveFirst(f, tab).catch(() => false))) {
     return;
   }
   download(f.name, f.bytes, f.mime);
@@ -324,8 +342,8 @@ export async function openRangeTab() {
     if (r.error) setLastError(r.error);
     return;
   }
-  await newTab();
-  await openBytes(r.name ?? 'range.wireskein', r.bytes, 0, undefined, true);
+  const { key } = await newTab();
+  await openBytes(r.name ?? 'range.wireskein', r.bytes, 0, undefined, key);
 }
 
 /** A file per marker (`UiAction::ExportByMarkers`): each marker's stretch a .wireskein download of its own (the
@@ -362,11 +380,21 @@ const seenTag = new Map<string, string>();
 const AUTO_KEY = 'wireskein.autoReload';
 
 /** Whether the recording is read again by itself when its file changes (kept in this browser). */
-export const autoReloadKept = () => localStorage.getItem(AUTO_KEY) === '1';
+export function autoReloadKept() {
+  try {
+    return localStorage.getItem(AUTO_KEY) === '1';
+  } catch {
+    return false; // no storage here
+  }
+}
 /** Read again by itself or not: kept in this browser, and the tab in front's core told. */
 export async function setAutoReload(on: boolean) {
-  if (on) localStorage.setItem(AUTO_KEY, '1');
-  else localStorage.removeItem(AUTO_KEY);
+  try {
+    if (on) localStorage.setItem(AUTO_KEY, '1');
+    else localStorage.removeItem(AUTO_KEY);
+  } catch {
+    // no storage here: for while the page is open
+  }
   await cmd({ SetAutoReload: on });
 }
 
@@ -377,14 +405,17 @@ let reading: { origin: string; tag: string | null; generation: number } | null =
 /** The recording in front read again from its place, in its tab (what is unsaved asked about first). Its stamp is
  * kept only once it is open: a question cancelled leaves the file told as changed. */
 export async function reloadFront() {
+  const tab = activeKey();
   const d = st()?.doc;
   const place = placeOf(d?.origin);
   if (!place) return;
   const r = await place.read();
   if ('error' in r) return setLastError(r.error);
+  // (the user went to another tab while it was read: told again when this one is in front)
+  if (activeKey() !== tab) return;
   reading = { origin: d.origin, tag: r.stamp, generation: d.generation };
   // (settled at the next look: the tab's state comes with a frame)
-  await openBytes(place.name, r.bytes, d.part ?? 0, d.origin, true);
+  await openBytes(place.name, r.bytes, d.part ?? 0, d.origin, tab);
 }
 
 /** The read again waiting: its stamp kept once the recording was read again, let go once the question went. */

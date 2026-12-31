@@ -207,6 +207,19 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
       const r = await makeRenderer(gpuCanvas);
       if (gone) return r.dispose();
       renderer = r;
+      // (what it draws with was lost: another in its place, on the same canvas)
+      const again = async (was: Renderer) => {
+        await was.lost;
+        if (gone || renderer !== was) return;
+        renderer = null;
+        const next = await makeRenderer(gpuCanvas).catch(() => null);
+        if (!next) return;
+        if (gone) return next.dispose();
+        renderer = next;
+        requestDraw();
+        void again(next);
+      };
+      void again(r);
       unreg = addWave({
         id,
         size: () => (renderer ? size : null),

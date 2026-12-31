@@ -19,10 +19,24 @@ self.onmessage = async (e: MessageEvent) => {
   if (takeWasm(e.data)) return;
   const eng = await ready;
   const m = e.data as { t: 'bytes'; name: string; bytes: ArrayBuffer } | { t: 'run'; id: number; part: number; request: string };
-  if (m.t === 'bytes') eng.set_bytes(m.name, new Uint8Array(m.bytes));
-  else {
-    const t0 = performance.now();
-    const result = eng.run(m.part, m.request);
-    post({ id: m.id, result, ms: performance.now() - t0, mem: memory?.buffer.byteLength ?? 0 });
+  // a fault in it (its memory all taken) leaves it of no use: the job is answered so, and the core worker makes another
+  if (m.t === 'bytes') {
+    try {
+      eng.set_bytes(m.name, new Uint8Array(m.bytes));
+    } catch (e) {
+      broken = said(e);
+    }
+    return;
   }
+  const t0 = performance.now();
+  let result = '';
+  try {
+    if (broken === null) result = eng.run(m.part, m.request);
+  } catch (e) {
+    broken = said(e);
+  }
+  if (broken !== null) result = JSON.stringify({ error: broken });
+  post({ id: m.id, result, ms: performance.now() - t0, mem: memory?.buffer.byteLength ?? 0, broke: broken !== null });
 };
+let broken: string | null = null;
+const said = (e: unknown) => `the engine stopped: ${(e as Error)?.message ?? e}`;

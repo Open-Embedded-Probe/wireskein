@@ -3,7 +3,7 @@
 // or from the folder itself, chosen or dropped here: read and verified in the page (`verify.worker.ts`), nothing sent.
 
 import { createSignal } from 'solid-js';
-import { activeKey, cmd, frontStateNow, openRunCaptureBytes, pageWasm, requestDraw, requestTab, sayNotOpened, served, setLastError, st, t, tabsShown, tabToOpenIn } from './core';
+import { activeKey, cmdOf, openRunCaptureBytes, pageWasm, requestDraw, requestTab, sayNotOpened, served, setLastError, st, t, tabsShown, tabStateNow, tabToOpenIn } from './core';
 import { keepEtag, openEach, openFiles, openedAt, originOf } from './files';
 import { asFile, type Folder, pickFolder } from './places';
 import { lately } from './recent';
@@ -41,15 +41,14 @@ export let runProgressLast: RunProgress | null = null;
 const still = (tab: number, run: Run) =>
   runs.get(tab) === run && tabsShown().some((x) => x.key === tab) && (tab !== activeKey() || st()?.run?.dir === run.dir);
 
-/** The run just opened in the tab in front: its first capture shown, and verified meanwhile (`verify`: the report,
+/** The run just opened in tab `tab`: its first capture shown, and verified meanwhile (`verify`: the report,
  * or null when it was stopped). */
-async function hold(run: Run, first: number | null, verify: (tell: (p: RunProgress) => boolean) => Promise<Report | null>) {
+async function hold(tab: number, run: Run, first: number | null, verify: (tell: (p: RunProgress) => boolean) => Promise<Report | null>) {
   // (the state with the run in it: what `still` looks at)
-  await frontStateNow();
-  const tab = activeKey();
+  await tabStateNow(tab);
   runs.get(tab)?.stop();
   runs.set(tab, run);
-  if (first !== null) await openRunCapture(first);
+  if (first !== null) await openRunCapture(first, -1, tab);
   const tell = (p: RunProgress) => {
     if (!still(tab, run)) return false;
     runProgressLast = p;
@@ -69,13 +68,15 @@ async function hold(run: Run, first: number | null, verify: (tell: (p: RunProgre
     });
 }
 
-/** Capture `k` of the run open in the tab in front (its part numbered `part` in the file; the first when not given). */
-export async function openRunCapture(k: number, part = -1) {
-  const run = runs.get(activeKey());
+/** Capture `k` of the run open in tab `tab` (the one in front when not given; its part numbered `part` in the file; the first when not given). */
+export async function openRunCapture(k: number, part = -1, tab = activeKey()) {
+  const run = runs.get(tab);
   if (!run || k >= run.captures.length) return setLastError(t('web.run_native'));
   const r = await run.read(k);
   if ('error' in r) return setLastError(t('file.unread').replace('{name}', run.captures[k]).replace('{why}', r.error));
-  return openRunCaptureBytes(k, run.captures[k], r.bytes, part, r.origin);
+  // (the tab closed, or another run opened in it, while it was read)
+  if (!still(tab, run)) return;
+  return openRunCaptureBytes(tab, k, run.captures[k], r.bytes, part, r.origin);
 }
 
 // ------------------------------------------------------------------------------------------------ of the server
@@ -86,11 +87,11 @@ export async function openRun(dir: string) {
   if (!served()?.runs) return setLastError(t('web.run_native'));
   const q = '?dir=' + encodeURIComponent(dir);
   // a run opens in a tab of its own too (the one in front when it holds nothing)
-  await tabToOpenIn();
+  const tab = await tabToOpenIn();
   const r = await fetch('/api/run' + q);
   const j = r.ok || r.status === 422 ? await r.json().catch(() => null) : null;
   if (!j || j.error) return setLastError(`${dir}: ${j?.error ?? r.status}`);
-  const o = await cmd({ OpenRunGiven: { dir: j.dir, captures: j.captures } });
+  const o = await cmdOf(tab, { OpenRunGiven: { dir: j.dir, captures: j.captures } });
   if (!o.ok) return;
   const urls = j.urls as (string | null)[];
   let job: string | null = null;
@@ -109,7 +110,7 @@ export async function openRun(dir: string) {
   };
   // the report made in the background and polled for its progress where the server can (API 4), else asked for at
   // once (it answers when it is done)
-  await hold(run, j.first, async (tell) => {
+  await hold(tab, run, j.first, async (tell) => {
     if ((served()?.api ?? 0) < 4) {
       const x = await fetch('/api/run/report' + q);
       return x.ok ? x.json() : { error: `${x.status}` };
@@ -150,9 +151,9 @@ async function instruments(f: Folder, name: string): Promise<boolean> {
  * of its own. Gives why nothing opened, or null. */
 export async function openFolder(f: Folder): Promise<string | null> {
   const no = async (key: string, n = 0) => {
-    await tabToOpenIn();
+    const tab = await tabToOpenIn();
     const why = t('file.unread').replace('{name}', f.name).replace('{why}', t(key).replace('{n}', String(n)));
-    sayNotOpened(why);
+    sayNotOpened(why, tab);
     return why;
   };
   const json = await f.file('run.json');
@@ -174,15 +175,14 @@ export async function pickRun() {
 }
 
 async function openRunIn(f: Folder, run_json: string): Promise<string | null> {
-  await tabToOpenIn();
-  const o = await cmd({ OpenRunText: { dir: f.name, run_json } });
+  const tab = await tabToOpenIn();
+  const o = await cmdOf(tab, { OpenRunText: { dir: f.name, run_json } });
   if (!o.ok) {
-    sayNotOpened(o.error ?? null);
+    sayNotOpened(o.error ?? null, tab);
     return o.error ?? null;
   }
   if (f.handle) void lately(f.handle);
-  const captures: string[] = (await frontStateNow())?.run?.captures ?? [];
-  const tab = activeKey();
+  const captures: string[] = (await tabStateNow(tab))?.run?.captures ?? [];
   let judged: [number, number] = [0, 0];
   let worker: Worker | null = null;
   let stopped: (r: null) => void = () => {};
@@ -200,7 +200,7 @@ async function openRunIn(f: Folder, run_json: string): Promise<string | null> {
       stopped(null);
     },
   };
-  await hold(run, captures.length ? 0 : null, async (tell) => {
+  await hold(tab, run, captures.length ? 0 : null, async (tell) => {
     const files = new Map<string, File>();
     for (const name of new Set(['run.json', ...captures])) {
       const at = await f.file(name);

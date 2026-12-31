@@ -11,14 +11,14 @@
 import './style.css';
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { render } from '@solidjs/web';
-import { activeKey, anyUnsaved, beepsPlayed, captureInTab, closeTab, cmd, copyText, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyAtStake, beepsPlayed, captureInTab, closeTab, cmd, copyText, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { arrange, openedFixed } from './dock';
 import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, phone, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startBand, startTheme, theme } from './screen';
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, openFiles, openRangeTab, openReferenceUrl, openUrl, originOf, pickFile, pickReference, reloadFront, setAutoReload, watchFile } from './files';
+import { acceptDrops, answerUnsaved, autoReloadKept, diskChanged, download, exportByMarkers, exportRange, fetched, keepEtag, keepFile, keepOpen, nameOf, openFiles, openRangeTab, openReferenceUrl, openUrl, originOf, pickFile, pickReference, reloadFront, setAutoReload, watchFile } from './files';
 import { openRun, openRunCapture, pickRun, runProgressLast } from './runs';
 import { placeOf } from './places';
 import { loadRecent } from './recent';
@@ -37,11 +37,11 @@ const params = new URLSearchParams(location.search);
 
 // ------------------------------------------------------------------------------------------------ what comes back
 
-function outcome(o: Outcome) {
+function outcome(o: Outcome, tab: number) {
   if (o.copy) void copyText(o.copy.text).then((ok) => setNotice(ok ? o.copy!.said : t('msg.no_clipboard')));
   if (o.text) download(o.text.name, o.text.text, o.text.mime);
   // a recording given back to keep: to its file, else where the user says or a download
-  if (o.file) keepFile(o.file);
+  if (o.file) void keepFile(o.file, tab);
   switch (o.ui) {
     case 'OpenPalette':
       return setPaletteOpen(true);
@@ -112,7 +112,7 @@ function outcome(o: Outcome) {
     case 'NewTab':
       return newTab();
     case 'CloseTab':
-      return closeTab(activeKey());
+      return closeTab(tab);
     case 'DetachTab':
       return openTabInWindow(activeKey());
     case 'NextTab':
@@ -128,6 +128,7 @@ function openTabInWindow(key: number) {
   const r = detachTab(key);
   if (r === 'no-url') setNotice(t('tab.detach_no_url'));
   if (r === 'kept') setNotice(t('tab.detach_unsaved'));
+  if (r === 'blocked') setNotice(t('tab.detach_blocked'));
 }
 
 // ------------------------------------------------------------------------------------------------ keys
@@ -141,7 +142,10 @@ async function refreshKeys() {
 }
 
 function keyName(e: KeyboardEvent): string | null {
-  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
+  // the letter the key types (a layout whose letters stand elsewhere: AZERTY, QWERTZ, Dvorak), by its place only where
+  // it types none (Cyrillic, Greek, a letter with Alt)
+  if (/^[a-z]$/i.test(e.key)) return e.key.toUpperCase();
+  if (/^Key[A-Z]$/.test(e.code) && !/^[!-~]$/.test(e.key)) return e.code.slice(3);
   if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
   if (e.key === ' ') return 'Space';
   if (['Control', 'Shift', 'Alt', 'Meta', 'Process', 'Dead', 'Unidentified'].includes(e.key)) return null;
@@ -179,6 +183,8 @@ window.addEventListener('keydown', (e) => {
   if (field && k !== 'Escape' && !c.ctrl) return;
   // a field's own undo (Ctrl+Z / Ctrl+Y) is the field's, not the edits' (edit.undo)
   if (field && c.ctrl && !c.alt && /^[zy]$/i.test(k)) return;
+  // nor are the caret's moves by a word and what it deletes, its copy and paste
+  if (field?.matches('input:not([type=checkbox], [type=radio], [type=range], [type=button]), textarea, [contenteditable]') && /^(Arrow.*|Home|End|Backspace|Delete|[ACVX])$/.test(k)) return;
   // a symbol typed with Shift ("?") is bound without it
   let use = c;
   if (!bound.has(chordText(c)) && c.shift && k.length === 1 && !/[A-Z0-9]/.test(k)) use = { ...c, shift: false };
@@ -189,9 +195,10 @@ window.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------------------------------------ not saved
 
-// leaving the page with something kept nowhere else (markers not saved into a file): the browser asks
+// leaving the page with something kept nowhere else (markers not saved into a file, a capture going on in any tab): the
+// browser asks
 window.addEventListener('beforeunload', (e) => {
-  if (anyUnsaved()) {
+  if (anyAtStake()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -199,6 +206,27 @@ window.addEventListener('beforeunload', (e) => {
 
 /** Whether a save of the recording open goes back to its file. */
 const inPlace = () => !!placeOf(st()?.doc?.origin);
+
+/** A question's box as it comes: its main button has the keys (Enter answers, Tab goes round its buttons), and what had
+ * them before gets them back once it is answered. */
+function holdKeys(el: HTMLElement) {
+  const before = document.activeElement as HTMLElement | null;
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const all = [...el.querySelectorAll<HTMLElement>('button')];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    e.preventDefault();
+    all[(at + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
+  });
+  // (in the page only after this)
+  setTimeout(() => el.querySelector<HTMLElement>('button.primary')?.focus());
+  const gone = new MutationObserver(() => {
+    if (el.isConnected) return;
+    gone.disconnect();
+    if (document.activeElement === document.body && before?.isConnected) before.focus();
+  });
+  gone.observe(document.body, { childList: true, subtree: true });
+}
 
 /** The core's question before a recording with something unsaved is let go (opening another, closing): save (the
  * recording with its markers as a download), discard or cancel; what waited goes on once answered. */
@@ -208,8 +236,21 @@ function UnsavedQuestion() {
   return (
     <Show when={c()}>
       <div class="modal-back">
-        <Show when={c().reason !== 'changed'} fallback={<ChangedQuestion />}>
-        <div class="modal unsaved" role="dialog" aria-modal="true">
+        <Show when={c().reason === 'capturing'}>
+          <div class="modal unsaved" role="dialog" aria-modal="true" aria-label={c().title} ref={holdKeys}>
+            <b>{c().title}</b>
+            <p class="warn">{t('unsaved.capturing')}</p>
+            <div class="row">
+              <button data-answer="discard" onClick={() => answer('Discard')}>{t('unsaved.stop_close')}</button>
+              <button class="primary" data-answer="cancel" onClick={() => answer('Cancel')}>{t('ui.cancel')}</button>
+            </div>
+          </div>
+        </Show>
+        <Show when={c().reason === 'changed'}>
+          <ChangedQuestion />
+        </Show>
+        <Show when={c().reason === 'unsaved'}>
+        <div class="modal unsaved" role="dialog" aria-modal="true" aria-label={t('unsaved.title')} ref={holdKeys}>
           <h3>{t('unsaved.title')}</h3>
           <b>{c().title}</b>
           <Show when={c().capture}>
@@ -220,6 +261,9 @@ function UnsavedQuestion() {
           </Show>
           <Show when={c().notes}>
             <p class="warn">{t('unsaved.notes')}</p>
+          </Show>
+          <Show when={c().settings}>
+            <p class="warn">{t('unsaved.settings')}</p>
           </Show>
           <Show when={c().moved}>
             <p class="warn">{t('unsaved.moved')}</p>
@@ -253,7 +297,7 @@ function ChangedQuestion() {
   const c = () => st()?.confirm;
   const answer = (a: unknown) => cmd({ Unsaved: a });
   return (
-    <div class="modal unsaved changed" role="dialog" aria-modal="true">
+    <div class="modal unsaved changed" role="dialog" aria-modal="true" aria-label={t('unsaved.changed_title')} ref={holdKeys}>
       <h3>{t('unsaved.changed_title')}</h3>
       <b>{c()?.title}</b>
       <p class="warn">{t('unsaved.changed')}</p>
@@ -492,7 +536,7 @@ async function start() {
       keepEtag(file, r);
       const bytes = await r.arrayBuffer();
       opening.readMs = performance.now() - opening.t0;
-      const name = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || 'recording');
+      const name = nameOf(file);
       await openBytes(name, bytes, Number(params.get('part') ?? 0), originOf(file));
       // a tab opened from another window keeps the name it had there
       const tabName = params.get('name');

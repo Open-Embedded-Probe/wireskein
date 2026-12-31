@@ -49,7 +49,12 @@ const TYPES = {
 };
 
 function resolve(urlPath) {
-  const p = decodeURIComponent(urlPath.split('?')[0]);
+  let p;
+  try {
+    p = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return null; // no URL of a file
+  }
   const parts = p.split('/').filter(Boolean);
   if (parts.length > 1 && mounts[parts[0]]) {
     const base = mounts[parts[0]];

@@ -8,7 +8,7 @@
 import init, { WebCore } from './wasm-pkg/wireskein_view_wasm.js';
 import type { FrameReply, FrameRequest, ToCore } from './protocol';
 import { usbReach } from './capture';
-import { giveUsb, onPlug, setKept } from './usb';
+import { dropLink, giveUsb, onPlug, setKept } from './usb';
 import { sendWasm, startWasm, takeWasm } from './wasm';
 
 const post = (m: unknown, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
@@ -62,9 +62,11 @@ function startEngine() {
       feed();
       return;
     }
-    const m = e.data as { id: number; result: string; ms: number; mem: number };
+    const m = e.data as { id: number; result: string; ms: number; mem: number; broke?: boolean };
     running = null;
     const wanted = out.delete(m.id);
+    // (a fault in it: the ones that wait go to another, made anew)
+    if (m.broke) newEngine();
     feed();
     if (!wanted) return;
     timings.engineMem = m.mem;
@@ -75,6 +77,24 @@ function startEngine() {
     timings.analysisMs = m.ms;
     schedule();
   };
+  // (it could not be started, or stopped outside a job: what waits is said to have failed, not left waiting)
+  engine.onerror = (e) => {
+    const ids = [...out.keys()];
+    out.clear();
+    engine?.terminate();
+    engine = null;
+    engineUp = false;
+    running = null;
+    failed(ids, e.message);
+  };
+}
+
+/** Jobs of an engine that stopped, said to have failed. */
+function failed(ids: number[], why: string) {
+  console.error('engine worker:', why);
+  for (const id of ids) core.finish_remote(id, JSON.stringify({ error: why || 'the engine stopped' }));
+  stateDirty = true;
+  schedule();
 }
 
 /** The engine of the recording of generation `gen` let go, with its bytes and the jobs it has. */
@@ -98,12 +118,21 @@ function refEngineFor(gen: number): Worker {
   dropGone();
   const w = sendWasm(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' }), wasmMod);
   w.onmessage = (e: MessageEvent) => {
-    const m = e.data as { id: number; result: string };
+    const m = e.data as { id: number; result: string; broke?: boolean };
     if (!refOut.delete(m.id)) return;
     core.finish_remote(m.id, m.result);
+    if (m.broke) stopped('the engine stopped');
     stateDirty = true;
     schedule();
   };
+  // (a fault in it: what it still has fails, and the next job makes another)
+  const stopped = (why: string) => {
+    if (refEngines.get(gen) !== w) return;
+    const ids = [...refOut].filter(([, g]) => g === gen).map(([id]) => id);
+    dropRef(gen);
+    failed(ids, why);
+  };
+  w.onerror = (e) => stopped(e.message);
   const bytes = core.other_bytes(gen);
   w.postMessage({ t: 'bytes', name: core.other_name(gen), bytes: bytes.buffer }, [bytes.buffer]);
   refEngines.set(gen, w);
@@ -295,7 +324,10 @@ async function runDevice() {
   deviceOut = false;
   // (one that threw is still borrowed by the call that never returned: left there)
   if (broke === null) core.finish_held(task);
-  else core.lost_held(broke);
+  else {
+    dropLink();
+    core.lost_held(broke);
+  }
   if (captures) timings.captureMs = performance.now() - t0;
   stateDirty = true;
   opened();

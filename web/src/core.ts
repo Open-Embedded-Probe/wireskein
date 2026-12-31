@@ -38,6 +38,10 @@ interface Tab {
   whenReady: Promise<void>;
   setReadyTab: () => void;
   state: State;
+  /** its core stopped by a fault (its memory all taken): it answers nothing more */
+  dead?: boolean;
+  /** its state being asked for while it is behind (`lookBehind`) */
+  looking?: boolean;
   /** the name the user gave it (shown in place of its recording's title) */
   name?: string;
 }
@@ -164,6 +168,11 @@ function makeTab(): Tab {
   // a stop inside it (its memory all taken, or a fault): nothing in its tab answers from then on, so it is said
   w.onerror = (e) => {
     console.error('core worker:', e.message);
+    // (a fault of the wasm itself, not an answer it could not give: what it held is gone with it)
+    if (/RuntimeError|recursive use of an object/.test(e.message ?? '')) {
+      tab.dead = true;
+      letGo(w, 'the tab has stopped');
+    }
     setLastError(t('web.core_stopped'));
   };
   w.postMessage({ t: 'kept', kept: sessions() });
@@ -230,13 +239,21 @@ let closing: number | null = null;
 /** Tab `key` closed: its recording let go through the core's question when something is unsaved (the tab goes once
  * it is answered save or discard; cancelled, it stays). The last tab stays, empty. */
 export async function closeTab(key: number) {
+  const x = tabList.find((t) => t.key === key);
+  if (!x) return;
+  // (one whose core has stopped answers no question: it goes, and an empty one takes the last one's place)
+  if (x.dead) {
+    if (tabList.length < 2) await newTab();
+    return removeTab(key);
+  }
   switchTab(key);
-  const s = await stateNow(true);
-  setSt(s);
-  if (!s?.doc && !s?.run) return removeTab(key);
-  closing = key;
-  await request<Outcome>({ t: 'cmd', cmd: 'Close' }).then(took);
-  checkClosing(setSt(await stateNow(true)));
+  // (this tab's, wherever the user goes meanwhile)
+  const s = await tabStateNow(key);
+  if (!s?.doc && !s?.run && !s?.at_stake) return removeTab(key);
+  await cmdOf(key, 'Close');
+  const now = await tabStateNow(key);
+  if (now?.confirm) closing = key;
+  else if (!now?.doc) removeTab(key);
 }
 
 /** After a state `s` came: the tab being closed gone once nothing is asked and its recording is let go. */
@@ -256,12 +273,27 @@ function removeTab(key: number) {
   if (key === front) switchTab(tabList[i + 1 < tabList.length ? i + 1 : i - 1].key);
   const [{ worker: w }] = tabList.splice(i, 1);
   w.terminate();
+  letGo(w, 'the tab was closed');
+  showTabs();
+}
+
+/** What waited for the answers of `w`, which gives no more: told, or let go. */
+function letGo(w: Worker, why: string) {
   for (const [id, p] of pending) {
     if (p.w !== w) continue;
     pending.delete(id);
-    p.gone?.(new Error('the tab was closed'));
+    p.gone?.(new Error(why));
   }
-  showTabs();
+  // (what waited for its turn does not wait for one that never ends)
+  turn = Promise.resolve();
+}
+
+/** What is asked for one after another (files dropped while others open: each looks for a tab that holds nothing). */
+let turn: Promise<unknown> = Promise.resolve();
+export function inTurn<T>(f: () => Promise<T>): Promise<T> {
+  const mine = turn.then(f, f);
+  turn = mine.catch(() => {});
+  return mine;
 }
 
 /** The next (or previous) tab brought to the front. */
@@ -274,7 +306,7 @@ export function stepTab(forward: boolean) {
 /** Tab `key`'s recording opened in a new browser window: this app with `?file=` its URL (its part, the language and
  * the tab's name carried); the tab let go here unless something in it is not saved. Only a recording fetched from a
  * URL can be (one dropped or picked is in this page alone). */
-export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
+export function detachTab(key: number): 'opened' | 'kept' | 'no-url' | 'blocked' {
   const x = tabList.find((t) => t.key === key);
   const s = x?.state;
   const url = urlOf(s);
@@ -285,13 +317,13 @@ export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
   if (s?.doc?.part) q.set('part', String(s.doc.part));
   if (s?.lang) q.set('lang', String(s.lang));
   if (x.name) q.set('name', x.name);
-  window.open(`${location.pathname}?${q}`, '_blank');
-  if (s?.unsaved) return 'kept';
+  // (a window the browser held back: the tab stays, or its recording would be open nowhere)
+  if (!window.open(`${location.pathname}?${q}`, '_blank')) return 'blocked';
+  if (s?.at_stake) return 'kept';
   void closeTab(key);
   return 'opened';
 }
 
-/** Whether any tab has something unsaved (the page leaving asks then). */
 /** The tabs as the automation tells them (`GET /api/tabs`): index, key, title, name, recording, file, front, busy,
  * unsaved. */
 export function tabsInfo() {
@@ -319,14 +351,16 @@ export function tabKeyAt(index?: number | null): number | null {
 export function requestTab<T>(key: number, m: ToCore, transfer: Transferable[] = []): Promise<T> {
   const x = tabList.find((t) => t.key === key);
   if (!x) return Promise.reject(new Error(`no tab ${key}`));
+  if (x.dead) return Promise.reject(new Error(t('web.core_stopped')));
   const id = nextId++;
+  sent++;
   return new Promise<T>((res, gone) => {
     pending.set(id, { w: x.worker, res: res as (v: unknown) => void, gone });
     x.worker.postMessage({ ...m, id } as ToCore, transfer);
   });
 }
 /** What only the screen does, asked for by the core (`Outcome::Ui`): done as a command's outcome is. */
-export const uiAction = (ui: unknown) => took({ ok: true, ui } as Outcome);
+export const uiAction = (ui: unknown) => took({ ok: true, ui } as Outcome, front);
 /** A wave view's panel size as shown (CSS px), if it is shown. */
 export function waveSize(id: number) {
   for (const w of waves) if (w.id === id) return w.size();
@@ -335,14 +369,20 @@ export function waveSize(id: number) {
 /** A character's width in the annotations' font (CSS px). */
 export const charWidth = () => charPx;
 
-export const anyUnsaved = () => tabList.some((x) => x.state?.unsaved);
+/** Whether any tab would lose something (what is unsaved, a capture under way): the page leaving asks then. */
+export const anyAtStake = () => tabList.some((x) => !x.dead && x.state?.at_stake);
 
 /** A tab for a recording to open in: the one in front when it holds none, else a new one. Its worker asked what it
  * holds now: the state kept here comes with the frames, and a recording opened a moment ago may not have come yet
- * (two opened one after the other went into the same tab, the second in place of the first). */
-export async function tabToOpenIn() {
-  const s = await frontStateNow();
-  if (s?.doc || s?.run) await newTab();
+ * (two opened one after the other went into the same tab, the second in place of the first). Its key: what is opened
+ * goes there, whatever tab the user brought to the front meanwhile. */
+export async function tabToOpenIn(): Promise<number> {
+  const x = frontTab();
+  if (x && !x.dead) {
+    const s = await tabStateNow(x.key);
+    if (!s?.doc && !s?.run && !s?.at_stake) return x.key;
+  }
+  return (await newTab()).key;
 }
 export const [texts, setTexts] = createSignal<Record<string, string>>({});
 export const [dark, setDark] = createSignal(new URLSearchParams(location.search).get('light') !== '1');
@@ -358,9 +398,9 @@ let unopenedTab: number | null = null;
  * commands for those (their views, their settings) took it away before it could be read. */
 let heldUntil = 0;
 const HELD_MS = 8000;
-export function sayNotOpened(why: string | null) {
-  unopenedTab = why === null ? null : front;
-  setUnopened(why === null ? null : { tab: front, why });
+export function sayNotOpened(why: string | null, tab = front) {
+  unopenedTab = why === null ? null : tab;
+  setUnopened(why === null ? null : { tab, why });
   heldUntil = why === null ? 0 : performance.now() + HELD_MS;
   if (why !== null) setLastError(why);
 }
@@ -389,19 +429,20 @@ function request<T>(m: ToCore, transfer: Transferable[] = []): Promise<T> {
 }
 
 /** Outcomes the app acts on (an export to save, a frontend action). */
-let onOutcome: (o: Outcome) => void = () => {};
-export function setOutcomeHandler(f: (o: Outcome) => void) {
+let onOutcome: (o: Outcome, tab: number) => void = () => {};
+/** `f`: an outcome, and the key of the tab it is of (the user may have gone to another since it was asked for). */
+export function setOutcomeHandler(f: (o: Outcome, tab: number) => void) {
   onOutcome = f;
 }
 /** Counts the keys changed by an undo or redo (`Outcome::keymap`): what lists them reads them again. */
 export const [keysChanged, setKeysChanged] = createSignal(0);
 
-function took(o: Outcome) {
+function took(o: Outcome, tab: number) {
   if (o.keymap) {
     // an undo or redo of a key bound: every tab's keys as this one's, and a new tab's too
     const c = { SetKeymap: o.keymap };
     keyLog.push(c);
-    for (const x of tabList) if (x.worker !== worker) x.worker.postMessage({ t: 'cmd', cmd: c });
+    for (const x of tabList) if (x.key !== tab) x.worker.postMessage({ t: 'cmd', cmd: c });
     setKeysChanged((n) => n + 1);
   }
   if (!o.ok && o.error) setLastError(o.error);
@@ -410,10 +451,20 @@ function took(o: Outcome) {
     if (left <= 0) setLastError(null);
     else if (why) setTimeout(() => lastError() === why && setLastError(null), left);
   }
-  onOutcome(o);
+  onOutcome(o, tab);
   requestDraw();
   return o;
 }
+
+/** Something asked of the tab in front whose outcome is acted on as that tab's. */
+function ask(m: ToCore, transfer: Transferable[] = []): Promise<Outcome> {
+  const tab = front;
+  return request<Outcome>(m, transfer).then((o) => took(o, tab));
+}
+/** The same of tab `tab`, whichever is in front. */
+const askTab = (tab: number, m: ToCore, transfer: Transferable[] = []) => requestTab<Outcome>(tab, m, transfer).then((o) => took(o, tab));
+/** A command to tab `tab`: what goes on after something was waited for is that tab's, not the one in front's then. */
+export const cmdOf = (tab: number, c: Cmd) => askTab(tab, { t: 'cmd', cmd: c });
 
 /** A command a tab made from now on is given (the rules of automated actions as last kept: `auto.tsx`). */
 export function shareWithNewTabs(kind: string, c: Cmd) {
@@ -429,11 +480,11 @@ export const cmd = (c: Cmd) => {
     else shared.set(kind === 'SetLocale' ? 'SetLang' : kind, c);
     for (const x of tabList) if (x.worker !== worker) x.worker.postMessage({ t: 'cmd', cmd: c });
   }
-  return request<Outcome>({ t: 'cmd', cmd: c }).then(took);
+  return ask({ t: 'cmd', cmd: c });
 };
-export const runId = (id: string) => request<Outcome>({ t: 'run', cmd: id }).then(took);
+export const runId = (id: string) => ask({ t: 'run', cmd: id });
 /** A text typed into a field of the ribbon, sent as the command the core makes of it (`fields::Typed::edit`). */
-export const typed = (edit: string, text: string) => request<Outcome>({ t: 'typed', edit, text }).then(took);
+export const typed = (edit: string, text: string) => ask({ t: 'typed', edit, text });
 /** How each group of a band is shown in its room: 'open', 'folded' (a button of its caption and value) or 'over'
  * (under » at the band's end); `narrow`: all folded (the core's `ribbon::folds`, the same as the desktop app's). */
 export type Fit = 'open' | 'folded' | 'over';
@@ -453,27 +504,29 @@ export const fitLine = (line: { total: number; head: number; fixed: number; fact
  * "N more" (the core's `listpick::fit_chips`): the one chosen (`on`) is always among those shown. */
 export const fitChips = (chips: { room: number; chips: number[]; more: number; on: number | null }) =>
   request<{ chips: { shown: number[]; more: number } | null }>({ t: 'fit', asked: { chips } }).then((r) => r.chips);
-export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
-  request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
+export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) => {
+  const tab = front;
+  return request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o, tab) : o));
+};
 /** Files opened together, by the recordings they are: their places in the list and, of tables of one time that are a
  * channel each (an oscilloscope's CSVs), the one CSV they make. */
 export const together = (names: string[], bytes: ArrayBuffer, sizes: number[]) =>
   request<{ files: number[]; name?: string; text?: string }[]>({ t: 'together', names, bytes, sizes }, [bytes]);
-/** A recording's bytes opened, in a tab of its own (the one in front when it holds none; `inPlace`: in the one in
- * front, through its question about what is unsaved); `origin`: the URL they were fetched from (a save goes back
+/** A recording's bytes opened, in a tab of its own (the one in front when it holds none; `at`: in that tab, through
+ * its question about what is unsaved); `origin`: the URL they were fetched from (a save goes back
  * there when served by `wireskein gui`). */
-export const openBytes = async (name: string, bytes: ArrayBuffer, part = 0, origin?: string, inPlace = false) => {
-  if (!inPlace) await tabToOpenIn();
-  const o = await request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
-  sayNotOpened(o.ok ? null : (o.error ?? null));
+export const openBytes = async (name: string, bytes: ArrayBuffer, part = 0, origin?: string, at?: number) => {
+  const tab = at ?? (await tabToOpenIn());
+  const o = await askTab(tab, { t: 'open', name, bytes, part, origin }, [bytes]);
+  sayNotOpened(o.ok ? null : (o.error ?? null), tab);
   // its state at once (the tab's title and the name it was given), not at the next frame
-  await frontStateNow();
+  await tabStateNow(tab);
   return o;
 };
 /** A made-up recording, in a tab of its own (as `openBytes`). */
 export const openSynth = async (changes: number, lines = 16) => {
-  await tabToOpenIn();
-  return cmd({ OpenSynth: { changes, lines } });
+  const tab = await tabToOpenIn();
+  return cmdOf(tab, { OpenSynth: { changes, lines } });
 };
 /** The delay table's rows `first..first + count` (as text). */
 export const delayRows = (first: number, count: number) =>
@@ -481,9 +534,9 @@ export const delayRows = (first: number, count: number) =>
 /** Every period's rows `first..first + count` (as text). */
 export const periodRows = (first: number, count: number) =>
   request<Record<string, unknown>[]>({ t: 'periodRows', first, count });
-/** Capture `capture` of the run open, from its bytes (`part`: its number in the file, -1 the first). */
-export const openRunCaptureBytes = (capture: number, name: string, bytes: ArrayBuffer, part: number, origin: string) =>
-  request<Outcome>({ t: 'runCapture', capture, name, bytes, part, origin }, [bytes]).then(took);
+/** Capture `capture` of the run open in tab `tab`, from its bytes (`part`: its number in the file, -1 the first). */
+export const openRunCaptureBytes = (tab: number, capture: number, name: string, bytes: ArrayBuffer, part: number, origin: string) =>
+  askTab(tab, { t: 'runCapture', capture, name, bytes, part, origin }, [bytes]);
 
 /** What the server that serves the app answers (`wireskein gui`'s /api/info): it writes a recording back and gives
  * runs; null: a static host (saves are downloads, no runs). */
@@ -573,11 +626,10 @@ export function beep() {
 let beeps = 0;
 export const beepsPlayed = () => beeps;
 /** A recording opened as the reference beside the one open (compared, aligned in time). */
-export const openReference = (name: string, bytes: ArrayBuffer) =>
-  request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);
-/** A recording captured with the one open shown under it (a file holds the alignment of the two). */
-export const openBeside = (name: string, bytes: ArrayBuffer, origin = '') =>
-  request<Outcome>({ t: 'beside', name, bytes, origin }, [bytes]).then(took);
+export const openReference = (name: string, bytes: ArrayBuffer, tab = front) => askTab(tab, { t: 'reference', name, bytes }, [bytes]);
+/** A recording captured with the one open in tab `tab` shown under it (a file holds the alignment of the two). */
+export const openBeside = (tab: number, name: string, bytes: ArrayBuffer, origin = '') =>
+  askTab(tab, { t: 'beside', name, bytes, origin }, [bytes]);
 /** What tells which files opened together were captured together (null: no WireSkein file), and those files by it: each
  * list's first is the recording the others are shown under. */
 export const laidOf = (name: string, bytes: ArrayBuffer) => request<unknown>({ t: 'laid', name, bytes }, [bytes]);
@@ -610,8 +662,7 @@ export const tabRangeBytes = (capId: string) =>
 export async function captureInTab() {
   const r = await request<{ ok: boolean; cmd?: Cmd }>({ t: 'captureHandoff' });
   if (!r.ok || !r.cmd) return;
-  await newTab();
-  await cmd(r.cmd);
+  await cmdOf((await newTab()).key, r.cmd);
 }
 /** "A file per marker": how many there are (`i` < 0), or the `i`-th as a file's bytes. */
 export const markerFile = (i: number, capId: string) =>
@@ -801,17 +852,39 @@ function takeState(s: State) {
   checkClosing(s);
 }
 
-/** The tab in front's state asked of its worker now, and kept when that tab is still in front. */
-export async function frontStateNow(): Promise<State> {
-  const x = frontTab();
-  const asked = stateNow(true);
+/** The tab in front's state asked of its worker now, and kept as its. */
+export const frontStateNow = (): Promise<State> => tabStateNow(front);
+
+/** Tab `key`'s state asked of its worker now, and kept: shown when it is in front, its title and its dot when behind. */
+export async function tabStateNow(key: number): Promise<State> {
+  const asked = requestTab<State>(key, { t: 'state', take: true });
   const at = sent;
   const s = await asked;
-  if (x && frontTab() === x) {
+  if (key === front) {
     takeState(s);
     stateSent = Math.max(stateSent, at);
+    return s;
+  }
+  const x = tabList.find((t) => t.key === key);
+  if (x) {
+    captured = Math.max(captured, Number(s?.captures) || 0);
+    x.state = s;
+    showTabs();
   }
   return s;
+}
+
+/** A tab behind changed by itself (its capture going on, or ended): its state looked at, twice a second at the most. */
+function lookBehind(x: Tab) {
+  if (x.looking) return;
+  x.looking = true;
+  setTimeout(() => {
+    const done = () => void (x.looking = false);
+    if (x.key === front || x.dead || !tabList.includes(x)) return done();
+    // (what comes while it is asked is looked at again)
+    done();
+    tabStateNow(x.key).catch(() => {});
+  }, 500);
 }
 
 async function loadTexts(s: State) {
@@ -839,6 +912,7 @@ function onMessage(tab: Tab, e: MessageEvent) {
   // its session changed by itself (the rules of automated actions): the tab in front drawn again
   if (m.t === 'changed') {
     if (tab.worker === worker) requestDraw();
+    else lookBehind(tab);
     return;
   }
   if (m.t === 'session') {
@@ -859,7 +933,7 @@ function onMessage(tab: Tab, e: MessageEvent) {
     // a rule's notice by the browser too, and its sound (automation's Notify, Sound)
     if (o.note && o.notice) browserNotice(o.notice);
     if (o.sound) beep();
-    took(o);
+    took(o, tab.key);
     return;
   }
   if (m.t === 'res' && m.id !== undefined) {
