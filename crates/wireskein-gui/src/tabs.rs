@@ -53,6 +53,8 @@ pub struct TabUi {
     /// with it (`Session::wave_menu`), wherever the pointer is when one is chosen
     pub menu_at: Option<wireskein_view::wavemenu::At>,
     pub unsaved_path: Option<String>,
+    /// its question answered "save", and the recording being written (`App::writes`): only "cancel" is taken
+    pub saving: bool,
     pub after_confirm: Option<String>,
     pub disk_checked: Option<std::time::Instant>,
     pub disk_changed: bool,
@@ -448,7 +450,9 @@ impl App {
     /// were answered, kept when one was cancelled.
     pub(crate) fn quit_step(&mut self, ctx: &egui::Context) {
         let Some(mut left) = self.quitting.take() else { return };
-        if self.s.confirm().is_some() {
+        // (what is being saved first: it is unsaved no more, and the window does not go before it is written)
+        let saved_first = |w: &crate::app::Write| matches!(w.what, crate::app::SaveAsk::Prompt);
+        if self.s.confirm().is_some() || self.writes.iter().any(saved_first) {
             self.quitting = Some(left);
             return;
         }

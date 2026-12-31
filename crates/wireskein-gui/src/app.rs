@@ -13,7 +13,7 @@ use egui_dock::{DockState, TabViewer};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use wireskein_view::ahead::{self, Opened};
@@ -269,6 +269,8 @@ pub struct Ui {
     /// the files being read before they are opened (`App::take_read`), and the reading stopped by the user
     pub reading: Option<String>,
     pub stop_reading: bool,
+    /// the files being written (`App::writes`)
+    pub writing: Option<String>,
     /// OS file dialogs (off in tests and the bench)
     pub dialogs: bool,
     pub bench_running: bool,
@@ -602,6 +604,10 @@ pub struct App {
     read: Option<(Instant, Vec<ahead::Ahead>)>,
     /// why some of those asked for together were not opened, until the last of them is read
     unread: Vec<String>,
+    /// long recordings written on a thread of their own before they are saved: what asks for a frame once one is
+    /// written (None: written as they are saved, as for `reader`), and those being written
+    pub writer: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub(crate) writes: Vec<Write>,
     /// files a later start of the app or the OS asked to open (`single`): each opened in a tab, the app brought to
     /// the front
     pub inbox: Option<crate::single::Inbox>,
@@ -816,10 +822,11 @@ impl App {
         let mut dock = dock.unwrap_or_else(|| crate::shell::to_dock(&s, &shell, &sizes, args.size.0));
         adopt(&mut dock, &mut s);
         let bench = args.bench.clone().map(crate::bench::Bench::new);
-        let reader = (threads && bench.is_none() && args.shot.is_none()).then(|| {
+        let writer = (threads && bench.is_none() && args.shot.is_none()).then(|| {
             let ctx = ctx.clone();
-            ahead::Reader::new(Arc::new(move || ctx.request_repaint()))
+            Arc::new(move || ctx.request_repaint()) as Arc<dyn Fn() + Send + Sync>
         });
+        let reader = writer.clone().map(ahead::Reader::new);
         let u = Ui {
             pal: theme::pal(dark),
             font,
@@ -832,6 +839,7 @@ impl App {
             recent: config.recent.clone(),
             reading: None,
             stop_reading: false,
+            writing: None,
             dialogs: true,
             settings: Default::default(),
             bench_running: bench.is_some(),
@@ -912,6 +920,8 @@ impl App {
             reader,
             read: None,
             unread: vec![],
+            writer,
+            writes: vec![],
             inbox: None,
             tab_window_asks: vec![],
             title: String::new(),
@@ -1671,6 +1681,7 @@ impl App {
         }
         let ctx = ctx.clone();
         self.take_read();
+        self.take_written();
         // background work, every tab's (the one in front first)
         let front = self.active_key();
         let mut workers = self.workers.take();
@@ -1790,7 +1801,10 @@ impl App {
             self.t.not_opened = None;
         }
         // the window closing with a recording kept nowhere else (in any tab): each asked first
-        if ui.input(|i| i.viewport().close_requested()) && !self.closing_app && self.any_unsaved() {
+        if ui.input(|i| i.viewport().close_requested())
+            && !self.closing_app
+            && (!self.writes.is_empty() || self.any_unsaved())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.quitting.is_none() {
                 self.begin_quit();
@@ -2033,6 +2047,9 @@ impl App {
             Prompt::Files(paths) => paths,
             Prompt::Save { what, path } => {
                 let recording = what == SaveWhat::Recording;
+                if recording && self.write_ahead(i, &path, SaveAsk::Prompt) {
+                    return;
+                }
                 if let Some((mut cx, _)) = self.tab_parts(i)
                     && save_in(&mut cx, what, &path)
                     && recording
@@ -2066,6 +2083,111 @@ impl App {
 
     /// Tab i's question answered from its own parts (one in a window of its own too); what waited goes on in it.
     pub fn answer_unsaved_at(&mut self, i: usize, a: Answer) {
+        let Some(key) = self.tabs.get(i).map(|t| t.key) else {
+            return;
+        };
+        let writing = |w: &Write| w.key == key && matches!(w.what, SaveAsk::Answer(_));
+        if self.writes.iter().any(writing) {
+            // (answered already, and being written: let go of, or waited for)
+            if a != Answer::Cancel {
+                return;
+            }
+            self.writes.retain(|w| !writing(w));
+            if let Some((cx, _)) = self.tab_parts(i) {
+                cx.t.saving = false;
+            }
+        }
+        if let Answer::Save { path: Some(p) } = &a
+            && self.write_ahead(i, p.trim(), SaveAsk::Answer(a.clone()))
+        {
+            return;
+        }
+        self.answered_at(i, a)
+    }
+
+    /// The recording of tab i being saved to `path` written on a thread of its own first, when it is long; what was
+    /// asked for (`what`) is done once it is (`take_written`). False: to be done now.
+    fn write_ahead(&mut self, i: usize, path: &str, what: SaveAsk) -> bool {
+        let Some(wake) = self.writer.clone() else { return false };
+        let Some(key) = self.tabs.get(i).map(|t| t.key) else {
+            return false;
+        };
+        let Some((cx, _)) = self.tab_parts(i) else { return false };
+        let Some(mut w) = cx.s.save_ahead(path) else {
+            return false;
+        };
+        let (tx, rx) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("wireskein-save".into())
+            .spawn(move || {
+                w.run();
+                // (nobody waits for it any more: what it wrote goes)
+                let _ = tx.send(w);
+                wake();
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        cx.t.saving = matches!(what, SaveAsk::Answer(_));
+        let path = path.to_string();
+        self.writes.push(Write { key, path, what, rx });
+        true
+    }
+
+    /// The recordings written since put in their places, and what waited for them done.
+    fn take_written(&mut self) {
+        let mut k = 0;
+        while k < self.writes.len() {
+            let written = match self.writes[k].rx.try_recv() {
+                Ok(w) => Some(w),
+                Err(TryRecvError::Empty) => {
+                    k += 1;
+                    continue;
+                }
+                // (its thread is gone: written as it is saved)
+                Err(TryRecvError::Disconnected) => None,
+            };
+            let Write { key, path, what, .. } = self.writes.remove(k);
+            let Some(i) = self.tabs.iter().position(|t| t.key == key) else {
+                // its tab was closed meanwhile: a save asked for is still done
+                if let (SaveAsk::Prompt, Some(w)) = (what, written) {
+                    match w.put() {
+                        Ok(()) => self.lately(&path),
+                        Err(e) => self.u.message(format!("{path}: {e}"), true),
+                    }
+                }
+                continue;
+            };
+            let Some((mut cx, _)) = self.tab_parts(i) else { continue };
+            cx.s.written(written);
+            match what {
+                SaveAsk::Prompt => {
+                    if save_in(&mut cx, SaveWhat::Recording, &path) {
+                        self.lately(&path);
+                    }
+                }
+                SaveAsk::Answer(a) => {
+                    cx.t.saving = false;
+                    if cx.s.confirm().is_some() {
+                        self.answered_at(i, a);
+                    }
+                }
+            }
+            // (not taken: the save was refused before it)
+            if let Some(i) = self.tabs.iter().position(|t| t.key == key)
+                && let Some((cx, _)) = self.tab_parts(i)
+            {
+                cx.s.written(None);
+            }
+        }
+        self.u.writing = self.writes.first().map(|w| {
+            let name = std::path::Path::new(&w.path).file_name();
+            name.map_or(w.path.clone(), |n| n.to_string_lossy().into())
+        });
+    }
+
+    /// `answer_unsaved_at`, whose recording is written.
+    fn answered_at(&mut self, i: usize, a: Answer) {
         let cancel = a == Answer::Cancel;
         let t = Instant::now();
         let saved = match &a {
@@ -2102,6 +2224,22 @@ impl App {
         };
         detached(ctx, &mut cx, &mut self.dock, key)
     }
+}
+
+/// A long recording being written on a thread of its own before it is saved (`App::write_ahead`).
+pub(crate) struct Write {
+    /// its tab's key
+    pub key: u64,
+    path: String,
+    pub what: SaveAsk,
+    rx: Receiver<ahead::Writing>,
+}
+
+/// What asked for a recording to be saved, done once it is written: the prompt, or the answer to the question about
+/// what is unsaved.
+pub(crate) enum SaveAsk {
+    Prompt,
+    Answer(Answer),
 }
 
 /// A prompt's file written from a tab's parts (its session's range or capture, a text, bytes, a picture), said in
@@ -2212,6 +2350,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, cx: &mut Ctx) {
             if ui.small_button("×").on_hover_text(t("status.reading_stop")).clicked() {
                 cx.u.stop_reading = true;
             }
+        }
+        if let Some(name) = &cx.u.writing {
+            ui.spinner();
+            ui.label(small(t("status.saving").replace("{name}", name), pal.text));
         }
         if let Some(p) = cx.s.capture.progress()
             && cx.s.capture.capturing()
@@ -2562,7 +2704,12 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
             exists_said(ui, &pal, lang, &path);
         }
         ui.horizontal(|ui| {
-            if changed {
+            if cx.t.saving {
+                ui.spinner();
+                let name = std::path::Path::new(path.trim()).file_name();
+                let name = name.map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                ui.label(t("status.saving").replace("{name}", &name));
+            } else if changed {
                 if ui.button(t("unsaved.overwrite")).clicked() {
                     answer = Some(Answer::Overwrite);
                 }

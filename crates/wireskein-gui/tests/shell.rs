@@ -742,6 +742,25 @@ fn a_long_file_is_read_while_the_window_is_drawn() {
     assert_eq!(h.state().u.reading, None);
     let (m, error, _) = h.state().u.status.clone().unwrap();
     assert!(error && m.contains("notes.txt"), "{m}");
+    // saved: written on a thread of its own, the window drawn meanwhile; nothing else left beside it
+    h.state_mut().writer = Some(std::sync::Arc::new(|| {}));
+    let to = dir.join("long.wireskein");
+    let save = |path: &std::path::Path| wireskein_gui::app::Prompt::Save {
+        what: wireskein_gui::app::SaveWhat::Recording,
+        path: path.to_string_lossy().into(),
+    };
+    let i = h.state().active_tab();
+    h.state_mut().prompt_go_at(i, save(&to));
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "long.vcd");
+    let t = std::time::Instant::now();
+    while h.state().s.doc.as_ref().unwrap().title != "long.wireskein" {
+        assert!(t.elapsed().as_secs() < 60, "still writing");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run_steps(1);
+    }
+    assert!(to.is_file());
+    assert_eq!(h.state().u.writing, None);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
     // stopped before it is read: no tab of it
     h.state_mut().open_paths(&[long]);
     h.state_mut().u.stop_reading = true;

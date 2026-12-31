@@ -1418,17 +1418,26 @@ impl Document {
     /// The recording written to a file at `to` (by its extension: .sr, .vcd, .csv, else WireSkein), which it comes
     /// from from then on (feature `native`): a capture held in memory at its first save, or one opened from another
     /// format's file, which stays as it is. In a WireSkein file its notes, markers and layout go with it; in another
-    /// they stay here, still to save.
+    /// they stay here, still to save. `written`: the file as a thread wrote it before (`ahead::Writing`), taken when it
+    /// is this recording's.
     #[cfg(feature = "native")]
     pub fn save_as(
         &mut self,
         to: &std::path::Path,
         layout: Option<&Value>,
         lang: crate::text::Lang,
+        written: Option<crate::ahead::Writing>,
     ) -> Result<(), String> {
         use crate::text::tr;
         let said = |e: String| format!("{}: {e}", to.display());
+        // (written ahead, and what it was written from is as it was then)
+        let written = written.filter(|w| {
+            w.to == to && w.generation == self.generation && w.carried == self.carried && !self.disk_changed()
+        });
         match &self.source {
+            Source::Memory(_) | Source::Path(_) if written.is_some() => {
+                written.map_or(Ok(()), |w| w.put()).map_err(said)?
+            }
             Source::Memory(cap) => wireskein_io::write::write(to, cap, &self.carried).map_err(said)?,
             Source::Path(from) if !self.in_wireskein() => {
                 if to.exists() && std::fs::canonicalize(to).ok() == std::fs::canonicalize(from).ok() {

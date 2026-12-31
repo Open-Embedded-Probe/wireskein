@@ -308,6 +308,9 @@ pub struct Session {
     /// recordings read before they are opened (`read_ahead`)
     #[cfg(feature = "native")]
     ahead: Vec<crate::ahead::Ahead>,
+    /// the recording open written before it is saved (`written`)
+    #[cfg(feature = "native")]
+    written: Option<crate::ahead::Writing>,
     /// the recording open read again by itself when its file changes on its disk (`watch_disk`;
     /// `Command::SetAutoReload`): what is unsaved asked about first
     pub auto_reload: bool,
@@ -468,6 +471,8 @@ impl Session {
             disk_kept: None,
             #[cfg(feature = "native")]
             ahead: vec![],
+            #[cfg(feature = "native")]
+            written: None,
             auto_reload: false,
             auto_tried: None,
             capture: Default::default(),
@@ -2736,9 +2741,10 @@ impl Session {
         {
             let lang = self.lang;
             let layout = self.layout_for_file();
+            let written = self.written.take();
             let d = self.doc_mut()?;
             let capture = matches!(d.source, crate::document::Source::Memory(_));
-            d.save_as(std::path::Path::new(path), layout.as_ref(), lang)?;
+            d.save_as(std::path::Path::new(path), layout.as_ref(), lang, written)?;
             if capture && let Some(r) = self.capture.run.as_mut().filter(|r| r.saved.is_none()) {
                 r.saved = Some(path.into());
             }
@@ -5692,6 +5698,20 @@ impl Session {
         Document::from_bytes(name, bytes.clone(), part)
             .map_err(|e| crate::document::unread(name, wireskein_io::not_read(&bytes), &e, self.lang))
     }
+    /// The recording open to be written on a thread of the frontend's before it is saved to `path`
+    /// (`CaptureCmd::Save`, the question's `Answer::Save`): given back with `written`, and the save asked for then.
+    /// None: saved at once (a short one, one saved into the file it is in).
+    #[cfg(feature = "native")]
+    pub fn save_ahead(&self, path: &str) -> Option<crate::ahead::Writing> {
+        crate::ahead::Writing::of(self.doc.as_ref()?, std::path::Path::new(path))
+    }
+
+    /// The recording written, for the save asked for next (let go where that is of another place or recording).
+    #[cfg(feature = "native")]
+    pub fn written(&mut self, w: Option<crate::ahead::Writing>) {
+        self.written = w;
+    }
+
     /// Recordings read on a thread of the frontend's (`ahead::Reader`), for the commands that open those files next;
     /// the ones given before and not opened are let go.
     #[cfg(feature = "native")]

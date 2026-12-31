@@ -488,6 +488,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("status.no_device", "No device open", "デバイス未接続"),
     ("status.analysed", "Analyzed", "解析 完了"),
     ("status.reading", "Reading {name}", "{name} を読み込み中"),
+    ("status.saving", "Saving {name}", "{name} を保存中"),
     (
         "status.reading_stop",
         "Stop reading; it is not opened",

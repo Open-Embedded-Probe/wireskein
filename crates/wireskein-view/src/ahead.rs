@@ -1,6 +1,7 @@
 //! Files read ahead of being opened: a long one read on a thread of its own, so that the window is drawn meanwhile,
 //! and handed to the session (`Session::read_ahead`), whose `OpenPath` then takes it as if it had read it just then.
-//! A frontend with a disk only (feature `native`).
+//! And the other way: a long recording written on a thread before it is saved (`Writing`, `Session::save_ahead`), whose
+//! save then only puts the file in its place. A frontend with a disk only (feature `native`).
 use crate::document::Document;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -149,6 +150,94 @@ pub fn bytes_of(files: &[String]) -> u64 {
 /// Whether a path is a test run's (its folder, or its run.json), not a recording's.
 pub fn is_run(path: &Path) -> bool {
     path.is_dir() || path.file_name().is_some_and(|n| n == "run.json")
+}
+
+/// Recordings of so many changes and samples are written ahead (a file's: of `LONG` bytes); what is shorter is written
+/// within a frame or two.
+pub const MANY: usize = 200_000;
+
+/// A recording in no WireSkein file yet, to be written beside the place it is saved to: `run` on a thread of the
+/// frontend's, then given back to the session (`Session::written`) and the save asked for again. Let go, what it wrote
+/// goes with it.
+pub struct Writing {
+    pub(crate) to: PathBuf,
+    /// the recording it is of (`Document::generation`), and what it carried when it was begun
+    pub(crate) generation: u64,
+    pub(crate) carried: Vec<(String, Vec<u8>)>,
+    tmp: PathBuf,
+    from: Origin,
+    done: Option<Result<(), String>>,
+}
+
+enum Origin {
+    Memory(Arc<wireskein_io::Capture>),
+    File(PathBuf),
+}
+
+impl Writing {
+    /// None: short, or saved another way (into the file it is in; one that changed since it was read).
+    pub(crate) fn of(d: &Document, to: &Path) -> Option<Writing> {
+        use crate::document::Source;
+        let from = match &d.source {
+            Source::Memory(cap) => {
+                let n = |p: &wireskein_io::Part| {
+                    p.lines.iter().map(|l| l.edges.len()).sum::<usize>()
+                        + p.analog.iter().map(|a| a.values.len()).sum::<usize>()
+                };
+                if cap.parts.iter().map(n).sum::<usize>() < MANY {
+                    return None;
+                }
+                Origin::Memory(cap.clone())
+            }
+            Source::Path(p) if d.saved_as_new() && !d.disk_changed() => {
+                let same = to.exists() && std::fs::canonicalize(to).ok() == std::fs::canonicalize(p).ok();
+                if same || std::fs::metadata(p).map_or(0, |m| m.len()) < LONG {
+                    return None;
+                }
+                Origin::File(p.clone())
+            }
+            _ => return None,
+        };
+        // (of the same extension, which says the format)
+        let name = to.file_name()?.to_string_lossy();
+        let tmp = to.with_file_name(format!(".saving-{}-{}-{name}", std::process::id(), d.generation));
+        Some(Writing {
+            to: to.into(),
+            generation: d.generation,
+            carried: d.carried.clone(),
+            tmp,
+            from,
+            done: None,
+        })
+    }
+
+    /// The recording written, whole, beside its place.
+    pub fn run(&mut self) {
+        let write = || match &self.from {
+            Origin::Memory(cap) => wireskein_io::write::write(&self.tmp, cap, &self.carried),
+            Origin::File(p) => wireskein_io::write::write(&self.tmp, &wireskein_io::read(p)?, &self.carried),
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
+            .unwrap_or_else(|_| Err("its writing stopped by a fault".into()));
+        // (why it could not be: of the place asked for)
+        let (tmp, to) = (self.tmp.display().to_string(), self.to.display().to_string());
+        self.done = Some(r.map_err(|e| e.replace(&tmp, &to)));
+    }
+
+    /// The file put in its place (written now when it was not).
+    pub fn put(mut self) -> Result<(), String> {
+        if self.done.is_none() {
+            self.run();
+        }
+        self.done.take().unwrap_or(Ok(()))?;
+        std::fs::rename(&self.tmp, &self.to).map_err(|e| e.to_string())
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.tmp);
+    }
 }
 
 fn read(what: &Opened, part: usize) -> Vec<Ahead> {

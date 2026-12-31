@@ -216,6 +216,7 @@ Choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the 
 - An oscilloscope's voltages are read as digital lines by themselves.
 - Several files dropped or chosen at once open each in a tab of its own, except those of one shot saved a file a channel (`F0001CH1.CSV` and `F0001CH2.CSV`, `digital_0.bin` and `digital_1.bin`). Those open as one recording, so a bus on two of them is read. Recordings captured at the same time (§3.3), opened together, are in one tab too.
 - A file that does not open is named with why.
+- A large file is read in the background: the bottom of the window says so, you can go on working in the other tabs, and it opens in a tab of its own once it is read. `×` stops it. A long capture is written in the background in the same way when you first save it.
 
 A recording opened is analyzed by itself, as a capture is.
 
