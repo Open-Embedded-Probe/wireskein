@@ -99,12 +99,15 @@ fn append(path: &Path, entry: &str, data: &[u8]) -> Result<(), FileError> {
     use std::io::{Seek, SeekFrom};
     let start = open_checked(path)?.central_directory_start();
     let io = |e: std::io::Error| FileError::of_io(&e, path);
-    let mut f = std::fs::File::open(path).map_err(io)?;
-    let size = f.metadata().map_err(io)?.len();
-    let mut list = vec![];
-    f.seek(SeekFrom::Start(start)).map_err(io)?;
-    f.read_to_end(&mut list).map_err(io)?;
-    drop(f);
+    // (closed before it is written to)
+    let (size, list) = {
+        let mut f = std::fs::File::open(path).map_err(io)?;
+        let size = f.metadata().map_err(io)?.len();
+        let mut list = vec![];
+        f.seek(SeekFrom::Start(start)).map_err(io)?;
+        f.read_to_end(&mut list).map_err(io)?;
+        (size, list)
+    };
     append_entry(path, entry, data).inspect_err(|_| {
         // (its room is the file's already)
         if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path) {
