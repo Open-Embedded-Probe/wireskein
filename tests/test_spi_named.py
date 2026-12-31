@@ -108,7 +108,7 @@ def test_the_summary_says_so(tmp_path):
     path = tmp_path / "a.wireskein"
     decode._save(path, _cap(STATUS))
     s = _summary_of_file(path, None, None, None)
-    assert any(line.startswith("spi  by name  ") for line in summary.text(s))
+    assert any(line.startswith("spi  as named  ") for line in summary.text(s))
 
 
 def _jtag(names):

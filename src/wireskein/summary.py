@@ -674,7 +674,9 @@ def other_lines_text(does: list, buses: bool, to_s: float | None = None) -> list
             what = f"a column of a key matrix: {', '.join(each)}"
         elif d["does"] == "digits":
             what = "the segments of a display"
-            if d["part"] == "digit":
+            if "digits" not in d:
+                what = f"the segments of a digit; it shows {', '.join(repr(x) for x in d['shows'])}"
+            elif d["part"] == "digit":
                 shows = f"; it shows {', '.join(repr(x) for x in d['shows'])}" if "shows" in d else ""
                 what = f"the digits of a display, lit in turn {d['freq_hz']:.4g} times a second{shows}"
         elif d["does"] == "bridge":
@@ -786,7 +788,7 @@ def text(s: dict) -> list[str]:
         if not bs:
             out += other_lines_text(s.get("other_lines") or [], False, s.get("other_lines_s"))
         pw = max((len(b["protocol"]) for b in bs), default=0)
-        said = {"named": "by name"}
+        said = {"named": "as named"}
         vw = max((len(said.get(b["verdict"], b["verdict"])) for b in bs), default=0)
         for b in bs:
             what = " ".join(f"{k}={v}" for k, v in b["roles"].items())

@@ -52,6 +52,7 @@ pub const NEXT: [[i8; 2]; 16] = [
 pub const LINES_MAX: usize = 6; // data lines a group has at most for JTAG to be tried on it
 pub const SCANS: f64 = 4.0; // scans for half the evidence of their count
 pub const CAPTURES: usize = 2; // IR scans with TDO's 1 0, at least, for a claim
+const CHANGES: usize = 4; // of TDI at least, for where they fall to say anything
 pub const IN_SHIFT: f64 = 0.9; // TDI's / TDO's changes in the shift states, this share for full weight
 pub const SIGMAS: f64 = 2.0; // a count past chance by this many standard deviations for full weight
 pub const CAPTURE_CHANCE: f64 = 0.25; // IR scans a line of any bits starts with 1 0
@@ -83,6 +84,17 @@ pub fn walk(tms: &[u8]) -> Vec<i8> {
     out
 }
 
+/// The state before each bit of TMS, begun in `start`.
+fn walk_from(start: i8, tms: &[u8]) -> Vec<i8> {
+    let mut cur = start;
+    let step = |&b: &u8| {
+        let was = cur;
+        cur = NEXT[was as usize][b as usize];
+        was
+    };
+    tms.iter().map(step).collect()
+}
+
 /// The walks of TMS from each state the recording may have begun in, where TMS alone leaves the state open for more
 /// than half of the bits (a recording begun in a session, no five 1s in it): one for each state still possible at the
 /// end, the states before it as far as the starts that lead there agree. One walk, `walk`'s, where TMS tells it.
@@ -93,15 +105,12 @@ pub fn walks(tms: &[u8]) -> Vec<Vec<i8>> {
     }
     let mut out: std::collections::BTreeMap<i8, Vec<i8>> = Default::default();
     for start in 0..16i8 {
-        let mut cur = start;
-        let way: Vec<i8> = (tms.iter())
-            .map(|&b| {
-                let was = cur;
-                cur = NEXT[was as usize][b as usize];
-                was
-            })
-            .collect();
-        match out.entry(cur) {
+        let way = walk_from(start, tms);
+        let end = match (way.last(), tms.last()) {
+            (Some(s), Some(b)) => NEXT[*s as usize][*b as usize],
+            _ => start,
+        };
+        match out.entry(end) {
             std::collections::btree_map::Entry::Vacant(v) => drop(v.insert(way)),
             std::collections::btree_map::Entry::Occupied(mut o) => {
                 for (a, b) in o.get_mut().iter_mut().zip(&way) {
@@ -421,13 +430,18 @@ fn told(
     let (tms, tdi, tdo) = (roles[1].1?, roles[2].1, roles[3].1);
     let m = bits(tms)?;
     let (i, o) = (tdi.and_then(bits), tdo.and_then(bits));
-    let st = walk(&m);
+    let mut st = walk(&m);
+    // (a scan or two do not tell the state they began in: idle, as a debugger leaves it between them)
+    if 2 * st.iter().filter(|s| **s >= 0).count() <= st.len() {
+        st = walk_from(RTI, &m);
+    }
     let sc = scans(&st, &rises, i.as_deref(), o.as_deref(), Some(&m));
     if !sc.iter().any(|s| s.bits() > 0) {
         return None;
     }
     let (inside, all) = i.as_deref().map_or((0, 0), |r| changes_in_shift(r, &st));
-    if (inside as f64) < IN_SHIFT * all as f64 {
+    // (of a few changes one is the line put back to rest after the scan)
+    if all >= CHANGES && (inside as f64) < IN_SHIFT * all as f64 {
         return None;
     }
     let ir: Vec<usize> = sc.iter().filter(|s| s.ir).map(|s| s.bits()).collect();

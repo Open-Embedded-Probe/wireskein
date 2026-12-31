@@ -1166,8 +1166,13 @@ fn read(
     let ww: Vec<(i64, i64)> = w
         .iter()
         .map(|&(a, b)| {
-            let n = take.partition_point(|&x| x < b) - take.partition_point(|&x| x < a);
-            if n >= SELECT_MIN_BITS {
+            let t = &take[take.partition_point(|&x| x < a)..take.partition_point(|&x| x < b)];
+            if t.len() >= SELECT_MIN_BITS {
+                // (its own clock's, where that is a faster one: another bus on the same lines may be slower)
+                let mut apart: Vec<i64> = t.windows(2).map(|x| x[1] - x[0]).collect();
+                let k = apart.len() / 2;
+                let own = *apart.select_nth_unstable(k).1 / 2;
+                let pad = pad.min(own.max(1));
                 (a - pad, b + pad)
             } else {
                 (a, b)

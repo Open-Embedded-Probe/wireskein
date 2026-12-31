@@ -145,7 +145,7 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
   clock's bursts between idles; I2C: START to STOP or a repeated START, the one the capture ends in left out; UART: the
   characters from their start bits; SPI: the select's windows, or the clock's bursts without one, a window the capture
   starts or ends in - or a burst nearer either end than four half periods of the clock - left out), `fit` (those that
-  fit a frame of the protocol and were read: RVSWD a form's length, I2C 9n or 9n + 1 clocks, UART a stop bit at the
+  fit a frame of the protocol and were read: RVSWD a form's length, I2C 9n or 9n + 1 clocks (and 9n + 2 after a NACK, where the controller does so every time), UART a stop bit at the
   stop bit's place, SPI 8n sampling edges) and, for RVSWD and I2C, `bit_coverage` (RVSWD: the share of the bits
   inside the frames the reading explains; I2C: of SCL's clock pulses - a rise after a low and before a high each at least
   half their median in the frames, no spike's - from the first START or STOP on, the share inside the frames it
@@ -383,7 +383,7 @@ tried, `--hint` / `--devices`) in place of `spec`, and in each part, in place of
 Examples to run it on are in tests/data/examples (a SWIO and an RVSWD session from a WCH-LinkE, and generated I2C and SPI buses side by side), each with the buses it holds in `<name>.truth.json`: `wireskein analyze tests/data/examples/mixed-0.wireskein`. A WireSkein file is analysed part by part; a `.sr` or a VCD is one part. What is claimed, and
 how sure, may change between versions (the analysis is tuned on an evaluation corpus); the keys are kept.
 
-### 4.0 Read by the lines' names
+### 4.0 Read by the lines' names, or as a hint says
 
 A command or two on an SPI bus are too few to tell what it is by: eight clocks and a line that moves are found on many
 pairs of lines. Where nothing on its lines is `confirmed` or `likely`, and their names say what they are (`CLK` or
@@ -393,8 +393,13 @@ among the lines), the bus is
 read as they say, under a verdict of its own: `named`. It is no evidence: `--require` does not take it for a bus found,
 and nothing raises it. Only whole bytes are read so. A JTAG is read so too, on lines named `TCK`, `TMS`, and `TDI` or
 `TDO` (`TMS/SWDIO` will do): what tells a JTAG is its instruction scans, and a debugger asking for one register again
-and again sends none. `"names": false` in the hints turns it off. Not by the Python
-engine (`WIRESKEIN_RUST=none`).
+and again sends none. `"names": false` in the hints turns it off.
+
+An SPI or a JTAG that a hint names line by line (`spi(clk=D0,cs=D2,miso=D1)`; a clock and a data line at least, a JTAG's
+`tms` too) is read the same way, as `named`, where the signal alone does not carry it: two commands only, or another bus
+on the same two lines while the select is off.
+
+Neither by the Python engine (`WIRESKEIN_RUST=none`).
 
 ### 4.1 The hints
 
@@ -527,7 +532,7 @@ What each line that no claim has does (not in `--mode select`, nor of a window),
 | `contact` | A button's or a switch's contact that bounces: each press and release is several changes within 10 ms of each other, which end at the other level | `changes`, `presses`, `bounce_s` (the longest: a debounce shorter than that counts one press as more), `held_s` (the shortest and the longest) |
 | `counter` | Three lines or more that are the bits of a number counted up or down, around and around (what picks a switch's channel or a display's row, a divider's outputs). An entry each | `bit` (0 the lowest), `of` (the lines, the lowest bit first), `top` (the highest number, after which it starts again), `down`, `freq_hz` (the steps a second) |
 | `keys` | A key matrix (a keypad): three lines or more told one after another, again and again (its rows), and lines at the same level while one of them is (its columns). Only where a key was held; an entry for each row and each column that answered | `part` (`row`, `column`), `freq_hz` (how often all are read), `rows` of a row's (in the order they are told), `keys` of a column's: each `row`, `presses`, `held_s` (the shortest and the longest) |
-| `digits` | A display whose digits are lit in turn (seven segments, driven without a chip): three digits or more told one after another, and five segments or more that change with them. An entry each | `part` (`digit`, `segment`), `freq_hz` (how often all are lit), `digits` (their lines), `shows` (the texts, one after another, the first 16) where the segments are named (`A` to `G`, `DP`; `seg_a`) or beside each other in that order |
+| `digits` | A display whose digits are lit in turn (seven segments, driven without a chip): three digits or more told one after another, and five segments or more that change with them. An entry each | `part` (`digit`, `segment`), `freq_hz` (how often all are lit), `digits` (their lines), `shows` (the texts, one after another, the first 16) where the segments are named (`A` to `G`, `DP`; `seg_a`) or beside each other in that order. A digit alone, not lit in turn, is read where its segments are named so and it shows three different figures or more: `part` and `shows` alone |
 | `bridge` | The two halves of a bridge (a motor's or a converter's), one on while the other is off, an entry each | `with` (the other half), `freq_hz`, `on` (the level that is on: 1, or 0 where both are never low at once), `dead_s` (how long both are off between them, the least and the most), `both_on` (how often both were on; the finding `both_on` where), `phase` (1 to 3, where there are three bridges at one frequency: a three-phase motor's) |
 | `halls` | The three Hall sensors of a brushless motor, a third of an electrical turn apart, an entry each | `order` (the lines as they turn), `steps` (those of the way of most, those of the other), `freq_hz` (electrical turns a second, the slowest and the fastest) |
 | `steps` | A stepper motor driver's STEP and DIR, by their names (`STEP` and `DIR`, `X_STEP` and `X_DIR`), an entry each | `part` (`step`, `dir`), `with` (the other line), `steps` (those with DIR high, those with it low), `most_hz` (how fast the fastest come) |

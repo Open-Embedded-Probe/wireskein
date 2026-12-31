@@ -12,6 +12,8 @@ const ROWS: usize = 16; // latched, at least
 const PIXELS: usize = 16; // of a row, at least
 const SAME: f64 = 0.9; // the share of the rows of the most common length
 const SHORT: f64 = 0.25; // the part of a row a latch is high at most
+const ODD: usize = 20; // one row in so many, at most, out of turn
+const FEW: usize = 128; // a number said in no more than one row in so many is noise's
 const ADDRESS: (usize, usize) = (2, 5); // so many lines say the row
 /// A pixel by the colours lit in it (1 red, 2 green, 4 blue): red, green, yellow, blue, magenta, cyan, white, none.
 const LIT: &[u8; 8] = b".RGYBMCW";
@@ -27,6 +29,16 @@ fn highs(ch: &Channel) -> Vec<(i64, i64)> {
     e.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect()
 }
 
+/// Those that are no spikes from the lines beside: longer than half of the usual one.
+fn pulses(ch: &Channel) -> Vec<(i64, i64)> {
+    let mut all = highs(ch);
+    let mut long: Vec<i64> = all.iter().map(|p| p.1 - p.0).collect();
+    long.sort_unstable();
+    let usual = long.get(long.len() / 2).copied().unwrap_or(0);
+    all.retain(|p| 2 * (p.1 - p.0) > usual);
+    all
+}
+
 /// A name's letters and digits.
 fn plain(name: &str) -> String {
     let all: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -40,22 +52,24 @@ fn colour(name: &str) -> Option<(usize, u32)> {
     Some(("RGB".find(c)?, k.parse().ok()?))
 }
 
-/// The six lines of the colours, where the names say all that move (one that never moves may be missing), or there are
-/// six in the recording's order.
-fn colours<'b, 'a>(lines: &[&'b Channel<'a>]) -> Option<Vec<(usize, &'b Channel<'a>)>> {
-    let said: Option<Vec<(usize, u32)>> = lines.iter().map(|c| colour(c.name)).collect();
-    if let Some(said) = said {
+/// The six lines of the colours, where the names say them (one that never moves may be missing), or there are six in the
+/// recording's order.
+fn colours<'b, 'a>(all: &[&'b Channel<'a>]) -> Option<Vec<(usize, &'b Channel<'a>)>> {
+    let (said, lines): (Vec<(usize, u32)>, Vec<&'b Channel<'a>>) =
+        (all.iter()).filter_map(|c| Some((colour(c.name)?, *c))).unzip();
+    if (0..3).all(|c| said.iter().any(|x| x.0 == c)) || !said.is_empty() && said.len() == all.len() {
         let first = said.iter().map(|x| x.1).min()?;
         // (R1 alone: the upper half's, but where all are of 2)
         let first = if first > 1 { 1 } else { first };
         let at = |&(c, k): &(usize, u32)| (k <= first + 1).then_some(c + 3 * (k - first) as usize);
-        return said.iter().map(at).zip(lines).map(|(k, l)| Some((k?, *l))).collect();
+        return said.iter().map(at).zip(lines).map(|(k, l)| Some((k?, l))).collect();
     }
-    (lines.len() == 6).then(|| lines.iter().copied().enumerate().collect())
+    (all.len() == 6).then(|| all.iter().copied().enumerate().collect())
 }
 
-/// The number the lines say in each row, where it goes up by one, or stays, or starts again.
-fn addresses(lines: &[&Channel], at: &[i64]) -> Option<Vec<usize>> {
+/// The number the lines say in each row, where it goes up by one, or stays, or starts again (but for a few: noise, a
+/// panel turned off), whether it does so there, and the most it is.
+fn addresses(lines: &[&Channel], at: &[i64]) -> Option<(Vec<(usize, bool)>, usize)> {
     let v: Vec<usize> = (at.iter())
         .map(|t| {
             lines
@@ -65,17 +79,19 @@ fn addresses(lines: &[&Channel], at: &[i64]) -> Option<Vec<usize>> {
                 .sum()
         })
         .collect();
-    let top = *v.iter().max()?;
-    let on = v
-        .windows(2)
-        .all(|w| w[1] == w[0] || w[1] == w[0] + 1 || w[0] == top && w[1] == 0);
-    let around = v.windows(2).any(|w| w[1] < w[0]);
-    (on && around && top >> (lines.len() - 1) == 1).then_some(v)
+    let mut rows = vec![0usize; 1 << lines.len()];
+    v.iter().for_each(|x| rows[*x] += 1);
+    let top = rows.iter().rposition(|n| *n > v.len() / FEW)?;
+    let on = |a: usize, b: usize| b == a || b == a + 1 || a == top && b == 0;
+    let odd = v.windows(2).filter(|w| !on(w[0], w[1])).count();
+    let around = v.windows(2).any(|w| w[1] == 0 && w[0] == top);
+    let told = (0..v.len()).map(|k| (v[k], v[k] <= top && (k == 0 || on(v[k - 1], v[k]))));
+    (odd <= v.len() / ODD && around && top >> (lines.len() - 1) == 1).then(|| (told.collect(), top))
 }
 
 fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Option<Candidate> {
-    let rises: Vec<i64> = highs(clk).iter().map(|p| p.0).collect();
-    let latches = highs(lat);
+    let rises: Vec<i64> = pulses(clk).iter().map(|p| p.0).collect();
+    let latches = pulses(lat);
     if latches.len() < ROWS || rises.len() < ROWS * PIXELS {
         return None;
     }
@@ -96,10 +112,19 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
     }
     // (the row is said while its pixels wait for the next: asked in the middle of what follows its latch)
     let mids: Vec<i64> = latches.windows(2).map(|w| (w[0].1 + w[1].0) / 2).collect();
+    // (changing once a row at most, but for a spike in some rows)
+    let row = (mids[mids.len() - 1] - mids[0]) / (mids.len() as i64 - 1);
+    let seldom = |c: &Channel| {
+        let spikes = c.edges.windows(2).filter(|w| 8 * (w[1] - w[0]) < row).count();
+        let spikes = if 4 * spikes <= latches.len() { spikes } else { 0 };
+        c.edges.len() <= latches.len() + 1 + 2 * spikes
+    };
     let mut slow: Vec<&'c Channel<'a>> = (others.iter().copied())
-        .filter(|c| c.edges.len() <= latches.len() + 1 && colour(c.name).is_none())
+        .filter(|c| seldom(c) && colour(c.name).is_none())
         .collect();
-    slow.sort_by(|a, b| b.edges.len().cmp(&a.edges.len()).then(a.name.cmp(b.name)));
+    // (by how often a row finds them changed: a spike between is none)
+    let turns = |c: &Channel| mids.windows(2).filter(|w| level(c, w[0]) != level(c, w[1])).count();
+    slow.sort_by_cached_key(|c| (std::cmp::Reverse(turns(c)), c.name));
     let named = |c: &Channel| ["OE", "NOE", "OEN", "BLANK", "BLK", "EN"].contains(&plain(c.name).as_str());
     if slow.iter().any(|c| named(c)) {
         slow.retain(|c| !named(c));
@@ -140,11 +165,14 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
     if data.len() < 3 {
         return None;
     }
-    let half = said.iter().max()? + 1;
+    let (said, top) = said;
+    let half = top + 1;
     let mut items: Vec<Map<String, Value>> = vec![];
     for (i, &(a, b)) in rows.iter().enumerate() {
         // (its number is said after its latch, the next row's pixels coming in)
-        let Some(&row) = said.get(i + 1) else { continue };
+        let Some(&(row, turn)) = said.get(i + 1).filter(|x| x.0 <= top) else {
+            continue;
+        };
         let mut halves = [String::new(), String::new()];
         for &t in &rises[a..b] {
             let bits: usize = data.iter().map(|(k, c)| usize::from(level(c, t)) << k).sum();
@@ -156,7 +184,7 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
             ("s", json!(rises[a])),
             ("e", json!(latches[i + 1].1)),
             ("row", json!(row)),
-            ("ok", json!(b - a == n)),
+            ("ok", json!(b - a == n && turn)),
             ("upper", json!(halves[0])),
             ("lower", json!(halves[1])),
             (
@@ -192,7 +220,10 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     let mut latches: Vec<&Channel> = moving.iter().filter(|c| c.name != clk.name).copied().collect();
     let named = |c: &Channel| ["LAT", "LATCH", "STB", "STROBE", "LE"].contains(&plain(c.name).as_str());
     let high = |c: &Channel| highs(c).iter().map(|p| p.1 - p.0).sum::<i64>();
-    latches.retain(|c| (2 * ROWS..clk.edges.len() / PIXELS + 2).contains(&c.edges.len()) && colour(c.name).is_none());
+    // (a pulse for each row, whatever spikes are between them)
+    let most = clk.edges.len() / PIXELS + 2;
+    latches.retain(|c| c.edges.len() < 2 * most && (ROWS..most.div_ceil(2)).contains(&pulses(c).len()));
+    latches.retain(|c| colour(c.name).is_none());
     latches.sort_by_key(|c| (!named(c), high(c)));
     (latches.iter())
         .find_map(|lat| {
@@ -212,6 +243,14 @@ mod tests {
 
     /// A panel of 16 x 8 told four rows (of two) at a time: a pixel lit where `lit` says so (the row, the column).
     fn panel(names: [&str; 12], lit: impl Fn(usize, usize) -> usize, frames: usize) -> Vec<Candidate> {
+        panel_with(names, lit, frames, |_, _| ())
+    }
+    fn panel_with(
+        names: [&str; 12],
+        lit: impl Fn(usize, usize) -> usize,
+        frames: usize,
+        noise: impl Fn(usize, &mut Vec<i64>),
+    ) -> Vec<Candidate> {
         let mut e: Vec<Vec<i64>> = vec![vec![]; 12];
         let mut now = [false; 12];
         let mut set = |k: usize, v: bool, t: i64| {
@@ -239,6 +278,7 @@ mod tests {
             t += 200;
         }
         set(11, true, t);
+        e.iter_mut().enumerate().for_each(|(k, e)| noise(k, e));
         let channels = names.iter().zip(&e).map(|(n, e)| Channel::new(n, 0, e)).collect();
         candidates(&View::new(20e6, t + 100, channels).unwrap())
     }
@@ -266,6 +306,22 @@ mod tests {
             (&json!(1), &json!(said(1)), &json!(said(5)))
         );
         assert_eq!(row["text"], "rows 1 and 5: 28 of 32 lit");
+    }
+
+    #[test]
+    fn a_panel_with_spikes_on_its_latch_and_its_rows_is_read() {
+        // (a spike of a sample on each of the latch's, OE's and the rows' lines now and then, a line of no use beside)
+        let picture = |y: usize, x: usize| (x * 3 + y * 5) % 8;
+        let clean = panel(NAMES, picture, 10).remove(0);
+        let noisy = |k: usize, e: &mut Vec<i64>| {
+            if [7, 8, 9, 10, 11].contains(&k) {
+                e.extend((0..6).flat_map(|i| [2503 + 1000 * i + 40 * k as i64, 2504 + 1000 * i + 40 * k as i64]));
+                e.sort_unstable();
+            }
+        };
+        let c = panel_with(NAMES, picture, 10, noisy).remove(0);
+        assert_eq!((c.score, &c.roles), (1.0, &clean.roles));
+        assert_eq!(c.params, clean.params);
     }
 
     #[test]

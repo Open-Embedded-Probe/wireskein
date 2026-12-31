@@ -1,6 +1,6 @@
 //! A bus told by its lines' names alone. An SPI's command or two are too few for the signal to say what it is (eight
 //! clocks and a line that moves are any two lines' in some recording), but whoever named its lines CLK, CS, MOSI and
-//! MISO has said it. A JTAG's evidence is in its instruction scans: a debugger asking the same register again and
+//! MISO has said it - and so has who names them in a hint, `spi(clk=D0,cs=D1,miso=D2)`. A JTAG's evidence is in its instruction scans: a debugger asking the same register again and
 //! again sends none, and TCK, TMS, TDI and TDO are nothing else's names. Such a reading is put beside the claims under a verdict of its own, `named`: it is no evidence,
 //! and never stands where the signal says anything surely.
 
@@ -184,17 +184,43 @@ fn buses(view: &View) -> Vec<BTreeMap<&'static str, String>> {
         .collect()
 }
 
-/// The buses the names tell, on lines no claim is sure of, in place of what is not sure on them (`names: false` in the
-/// hints: none).
+/// The buses of `protocol` the hints name with each line's role: a clock and a data line at least of an SPI, and of a
+/// JTAG its TMS too.
+fn given(h: &Hints, protocol: &str) -> Vec<BTreeMap<&'static str, String>> {
+    let roles: &[&'static str] = match protocol {
+        "jtag" => &["tck", "tms", "tdi", "tdo"],
+        _ => &["clk", "cs", "mosi", "miso", "data", "data0", "data1", "data2", "data3"],
+    };
+    let pins: BTreeMap<&str, &str> = (h.pins.iter())
+        .filter(|(_, p)| p.protocol.as_deref() == Some(protocol))
+        .filter_map(|(l, p)| Some((p.role.as_deref()?, l.as_str())))
+        .collect();
+    let of = (h.buses.iter()).filter(|b| b.protocol == protocol);
+    let of = of.map(|b| b.roles.iter().map(|(r, l)| (r.as_str(), l.as_str())).collect());
+    of.chain([pins])
+        .filter_map(|bus: BTreeMap<&str, &str>| {
+            let known = |(r, l): (&&str, &&str)| Some((*roles.iter().find(|x| *x == r)?, l.to_string()));
+            let bus: BTreeMap<&'static str, String> = bus.iter().map(known).collect::<Option<_>>()?;
+            let has = |r| bus.contains_key(r);
+            let whole = match protocol {
+                "jtag" => has("tck") && has("tms") && (has("tdi") || has("tdo")),
+                _ => has("clk") && bus.keys().any(|r| !matches!(*r, "clk" | "cs")),
+            };
+            whole.then_some(bus)
+        })
+        .collect()
+}
+
+/// The buses the hints name line by line and those the lines' names tell (`names: false` in the hints: none of these),
+/// on lines no claim is sure of, in place of what is not sure on them.
 pub fn add(view: &View, hints: &Value, claims: &mut Vec<Claim>) {
-    if hints["names"] == false {
-        return;
-    }
-    let (jtags, buses) = (jtags(view), buses(view));
-    if jtags.is_empty() && buses.is_empty() {
-        return;
-    }
     let h = Hints::from_json(hints);
+    let (mut jtags_of, mut buses_of) = (given(&h, "jtag"), given(&h, "spi"));
+    if hints["names"] != false {
+        jtags_of.extend(jtags(view));
+        buses_of.extend(buses(view));
+    }
+    let (jtags, buses) = (jtags_of, buses_of);
     for bus in jtags {
         let of = |r: &str| bus.get(r).map(|l| l.as_str());
         put(claims, &h, &bus, || {
@@ -242,11 +268,18 @@ fn spi_of(view: &View, h: &Hints, bus: &BTreeMap<&'static str, String>) -> Optio
     let ls: Vec<&str> = data.iter().map(|d| d.1).collect();
     let g = h.spi_given().get(&bus["clk"]).copied().unwrap_or_default();
     let cs = bus.get("cs").map(|l| l.as_str());
-    let read = |cs| spi::fixed(view, &bus["clk"], cs, &ls, g);
+    let read = |cs, g| spi::fixed(view, &bus["clk"], cs, &ls, g).filter(whole);
+    // (another bus may clock more while the select is off: at either level then)
+    let at = |level| {
+        let g = spi::Given {
+            cs_active: Some(level),
+            ..g
+        };
+        read(cs, g).filter(|_| cs.is_some())
+    };
+    let either = || at(0).or_else(|| at(1)).filter(|_| g.cs_active.is_none());
     // (a select that never moves, or one another way about: the bursts then)
-    let mut c = read(cs)
-        .filter(whole)
-        .or_else(|| cs.and_then(|_| read(None)).filter(whole))?;
+    let mut c = read(cs, g).or_else(either).or_else(|| cs.and_then(|_| read(None, g)))?;
     c.roles.retain(|r, _| !r.starts_with("data"));
     c.roles.extend(data.iter().map(|(r, l)| (r.to_string(), l.to_string())));
     c.evidence.remove("reading_only");
@@ -365,6 +398,53 @@ mod tests {
         );
     }
 
+    /// The same byte or two on lines whose names say nothing, the hint saying which is which.
+    #[test]
+    fn a_bus_a_hint_names_line_by_line_is_read_as_it_says() {
+        let clk: Vec<i64> = (0..32).map(|k| 1000 + 100 * k).collect();
+        let (cs, miso) = (vec![900, 4300], vec![3710]);
+        let lines = vec![
+            Channel::new("D0", 1, &cs),
+            Channel::new("D1", 0, &clk),
+            Channel::new("D2", 0, &miso),
+        ];
+        let v = View::new(1e6, 5000, lines).unwrap();
+        let read = |hints: Value| crate::analyze(&v, &hints);
+        let bus = |p: Value| serde_json::json!({"names": false, "buses": [{"protocol": "spi", "pins": p}]});
+        let c = read(bus(serde_json::json!({"clk": "D1", "cs": "D0", "miso": "D2"})));
+        assert_eq!(
+            (c.len(), c[0].protocol.as_str(), c[0].verdict.as_str()),
+            (1, "spi", NAMED)
+        );
+        assert_eq!((&c[0].roles["miso"][..], &c[0].roles["cs"][..]), ("D2", "D0"));
+        let pin = |r: &str| serde_json::json!({"protocol": "spi", "role": r});
+        let c = read(serde_json::json!({"pins": {"D1": pin("clk"), "D0": pin("cs"), "D2": pin("miso")}}));
+        assert_eq!((c.len(), c[0].verdict.as_str()), (1, NAMED));
+        // (a slower bus on the same two lines while the select is off, its first clock right after the select's end)
+        let mut both: Vec<i64> = (0..16).map(|k| 1000 + 4 * k).collect();
+        both.extend((0..200).map(|k| 1070 + 30 * k));
+        let (cs, miso) = (vec![990, 1065], vec![1021]);
+        let lines = vec![
+            Channel::new("D0", 1, &cs),
+            Channel::new("D1", 0, &both),
+            Channel::new("D2", 0, &miso),
+        ];
+        let shared = View::new(1e6, 9000, lines).unwrap();
+        let pins = serde_json::json!({"clk": "D1", "cs": "D0", "miso": "D2"});
+        let c = crate::analyze(&shared, &bus(pins));
+        assert_eq!((c.len(), c[0].verdict.as_str()), (1, NAMED));
+        let layers: Value = serde_json::from_str(c[0].layers.get()).unwrap();
+        assert_eq!(layers["transfers"].as_array().unwrap().len(), 1, "{layers}");
+        // (a clock alone, or no whole bytes on what it is said to be: none)
+        assert!(
+            read(bus(serde_json::json!({"clk": "D1", "cs": "D0"})))
+                .iter()
+                .all(|c| c.verdict != NAMED)
+        );
+        let c = read(bus(serde_json::json!({"clk": "D2", "miso": "D1"})));
+        assert!(c.iter().all(|c| c.verdict != NAMED));
+    }
+
     /// A debugger asking one register again and again: DR scans alone, no instruction to tell a JTAG by.
     #[test]
     fn a_jtag_of_one_register_is_read_by_the_names() {
@@ -399,6 +479,22 @@ mod tests {
         assert_eq!((&last["type"], &last["bits"]), (&"DR".into(), &35.into()), "{lay}");
         assert_eq!((&last["tdi"], &last["tdo"]), (&"200000005".into(), &"180000001".into()));
         assert!(read(["D0", "D1", "D2", "D3"], Value::Null).is_empty());
+        // one instruction and one register: too few to tell where TMS began (idle)
+        let (tms, mut tdi, tdo) = session(&[(true, 4, 0xE, 0x1), (false, 32, 0, 0x4F1F_0F0F)]);
+        // (TDI put back to rest only after the instruction's scan)
+        let last = tdi.iter().rposition(|b| *b == 1).unwrap();
+        tdi[last + 1] = 1;
+        let rows = [&tms[6..], &tdi[6..], &tdo[6..]];
+        let (clk, l, n) = lines_of(&rows);
+        let named = ["TCK", "TMS", "TDI", "TDO"];
+        let l = std::iter::once(Channel::new(named[0], 0, &clk))
+            .chain((0..3).map(|k| Channel::new(named[k + 1], rows[k][0], &l[k])));
+        let c = crate::analyze(&View::new(1e6, n, l.collect()).unwrap(), &Value::Null);
+        let lay: Value = serde_json::from_str(c[0].layers.get()).unwrap();
+        assert_eq!((c.len(), &c[0].protocol[..], &c[0].verdict[..]), (1, "jtag", NAMED));
+        let said = |k: usize| (lay["scans"][k]["type"].clone(), lay["scans"][k]["tdo"].clone());
+        assert_eq!(said(1), ("DR".into(), "4f1f0f0f".into()), "{lay}");
+        assert_eq!(said(0).0, "IR");
         assert!(read(["TCK", "TMS", "TDI", "TDO"], serde_json::json!({"names": false})).is_empty());
         // (named the other way about: TDI's changes are where no bits are shifted)
         assert!(read(["TCK", "TDI", "TMS", "TDO"], Value::Null).is_empty());

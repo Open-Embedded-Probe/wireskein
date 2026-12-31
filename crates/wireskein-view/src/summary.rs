@@ -678,6 +678,7 @@ pub fn does_text(d: &Value, line: &str, lang: Lang) -> String {
         "ultrasonic" if !d["last_cm"].is_number() => "does.echo_none",
         "ultrasonic" => "does.echo",
         "contact" => "does.contact",
+        "digits" if d["part"] == "segment" && d["digits"].is_null() => "does.segments_read",
         "digits" if d["part"] == "segment" => "does.segments",
         "digits" if d["shows"].is_array() => "does.digits_read",
         "digits" => "does.digits",
@@ -1754,7 +1755,7 @@ impl Summary {
                 ));
             }
             let pw = bs.iter().map(|b| b.protocol.chars().count()).max().unwrap_or(0);
-            let said = |v: &str| (if v == "named" { "by name" } else { v }).to_string();
+            let said = |v: &str| (if v == "named" { "as named" } else { v }).to_string();
             let vw = bs.iter().map(|b| said(&b.verdict).chars().count()).max().unwrap_or(0);
             for b in bs {
                 let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();

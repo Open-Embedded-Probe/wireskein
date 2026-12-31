@@ -202,7 +202,7 @@ Over MCP the same steps are `list_devices`, then `capture` (`source`, `path`, `c
 | `confirmed` | The evidence carries it: the frames fit, their checks hold | It as read |
 | `likely` | Probably so, but the evidence is thinner (few frames, a check under 95 %, a close rival) | "probably", with what would make it sure |
 | `ambiguous` | More than one reading fits about as well | The candidates, not one picked |
-| `named` | Too little was sent to tell it by; read as an SPI (or a JTAG) because its lines are named so | What was read, and that only the names say so |
+| `named` | Too little was sent to tell it by; read as an SPI (or a JTAG) because its lines are named so, or the hint says so | What was read, and that only the names or the hint say so |
 | `unknown-sync` | A synchronous bus whose protocol is not told | That a clocked bus is there, not what it is |
 | (`decode`) `fit.claimed: false` | The roles given decode, but analyze would not have claimed them | The decode, and that the lines alone did not show it |
 
