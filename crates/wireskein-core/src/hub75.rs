@@ -90,7 +90,8 @@ fn addresses(lines: &[&Channel], at: &[i64]) -> Option<(Vec<(usize, bool)>, usiz
 }
 
 fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Option<Candidate> {
-    let rises: Vec<i64> = pulses(clk).iter().map(|p| p.0).collect();
+    // (the clock's as they are: a clock of a sample or two is high for one or for two)
+    let rises: Vec<i64> = highs(clk).iter().map(|p| p.0).collect();
     let latches = pulses(lat);
     if latches.len() < ROWS || rises.len() < ROWS * PIXELS {
         return None;
@@ -126,8 +127,17 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
     let turns = |c: &Channel| mids.windows(2).filter(|w| level(c, w[0]) != level(c, w[1])).count();
     slow.sort_by_cached_key(|c| (std::cmp::Reverse(turns(c)), c.name));
     let named = |c: &Channel| ["OE", "NOE", "OEN", "BLANK", "BLK", "EN"].contains(&plain(c.name).as_str());
+    // (what lets the row light, by no name: at one level whenever a row is latched, and moving between; with every other
+    // picture dark it would say one more of the rows' lines)
+    let blinks = |c: &Channel| {
+        let high = latches.iter().filter(|p| level(c, p.0)).count();
+        high.min(latches.len() - high) <= latches.len() / ODD && c.edges.len() > turns(c) + latches.len() / 4
+    };
+    let mut light = None;
     if slow.iter().any(|c| named(c)) {
         slow.retain(|c| !named(c));
+    } else if let Some(k) = slow.iter().position(|c| blinks(c)) {
+        light = Some(slow.remove(k));
     }
     let said_by = |slow: &[&'c Channel<'a>]| {
         (ADDRESS.0..=ADDRESS.1.min(slow.len()))
@@ -137,10 +147,10 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
     // (what lets the row light may change as seldom, some rows dark: all but one line then)
     let but = |k: usize| {
         let kept: Vec<_> = slow.iter().enumerate().filter(|x| x.0 != k).map(|x| *x.1).collect();
-        said_by(&kept).map(|got| (got, Some(slow[k])))
+        said_by(&kept).map(|got| (got, light.or(Some(slow[k]))))
     };
     let ((address, said), seldom) =
-        (said_by(&slow).map(|got| (got, None))).or_else(|| (0..slow.len()).find_map(but))?;
+        (said_by(&slow).map(|got| (got, light))).or_else(|| (0..slow.len()).find_map(but))?;
     let rest: Vec<&Channel> = (others.iter().copied())
         .filter(|c| !address.iter().any(|a| a.name == c.name))
         .collect();
@@ -173,6 +183,10 @@ fn read<'c, 'a>(clk: &Channel, lat: &Channel, others: &[&'c Channel<'a>]) -> Opt
         let Some(&(row, turn)) = said.get(i + 1).filter(|x| x.0 <= top) else {
             continue;
         };
+        // (a latch pulsed again, no pixel between: no row)
+        if a == b {
+            continue;
+        }
         let mut halves = [String::new(), String::new()];
         for &t in &rises[a..b] {
             let bits: usize = data.iter().map(|(k, c)| usize::from(level(c, t)) << k).sum();
@@ -321,6 +335,52 @@ mod tests {
         };
         let c = panel_with(NAMES, picture, 10, noisy).remove(0);
         assert_eq!((c.score, &c.roles), (1.0, &clean.roles));
+        assert_eq!(c.params, clean.params);
+    }
+
+    #[test]
+    fn a_light_that_rests_for_every_other_picture_says_no_row() {
+        let picture = |y: usize, x: usize| (x * 3 + y * 5) % 8;
+        let clean = panel(NAMES, picture, 10).remove(0);
+        let mut names = NAMES;
+        names[8] = "X";
+        // (high from a row's end to the next one's in the pictures that stay dark)
+        let dark = |k: usize, e: &mut Vec<i64>| {
+            if k == 8 {
+                let lit = |i: usize| i / 4 % 2 == 1;
+                let mut n = 0;
+                e.retain(|_| {
+                    n += 1;
+                    n == 1 || lit((n - 2) / 2)
+                });
+            }
+        };
+        let c = panel_with(names, picture, 10, dark).remove(0);
+        assert_eq!((c.score, c.roles["oe"].as_str()), (1.0, "X"));
+        assert_eq!((c.roles.get("c"), &c.params), (None, &clean.params));
+    }
+
+    #[test]
+    fn a_clock_of_a_sample_or_two_and_a_latch_pulsed_again_are_read() {
+        let picture = |y: usize, x: usize| (x * 3 + y * 5) % 8;
+        let clean = panel(NAMES, picture, 10).remove(0);
+        // (every other clock high for a sample alone, the next for three)
+        let short = |k: usize, e: &mut Vec<i64>| {
+            if k == 6 {
+                let high = |(i, p): (usize, &mut [i64; 2])| p[1] = p[0] + if i % 2 == 0 { 1 } else { 3 };
+                e.as_chunks_mut::<2>().0.iter_mut().enumerate().for_each(high);
+            }
+        };
+        let c = panel_with(NAMES, picture, 10, short).remove(0);
+        assert_eq!((c.score, &c.params), (1.0, &clean.params));
+        // (the latch pulsed twice more once the panel has stopped)
+        let again = |k: usize, e: &mut Vec<i64>| {
+            if k == 7 {
+                let t = e[e.len() - 1];
+                e.extend([t + 40, t + 50, t + 60, t + 70]);
+            }
+        };
+        let c = panel_with(NAMES, picture, 10, again).remove(0);
         assert_eq!(c.params, clean.params);
     }
 
