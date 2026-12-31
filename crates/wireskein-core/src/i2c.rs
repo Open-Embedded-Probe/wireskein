@@ -10,6 +10,8 @@ use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
 pub const CHANCE: f64 = 0.3; // a frame's chance to fit
+const ONE_MORE: usize = 3; // frames of one clock more after a NACK, at least, that tell it is the controller's way
+const PLAIN: f64 = 0.2; // the share of the frames of the plain length rule beside them
 pub const ABOVE: f64 = 2.0 / 9.0; // the rule's own chance (9n + 1: 2 in 9): the share fitting counted above it
 pub const SOFT: f64 = 0.25; // the side terms weigh this much
 pub const MAX_CLOCK_HZ: f64 = 5e6;
@@ -452,6 +454,20 @@ fn fits(n: usize) -> bool {
     n >= 9 && (n.is_multiple_of(9) || n % 9 == 1)
 }
 
+/// How many of the frames are of the length rule: 9n or 9n + 1 clocks, or one more after a NACK, where the bus has it
+/// after each NACK it has it after at all (a controller that clocks once more before the STOP: an EEPROM asked again
+/// and again while it writes). Told of `ONE_MORE` such frames, and of a bus that `PLAIN` of the frames tell without.
+fn fitting(frames: &[&&Frame]) -> usize {
+    let plain = frames.iter().filter(|f| fits(f.bits.len())).count();
+    let more: Vec<bool> = (frames.iter())
+        .filter(|f| f.bits.len() > 9 && f.bits.len() % 9 == 2)
+        .map(|f| f.bits[f.bits.len() - 3] == 1)
+        .collect();
+    let nacked = more.iter().filter(|x| **x).count();
+    let told = nacked >= ONE_MORE && 10 * nacked >= 9 * more.len() && plain as f64 >= PLAIN * frames.len() as f64;
+    plain + if told { nacked } else { 0 }
+}
+
 /// The I2C reading of (scl, sda), or None where nothing frames.
 pub fn read(view: &View, scl: &Channel, sda: &Channel) -> Option<Candidate> {
     read_restored(view, scl, sda, &[], false)
@@ -551,7 +567,7 @@ fn read_frames(
         .filter(|f| f.end_cond.is_some() && !f.bits.is_empty())
         .collect();
     let n = ended.len();
-    let k = ended.iter().filter(|f| fits(f.bits.len())).count();
+    let k = fitting(&ended);
     // the share fitting above the rule's own chance (ABOVE), times how unlikely that many fit by chance (Python's
     // `frame_score`: a few frames short of the rule tell a reading from a better one however many fit)
     // (no frame fitting: a reading of no weight, kept for what reads a named bus whatever its score - a decode

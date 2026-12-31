@@ -104,6 +104,25 @@ def test_an_i2c_read_whole_tells_its_frames_and_stays_confirmed(i2c_bus, env):
 
 
 @pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+@pytest.mark.parametrize("nacked", [True, False])
+def test_an_i2c_clocked_once_more_after_each_nack_is_read(tmp_path, env, nacked):
+    """An EEPROM asked again and again while it writes: it does not answer, and the controller clocks once more before
+    each of those STOPs. The same clock after words that were answered is no controller's way."""
+    scl, sda = gen.Wave(1), gen.Wave(1)
+    write = {"addr": 0x50, "rw": "write", "bytes": [0x2C, 0x06]}
+    asked = {"addr": 0x50, "rw": "write", "bytes": [], "more": 1, **({"nack_at": 0} if nacked else {})}
+    t = gen.i2c(scl, sda, 20e-6, [write, asked, asked, asked] * 10, 400e3, gap=20e-6)
+    f = fileio.save(tmp_path / "more.wireskein", gen.quantize({"SCL": scl, "SDA": sda}, 20e6, t + 50e-6,
+                                                              np.random.default_rng(0)))
+    got = _i2c(f, env)
+    if nacked:
+        assert (got[0]["reading"]["framed"], got[0]["reading"]["fit"]) == (40, 40)
+        assert got[0]["verdict"] == "confirmed"
+    else:
+        assert all(c["verdict"] != "confirmed" for c in got)
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
 def test_an_i2c_taken_too_slowly_reads_frames_short_and_is_held_to_likely(i2c_bus, env):
     # the frames that do not fit (a clock lost or one too many) leave the score at a confirmed one's, under 95 % read
     (c,) = _i2c(i2c_bus[1], env)

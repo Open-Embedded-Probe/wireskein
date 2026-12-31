@@ -841,6 +841,26 @@ class DeclarativePlugin:
         size = size or int(self.spec["word"]["bits"])
         return typed.words(fr, size, row), size
 
+    def _more_after(self, fr, lens, keep, fits):
+        """The frames of the length rule, with those a few bits longer (`length`) whose last word's field says `value`:
+        where `frames` of them at least do, nine of ten of that length, and `plain` of all the frames fit without."""
+        rule = self.spec["frame"]["more_after"]
+        size = int(self.spec["word"]["bits"])
+        field = next(f for f in self.spec["word"]["fields"] if f["name"] == rule["field"])
+        n = lens[keep]
+        longer = np.flatnonzero(_lengths_ok(rule["length"], n) & ~fits)
+        if len(longer) < rule["frames"] or fits.mean() < rule["plain"]:
+            return fits
+        first = np.asarray(fr.bounds, np.int64).reshape(-1, 2)[keep, 0][longer]
+        last = first + (n[longer] // size - 1) * size
+        w = np.asarray(fr.source.bits[0])[last[:, None] + np.arange(size)].astype(np.int64)
+        said = _field_arr((w << np.arange(size - 1, -1, -1)).sum(1), field["bits"]) == rule["value"]
+        if said.sum() < rule["frames"] or 10 * said.sum() < 9 * len(said):
+            return fits
+        fits = fits.copy()
+        fits[longer[said]] = True
+        return fits
+
     def _run_words(self, c, fr, g):
         sb = fr.source
         sp = self.spec
@@ -857,6 +877,8 @@ class DeclarativePlugin:
         if size_given:
             rule = f"{size_given}n"
         fits = _lengths_ok(rule, lens[keep])
+        if "more_after" in sp["frame"]:
+            fits = self._more_after(fr, lens, keep, fits)
         # the length rule asked of the frames the capture holds whole, where it holds any (a select's window or a
         # burst it starts or ends in holds a part of its transfer, its length no sign of how it was read: the Rust
         # core's whole_bytes, its windows not cut)

@@ -23,6 +23,9 @@ fields = [
 
 [frame]
 length = "9n|9n+1"
+# and one clock more after a NACK, where the bus has it after (nearly) each NACK it has it after at all: a controller
+# that clocks once more before the STOP (an EEPROM asked again and again while it writes)
+more_after = { length = "9n+2", field = "ack", value = 1, frames = 3, plain = 0.2 }
 # the reading tells its frames (START to STOP or Sr, the capture's open one left out) and those of the length rule
 # (frames, frames_fit): under 95 % of them read, analyze holds the claim to likely (docs/design.md §3.3)
 tells_fit = true

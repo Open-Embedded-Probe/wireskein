@@ -88,7 +88,8 @@ def uart(w: Wave, t: float, data: bytes, baud: float, data_bits=8, parity="none"
 
 def i2c(scl: Wave, sda: Wave, t: float, transactions: list[dict], freq: float,
         stretch: dict[int, float] | None = None, gap: float = 50e-6, data_at: float = 0.5) -> float:
-    """transactions: {addr, rw ('write'|'read'), bytes, nack_at (index or None)}.
+    """transactions: {addr, rw ('write'|'read'), bytes, nack_at (index or None), more (clocks between the last bit and
+    the STOP)}.
     Write bytes are ACKed by the slave unless nack_at; read bytes are ACKed by the
     master except the last. Clock-high data is stable; SDA changes data_at of the way
     into SCL's low (0.5: mid-low; small: a short hold after SCL falls)."""
@@ -124,6 +125,8 @@ def i2c(scl: Wave, sda: Wave, t: float, transactions: list[dict], freq: float,
             bit(ack)
             if nack_at == i:
                 break
+        for _ in range(tr.get("more", 0)):
+            bit(0)
         if tr.get("repeated_start"):
             sda.set(t + q, 1)
             t += 2 * q
