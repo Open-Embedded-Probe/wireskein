@@ -11,6 +11,14 @@ use wireskein_view::hints::DefinitionFile;
 use wireskein_view::job::{JobKind, JobState};
 use wireskein_view::{Session, Tick};
 
+/// The provider is the process's: the tests that put one in, and those that look at a score it raises otherwise, go
+/// one after another.
+static PROVIDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    PROVIDER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn run_jobs(s: &mut Session) {
     while s.step_jobs(1 << 12) {}
 }
@@ -213,6 +221,7 @@ fn outcome(s: &Session) -> Outcome {
 /// provider: in one test).
 #[test]
 fn a_protocol_table_written_here_runs_on_the_buses() {
+    let _one = one_at_a_time();
     let mut s = Session::new();
     s.apply(Command::OpenPath {
         path: example("demo_link_p4.wireskein"),
@@ -368,6 +377,7 @@ fn the_drafts_written_into_a_directory() {
 fn a_protocol_table_written_here_in_the_exports() {
     use wireskein_view::analysis_export::ExportWhat;
     use wireskein_view::session::{Delivery, Outcome};
+    let _one = one_at_a_time();
     let mut s = Session::new();
     s.apply(Command::OpenPath {
         path: example("demo_link_p4.wireskein"),

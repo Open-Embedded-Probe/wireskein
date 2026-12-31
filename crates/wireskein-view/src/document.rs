@@ -631,6 +631,22 @@ impl Document {
         }
     }
 
+    /// About how many bytes its changes and samples take in memory (what the undo of a cut holds on to).
+    pub fn bytes_held(&self) -> usize {
+        let kept = match &self.source {
+            Source::Memory(cap) => (cap.parts.iter())
+                .map(|p| {
+                    p.lines.iter().map(|l| l.edges.len()).sum::<usize>()
+                        + p.analog.iter().map(|a| a.values.len()).sum::<usize>()
+                })
+                .sum::<usize>(),
+            Source::Bytes { bytes, .. } => bytes.len() / 8,
+            _ => 0,
+        };
+        let read = self.io_lines.iter().map(|l| l.edges.len()).sum::<usize>();
+        8 * (kept + read) + 4 * self.analog.iter().map(|a| a.values.len()).sum::<usize>()
+    }
+
     /// Another part of the same recording, opened from where this one came from.
     pub fn reopen(&self, part: usize) -> Result<Document, String> {
         match &self.source {

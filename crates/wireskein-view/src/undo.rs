@@ -52,6 +52,9 @@ use crate::time::TimeBase;
 /// The most edits kept (the oldest let go).
 pub const MAX: usize = 64;
 
+/// The recordings kept across cuts take no more than so many bytes in all; the last cut's is kept whatever it takes.
+pub const MAX_CUT_BYTES: usize = 1 << 30;
+
 /// The tools whose edits are undone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -71,7 +74,11 @@ pub enum Tool {
 /// A recording kept whole across a cut, with how it was looked at: taken out once, by the undo (or redo) that
 /// puts it back.
 #[derive(Clone)]
-pub struct CutSlot(std::sync::Arc<std::sync::Mutex<Option<Box<CutState>>>>);
+pub struct CutSlot {
+    state: std::sync::Arc<std::sync::Mutex<Option<Box<CutState>>>>,
+    /// what the recording takes in memory (`Document::bytes_held`)
+    bytes: usize,
+}
 
 pub(crate) struct CutState {
     pub doc: crate::document::Document,
@@ -87,15 +94,18 @@ impl CutSlot {
         selection: Option<(Tick, Tick)>,
         cursors: [Option<Tick>; 2],
     ) -> CutSlot {
-        CutSlot(std::sync::Arc::new(std::sync::Mutex::new(Some(Box::new(CutState {
-            doc,
-            views,
-            selection,
-            cursors,
-        })))))
+        CutSlot {
+            bytes: doc.bytes_held(),
+            state: std::sync::Arc::new(std::sync::Mutex::new(Some(Box::new(CutState {
+                doc,
+                views,
+                selection,
+                cursors,
+            })))),
+        }
     }
     fn take(&self) -> Option<Box<CutState>> {
-        self.0.lock().ok()?.take()
+        self.state.lock().ok()?.take()
     }
 }
 
@@ -301,6 +311,28 @@ impl Edits {
         if to.len() > MAX {
             to.remove(0);
         }
+        Self::within(to, MAX_CUT_BYTES);
+    }
+
+    /// The recordings kept across cuts within `most` bytes: the oldest let go, and the edits before it with it (they
+    /// are of the recording it would have put back). The last cut stays.
+    fn within(to: &mut Vec<Edit>, most: usize) {
+        let mut held = 0usize;
+        let mut last = true;
+        for i in (0..to.len()).rev() {
+            let Kept::Cut(c) = &to[i].kept else { continue };
+            held = held.saturating_add(c.bytes);
+            if held > most && !last {
+                // (the rules' and the keys' are of no recording)
+                let mut k = 0;
+                to.retain(|e| {
+                    k += 1;
+                    k > i + 1 || e.generation.is_none()
+                });
+                return;
+            }
+            last = false;
+        }
     }
 
     /// An edit made: kept to undo, what was undone let go. `moving`: a move that goes on (one edit while it does).
@@ -329,6 +361,14 @@ impl Edits {
     /// Everything let go (another recording).
     pub fn clear(&mut self) {
         *self = Edits::default();
+    }
+
+    /// The edits of a recording but the one of `generation` let go (it was read again): they cannot be put back.
+    pub(crate) fn drop_other(&mut self, generation: u64) {
+        let keep = |e: &Edit| e.generation.is_none_or(|g| g == generation);
+        self.undo.retain(keep);
+        self.redo.retain(keep);
+        self.moving = None;
     }
 
     /// The recordings kept across cuts let go (another recording opened: none of them can come back).
@@ -629,5 +669,47 @@ impl Session {
             Some(n) => format!("{verb}: {n}"),
             None => verb.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recordings_kept_across_cuts_stay_within_a_size() {
+        let cut = |bytes: usize| Edit {
+            what: "edit.what.cut",
+            generation: Some(1),
+            kept: Kept::Cut(CutSlot {
+                state: Default::default(),
+                bytes,
+            }),
+        };
+        let hints = |generation: Option<u64>| Edit {
+            what: "edit.what.hints",
+            generation,
+            kept: Kept::Hints(vec![]),
+        };
+        let what = |v: &[Edit]| {
+            let one = |e: &Edit| match &e.kept {
+                Kept::Cut(c) => c.bytes,
+                _ => 0,
+            };
+            v.iter().map(one).collect::<Vec<_>>()
+        };
+        // the second cut from the end is the one too many: it goes, and what was edited before it but what is of no
+        // recording
+        let mut v = vec![cut(5), hints(Some(1)), hints(None), cut(60), hints(Some(2)), cut(50)];
+        Edits::within(&mut v, 100);
+        assert_eq!(what(&v), [0, 0, 50]);
+        assert!(v[0].generation.is_none());
+        // within it, all stay; the last one stays however large
+        let mut v = vec![cut(5), hints(Some(1)), cut(60)];
+        Edits::within(&mut v, 100);
+        assert_eq!(what(&v), [5, 0, 60]);
+        let mut v = vec![hints(Some(1)), cut(500), hints(Some(2))];
+        Edits::within(&mut v, 100);
+        assert_eq!(what(&v), [0, 500, 0]);
     }
 }

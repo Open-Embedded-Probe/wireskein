@@ -1693,10 +1693,58 @@ impl std::fmt::Display for KeyChord {
     }
 }
 
-/// Keys to command ids.
+/// Keys to command ids. Written as what differs from the keys as they start, so that a key a later version gives a
+/// new command reaches the one who changed another.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "KeymapKept", into = "KeymapKept")]
 pub struct Keymap {
     pub bindings: Vec<(KeyChord, CommandId)>,
+}
+
+/// A `Keymap` as it is written: the keys bound otherwise than at the start, and those bound no more. `bindings`: every
+/// key (as versions before wrote it, and "the keys as they were" is given), taken as it is.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct KeymapKept {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bindings: Option<Vec<(KeyChord, CommandId)>>,
+    #[serde(default)]
+    bound: Vec<(KeyChord, CommandId)>,
+    #[serde(default)]
+    freed: Vec<KeyChord>,
+}
+
+impl From<KeymapKept> for Keymap {
+    fn from(k: KeymapKept) -> Keymap {
+        if let Some(bindings) = k.bindings {
+            return Keymap { bindings };
+        }
+        let mut m = Keymap::default();
+        for c in &k.freed {
+            m.unbind(c);
+        }
+        for (c, id) in k.bound {
+            m.bind(c, id);
+        }
+        m
+    }
+}
+
+impl From<Keymap> for KeymapKept {
+    fn from(m: Keymap) -> KeymapKept {
+        let start = Keymap::default();
+        let freed = (start.bindings.iter())
+            .filter(|(c, _)| m.lookup(c).is_none())
+            .map(|(c, _)| c.clone())
+            .collect();
+        let bound = (m.bindings.into_iter())
+            .filter(|(c, id)| start.lookup(c) != Some(id))
+            .collect();
+        KeymapKept {
+            bindings: None,
+            bound,
+            freed,
+        }
+    }
 }
 
 impl Default for Keymap {
@@ -1800,6 +1848,37 @@ pub fn palette(query: &str, lang: Lang, keymap: &Keymap) -> Vec<PaletteEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_written_as_what_differs_from_the_start() {
+        let written = |m: &Keymap| serde_json::to_value(m).unwrap();
+        let read = |v: serde_json::Value| serde_json::from_value::<Keymap>(v).unwrap();
+        let start = Keymap::default();
+        assert_eq!(written(&start), serde_json::json!({"bound": [], "freed": []}));
+        assert_eq!(read(written(&start)), start);
+        // one bound anew, one bound to another command, one bound no more
+        let mut m = Keymap::default();
+        let (new, id) = (
+            KeyChord::parse("Ctrl+Alt+Shift+F9").unwrap(),
+            CommandId("view.fit".into()),
+        );
+        assert!(m.lookup(&new).is_none());
+        let (other, gone) = (m.bindings[0].0.clone(), m.bindings[1].0.clone());
+        m.bind(new.clone(), id.clone());
+        m.bind(other.clone(), id.clone());
+        m.unbind(&gone);
+        let v = written(&m);
+        assert_eq!(v["bound"].as_array().unwrap().len(), 2);
+        assert_eq!(v["freed"].as_array().unwrap().len(), 1);
+        let back = read(v);
+        assert_eq!(back.lookup(&new), Some(&id));
+        assert_eq!(back.lookup(&other), m.lookup(&other));
+        assert!(back.lookup(&gone).is_none());
+        assert_eq!(back.bindings.len(), m.bindings.len());
+        // every key, as a version before wrote it: taken as it is
+        let whole = serde_json::json!({"bindings": [[new, "view.fit"]]});
+        assert_eq!(read(whole).bindings.len(), 1);
+    }
 
     #[test]
     fn catalogue_ids_and_keys_unique() {

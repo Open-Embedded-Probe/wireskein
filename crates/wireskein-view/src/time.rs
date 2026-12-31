@@ -72,24 +72,34 @@ impl TimeAxis {
         } else if self.offset_s != 0.0 {
             fmt_clock(self.secs(t))
         } else {
-            fmt_time(self.secs(t))
+            fmt_time_to(self.secs(t), 1.0 / self.tick_hz)
         }
     }
     /// A length of `ticks` as text.
     pub fn duration(&self, ticks: f64) -> String {
-        fmt_time(ticks / self.tick_hz)
+        fmt_time_to(ticks / self.tick_hz, 1.0 / self.tick_hz)
     }
 }
 
 /// Seconds as text in the unit that fits (s, ms, µs, ns).
 pub fn fmt_time(s: f64) -> String {
+    fmt_time_to(s, 1e-6)
+}
+
+/// The same with the digits that tell one tick (`tick` seconds) from the next, to the ns: two edges a tick apart, far
+/// from 0, read apart.
+pub fn fmt_time_to(s: f64, tick: f64) -> String {
     let a = s.abs();
+    let digits = |unit: f64, least: usize, most: usize| {
+        // (1e-8 is eight digits, whatever its logarithm is rounded to)
+        ((unit / tick).log10() - 1e-9).ceil().clamp(least as f64, most as f64) as usize
+    };
     if a == 0.0 {
         "0 s".into()
     } else if a >= 1.0 {
-        format!("{s:.6} s")
+        format!("{s:.*} s", digits(1.0, 6, 9))
     } else if a >= 1e-3 {
-        format!("{:.4} ms", s * 1e3)
+        format!("{:.*} ms", digits(1e-3, 4, 6), s * 1e3)
     } else if a >= 1e-6 {
         format!("{:.4} µs", s * 1e6)
     } else {
@@ -323,6 +333,15 @@ mod tests {
         assert_eq!(nice_step(1.0), 1.0);
         assert_eq!(nice_step(1.2e-6), 2e-6);
         assert_eq!(fmt_time(1.5e-6), "1.5000 µs");
+        // to a tick: 100 MHz, 24 MHz, 1 MHz, a tick a ms, and no finer than the ns
+        assert_eq!(fmt_time_to(1.234_567_89, 1e-8), "1.23456789 s");
+        assert_eq!(fmt_time_to(12.345_67e-3, 1e-8), "12.34567 ms");
+        assert_eq!(fmt_time_to(1.0, 1.0 / 24e6), "1.00000000 s");
+        assert_eq!(fmt_time_to(1.5, 1e-6), "1.500000 s");
+        assert_eq!(fmt_time_to(0.25, 1e-3), "250.0000 ms");
+        assert_eq!(fmt_time_to(2.0, 1e-12), "2.000000000 s");
+        let far = TimeAxis::new(100e6);
+        assert_ne!(far.label(123_456_789.0), far.label(123_456_790.0));
         assert_eq!(fmt_freq(100e3), "100.0000 kHz");
         assert_eq!(fmt_ruler(2e-3, 1e-3, 2e-3), "2 ms");
         // the step's own unit while its numbers are short, one for the whole ruler

@@ -713,6 +713,13 @@ fn a_note_undone_by_a_withdrawal_and_a_key_bound_undone() {
     let again = open_path(&path);
     assert_eq!(withdrawn(&again.doc.as_ref().unwrap().notes), withdrawn(&n));
 
+    // the file read again: its edits before cannot be put back, and are not offered
+    s.ask_unsaved = false;
+    s.apply(Command::AddMarker { t: Some(5), name: None }).unwrap();
+    assert_eq!(s.undo_name(), Some("Add a marker"));
+    s.apply(Command::Reload).unwrap();
+    assert_eq!(s.undo_name(), None);
+
     // a key bound and unbound, undone and done again
     let k = wireskein_view::KeyChord::parse("Shift+N").unwrap();
     let before = s.keymap.clone();

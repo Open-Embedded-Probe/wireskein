@@ -271,7 +271,7 @@ impl Session {
             Some(d) => {
                 let n = d.n_own_lines() + d.analog.len();
                 [
-                    self.axis().duration((d.bounds().1 - d.bounds().0) as f64),
+                    crate::range::brief(&self.axis().duration((d.bounds().1 - d.bounds().0) as f64)),
                     crate::summary::fmt_rate(d.tick_hz),
                     fill(t("rl.channels"), &[("n", n.to_string())]),
                 ]

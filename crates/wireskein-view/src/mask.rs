@@ -557,6 +557,9 @@ impl Session {
         if !again {
             // another recording's: its edits are not undone here
             self.edits.clear();
+        } else {
+            // the same file read again: what was edited of it as it was before cannot be put back into it
+            self.edits.drop_other(doc.generation);
         }
         if !again && let Some(f) = doc.view_mask.as_ref().and_then(MaskFile::from_value) {
             f.apply(&mut self.persist.mask);

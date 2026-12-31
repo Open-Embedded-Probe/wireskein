@@ -449,7 +449,8 @@ fn the_analysis_exported_as_analyze_writes_it() {
     assert_eq!(what, ExportWhat::Analysis);
     let d2: serde_json::Value = serde_json::from_str(&t).unwrap();
     assert_eq!(d2["parts"], doc["parts"]);
-    // a made-up recording has none
+    // a made-up recording has none (the hint not saved let go without a question)
+    s.ask_unsaved = false;
     s.apply(Command::OpenSynth {
         changes: 10_000,
         lines: 2,

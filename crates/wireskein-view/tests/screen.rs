@@ -351,7 +351,7 @@ fn the_ribbon_the_tables_and_the_line_of_results_follow_what_is_read() {
     let line = s.result_line();
     assert_eq!(line.buses.len(), 4);
     assert!(
-        line.facts.contains("100.0000 ms") && line.facts.contains("8 channels"),
+        line.facts.starts_with("100 ms · ") && line.facts.contains("8 channels"),
         "{}",
         line.facts
     );
