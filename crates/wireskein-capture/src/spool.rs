@@ -263,6 +263,8 @@ pub struct Spool {
     /// the stretches [from, to) of the stream the reader dropped on the host (its spool behind, `Flow::spool_full`),
     /// joined where they follow on: a skipped position in one of them is the host's loss, not the probe's
     host_dropped: Vec<(u64, u64)>,
+    /// why a position is skipped that is not in them
+    gap: String,
 }
 
 /// The pending run a spool's worker puts together as soon as it has this much, without waiting for the reader's
@@ -427,7 +429,15 @@ impl Spool {
             live_stream: false,
             to_split: vec![],
             host_dropped: vec![],
+            gap: crate::tally::PROBE_DROPPED.into(),
         }
+    }
+
+    /// Its gaps are `device`'s ("the PPK2"), one that sends as it takes and keeps nothing for a computer that is late,
+    /// not a probe's that had no room to send.
+    pub fn of_device(mut self, device: &str) -> Spool {
+        self.gap = crate::tally::lost_on_the_way(device);
+        self
     }
 
     /// Whether a part opened now is written as it comes and made into its lines' bits at the end (oep-client-python's
@@ -565,13 +575,19 @@ impl Spool {
     }
 
     /// Why a stretch of `skipped` bytes went missing, `host` of them dropped on the host.
-    fn skip_reason(skipped: u64, host: u64) -> String {
+    fn skip_reason(&self, skipped: u64, host: u64) -> String {
         if host == 0 {
-            "the probe dropped a segment (no room to send)".into()
+            self.gap.clone()
         } else if host >= skipped {
             format!(
                 "the host dropped {host} bytes: its spool stayed behind the stream (the disk wrote slower than the \
                  stream came) and the reader went on without it"
+            )
+        } else if self.gap != crate::tally::PROBE_DROPPED {
+            format!(
+                "the host dropped {host} of {skipped} bytes (its spool behind the stream: the disk wrote slower than \
+                 it came); of the rest, {}",
+                self.gap
             )
         } else {
             format!(
@@ -591,16 +607,20 @@ impl Spool {
             None if self.parts.is_empty() && self.cur.is_none() => {
                 if p0 != 0 {
                     if self.stop_on_loss {
+                        let why = if self.gap == crate::tally::PROBE_DROPPED {
+                            format!("the probe dropped the stream's first {p0} bytes before any arrived")
+                        } else {
+                            crate::tally::first_gone(&self.gap, p0)
+                        };
                         return Err(Error::Runtime(format!(
-                            "the probe dropped the stream's first {p0} bytes before any arrived: nothing to keep (a \
-                             lower --rate or fewer channels, or --on-loss continue)"
+                            "{why}: nothing to keep (a lower --rate or fewer channels, or --on-loss continue)"
                         )));
                     }
                     let host = self.host_dropped_in(0, p0);
                     let why = if host > 0 {
-                        Spool::skip_reason(p0, host)
+                        self.skip_reason(p0, host)
                     } else {
-                        format!("the probe dropped the first {p0} bytes (no room to send)")
+                        crate::tally::first_gone(&self.gap, p0)
                     };
                     self.lost.push(Loss::new(-1, why, false));
                 }
@@ -619,7 +639,7 @@ impl Spool {
                 self.apply(out)?;
                 let mut l = Loss::new(
                     self.parts.len() as i64 - 1,
-                    Spool::skip_reason(p0.saturating_sub(from), host),
+                    self.skip_reason(p0.saturating_sub(from), host),
                     self.stop_on_loss,
                 );
                 if self.gate.is_none() {

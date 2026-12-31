@@ -46,7 +46,7 @@ impl Maker for Keysight {
         Ok(l.number(":OPERegister:CONDition?")? as u64 & RUNS == 0)
     }
 
-    fn ready(&self, l: &mut Link) -> Result<()> {
+    fn readable(&self, l: &mut Link) -> Result<()> {
         // what its memory is given out in, by its manual
         let mode = l.ask(":TIMebase:MODE?")?;
         if !mode.to_ascii_uppercase().starts_with("MAIN") {
@@ -60,6 +60,10 @@ impl Maker for Keysight {
                 "the scope's acquisition is peak detect, two values a sample: set it to normal there".into(),
             ));
         }
+        Ok(())
+    }
+
+    fn ready(&self, l: &mut Link) -> Result<()> {
         for c in [
             ":WAVeform:POINts:MODE RAW",
             ":WAVeform:FORMat BYTE",

@@ -17,6 +17,24 @@ use std::path::Path;
 /// The version of the tally's document.
 pub const TALLY_VERSION: u64 = 1;
 
+/// Why a stream has a gap that is not the host's: an OEP probe's, and any device's that says no other.
+pub(crate) const PROBE_DROPPED: &str = "the probe dropped a segment (no room to send)";
+
+/// The same of a device that sends as it takes and keeps nothing for a computer that is late (`device`: as a message
+/// names it).
+pub(crate) fn lost_on_the_way(device: &str) -> String {
+    format!("samples from {device} were lost on the way (the computer or its USB was behind)")
+}
+
+/// Why the first `p0` bytes of a stream never came.
+pub(crate) fn first_gone(gap: &str, p0: u64) -> String {
+    if gap == PROBE_DROPPED {
+        format!("the probe dropped the first {p0} bytes (no room to send)")
+    } else {
+        format!("{gap}: its first {p0} bytes")
+    }
+}
+
 /// A stream's pushes counted by position: the bytes, the runs, the stretches with no gap inside, the losses.
 #[derive(Debug, Clone)]
 pub struct Tally {
@@ -32,6 +50,8 @@ pub struct Tally {
     stretches: i64,
     lost: Vec<Loss>,
     stopped: bool,
+    /// why a position is skipped
+    gap: String,
 }
 
 impl Tally {
@@ -48,7 +68,14 @@ impl Tally {
             stretches: 0,
             lost: vec![],
             stopped: false,
+            gap: PROBE_DROPPED.into(),
         }
+    }
+
+    /// Its gaps are `device`'s, which is no probe (`Spool::of_device`).
+    pub fn of_device(mut self, device: &str) -> Tally {
+        self.gap = lost_on_the_way(device);
+        self
     }
 
     /// `n` bytes in ticks (None: no fixed width).
@@ -83,18 +110,14 @@ impl Tally {
         }
         match self.at {
             None if p0 > 0 => {
-                self.lose(
-                    0,
-                    Some(p0),
-                    format!("the probe dropped the first {p0} bytes (no room to send)"),
-                );
+                self.lose(0, Some(p0), first_gone(&self.gap, p0));
                 if self.stopped {
                     return;
                 }
             }
             Some(a) if p0 > a => {
                 // as a spool says it (`Spool::run`): the same losses as a recording of the stream
-                self.lose(a, Some(p0), "the probe dropped a segment (no room to send)".into());
+                self.lose(a, Some(p0), self.gap.clone());
                 if self.stopped {
                     return;
                 }

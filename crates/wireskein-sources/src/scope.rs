@@ -54,7 +54,12 @@ trait Maker: Sync {
     fn unseen(&self) -> Option<&'static str> {
         None
     }
-    /// What is said once before its lines are read, and what of its settings they cannot be read with.
+    /// What of its settings its memory cannot be read with: asked before a trigger is waited for, and again before
+    /// its lines are read.
+    fn readable(&self, _l: &mut Link) -> Result<()> {
+        Ok(())
+    }
+    /// What is said once before its lines are read.
     fn ready(&self, _l: &mut Link) -> Result<()> {
         Ok(())
     }
@@ -612,9 +617,13 @@ impl Device for ScopeDevice {
         let s = self.state(&mut l)?;
         self.allows(req, &s)?;
         let (rate, own) = self.own(&s)?;
+        if !self.at.held {
+            self.maker.readable(&mut l)?;
+        }
         let ran = self.acquire(&mut l, own as f64 / rate, req, ctl)?;
         // (the memory may be as long as the trigger left it: asked again)
         let s = if self.at.held { s } else { self.state(&mut l)? };
+        self.maker.readable(&mut l)?;
         self.maker.ready(&mut l)?;
         let points = |id: &str| {
             let of = if id.starts_with('D') { s.logic } else { s.analog };

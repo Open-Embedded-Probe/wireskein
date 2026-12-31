@@ -327,7 +327,7 @@ impl Maker for Hantek {
     fn stopped(&self, l: &mut Link) -> Result<bool> {
         Ok(l.ask(":TRIGger:STATus?")?.eq_ignore_ascii_case("stop"))
     }
-    fn ready(&self, l: &mut Link) -> Result<()> {
+    fn readable(&self, l: &mut Link) -> Result<()> {
         let no = |what: &str| Err(Error::Value(format!("the scope is set to {what}")));
         // (the HRDO2000's guide names it without saying what it answers)
         let mode = match self.hrdo {

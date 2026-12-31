@@ -983,7 +983,7 @@ impl Discovery {
         let flow = Arc::new(Flow::new(Shape::from_env()));
         let (inlet, outlet) = stream::pipe(flow.clone());
         let taker = match dir {
-            None => Taker::Tally(Tally::new(names, Some(width), req.on_loss_stop)),
+            None => Taker::Tally(Tally::new(names, Some(width), req.on_loss_stop).of_device("the device")),
             Some(d) => Taker::Spool(
                 SpoolWorker::start_with(
                     Spool::new(
@@ -996,7 +996,8 @@ impl Discovery {
                         },
                         req.on_loss_stop,
                         Some(d),
-                    ),
+                    )
+                    .of_device("the device"),
                     flow.clone(),
                 )
                 // nothing dropped here: a host behind is late for the device, whose library says so

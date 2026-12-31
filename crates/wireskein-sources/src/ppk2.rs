@@ -462,7 +462,7 @@ impl Kit {
         let flow = Arc::new(Flow::new(Shape::from_env()));
         let (inlet, outlet) = stream::pipe(flow.clone());
         let taker = match dir {
-            None => Taker::Tally(Tally::new(names, Some(8), req.on_loss_stop)),
+            None => Taker::Tally(Tally::new(names, Some(8), req.on_loss_stop).of_device("the PPK2")),
             Some(d) => Taker::Spool(
                 SpoolWorker::start_with(
                     Spool::new(
@@ -475,7 +475,8 @@ impl Kit {
                         },
                         req.on_loss_stop,
                         Some(d),
-                    ),
+                    )
+                    .of_device("the PPK2"),
                     flow.clone(),
                 )
                 // nothing dropped here: a host behind is late for the device, whose count tells what it lost

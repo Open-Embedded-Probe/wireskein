@@ -151,6 +151,13 @@ fn a_loss_is_told_by_the_count_and_each_part_has_its_own_current() {
     assert_eq!(said[2].0 + said[2].1 as i64, 3500);
     assert!((2511..2515).contains(&said[2].0), "{said:?}");
     assert_eq!(a.lost.len(), 2);
+    assert!(
+        a.lost
+            .iter()
+            .all(|l| l.reason.starts_with("samples from the PPK2 were lost")),
+        "{:?}",
+        a.lost
+    );
     for p in parts {
         let (c, v) = current(p);
         assert_eq!((c.n, c.t0), (p.samples.unwrap(), Ratio::int(0)));

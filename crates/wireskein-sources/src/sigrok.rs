@@ -1335,6 +1335,12 @@ pub(crate) const LINK_LOST: &str = "the device's USB connection was lost; ";
 /// How long a stream asked to stop may take: by its key, then by an interrupt, seconds (then killed).
 const STOP_S: (f64, f64) = (2.0, 4.0);
 
+/// How long a stream that runs may give nothing before it is taken as stopped by itself, seconds: the timeout, and
+/// what 1 MiB of its samples takes (written in lots, few a minute at a low rate).
+fn quiet_s(req: &Request, width: usize) -> f64 {
+    req.timeout_s.max(5.0) + (1u64 << 20) as f64 / (req.rate_hz.max(1) as f64 * (width / 8) as f64)
+}
+
 impl SigrokDevice {
     /// The bytes a sample takes in this device's logic data with these lines (an FX2: 2 with a line past D7), which
     /// raw samples do not say: a short capture's .sr does.
@@ -1446,14 +1452,20 @@ impl SigrokDevice {
         };
         let begun = Arc::new(AtomicBool::new(false));
         let begun_in = begun.clone();
+        // since when more of a stream that runs is waited for (not while the host is behind)
+        let awaited = Arc::new(Mutex::new(None::<Instant>));
+        let awaited_in = awaited.clone();
         let reader = std::thread::spawn(move || {
             let mut at = 0u64;
+            let wait = |since| *awaited_in.lock().unwrap_or_else(|e| e.into_inner()) = since;
             loop {
+                wait((at > 0).then(Instant::now));
                 let mut data = vec![0u8; 256 << 10];
                 let n = match out.read(&mut data) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
+                wait(None);
                 begun_in.store(true, Ordering::SeqCst);
                 data.truncate(n);
                 if !inlet.put(Chunk { at, data }) {
@@ -1462,24 +1474,28 @@ impl SigrokDevice {
                 at += n as u64;
             }
         });
-        // the process: ended when the capture is, or when nothing comes (its trigger, its device)
+        // the process: ended when the capture is, or when nothing comes (its trigger, its device), or no more
         let stop = ctl.stop_flag();
         let wait_s = OPEN_S + req.timeout_s.max(1.0);
+        let quiet_s = quiet_s(req, width);
         let guard = std::thread::spawn(move || {
             let t0 = Instant::now();
             let mut asked: Option<f64> = None;
-            let (mut again, mut late) = (false, false);
+            let (mut again, mut late, mut quiet) = (false, false, false);
             loop {
                 match child.try_wait() {
                     Ok(None) => {}
-                    Ok(Some(s)) => return (s.code(), late),
-                    Err(_) => return (None, late),
+                    Ok(Some(s)) => return (s.code(), late, quiet),
+                    Err(_) => return (None, late, quiet),
                 }
                 let el = t0.elapsed().as_secs_f64();
                 match asked {
                     None => {
                         late = !begun.load(Ordering::SeqCst) && el > wait_s;
-                        if late || stop.load(Ordering::SeqCst) {
+                        let since = *awaited.lock().unwrap_or_else(|e| e.into_inner());
+                        let stop = stop.load(Ordering::SeqCst);
+                        quiet = !stop && since.is_some_and(|t| t.elapsed().as_secs_f64() > quiet_s);
+                        if late || quiet || stop {
                             asked = Some(el);
                             interrupt(&mut child, &mut key);
                         }
@@ -1511,7 +1527,7 @@ impl SigrokDevice {
         }
         drop(outlet);
         let _ = reader.join();
-        let (code, late) = guard.join().unwrap_or((None, false));
+        let (code, late, quiet) = guard.join().unwrap_or((None, false, false));
         let err = err.join().unwrap_or_default();
         talk::note("sigrok", &format!("its messages: {err}"));
         let (got, err) = (got?, err.trim());
@@ -1541,9 +1557,14 @@ impl SigrokDevice {
             let mut l = Loss::new(
                 got.parts.len() as i64 - 1,
                 format!(
-                    "{}{} ended by itself after {samples} samples{}",
+                    "{}{} {} after {samples} samples{}",
                     if link { LINK_LOST } else { "" },
                     self.tool.name,
+                    if quiet {
+                        format!("gave no more in {quiet_s:.0} s and was ended")
+                    } else {
+                        "ended by itself".into()
+                    },
                     if err.is_empty() {
                         String::new()
                     } else {
@@ -2019,6 +2040,21 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         assert_eq!(ctl.ended(), Some(wireskein_capture::room::Full::Memory));
         all(&a);
         a.discard();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // it gives half of it, and then nothing: ended, and said
+        let (dir, mut dev) = stand_in("quiet", 4000, false);
+        q.timeout_s = 1.0;
+        let t = Instant::now();
+        let a = dev.capture(&q, &Ctl::new()).unwrap();
+        assert!((5.0..30.0).contains(&t.elapsed().as_secs_f64()), "{:?}", t.elapsed());
+        assert!(
+            a.lost.len() == 1 && a.lost[0].reason.contains("gave no more in 6 s"),
+            "{:?}",
+            a.lost
+        );
+        a.discard();
+        q.timeout_s = 10.0;
         let _ = std::fs::remove_dir_all(&dir);
 
         // its device gone: it ends by itself

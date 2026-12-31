@@ -174,7 +174,8 @@ impl Scope {
             },
             req.on_loss_stop,
             Some(dir),
-        );
+        )
+        .of_device("the PicoScope");
         let taker = SpoolWorker::start_with(spool, flow.clone());
         let until = Until {
             deadline: None,

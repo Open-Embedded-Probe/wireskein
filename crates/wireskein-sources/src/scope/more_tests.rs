@@ -367,12 +367,17 @@ fn a_setting_its_memory_cannot_be_read_with_is_said() {
         (Of::SiglentX, ("C1:VDIV?", "what"), "no number"),
     ];
     for (of, but, says) in all {
-        let (_, at) = other(Other {
+        let (o, at) = other(Other {
             but: vec![but],
             ..Other::new(of)
         });
         let e = take(&format!("{at}?read=held"), &req(&[], &["CH1"], 100)).unwrap_err();
         assert!(e.to_string().contains(says), "{of:?}: {e}");
+        if of == Of::Keysight {
+            // before a trigger is waited for
+            let e = take(&at, &req(&[], &["CH1"], 100)).unwrap_err();
+            assert!(e.to_string().contains(says) && !o.has(":SINGle"), "{of:?}: {e}");
+        }
     }
 }
 
