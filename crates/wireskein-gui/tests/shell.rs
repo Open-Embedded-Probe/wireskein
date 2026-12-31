@@ -699,6 +699,58 @@ fn files_captured_together_open_in_one_tab() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A long file is read on a thread of its own: the window is drawn meanwhile and says so, a short one asked for after
+/// it opens at once, and what could not be opened with the long one is said once it is read. Stopped, it is not opened.
+#[test]
+fn a_long_file_is_read_while_the_window_is_drawn() {
+    let dir = std::env::temp_dir().join(format!("wsk-long-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        p.to_string_lossy().to_string()
+    };
+    let head = "$timescale 1 us $end\n$var wire 1 a A $end\n$enddefinitions $end\n";
+    let mut long = head.to_string();
+    for i in 0..150_000 {
+        long += &format!("#{}\n{}a\n", i * 10, i % 2);
+    }
+    let (long, short) = (
+        file("long.vcd", &long),
+        file("short.vcd", &format!("{head}#0\n0a\n#5\n1a\n#9\n")),
+    );
+    let notes = file("notes.txt", "hello");
+    let mut h = harness(App::headless(args()), 1366.0, 768.0);
+    h.run_steps(3);
+    h.state_mut().reader = Some(wireskein_view::ahead::Reader::new(std::sync::Arc::new(|| {})));
+    let read = |h: &mut Harness<'static, App>| {
+        let t = std::time::Instant::now();
+        while h.state().reader.as_ref().unwrap().reading().is_some() {
+            assert!(t.elapsed().as_secs() < 60, "still reading");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.run_steps(1);
+        }
+        settle(h);
+    };
+    h.state_mut().open_paths(&[long.clone(), notes]);
+    assert!(h.state().s.doc.is_none());
+    h.state_mut().open_paths(&[short]);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "short.vcd");
+    read(&mut h);
+    assert_eq!(h.state().tabs.len(), 2);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "long.vcd");
+    assert_eq!(h.state().u.reading, None);
+    let (m, error, _) = h.state().u.status.clone().unwrap();
+    assert!(error && m.contains("notes.txt"), "{m}");
+    // stopped before it is read: no tab of it
+    h.state_mut().open_paths(&[long]);
+    h.state_mut().u.stop_reading = true;
+    h.run_steps(3);
+    assert!(h.state().reader.as_ref().unwrap().reading().is_none());
+    assert_eq!(h.state().tabs.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Several files opened at once: each in a tab of its own, and those that do not open are all named with why, on the
 /// start screen when the tab in front is empty and on the status line; one that opens after them hides nothing. A
 /// recent file pressed on the start screen opens at once.

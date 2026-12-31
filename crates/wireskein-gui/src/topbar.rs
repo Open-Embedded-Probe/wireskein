@@ -346,7 +346,7 @@ impl App {
             self.ctx().run(c);
         }
         if let Some(p) = out.open {
-            self.open_path(&p);
+            self.open_paths(&[p]);
         }
         for t in out.panels {
             self.show_tab(t);

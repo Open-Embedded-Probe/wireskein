@@ -84,6 +84,13 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.add_space(10.0);
                 ui.heading(tr(cx, "start.title"));
                 ui.add_space(6.0);
+                if let Some(name) = &cx.u.reading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(tr(cx, "status.reading").replace("{name}", name));
+                    });
+                    ui.add_space(6.0);
+                }
                 if let Some(why) = &cx.t.not_opened {
                     ui.add(egui::Label::new(RichText::new(why).color(pal.alert)).wrap());
                     ui.add_space(6.0);

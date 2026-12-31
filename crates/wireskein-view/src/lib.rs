@@ -34,6 +34,8 @@
 // the capture settings' one `json!` (`start::setup_view`) is deeper than serde_json's macro goes by default
 #![recursion_limit = "256"]
 
+#[cfg(feature = "native")]
+pub mod ahead;
 pub mod analog;
 pub mod analysis;
 pub mod analysis_export;

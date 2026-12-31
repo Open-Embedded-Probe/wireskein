@@ -487,6 +487,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("status.connected", "{device}", "{device} 接続中"),
     ("status.no_device", "No device open", "デバイス未接続"),
     ("status.analysed", "Analyzed", "解析 完了"),
+    ("status.reading", "Reading {name}", "{name} を読み込み中"),
+    (
+        "status.reading_stop",
+        "Stop reading; it is not opened",
+        "読み込みを中止（開きません）",
+    ),
     (
         "status.jobs_tip",
         "Show the background work",

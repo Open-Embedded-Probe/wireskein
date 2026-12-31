@@ -305,6 +305,9 @@ pub struct Session {
     /// again until it changes again
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
     disk_kept: Option<crate::document::DiskStamp>,
+    /// recordings read before they are opened (`read_ahead`)
+    #[cfg(feature = "native")]
+    ahead: Vec<crate::ahead::Ahead>,
     /// the recording open read again by itself when its file changes on its disk (`watch_disk`;
     /// `Command::SetAutoReload`): what is unsaved asked about first
     pub auto_reload: bool,
@@ -463,6 +466,8 @@ impl Session {
             diff_pairs: vec![],
             difference: None,
             disk_kept: None,
+            #[cfg(feature = "native")]
+            ahead: vec![],
             auto_reload: false,
             auto_tried: None,
             capture: Default::default(),
@@ -5687,10 +5692,21 @@ impl Session {
         Document::from_bytes(name, bytes.clone(), part)
             .map_err(|e| crate::document::unread(name, wireskein_io::not_read(&bytes), &e, self.lang))
     }
+    /// Recordings read on a thread of the frontend's (`ahead::Reader`), for the commands that open those files next;
+    /// the ones given before and not opened are let go.
+    #[cfg(feature = "native")]
+    pub fn read_ahead(&mut self, read: Vec<crate::ahead::Ahead>) {
+        self.ahead = read;
+    }
+
     /// The same for a file on disk.
     #[cfg(feature = "native")]
-    fn recording_at(&self, path: &std::path::Path, part: usize) -> Result<Document, String> {
-        Document::open_path(path, part).map_err(|e| {
+    fn recording_at(&mut self, path: &std::path::Path, part: usize) -> Result<Document, String> {
+        // the one read ahead, unless its file changed since
+        let ahead = self.ahead.iter().position(|a| a.path == path && a.part == part);
+        let read = ahead.map(|i| self.ahead.swap_remove(i).read);
+        let read = read.filter(|r| r.as_ref().map_or(true, |d| !d.disk_changed()));
+        read.unwrap_or_else(|| Document::open_path(path, part)).map_err(|e| {
             let name = path.file_name().map_or(path.to_string_lossy(), |n| n.to_string_lossy());
             let e = e.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&e);
             crate::document::unread(&name, wireskein_io::not_read_at(path), e, self.lang)

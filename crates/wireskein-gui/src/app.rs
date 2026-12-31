@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use wireskein_view::ahead::{self, Opened};
 use wireskein_view::automation::AutoCmd;
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
@@ -265,6 +266,9 @@ pub struct Ui {
     pub perf: Perf,
     pub actions: Vec<UiAction>,
     pub recent: Vec<String>,
+    /// the files being read before they are opened (`App::take_read`), and the reading stopped by the user
+    pub reading: Option<String>,
+    pub stop_reading: bool,
     /// OS file dialogs (off in tests and the bench)
     pub dialogs: bool,
     pub bench_running: bool,
@@ -591,6 +595,13 @@ pub struct App {
     pub(crate) shared_synced: HashMap<u64, crate::tabs::Shared>,
     /// a recording asked to be opened from a tab's own window (opened by the main window)
     pub(crate) open_later: Vec<String>,
+    /// long files read on a thread of their own before they are opened (None: read as they are opened; the tests,
+    /// the bench and --shot, which time and wait for the opening itself)
+    pub reader: Option<ahead::Reader>,
+    /// what was read of the one being opened now, and when it was asked for (`take_read`)
+    read: Option<(Instant, Vec<ahead::Ahead>)>,
+    /// why some of those asked for together were not opened, until the last of them is read
+    unread: Vec<String>,
     /// files a later start of the app or the OS asked to open (`single`): each opened in a tab, the app brought to
     /// the front
     pub inbox: Option<crate::single::Inbox>,
@@ -805,6 +816,10 @@ impl App {
         let mut dock = dock.unwrap_or_else(|| crate::shell::to_dock(&s, &shell, &sizes, args.size.0));
         adopt(&mut dock, &mut s);
         let bench = args.bench.clone().map(crate::bench::Bench::new);
+        let reader = (threads && bench.is_none() && args.shot.is_none()).then(|| {
+            let ctx = ctx.clone();
+            ahead::Reader::new(Arc::new(move || ctx.request_repaint()))
+        });
         let u = Ui {
             pal: theme::pal(dark),
             font,
@@ -815,6 +830,8 @@ impl App {
             perf: Perf::default(),
             actions: vec![],
             recent: config.recent.clone(),
+            reading: None,
+            stop_reading: false,
             dialogs: true,
             settings: Default::default(),
             bench_running: bench.is_some(),
@@ -892,6 +909,9 @@ impl App {
             swaps: 0,
             shared_synced: HashMap::new(),
             open_later: vec![],
+            reader,
+            read: None,
+            unread: vec![],
             inbox: None,
             tab_window_asks: vec![],
             title: String::new(),
@@ -947,18 +967,78 @@ impl App {
                 Err(e) => why.push(e),
             }
         }
-        for f in joined(files) {
-            match f {
-                Opened::Path(p) => self.open_path(&p),
-                Opened::Set(all) => self.open_set(&all),
-                // (what a shot's files make is no file: it has no place to be saved back to)
-                Opened::Made { name, text } => {
-                    let bytes = text.into_bytes();
-                    self.open_with(Command::OpenBytes { name, bytes, part: 0 }, None);
+        // long ones are read on a thread of their own, the window drawn meanwhile (`take_read` opens them)
+        if let Some(r) = self.reader.as_mut()
+            && ahead::bytes_of(&files) >= ahead::LONG
+        {
+            self.unread.extend(why);
+            r.ask(files, self.args.part);
+            return;
+        }
+        for f in ahead::joined(files) {
+            why.extend(self.open_one(f));
+        }
+        self.say_unopened(why);
+    }
+
+    /// One of the files asked for opened; why it was not.
+    fn open_one(&mut self, what: Opened) -> Option<String> {
+        match what {
+            Opened::Path(p) => self.open_path(&p),
+            Opened::Set(all) => self.open_set(&all),
+            // (what a shot's files make is no file: it has no place to be saved back to)
+            Opened::Made { name, text } => {
+                let bytes = text.into_bytes();
+                self.open_with(Command::OpenBytes { name, bytes, part: 0 }, None);
+            }
+        }
+        self.t.not_opened.take()
+    }
+
+    /// The files read ahead opened as they come, each in a tab of its own; the ones that could not be said at the end.
+    fn take_read(&mut self) {
+        if std::mem::take(&mut self.u.stop_reading)
+            && let Some(r) = self.reader.as_mut()
+        {
+            r.stop();
+            let why = std::mem::take(&mut self.unread);
+            self.say_unopened(why);
+        }
+        while let Some(got) = self.reader.as_mut().and_then(|r| r.pump()) {
+            match got {
+                ahead::Got::Read {
+                    what,
+                    read,
+                    part,
+                    since,
+                } => {
+                    let keep = std::mem::replace(&mut self.args.part, part);
+                    self.read = Some((since, read));
+                    let why = self.open_one(what);
+                    self.unread.extend(why);
+                    self.read = None;
+                    self.s.read_ahead(vec![]);
+                    self.args.part = keep;
+                }
+                ahead::Got::End => {
+                    let why = std::mem::take(&mut self.unread);
+                    self.say_unopened(why);
                 }
             }
-            why.extend(self.t.not_opened.take());
         }
+        self.u.reading = self.reader.as_ref().and_then(|r| r.reading()).map(|files| {
+            let name = |f: &String| {
+                let p = std::path::Path::new(f);
+                p.file_name().map_or(f.clone(), |n| n.to_string_lossy().into())
+            };
+            let names: Vec<String> = files.iter().take(3).map(name).collect();
+            let more = if files.len() > names.len() { ", …" } else { "" };
+            names.join(", ") + more
+        });
+    }
+
+    /// Those of the files asked for that did not open, all said together.
+    fn say_unopened(&mut self, why: Vec<String>) {
         if why.is_empty() {
             return;
         }
@@ -990,9 +1070,7 @@ impl App {
 
     /// A path opened: a run (a directory, or its run.json) or a recording.
     pub fn open_path(&mut self, p: &str) {
-        let path = std::path::Path::new(p);
-        let run = path.is_dir() || path.file_name().is_some_and(|n| n == "run.json");
-        let cmd = if run {
+        let cmd = if ahead::is_run(std::path::Path::new(p)) {
             Command::OpenRun {
                 path: p.into(),
                 capture: None,
@@ -1013,7 +1091,9 @@ impl App {
         }
         self.keep_channels();
         self.t.not_opened = None;
-        let t = Instant::now();
+        // (one read ahead: since it was asked for)
+        let (t, read) = self.read.take().unwrap_or((Instant::now(), vec![]));
+        self.s.read_ahead(read);
         let ok = Ctx {
             s: &mut self.s,
             u: &mut self.u,
@@ -1590,6 +1670,7 @@ impl App {
             }
         }
         let ctx = ctx.clone();
+        self.take_read();
         // background work, every tab's (the one in front first)
         let front = self.active_key();
         let mut workers = self.workers.take();
@@ -2125,6 +2206,13 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, cx: &mut Ctx) {
         if !live.is_empty() && ui.small_button("×").on_hover_text(t("ui.cancel")).clicked() {
             let _ = cx.s.apply(Command::CancelAllJobs);
         }
+        if let Some(name) = &cx.u.reading {
+            ui.spinner();
+            ui.label(small(t("status.reading").replace("{name}", name), pal.text));
+            if ui.small_button("×").on_hover_text(t("status.reading_stop")).clicked() {
+                cx.u.stop_reading = true;
+            }
+        }
         if let Some(p) = cx.s.capture.progress()
             && cx.s.capture.capturing()
         {
@@ -2236,69 +2324,6 @@ pub(crate) fn keys(ui: &egui::Ui, cx: &mut Ctx) -> bool {
         }
     }
     bound
-}
-
-/// What is opened in a tab: a file, or the CSV made of a shot's files.
-enum Opened {
-    Path(String),
-    /// those captured together, the one the others are aligned to first (`wireskein_io::alignment::sets`)
-    Set(Vec<String>),
-    Made {
-        name: String,
-        text: String,
-    },
-}
-
-/// The files to open, those of one shot that are a channel each (an oscilloscope's CSVs) made one: a bus on two of
-/// them cannot be read apart.
-fn joined(files: Vec<String>) -> Vec<Opened> {
-    let is_csv = |f: &String| {
-        let f = f.to_lowercase();
-        [".csv", ".isf", ".trc", ".bin"].iter().any(|x| f.ends_with(x))
-    };
-    if files.iter().filter(|f| is_csv(f)).count() < 2 {
-        return captured_together(files);
-    }
-    // (one that cannot be read is said so as it is opened)
-    let bytes: Vec<Vec<u8>> = (files.iter())
-        .map(|f| {
-            if is_csv(f) {
-                std::fs::read(f).unwrap_or_default()
-            } else {
-                vec![]
-            }
-        })
-        .collect();
-    let all: Vec<(&str, &[u8])> = files
-        .iter()
-        .zip(&bytes)
-        .map(|(f, b)| (f.as_str(), b.as_slice()))
-        .collect();
-    let (mut out, mut rest) = (vec![], vec![]);
-    for (of, made) in wireskein_io::joined::together(&all) {
-        match made {
-            Some((name, text)) => out.push(Opened::Made { name, text }),
-            None => rest.extend(of.into_iter().map(|i| files[i].clone())),
-        }
-    }
-    out.extend(captured_together(rest));
-    out
-}
-
-/// The same, those captured at the same time (each holds its alignment to the first of them) made one.
-fn captured_together(files: Vec<String>) -> Vec<Opened> {
-    if files.len() < 2 {
-        return files.into_iter().map(Opened::Path).collect();
-    }
-    let laid: Vec<_> = (files.iter())
-        .map(|f| wireskein_io::alignment::laid(std::path::Path::new(f)))
-        .collect();
-    let sets = wireskein_io::alignment::sets(&laid).into_iter();
-    sets.map(|of| match of[..] {
-        [one] => Opened::Path(files[one].clone()),
-        _ => Opened::Set(of.iter().map(|&i| files[i].clone()).collect()),
-    })
-    .collect()
 }
 
 /// The recordings a folder may hold to be opened all at once, each in a tab (the web's runs.ts).
