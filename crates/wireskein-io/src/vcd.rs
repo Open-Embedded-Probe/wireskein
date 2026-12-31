@@ -391,6 +391,7 @@ pub fn read(text: &str) -> Result<Capture, String> {
             }
         }
     }
+    let lost = crate::sr::lost_of(&extra);
     let mut meta: Map<String, Value> = extra["meta"].as_object().cloned().unwrap_or_default();
     if xz > 0 {
         meta.insert("vcd_x_or_z".into(), json!(xz));
@@ -402,8 +403,8 @@ pub fn read(text: &str) -> Result<Capture, String> {
         kind: Kind::Vcd,
         tick_hz,
         id: extra["id"].as_str().map(String::from),
-        complete: true,
-        lost: vec![],
+        complete: lost.is_empty(),
+        lost,
         layout: "timeline".into(),
         n_parts: 1,
         meta: meta.clone(),

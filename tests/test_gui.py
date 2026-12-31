@@ -43,7 +43,7 @@ def get(gui, path, host=None, cookie=None):
 
 
 def cookie(gui):
-    return f"wireskein_token={gui.token}"
+    return f"{gui.cookie}={gui.token}"
 
 
 def test_token_is_required_and_becomes_a_cookie(served):
@@ -53,7 +53,9 @@ def test_token_is_required_and_becomes_a_cookie(served):
     assert status == 303 and headers["Location"] == "/?file=%2Ffiles%2Fa.wireskein"
     assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
     assert get(gui, "/", cookie=cookie(gui))[0] == 200
-    assert get(gui, "/", cookie="wireskein_token=wrong")[0] == 403
+    assert get(gui, "/", cookie=f"{gui.cookie}=wrong")[0] == 403
+    # (an earlier server's cookie, on the same port: the URL printed opens all the same)
+    assert get(gui, f"/?token={gui.token}", cookie=f"{gui.cookie}=wrong")[0] == 303
 
 
 def test_only_localhost_hosts(served):
@@ -280,7 +282,7 @@ def test_the_token_in_the_url_does_not_write(served, tmp_path):
                     cookie_=False)
     assert status == 403 and p.read_bytes() == before
     assert api(gui, "PUT", "/api/file?path=/files/a.wireskein", with_marker(p, tmp_path),
-               headers={"Cookie": "wireskein_token=wrong"}, cookie_=False)[0] == 403
+               headers={"Cookie": f"{gui.cookie}=wrong"}, cookie_=False)[0] == 403
 
 
 @pytest.mark.parametrize("target", ["/files/../secret.wireskein", "/files/%2e%2e/secret.wireskein",

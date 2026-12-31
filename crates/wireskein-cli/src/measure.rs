@@ -46,10 +46,9 @@ pub fn measure(args: &[String]) -> ExitCode {
     let [file] = a.pos.as_slice() else {
         return usage_error("measure", "give FILE or RUN_DIR (one)");
     };
-    let part = match a.get("--part").map(|v| v.parse::<usize>()) {
-        None => 0,
-        Some(Ok(k)) => k,
-        Some(Err(_)) => return usage_error("measure", "argument --part: invalid int value"),
+    let part = match crate::part_of(&a, "measure") {
+        Ok(k) => k.unwrap_or(0),
+        Err(code) => return code,
     };
     let mut secs = [None, None];
     for (k, opt) in ["--from", "--to"].iter().enumerate() {

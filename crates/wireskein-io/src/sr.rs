@@ -13,6 +13,24 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
 pub const EXTRA: &str = "wireskein/sr-extra.json";
+
+/// What the capture lost, as WireSkein left it in another format's file (`extra`: its own data there): the capture is
+/// a failed one still (wireskein-format §3.4).
+pub(crate) fn lost_of(extra: &Value) -> Vec<Value> {
+    let kept = extra["lost"].as_array().or_else(|| extra["meta"]["lost"].as_array());
+    let mut lost: Vec<Value> = kept.into_iter().flatten().filter(|x| x.is_object()).cloned().collect();
+    for x in &mut lost {
+        // (one part is all there is in it)
+        x["after_part"] = json!(x["after_part"].as_i64().unwrap_or(-1).clamp(-1, 0));
+        if !x["reason"].is_string() {
+            x["reason"] = json!("lost");
+        }
+    }
+    if lost.is_empty() && extra["meta"]["complete"] == json!(false) {
+        lost.push(json!({"after_part": -1, "stopped": false, "reason": "of a capture that lost data"}));
+    }
+    lost
+}
 const BLOCK: usize = 1 << 20; // samples read at a time
 
 /// The metadata's sections (each line stands alone: sigrok 0.2 indented a probe's trigger on a line of its own).
@@ -373,14 +391,15 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         };
         traces.push(trace);
     }
+    let lost = lost_of(&extra);
     // no logic: as long as the longest analog channel
     let n_ticks = if n_ticks > 0 { n_ticks } else { longest };
     crate::sound::sound(Capture {
         kind: Kind::Sr,
         tick_hz,
         id: extra["id"].as_str().map(String::from),
-        complete: true,
-        lost: vec![],
+        complete: lost.is_empty(),
+        lost,
         layout: "timeline".into(),
         n_parts: 1,
         meta: meta.clone(),

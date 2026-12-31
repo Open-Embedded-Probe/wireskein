@@ -56,6 +56,9 @@ class Recorder:
     def __init__(self, out: str | Path, **meta):
         self.dir = Path(out)
         self.dir.mkdir(parents=True, exist_ok=True)
+        # (an earlier run's here, put aside: a run that ends before its close() is not judged by it)
+        if (old := self.dir / "run.json").exists():
+            old.replace(self.dir / "run.json.old")
         self.started_ns = time.monotonic_ns()
         self.doc = {"format": FORMAT, "meta": meta, "log": [], "captures": [], "expect": {}}
         self.path: list[str] = []

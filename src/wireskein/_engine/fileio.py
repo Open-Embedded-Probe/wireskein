@@ -285,7 +285,7 @@ def save(path: str | Path, cap: Capture, **meta) -> Path:
                      capture_id=cap.meta.get("capture_id"), lost=cap.meta.get("lost") or None,
                      **meta)
     if cap.meta.get("extras"):
-        with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        with fileformat.appending(path) as z:
             for name, data in cap.meta["extras"].items():
                 z.writestr(name, data)
     return path

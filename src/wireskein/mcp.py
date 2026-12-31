@@ -14,6 +14,7 @@ import argparse
 import base64
 import json
 import os
+import queue
 import re
 import shlex
 import subprocess
@@ -206,12 +207,24 @@ def _abs(p: str | None) -> str | None:
     return None if p is None else os.path.abspath(os.path.expanduser(p))
 
 
-def _to(p: str) -> str:
-    """Where an answer is saved: not over a recording, which would be lost."""
+def _to(p: str | None, a: dict) -> str | None:
+    """Where an answer is saved (none: nowhere): not over a recording, which would be lost, nor over another file unless
+    `overwrite` says so."""
     from . import _fileformat
+    if not p:
+        return None
     if (at := Path(_abs(p))).is_file() and _fileformat.sniff(at) not in (None, "csv"):
         raise ToolError(f"{at} is a recording: it is not written over, name another file")
+    if at.exists() and not a.get("overwrite"):
+        raise ToolError(f"{at} is there already: another path, or overwrite true")
     return str(at)
+
+
+def _known(d: dict, keys, what: str) -> None:
+    """Every key of an object is one of these."""
+    for k in d:
+        if k not in keys:
+            raise ToolError(f"{what}: no {k}{given.meant(k, list(keys))} (those there are: {', '.join(keys)})")
 
 
 def _truncate(text: str, max_chars: int) -> tuple[str, bool]:
@@ -343,6 +356,9 @@ class Server:
         # what is written on stdout (`serve` sets it), one message at a time: answers and the events' notifications
         self.out = None
         self._lock = threading.Lock()
+        # the command line a request waits for, and whether the request was cancelled
+        self._child: subprocess.Popen | None = None
+        self._gone = False
         # the app's events, followed from a thread of their own while something needs them: sent as
         # notifications/message while the client's log level lets "info" through (`watch_kinds`: those kinds only),
         # told as notifications/resources/updated for the resources subscribed to, and as
@@ -573,7 +589,7 @@ class Server:
         if wait:
             body["timeout"] = timeout
         if save_to:
-            body["save_to"] = _to(save_to)
+            body["save_to"] = save_to
         return self.req("POST", "/api/command", {"tab": tab}, body, timeout=timeout + 10 if wait else None)
 
     # ---- the tools
@@ -666,7 +682,7 @@ class Server:
         c = a["command"]
         cmds = c if isinstance(c, list) else [c]
         r = self.command(cmds, a.get("tab"), wait=bool(a.get("wait")), timeout=float(a.get("timeout", 600)),
-                         save_to=a.get("save_to"))
+                         save_to=_to(a.get("save_to"), a))
         if isinstance(r, dict) and (r.get("outcomes") or r.get("deliveries")):
             r = dict(r)
             texts = _texts(r, int(a.get("max_chars", MAX_CHARS)))
@@ -676,7 +692,7 @@ class Server:
         return r
 
     def t_screenshot(self, a: dict) -> Any:
-        to = _to(a["save_to"]) if a.get("save_to") else None
+        to = _to(a.get("save_to"), a)
         q = {"view": a.get("view"), "t0": a.get("t0"), "t1": a.get("t1"), "from": a.get("from"),
              "to": a.get("to"), "width": a.get("width"), "height": a.get("height"), "scale": a.get("scale"),
              "tab": a.get("tab"), "panel": a.get("panel")}
@@ -786,7 +802,7 @@ class Server:
             raise ToolError(f"what: analysis, list, measures, limit_fails, periods, delays, pattern or terminal, "
                             f"not {what}")
         r = self.command([cmd], a.get("tab"), wait=wait, timeout=float(a.get("timeout", 600)),
-                         save_to=a.get("save_to"))
+                         save_to=_to(a.get("save_to"), a))
         out = _texts(r, int(a.get("max_chars", MAX_CHARS)))
         failed = [o for o in out if o.get("kind") == "failed"]
         if failed and not any("chars" in o or "size" in o for o in out):
@@ -795,17 +811,40 @@ class Server:
 
     # ---- without the app
     def cli(self) -> list:
+        # (-P: a `wireskein` in the directory the server was started in is not taken for this one)
         env = os.environ.get("WIRESKEIN_MCP_CLI")
-        return shlex.split(env) if env else [sys.executable, "-m", "wireskein"]
+        return shlex.split(env) if env else [sys.executable, "-P", "-m", "wireskein"]
 
     def _cli(self, args: list, timeout: float) -> subprocess.CompletedProcess:
+        cmd = self.cli() + args
         try:
-            return subprocess.run(self.cli() + args, capture_output=True, text=True, timeout=timeout,
-                                  stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            raise ToolError(f"not done in {timeout:g} s (timeout)") from None
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 stdin=subprocess.DEVNULL)
         except OSError as e:
             raise ToolError(f"the command line could not run: {e}") from None
+        with p:
+            self._child = p
+            if self._gone:                                      # (cancelled just before)
+                p.kill()
+            try:
+                out, err = p.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                raise ToolError(f"not done in {timeout:g} s (timeout)") from None
+            finally:
+                self._child = None
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+    def begin(self) -> None:
+        """A request begun: none of it is cancelled yet."""
+        self._gone = False
+
+    def let_go(self) -> None:
+        """The request running was cancelled: the program it waits for is stopped."""
+        self._gone = True
+        if (p := self._child) is not None:
+            p.kill()
 
     def _cli_json(self, args: list, timeout: float) -> tuple[Any, str, list]:
         """The command line run with `args`: its JSON document, its output as written and its notes (stderr). Exit
@@ -824,7 +863,7 @@ class Server:
         return doc, p.stdout, [ln for ln in p.stderr.splitlines() if ln.strip()]
 
     def _run_cli(self, args: list, a: dict) -> Any:
-        to = _to(a["out"]) if a.get("out") else None
+        to = _to(a.get("out"), a)
         doc, stdout, notes = self._cli_json(args, float(a.get("timeout", 600)))
         if to:
             Path(to).write_text(stdout, encoding="utf-8")
@@ -861,6 +900,8 @@ class Server:
         mode = "select" if a.get("select") else a.get("mode", "final")
         args = ["analyze", _abs(a["path"]), "--mode", mode, *self._narrow(a)]
         if a.get("select"):
+            if bad := next((x for x in a["select"] if str(x).startswith("-")), None):
+                raise ToolError(f"select: {bad} is no PROTOCOL.LAYER")
             args += ["--select", *a["select"]]
         if a.get("depth"):
             args += ["--depth", a["depth"]]
@@ -899,6 +940,7 @@ class Server:
         for d in a.get("together") or []:
             if not (isinstance(d, dict) and d.get("source") and d.get("path")):
                 raise ToolError("together: each device's source and path, with its own channels, rate and so on")
+            _known(d, ("source", "path", *CAPTURE_OPTIONS), "together")
             to = Path(_abs(d["path"]))
             if to.exists() and not a.get("overwrite"):
                 raise ToolError(f"{to} is there already: another path, or overwrite true")
@@ -927,6 +969,10 @@ class Server:
         """One device's options of `wireskein capture`."""
         if not (a.get("channels") or a.get("analog") or str(a["source"]).partition(":")[0] in OWN_LINES):
             raise ToolError("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}")
+        kind, _, query = str(a["source"]).partition("?")
+        if kind.startswith("sigrok:") and re.search(r"(^|&)cli=[^&]*[/\\]", query):
+            raise ToolError(f"{a['source']}: a program is not run by its path from here; cli= the name of one the user "
+                            "has set up (the app's settings, or the tools file)")
         args = [f"--source={a['source']}", f"--output={out}"]
         for k in CAPTURE_OPTIONS:
             v = a.get(k)
@@ -1297,6 +1343,7 @@ APP_RETRY = float(os.environ.get("WIRESKEIN_MCP_APP_RETRY") or 5.0)
 
 RO = {"readOnlyHint": True, "openWorldHint": False}
 RW = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+OVERWRITE = {"type": "boolean", "default": False, "description": "Replace a file that is there."}
 
 # what `capture` hands to the command line's options of the same names
 # the kinds that say themselves what they take when not told (their lines, rate, length)
@@ -1422,7 +1469,8 @@ TOOLS: dict[str, dict] = {
         "or file it makes written there. gui_commands lists the catalogue.",
         _obj({"command": {"description": "A command, or a list of them."},
               "wait": {"type": "boolean", "default": False}, "timeout": {"type": "number", "default": 600},
-              "save_to": {"type": "string"}, "max_chars": {"type": "integer", "default": MAX_CHARS}},
+              "save_to": {"type": "string"}, "overwrite": OVERWRITE,
+              "max_chars": {"type": "integer", "default": MAX_CHARS}},
              ["command"]), Server.t_command, RW),
     "gui_screenshot": _tool(
         "A picture of the waveform",
@@ -1436,7 +1484,7 @@ TOOLS: dict[str, dict] = {
               "height": {"type": "number", "minimum": 80, "maximum": 8192},
               "scale": {"type": "number", "minimum": 0.5, "maximum": 4},
               "panel": PANEL,
-              "save_to": {"type": "string"}}), Server.t_screenshot, RO),
+              "save_to": {"type": "string"}, "overwrite": OVERWRITE}), Server.t_screenshot, RW),
     "gui_wait_event": _tool(
         "Wait for something to change",
         "Waits (up to timeout seconds) for the app's events and returns them with `next` (pass it as since to "
@@ -1483,7 +1531,8 @@ TOOLS: dict[str, dict] = {
                                                   "terminal", "list", "analysis"]},
               "format": {"type": "string", "enum": ["csv", "json"], "default": "csv"},
               "list_id": {"type": "integer", "minimum": 0}, "term": {"type": "integer", "minimum": 0},
-              "save_to": {"type": "string"}, "max_chars": {"type": "integer", "default": MAX_CHARS},
+              "save_to": {"type": "string"}, "overwrite": OVERWRITE,
+              "max_chars": {"type": "integer", "default": MAX_CHARS},
               "timeout": {"type": "number", "default": 600}}, ["what"]), Server.t_export, RW),
     "analyze_file": _tool(
         "Analyze a file (no app)",
@@ -1509,9 +1558,9 @@ TOOLS: dict[str, dict] = {
               "segment": {"type": "string", "description": "Only a marker segment (its path, a glob)."},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},
-              "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},
+              "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"}, "overwrite": OVERWRITE,
               "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
-        Server.t_analyze_file, {"readOnlyHint": True, "openWorldHint": False}),
+        Server.t_analyze_file, RW),
     "summarize_file": _tool(
         "Summarize a recording or a run (no app)",
         "Start here. The summary of a recording (wireskein-summary/1, `wireskein summary --json`): the recording "
@@ -1604,9 +1653,9 @@ TOOLS: dict[str, dict] = {
                                       "[{\"protocol\": \"i2c\", \"pins\": {\"scl\": \"SCL\", \"sda\": \"SDA\"}}]}"},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},
-              "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},
+              "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"}, "overwrite": OVERWRITE,
               "timeout": {"type": "number", "default": 600}}, ["path", "spec"], tab=False),
-        Server.t_decode_file, {"readOnlyHint": True, "openWorldHint": False}),
+        Server.t_decode_file, RW),
     "list_devices": _tool(
         "Devices to record with (no app)",
         "The logic analyzers and probes seen now (`wireskein capture --list`): each one's source (what capture "
@@ -1657,7 +1706,7 @@ TOOLS: dict[str, dict] = {
                            "samples, mode, duration, trigger as above}, into a file of its own, laid onto this one's time by "
                            "the computer's clock (said: by how much, and how sure). A stream without a duration runs "
                            "until the others are done."},
-              "overwrite": {"type": "boolean", "default": False, "description": "Replace a file that is there."},
+              "overwrite": OVERWRITE,
               "summary": {"type": "boolean", "default": True},
               "timeout": {"type": "number", "default": 10, "description": "Seconds to wait for the trigger and the "
                                                                           "capture."}},
@@ -1882,11 +1931,71 @@ PROMPTS: dict[str, dict] = {
 }
 
 
+class Turns:
+    """The messages answered one after another by a thread of its own, so that a ping is answered and a cancelled
+    request is let go while a long one runs."""
+
+    def __init__(self, server: Server):
+        self.server = server
+        self.queue: queue.Queue = queue.Queue()
+        self.lock = threading.Lock()
+        self.waiting: set[str] = set()                          # the requests' ids, not begun
+        self.running: str | None = None
+        self.dropped: set[str] = set()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def add(self, msg: Any) -> None:
+        if isinstance(msg, dict) and "id" in msg:
+            with self.lock:
+                self.waiting.add(json.dumps(msg["id"]))
+        self.queue.put(msg)
+
+    def cancel(self, mid: Any) -> None:
+        """A request given up by the client: not begun, or its program stopped; no answer is sent."""
+        k = json.dumps(mid)
+        with self.lock:
+            if k == self.running or k in self.waiting:
+                self.dropped.add(k)
+            if k == self.running:
+                self.server.let_go()
+
+    def _run(self) -> None:
+        while (msg := self.queue.get()) is not None:
+            if isinstance(msg, list):
+                out = [r for r in (self.server.handle(m) for m in msg) if r is not None] or None
+            elif "id" not in msg:
+                out = self.server.handle(msg)
+            else:
+                k = json.dumps(msg["id"])
+                with self.lock:
+                    self.waiting.discard(k)
+                    if k in self.dropped:
+                        self.dropped.discard(k)
+                        continue
+                    self.running = k
+                    self.server.begin()
+                out = self.server.handle(msg)
+                with self.lock:
+                    self.running = None
+                    if k in self.dropped:
+                        self.dropped.discard(k)
+                        out = None
+            if out is not None:
+                self.server.send(out)
+
+    def end(self) -> None:
+        """Every message answered."""
+        self.queue.put(None)
+        self.thread.join()
+
+
 def serve(server: Server, stdin=None, stdout=None) -> None:
     """Messages read a line each until stdin ends; answers written a line each."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     server.out = stdout
+    turns = Turns(server)
     for line in stdin:
         line = line.strip()
         if not line:
@@ -1894,14 +2003,19 @@ def serve(server: Server, stdin=None, stdout=None) -> None:
         try:
             msg = json.loads(line)
         except ValueError as e:
-            out: Any = _error(None, -32700, f"not JSON: {e}")
+            server.send(_error(None, -32700, f"not JSON: {e}"))
+            continue
+        method = msg.get("method") if isinstance(msg, dict) else None
+        if method == "ping":
+            if (out := server.handle(msg)) is not None:
+                server.send(out)
+        elif method == "notifications/cancelled":
+            turns.cancel((msg.get("params") or {}).get("requestId"))
+        elif isinstance(msg, (dict, list)):
+            turns.add(msg)
         else:
-            if isinstance(msg, list):
-                out = [r for r in (server.handle(m) for m in msg) if r is not None] or None
-            else:
-                out = server.handle(msg)
-        if out is not None:
-            server.send(out)
+            server.send(server.handle(msg))
+    turns.end()
     server.stop()
 
 

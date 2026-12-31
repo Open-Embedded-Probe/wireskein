@@ -442,10 +442,9 @@ pub fn convert(args: &[String]) -> ExitCode {
         (Ok(x), Ok(y), Ok(z)) => (x, y, z),
         (Err(c), _, _) | (_, Err(c), _) | (_, _, Err(c)) => return c,
     };
-    let part = match a.get("--part").map(|v| v.parse::<usize>()) {
-        None => None,
-        Some(Ok(k)) => Some(k),
-        Some(Err(_)) => return usage_error("convert", "argument --part: invalid int value"),
+    let part = match crate::part_of(&a, "convert") {
+        Ok(k) => k,
+        Err(code) => return code,
     };
     match convert_file(&inputs, Path::new(output), t0, t1, names(a.get("--pins")), part, every) {
         Ok(()) => {
@@ -742,6 +741,9 @@ fn convert_file(
     }
     if matches!(ext.as_deref(), Some("vcd")) && n_extras > 0 {
         println!("note: a VCD has no place for attachments and notes: {n_extras} entries not carried");
+    }
+    if matches!(ext.as_deref(), Some("csv")) && !cap.complete {
+        println!("note: a CSV has no place to say that the capture lost data");
     }
     Ok(())
 }

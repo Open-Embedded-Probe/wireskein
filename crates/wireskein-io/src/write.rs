@@ -832,6 +832,37 @@ fn data_opts_of(head: &[u8], len: u64) -> SimpleFileOptions {
     }
 }
 
+/// A file written beside `path` and put in its place once it is whole: a disk that fills up, or a capture that cannot
+/// be written that way, leaves the file that was there. `write` is given where to write.
+pub(crate) fn whole_or_not(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    // (through a link: the file it leads to)
+    let at = match path.is_symlink() {
+        true => std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        false => path.to_path_buf(),
+    };
+    let device = std::fs::metadata(&at).is_ok_and(|m| !m.is_file());
+    let name = at.file_name().map(|n| n.to_string_lossy().into_owned());
+    let (Some(name), false) = (name, device) else {
+        return write(path);
+    };
+    let part = at.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    // (a folder that takes no new file: over the old one, if that may be written; what is wrong is said of `path`. One
+    // that may not be written stays, and who may read it stays as it is)
+    let old = std::fs::metadata(&at).ok().map(|m| m.permissions());
+    let kept = old.is_some() && std::fs::OpenOptions::new().append(true).open(&at).is_err();
+    if kept || std::fs::File::create(&part).is_err() {
+        return write(path);
+    }
+    if let Some(p) = old {
+        let _ = std::fs::set_permissions(&part, p);
+    }
+    let done = write(&part).and_then(|()| std::fs::rename(&part, &at).map_err(|e| format!("{}: {e}", path.display())));
+    done.map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        e.replace(&*part.to_string_lossy(), &path.to_string_lossy())
+    })
+}
+
 /// A zip of these files (a device's report: no recording).
 pub fn zip_of(path: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
@@ -901,15 +932,17 @@ pub fn write_wireskein_disk(
     extras: &[(String, Vec<u8>)],
     disk: &OnDisk,
 ) -> Result<(), String> {
-    write_wireskein_with(
-        || {
-            let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(std::io::BufWriter::with_capacity(DISK_PIECE, f))
-        },
-        cap,
-        extras,
-        disk,
-    )
+    whole_or_not(path, |path| {
+        write_wireskein_with(
+            || {
+                let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(std::io::BufWriter::with_capacity(DISK_PIECE, f))
+            },
+            cap,
+            extras,
+            disk,
+        )
+    })
 }
 
 /// Whether [`write`] writes a WireSkein file by the name (not a .sr, .vcd or .csv).
@@ -1093,6 +1126,14 @@ fn only_part<'a>(cap: &'a Capture, what: &str) -> Result<&'a Part, String> {
     }
 }
 
+/// What the capture lost, kept in WireSkein's own data in another format's file ([`crate::sr::lost_of`]): it stays a
+/// failed capture there.
+fn extra_lost(extra: &mut J, cap: &Capture) {
+    if !cap.lost.is_empty() {
+        extra.set("lost", J::List(cap.lost.iter().map(j_of).collect()));
+    }
+}
+
 /// A capture's meta for the extra block (its id kept apart).
 fn extra_meta(cap: &Capture) -> J {
     let mut m = J::dict();
@@ -1172,6 +1213,10 @@ fn vcd_plain(n: &str) -> bool {
 /// samples land on ticks (repeated to the tick rate, NaN outside them), a raw one's values and settings in the extra
 /// and `wireskein/analog-K.raw`, so reading it back restores them; entries carried from another file as they are.
 pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result<(), String> {
+    whole_or_not(path, |path| write_sr_at(path, cap, extras))
+}
+
+fn write_sr_at(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result<(), String> {
     let p = only_part(cap, ".sr")?;
     refuse_hidden(p, ".sr")?;
     let lines = &p.lines;
@@ -1282,6 +1327,7 @@ pub fn write_sr(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Res
     let mut extra = jd! {"format" => "wireskein-sr-extra/1", "id" => cap.id.clone(), "tick_hz" => vec![tick.0, tick.1],
     "channels" => chans, "analog" => analog, "meta" => extra_meta(cap),
     "extras" => J::List(entries.iter().map(|&n| J::from(n)).collect())};
+    extra_lost(&mut extra, cap);
     if written.iter().zip(&names).any(|(w, n)| w != n) {
         extra.set("names", J::List(names.iter().map(|&n| J::from(n)).collect()));
     }
@@ -1397,6 +1443,10 @@ fn vcd_id(mut n: usize) -> String {
 /// tick, each line's step and phase, the meta, an analog channel's rate and start) in a `$comment wireskein {...}`
 /// block that other tools pass over. Attachments and notes have no place in it.
 pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
+    whole_or_not(path, |path| write_vcd_at(path, cap))
+}
+
+fn write_vcd_at(path: &Path, cap: &Capture) -> Result<(), String> {
     let p = only_part(cap, "VCD")?;
     refuse_hidden(p, "VCD")?;
     let tick = cap.tick_hz;
@@ -1420,6 +1470,7 @@ pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
             (next_id(), a, v.unwrap_or_else(|| a.values.clone()), volts)
         })
         .collect();
+    let per_tick = un as f64 / ud as f64;
     let mut chans = J::dict();
     for (_, l) in &logic {
         let mut c = jd! {"step" => l.step, "phase" => l.phase};
@@ -1429,15 +1480,32 @@ pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
         chans.set(&l.name, c);
     }
     let mut an = J::dict();
-    for (_, a, _, volts) in &analog {
+    for (_, a, vals, volts) in &analog {
+        // (a VCD begins at 0: the samples before it have no place there, and the first one kept is where it starts)
+        let (pn, pd) = (
+            tick.0 as i128 * a.rate_hz.1 as i128,
+            tick.1 as i128 * a.rate_hz.0 as i128,
+        );
+        let (t0n, t0d) = (a.t0_ticks.0 as i128, a.t0_ticks.1 as i128);
+        let before = |i: usize| {
+            ((t0n * pd + i as i128 * pn * t0d) as f64 / (t0d * pd) as f64 * per_tick).round_ties_even() < 0.0
+        };
+        let k = (0..vals.len()).find(|&i| t0n >= 0 || !before(i)).unwrap_or(0);
+        let (n, d) = (t0n * pd + k as i128 * pn * t0d, t0d * pd);
+        let g = gcd(n.abs(), d).max(1);
+        let t0 = match k {
+            0 => a.t0_ticks,
+            _ => ((n / g) as i64, (d / g) as i64),
+        };
         an.set(
             &a.name,
-            jd! {"rate_hz" => vec![a.rate_hz.0, a.rate_hz.1], "t0_ticks" => vec![a.t0_ticks.0, a.t0_ticks.1],
+            jd! {"rate_hz" => vec![a.rate_hz.0, a.rate_hz.1], "t0_ticks" => vec![t0.0, t0.1],
             "unit" => if *volts { a.unit.as_str() } else { "raw" }, "acquisition" => obj(&a.acquisition)},
         );
     }
     let mut extra = jd! {"format" => "wireskein-vcd-extra/1", "id" => cap.id.clone(), "tick_hz" => vec![tick.0, tick.1],
     "ticks" => p.ticks, "channels" => chans, "analog" => an, "meta" => extra_meta(cap)};
+    extra_lost(&mut extra, cap);
     let names: Vec<&str> = (logic.iter().map(|(_, l)| l.name.as_str()))
         .chain(analog.iter().map(|(_, a, ..)| a.name.as_str()))
         .collect();
@@ -1453,7 +1521,6 @@ pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
             ch.push((round_frac(e as i128 * un, ud), format!("{lv}{vid}")));
         }
     }
-    let per_tick = un as f64 / ud as f64;
     for (vid, a, vals, _) in &analog {
         let step = (tick.0 as f64 / tick.1 as f64) / (a.rate_hz.0 as f64 / a.rate_hz.1 as f64);
         let t0 = a.t0_ticks.0 as f64 / a.t0_ticks.1 as f64;

@@ -127,8 +127,15 @@ def _no_place(path, stdout: bool = True) -> str | None:
     if str(path) == "-" and not stdout:
         return "-: a recording is written to a file, not to stdout"
     folder = Path(path).parent
-    return (None if str(path) == "-" else f"{path}: there is no folder {folder}" if not folder.is_dir()
-            else f"{path}: a directory, not a file" if Path(path).is_dir() else None)
+    if str(path) == "-":
+        return None
+    if not folder.is_dir():
+        return f"{path}: there is no folder {folder}"
+    if Path(path).is_dir():
+        return f"{path}: a directory, not a file"
+    if not os.access(path if os.path.exists(path) else folder, os.W_OK):
+        return f"{path}: may not be written there (permission denied)"
+    return None
 
 
 OUTS = ("-o", "--output", "--out")                         # the option of the file to write, by its three names
@@ -162,6 +169,21 @@ def _bins(text: str) -> int:
     if (n := int(text)) < 1:
         raise argparse.ArgumentTypeError("at least 1")
     return n
+
+
+def _top(text: str) -> int:
+    if (n := int(text)) < 0:
+        raise argparse.ArgumentTypeError("0 or more")
+    return n
+
+
+def _part(text: str) -> int:
+    if (n := int(text)) < 0:
+        raise argparse.ArgumentTypeError("the parts are numbered from 0")
+    return n
+
+
+_part.__name__ = "int"                                     # (what argparse calls the type of a word that is none)
 
 
 def _out(text: str) -> Path:
@@ -1118,6 +1140,22 @@ def _scope_filled(args) -> None:
     _fill(args, filled)
 
 
+def _without_effect(args) -> None:
+    """An option that what else is given leaves without effect is not passed over: the capture would not be the one
+    asked for."""
+    soft = args.soft_trigger is not None
+    if args.mode == "stream" and not soft:
+        for k in ("samples", "analog_samples"):
+            if getattr(args, k) is not None:
+                raise ValueError(f"--{k.replace('_', '-')}: a stream is as long as --duration says")
+    if args.post is not None and not soft:
+        raise ValueError("--post: with --soft-trigger")
+    if args.trigger is None and not soft:
+        for k in ("pretrigger", "arm"):
+            if getattr(args, k) is not None:
+                raise ValueError(f"--{k}: with --trigger" + (" or --soft-trigger" if k == "pretrigger" else ""))
+
+
 def _fill(args, filled: dict) -> None:
     if filled:
         print("not given, so taken with " + " ".join(f"--{k} {v}" for k, v in filled.items()), file=sys.stderr)
@@ -1171,6 +1209,8 @@ def _captured(args) -> None:
             _preset_args(args, preset)
     elif args.preset_name:
         raise SystemExit(_usage_error("capture", "argument --preset-name: with --preset"))
+    if args.preset is None and not args.list:
+        _without_effect(args)
     if args.timeout is None:
         args.timeout = 10.0
     args.on_loss = args.on_loss or "stop"
@@ -1617,6 +1657,8 @@ def convert(args) -> None:
         print(f"note: {c['name']} not read ({c['encoding']})")
     if Path(out).suffix == ".vcd" and cap.meta.get("extras"):
         print(f"note: a VCD has no place for attachments and notes: {len(cap.meta['extras'])} entries not carried")
+    if Path(out).suffix == ".csv" and not cap.meta.get("complete", True):
+        print("note: a CSV has no place to say that the capture lost data")
 
 
 def segments(args) -> None:
@@ -1812,7 +1854,7 @@ def _parser():
     a.add_argument("--items", type=_out, default=None,
                    help="a capture read in pieces: write the decoded items here as they are read (ndjson)")
     a.add_argument(*LINES, default=None, help=PINS_HELP)
-    a.add_argument("--part", type=int, default=None, help="only this part (from 0) of a capture in parts; needed for "
+    a.add_argument("--part", type=_part, default=None, help="only this part (from 0) of a capture in parts; needed for "
                    "--window / --segment when there are several")
     a.add_argument("--events", action="store_true",
                    help="with --segment: include text lines as events (always included in --mode all)")
@@ -1868,10 +1910,10 @@ def _parser():
     sv = sub.add_parser("survey", help="an overview of a capture read once (any length): how each line moves, "
                                        "its stills, free-running lines, trembling ones (wireskein-survey/1)")
     sv.add_argument("capture", type=Path)
-    sv.add_argument("--part", type=int, default=None, help="the part surveyed (a capture of several parts needs it)")
+    sv.add_argument("--part", type=_part, default=None, help="the part surveyed (a capture of several parts needs it)")
     sv.add_argument(*LINES, default=None, help=PINS_HELP)
     sv.add_argument("--bins", type=_bins, default=1000, help="activity bins over the time")
-    sv.add_argument("--top", type=int, default=10, help="longest stills kept")
+    sv.add_argument("--top", type=_top, default=10, help="longest stills kept")
     sv.add_argument("--plan", action="store_true", help="also the pieces a long capture is cut into")
     sv.add_argument("--split", default=None, help="with --plan: " + SPLIT_HELP)
     sv.add_argument("--json", action="store_true", help="the document (default: lines to read)")
@@ -1886,7 +1928,7 @@ def _parser():
     cv.add_argument("--to", dest="to_s", type=_time, default=None, help="seconds from the capture's start: write up to there")
     _window_too(cv, "from_s", "to_s", _time)
     cv.add_argument(*LINES, default=None, help=PINS_HELP + "; written without the others")
-    cv.add_argument("--part", type=int, default=None,
+    cv.add_argument("--part", type=_part, default=None,
                     help="of a capture in parts (wireskein-format §3.4): write this one (from 0) on its own; .sr and "
                          "VCD hold one gapless run")
     cv.add_argument("--every", type=_time, default=None,
@@ -1984,7 +2026,7 @@ def _parser():
                     help="a run's segments by path (a glob, e.g. 'pwm*/value=*'): each on the capture that holds it")
     st.add_argument("--pin", "--pins", "--lines", dest="pin", action="append", default=None,
                     help="only these channels, comma-separated (repeatable)")
-    st.add_argument("--part", type=int, default=None, help="only this part (from 0)")
+    st.add_argument("--part", type=_part, default=None, help="only this part (from 0)")
     st.add_argument("--tol", type=float, default=0.02, help="pulses alike within this share of the period (default 0.02)")
     st.add_argument("--min-periods", type=int, default=3, help="periods that make a wave (default 3)")
     st.add_argument("--max-odd", type=int, default=3,
@@ -1997,7 +2039,7 @@ def _parser():
     ms = sub.add_parser("measure", help="the measurements set up in the app and kept in a recording (or given by "
                                         "--setup), worked out and held to their limits; exit 1 on one outside")
     ms.add_argument("file", type=Path, help="a recording, or a run's directory (each of its sections)")
-    ms.add_argument("--part", type=int, default=0, help="the part (from 0)")
+    ms.add_argument("--part", type=_part, default=0, help="the part (from 0)")
     ms.add_argument("--sections", action="store_true",
                     help="each section the recording keeps (verify/verdicts.json, written by verify --mark) as a window")
     ms.add_argument("--section", default=None, metavar="GLOB",
@@ -2024,7 +2066,7 @@ def _parser():
     im.add_argument("file", type=Path)
     im.add_argument("out", type=_out, metavar="OUT.svg", help="the file to write, - for stdout (or -o OUT.svg)")
     im.add_argument(*OUTS, dest="out_last", metavar="OUT.svg", help=argparse.SUPPRESS)  # (_out_last)
-    im.add_argument("--part", type=int, default=0, help="the part (from 0)")
+    im.add_argument("--part", type=_part, default=0, help="the part (from 0)")
     im.add_argument("--from", dest="start", default=None, metavar="T", help="from this time (1.5ms; default: the start)")
     im.add_argument("--to", dest="end", default=None, metavar="T", help="to this time (default: the end)")
     _window_too(im, "start", "end")
@@ -2043,7 +2085,7 @@ def _parser():
                                                          "are read one after another")
     sm.add_argument("--json", action="store_true", help="the document, one a line for each target (default: lines "
                                                         "to read)")
-    sm.add_argument("--part", type=int, default=None, help="the part (from 0) of a recording in parts (default: 0)")
+    sm.add_argument("--part", type=_part, default=None, help="the part (from 0) of a recording in parts (default: 0)")
     sm.add_argument("--window", nargs=2, type=_time, metavar=("FROM", "TO"), default=None,
                     help="only the items inside this time range of the part")
     _from_to(sm)

@@ -174,7 +174,7 @@ def spec(doc, given: str = "--spec", note: bool = True) -> None:
     if not ("buses" in doc or "lines" in doc):
         raise ValueError(f"{given}: names no bus: {look}")
     _keys(doc, keys()["spec"], given)
-    buses = doc.get("buses") or []
+    buses = [] if doc.get("buses") is None else doc["buses"]
     if not (isinstance(buses, list) and all(isinstance(b, dict) for b in buses)):
         raise ValueError(f"{given}: buses: not a list of buses: {look}")
     for b in buses:

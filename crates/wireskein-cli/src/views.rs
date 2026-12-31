@@ -135,7 +135,7 @@ pub fn survey(args: &[String]) -> ExitCode {
     let [file] = a.pos.as_slice() else {
         return usage_error("survey", "give CAPTURE (one)");
     };
-    let int = |k: &str, d: usize| -> Result<usize, ExitCode> {
+    let int = |k: &str, d: i64| -> Result<i64, ExitCode> {
         a.get(k).map_or(Ok(d), |v| {
             v.parse()
                 .map_err(|_| usage_error("survey", &format!("argument {k}: invalid int value: '{v}'")))
@@ -148,10 +148,13 @@ pub fn survey(args: &[String]) -> ExitCode {
     if bins < 1 {
         return usage_error("survey", "argument --bins: at least 1");
     }
-    let part = match a.get("--part").map(|_| int("--part", 0)) {
-        None => None,
-        Some(Ok(k)) => Some(k),
-        Some(Err(c)) => return c,
+    if top < 0 {
+        return usage_error("survey", "argument --top: 0 or more");
+    }
+    let (bins, top) = (bins as usize, top as usize);
+    let part = match crate::part_of(&a, "survey") {
+        Ok(k) => k,
+        Err(code) => return code,
     };
     // --plan: the pieces of the split (its defaults, or --split's)
     let plan = if a.has("--plan") {
@@ -322,10 +325,9 @@ pub fn states(args: &[String]) -> ExitCode {
         min_periods: num!("--min-periods", 3, usize),
         max_odd: Some(num!("--max-odd", 3, usize)).filter(|m| *m != 0),
     };
-    let part: Option<usize> = match a.get("--part").map(|v| v.parse::<usize>()) {
-        None => None,
-        Some(Ok(k)) => Some(k),
-        Some(Err(_)) => return usage_error("states", "argument --part: invalid int value"),
+    let part = match crate::part_of(&a, "states") {
+        Ok(k) => k,
+        Err(code) => return code,
     };
     let pins: Vec<String> = (a.all("--pin").into_iter())
         .flat_map(|x| names(Some(x)).unwrap_or_default())

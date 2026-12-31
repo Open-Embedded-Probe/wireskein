@@ -184,10 +184,9 @@ pub fn summary(args: &[String]) -> ExitCode {
     if a.pos.is_empty() {
         return usage_error("summary", "give FILE or RUN_DIR (one or more)");
     }
-    let part = match a.get("--part").map(|v| v.parse::<usize>()) {
-        None => None,
-        Some(Ok(k)) => Some(k),
-        Some(Err(_)) => return usage_error("summary", "argument --part: invalid int value"),
+    let part = match crate::part_of(&a, "summary") {
+        Ok(k) => k,
+        Err(code) => return code,
     };
     let window = match crate::window_of(&a) {
         Ok(w) => w,

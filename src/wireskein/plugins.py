@@ -124,8 +124,8 @@ def load_environment() -> None:
 
 def _load() -> None:
     if "environment" not in _LOADED:
-        _LOADED.add("environment")
         load_environment()
+        _LOADED.add("environment")                 # (a directory with a mistake in it is told each time)
 
 
 def _score(m: dict) -> float:

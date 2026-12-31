@@ -333,6 +333,30 @@ fn a_parts_meta_written_as_its_own() {
 /// A loss after the last part is written stopped: true whatever the source said (no part follows it, §3.4); one
 /// before another part as the source said.
 #[test]
+fn another_formats_file_keeps_a_loss_and_an_older_file_is_not_half_written() {
+    let mut cap = capture();
+    cap.complete = false;
+    cap.lost = vec![json!({"after_part": 0, "reason": "a", "stopped": true})];
+    let d = std::env::temp_dir().join(format!("wireskein-io-loss-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    for name in ["l.sr", "l.vcd"] {
+        let p = d.join(name);
+        write::write(&p, &cap, &[]).unwrap();
+        let got = read(&p).unwrap();
+        assert_eq!((got.complete, &got.lost), (false, &cap.lost), "{name}");
+        // (two parts have no place there)
+        let mut two = cap.clone();
+        two.parts.push(two.parts[0].clone());
+        two.n_parts = 2;
+        let was = std::fs::read(&p).unwrap();
+        assert!(write::write(&p, &two, &[]).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), was, "{name}");
+    }
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
 fn a_loss_after_the_last_part_is_stopped() {
     let mut cap = capture();
     let mut second = cap.parts[0].clone();

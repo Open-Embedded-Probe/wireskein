@@ -80,7 +80,7 @@ impl ProcessProvider {
         let py = python
             .or_else(|| std::env::var("WIRESKEIN_PYTHON").ok().filter(|x| !x.is_empty()))
             .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
-        let mut program = vec![py, "-m".into(), "wireskein.measures".into()];
+        let mut program = vec![py, "-P".into(), "-m".into(), "wireskein.measures".into()];
         program.extend(files.iter().cloned());
         ProcessProvider::new("python", program, Some("--serve".into()))
     }

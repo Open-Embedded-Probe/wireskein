@@ -517,10 +517,9 @@ pub fn analyze(args: &[String]) -> ExitCode {
             ),
         );
     }
-    let part = match a.get("--part").map(|v| v.parse::<usize>()) {
-        None => None,
-        Some(Ok(k)) => Some(k),
-        Some(Err(_)) => return usage_error("analyze", "argument --part: invalid int value"),
+    let part = match crate::part_of(&a, "analyze") {
+        Ok(k) => k,
+        Err(code) => return code,
     };
     let window = match crate::window_of(&a) {
         Ok(w) => w,

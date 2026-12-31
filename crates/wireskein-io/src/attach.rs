@@ -92,8 +92,29 @@ fn open_checked(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, FileError
     Ok(z)
 }
 
-/// One entry added at the zip's end (deflated), the others left as they are.
+/// One entry added at the zip's end (deflated), the others left as they are. The entry goes over the zip's list of its
+/// entries, written again after it: where that fails (a disk full), the list is put back where it was, or the file could
+/// not be opened any more.
 fn append(path: &Path, entry: &str, data: &[u8]) -> Result<(), FileError> {
+    use std::io::{Seek, SeekFrom};
+    let start = open_checked(path)?.central_directory_start();
+    let io = |e: std::io::Error| FileError::of_io(&e, path);
+    let mut f = std::fs::File::open(path).map_err(io)?;
+    let size = f.metadata().map_err(io)?.len();
+    let mut list = vec![];
+    f.seek(SeekFrom::Start(start)).map_err(io)?;
+    f.read_to_end(&mut list).map_err(io)?;
+    drop(f);
+    append_entry(path, entry, data).inspect_err(|_| {
+        // (its room is the file's already)
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path) {
+            let _ = f.seek(SeekFrom::Start(start)).and_then(|_| f.write_all(&list));
+            let _ = f.set_len(size);
+        }
+    })
+}
+
+fn append_entry(path: &Path, entry: &str, data: &[u8]) -> Result<(), FileError> {
     let f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

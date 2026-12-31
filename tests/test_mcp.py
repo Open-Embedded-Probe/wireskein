@@ -313,6 +313,74 @@ def test_an_argument_mistyped_is_told(tmp_path):
         m.close()
 
 
+def test_what_is_not_asked_for_is_not_done(tmp_path):
+    """No file is written over, no option slipped in with a value, no program run by its path, no word passed over."""
+    fake = tmp_path / "fake.py"
+    fake.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]), file=sys.stderr)\nprint('{}')\n")
+    there = tmp_path / "notes.txt"
+    there.write_text("mine")
+    m = Mcp(env={"WIRESKEIN_MCP_CLI": f"{sys.executable} {fake}"})
+    try:
+        demo = {"source": "demo:buses", "path": str(tmp_path / "a.wireskein")}
+        for tool, args, said in (
+                ("analyze_file", {"path": "x", "out": str(there)}, "is there already: another path, or overwrite true"),
+                ("decode_file", {"path": "x", "spec": "i2c(A,B)", "out": str(there)}, "is there already"),
+                ("analyze_file", {"path": "x", "select": ["i2c.final", f"--out={there}"]}, "is no PROTOCOL.LAYER"),
+                ("capture", {**demo, "source": "sigrok:fx2lafw?cli=/bin/sh", "channels": ["D0"]},
+                 "a program is not run by its path from here"),
+                ("capture", {**demo, "together": [{**demo, "path": str(tmp_path / "b.wireskein"), "chanels": "D0"}]},
+                 "together: no chanels, did you mean channels?")):
+            r = m.call(tool, **args)
+            assert r["isError"] and said in r["content"][0]["text"], (tool, args, r)
+        assert there.read_text() == "mine"
+        assert not m.call("analyze_file", path="x", out=str(there), overwrite=True)["isError"]
+        assert there.read_text() == "{}\n"
+        writes = {t["name"]: "save_to" in t["inputSchema"]["properties"] or "out" in t["inputSchema"]["properties"]
+                  or t["name"] == "capture" for t in m.ask("tools/list")["result"]["tools"]}
+        for t in m.ask("tools/list")["result"]["tools"]:
+            assert not (writes[t["name"]] and t["annotations"]["readOnlyHint"]), t["name"]
+    finally:
+        m.close()
+
+
+def test_a_ping_is_answered_and_a_request_given_up_while_a_long_one_runs(tmp_path):
+    fake = tmp_path / "fake.py"
+    fake.write_text("import pathlib, sys, time\n"
+                    f"pathlib.Path({str(tmp_path)!r}, sys.argv[2].rpartition('/')[2]).touch()\n"
+                    "time.sleep(0 if sys.argv[2].endswith('short') else 60)\nprint('{}')\n")
+    m = Mcp(env={"WIRESKEIN_MCP_CLI": f"{sys.executable} {fake}"})
+
+    def ask(i, path):
+        m.send({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                "params": {"name": "analyze_file", "arguments": {"path": path}}})
+    try:
+        t = time.monotonic()
+        ask("a", "long")
+        ask("b", "never")
+        ask("c", "short")
+        while not (tmp_path / "long").exists() and time.monotonic() - t < 20:
+            time.sleep(0.02)
+        m.send({"jsonrpc": "2.0", "id": "p", "method": "ping"})
+        assert json.loads(m.p.stdout.readline()) == {"jsonrpc": "2.0", "id": "p", "result": {}}
+        for i in ("b", "a"):
+            m.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": i}})
+        r = json.loads(m.p.stdout.readline())
+        assert r["id"] == "c" and not r["result"]["isError"] and time.monotonic() - t < 40
+        assert (tmp_path / "short").exists() and not (tmp_path / "never").exists()
+    finally:
+        m.close()
+
+
+def test_the_command_line_is_not_taken_from_the_directory_started_in(tmp_path):
+    """A `wireskein` where the server happens to be started (a project's folder) is not run for this one."""
+    (tmp_path / "wireskein").mkdir()
+    (tmp_path / "wireskein" / "__init__.py").write_text("")
+    (tmp_path / "wireskein" / "__main__.py").write_text("print('another')\n")
+    from wireskein.mcp import Server
+    p = subprocess.run([*Server().cli(), "--version"], cwd=tmp_path, capture_output=True, text=True)
+    assert p.stdout.startswith("wireskein ")
+
+
 def test_analyze_without_the_app(tmp_path):
     fake = tmp_path / "fake.py"
     doc = {"format": "wireskein-analysis/1", "capture": {"file": "x", "tick_hz": [1000000, 1]},
@@ -763,7 +831,7 @@ def test_an_answer_is_not_saved_over_a_recording(tmp_path):
         assert r["isError"] and "not written over" in r["content"][0]["text"] and f.read_bytes() == held
         out = tmp_path / "a.json"
         for _ in range(2):                       # (an answer saved before is)
-            assert not m.call("analyze_file", path=str(f), out=str(out)).get("isError")
+            assert not m.call("analyze_file", path=str(f), out=str(out), overwrite=out.exists()).get("isError")
         assert json.loads(out.read_text())["wireskein"]
     finally:
         m.close()

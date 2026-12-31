@@ -3,7 +3,7 @@
 
 use super::app::No;
 use super::shape::{arguments, base64, dict, shorten, summarize};
-use super::tools::{absolute, failed, run_json};
+use super::tools::{GONE, absolute, failed, run_json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -830,6 +830,47 @@ fn stamp_of(uri: &str) -> Stamp {
     stamp(&absolute(Uri::of(uri)?.query("path")?))
 }
 
+/// The requests waiting for their turn, the one running, and those the client gave up.
+#[derive(Default)]
+struct Turns {
+    waiting: BTreeSet<String>,
+    running: Option<String>,
+    dropped: BTreeSet<String>,
+}
+
+/// The messages answered one after another, on a thread of its own: a ping is answered and a cancelled request is let go
+/// while a long one runs.
+fn answered(server: &Arc<Server>, turns: &Mutex<Turns>, messages: std::sync::mpsc::Receiver<J>) {
+    for m in messages {
+        let out = match &m {
+            J::List(all) => {
+                let all: Vec<J> = all.iter().filter_map(|m| server.handle(m)).collect();
+                (!all.is_empty()).then_some(J::List(all))
+            }
+            m if !m.has("id") => server.handle(m),
+            m => {
+                let k = m.get("id").dumps_py();
+                {
+                    let mut t = held(turns);
+                    t.waiting.remove(&k);
+                    if t.dropped.remove(&k) {
+                        continue;
+                    }
+                    t.running = Some(k.clone());
+                    GONE.store(false, Ordering::Relaxed);
+                }
+                let out = server.handle(m);
+                let mut t = held(turns);
+                t.running = None;
+                out.filter(|_| !t.dropped.remove(&k))
+            }
+        };
+        if let Some(out) = out {
+            server.send(&out);
+        }
+    }
+}
+
 /// Messages read a line each until stdin ends; answers written a line each.
 pub fn serve(file: Option<PathBuf>, timeout: f64) {
     let server = Arc::new(Server {
@@ -839,24 +880,56 @@ pub fn serve(file: Option<PathBuf>, timeout: f64) {
         docs: Mutex::default(),
         out: Mutex::default(),
     });
+    let turns = Arc::new(Mutex::new(Turns::default()));
+    let (put, messages) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn({
+        let (server, turns) = (server.clone(), turns.clone());
+        move || answered(&server, &turns, messages)
+    });
     for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         let line = String::from_utf8_lossy(&line);
         if line.trim().is_empty() {
             continue;
         }
-        let out = match J::parse(line.trim()) {
-            Err(e) => Some(error(&J::Null, -32700, &format!("not JSON: {e}"))),
-            Ok(J::List(all)) => {
-                let all: Vec<J> = all.iter().filter_map(|m| server.handle(m)).collect();
-                (!all.is_empty()).then_some(J::List(all))
+        let m = match J::parse(line.trim()) {
+            Err(e) => {
+                server.send(&error(&J::Null, -32700, &format!("not JSON: {e}")));
+                continue;
             }
-            Ok(m) => server.handle(&m),
+            Ok(m) => m,
         };
-        if let Some(out) = out {
-            server.send(&out);
+        match m.get("method").s() {
+            Some("ping") => {
+                if let Some(out) = server.handle(&m) {
+                    server.send(&out);
+                }
+            }
+            // (not begun, or its program stopped; no answer is sent)
+            Some("notifications/cancelled") => {
+                let k = m.get("params").get("requestId").dumps_py();
+                let mut t = held(&turns);
+                let running = t.running.as_ref() == Some(&k);
+                if running {
+                    GONE.store(true, Ordering::Relaxed);
+                }
+                if running || t.waiting.contains(&k) {
+                    t.dropped.insert(k);
+                }
+            }
+            _ => {
+                if m.has("id") {
+                    held(&turns).waiting.insert(m.get("id").dumps_py());
+                }
+                if put.send(m).is_err() {
+                    break;
+                }
+            }
         }
     }
+    // (every message answered)
+    drop(put);
+    worker.join().ok();
 }
 
 impl From<No> for Not {

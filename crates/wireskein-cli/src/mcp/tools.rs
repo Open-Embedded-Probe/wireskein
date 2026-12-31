@@ -6,9 +6,13 @@ use super::shape::{base64, cut, dict, of_keys, rows, seconds, summarize, with_fi
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use wireskein_io::j::{J, py_str};
 use wireskein_io::pyfmt::{g, py_float};
+
+/// The request running was cancelled: the program it waits for is stopped.
+pub static GONE: AtomicBool = AtomicBool::new(false);
 
 /// The characters of an answer's text at most, unless `max_chars` says.
 const MAX_CHARS: i64 = 200_000;
@@ -79,9 +83,9 @@ pub fn absolute(p: &str) -> String {
     out.to_string_lossy().into_owned()
 }
 
-/// Where an answer is saved: not over a recording, which would be lost.
-fn to_save(p: &J) -> Result<Option<String>, String> {
-    let Some(at) = p.s().filter(|p| !p.is_empty()).map(absolute) else {
+/// Where an answer is saved: not over a recording, which would be lost, nor over another file unless `overwrite` says so.
+fn to_save(a: &J, k: &str) -> Result<Option<String>, String> {
+    let Some(at) = a.get(k).s().filter(|p| !p.is_empty()).map(absolute) else {
         return Ok(None);
     };
     let kind = wireskein_io::sniff_path(Path::new(&at));
@@ -89,6 +93,9 @@ fn to_save(p: &J) -> Result<Option<String>, String> {
         return Err(format!(
             "{at} is a recording: it is not written over, name another file"
         ));
+    }
+    if Path::new(&at).exists() && !a.get("overwrite").truthy() {
+        return Err(format!("{at} is there already: another path, or overwrite true"));
     }
     Ok(Some(at))
 }
@@ -227,6 +234,11 @@ fn run(args: &[String], timeout: f64) -> Result<Done, String> {
         if let Some(s) = child.try_wait().map_err(not)? {
             break s;
         }
+        if GONE.load(Ordering::Relaxed) {
+            child.kill().ok();
+            child.wait().ok();
+            return Err("cancelled".into());
+        }
         if Instant::now() >= end {
             child.kill().ok();
             child.wait().ok();
@@ -309,7 +321,7 @@ const NARROWED: &[&str] = &["hints", "part", "window", "pins", "threshold", "seg
 
 /// A document of the command line: whole or its summary, saved when asked.
 fn document(args: &[String], a: &J) -> Result<J, String> {
-    let to = to_save(a.get("out"))?;
+    let to = to_save(a, "out")?;
     let (doc, text, notes) = run_json(args, a.f_or("timeout", 600.0))?;
     if let Some(to) = &to {
         write(to, text.as_bytes())?;
@@ -473,6 +485,9 @@ impl Server {
                 let mut args = args_of(["analyze", &path_of(a), "--mode", mode]);
                 args.extend(narrow(a, NARROWED)?);
                 if !select.is_empty() {
+                    if let Some(bad) = select.iter().map(py_str).find(|x| x.starts_with('-')) {
+                        return Err(format!("select: {bad} is no PROTOCOL.LAYER"));
+                    }
                     args.push("--select".into());
                     args.extend(select.iter().map(py_str));
                 }
@@ -652,7 +667,7 @@ impl Server {
             one => vec![one.clone()],
         };
         let wait = a.get("wait").truthy().then(|| a.f_or("timeout", 600.0));
-        let mut r = self.command(cmds, a.get("tab"), wait, to_save(a.get("save_to"))?)?;
+        let mut r = self.command(cmds, a.get("tab"), wait, to_save(a, "save_to")?)?;
         if r.get("outcomes").truthy() || r.get("deliveries").truthy() {
             let most = or(a, "max_chars", MAX_CHARS).i().unwrap_or(MAX_CHARS).max(0);
             let made = texts(&r, most as usize);
@@ -665,7 +680,7 @@ impl Server {
 
     /// A waveform view, or a panel, as PNG.
     pub fn screenshot(&self, a: &J) -> Result<(Vec<u8>, J), String> {
-        let to = to_save(a.get("save_to"))?;
+        let to = to_save(a, "save_to")?;
         let q = [
             "view", "t0", "t1", "from", "to", "width", "height", "scale", "tab", "panel",
         ]
@@ -778,7 +793,7 @@ impl Server {
             }
         };
         let wait = (what == "analysis").then(|| a.f_or("timeout", 600.0));
-        let r = self.command(vec![cmd], a.get("tab"), wait, to_save(a.get("save_to"))?)?;
+        let r = self.command(vec![cmd], a.get("tab"), wait, to_save(a, "save_to")?)?;
         let most = or(a, "max_chars", MAX_CHARS).i().unwrap_or(MAX_CHARS).max(0);
         let out = texts(&r, most as usize);
         let made = out.iter().any(|o| o.has("chars") || o.has("size"));
@@ -1016,6 +1031,17 @@ fn capture(a: &J) -> Result<J, String> {
         if !(d.get("source").truthy() && d.get("path").truthy()) {
             return Err("together: each device's source and path, with its own channels, rate and so on".into());
         }
+        let options = super::server::DATA.get("capture_options").list();
+        let known: Vec<&str> = (["source", "path"].into_iter())
+            .chain(options.iter().filter_map(J::s))
+            .collect();
+        if let Some((k, _)) = d.items().iter().find(|(k, _)| !known.contains(&k.as_str())) {
+            let near = wireskein_io::meant(k, &known);
+            return Err(format!(
+                "together: no {k}{near} (those there are: {})",
+                known.join(", ")
+            ));
+        }
         let to = path_of(d);
         if Path::new(&to).exists() && !a.get("overwrite").truthy() {
             return Err(format!("{to} is there already: another path, or overwrite true"));
@@ -1063,6 +1089,14 @@ fn capture_args(a: &J, out: &str) -> Result<Vec<String>, String> {
     let own = ["demo", "scope", "meter", "readings"].contains(&source.split(':').next().unwrap_or(""));
     if !(a.get("channels").truthy() || a.get("analog").truthy() || own) {
         return Err("channels (or analog): which of the device's lines to take, e.g. {\"SCL\": \"D0\"}".into());
+    }
+    let (kind, query) = source.split_once('?').unwrap_or((source, ""));
+    let mut tools = query.split('&').filter_map(|x| x.strip_prefix("cli="));
+    if kind.starts_with("sigrok:") && tools.any(|p| p.contains(['/', '\\'])) {
+        return Err(format!(
+            "{source}: a program is not run by its path from here; cli= the name of one the user has set up (the app's \
+             settings, or the tools file)"
+        ));
     }
     let mut args = args_of([&format!("--source={source}"), &format!("--output={out}")]);
     for k in super::server::DATA

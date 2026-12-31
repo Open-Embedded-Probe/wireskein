@@ -27,6 +27,7 @@ import numpy as np
 import pytest
 
 from wireskein import _fileformat as fileformat, _rust, capture as wc, cli
+from wireskein.decode import _load as load
 
 ROOT = Path(__file__).resolve().parent.parent
 HAS_CORE = importlib.util.find_spec("wireskein._core") is not None
@@ -539,6 +540,68 @@ def test_a_loss_after_the_last_part_is_stopped(tmp_path):
     assert [x["stopped"] for x in lost] == [False, True]
 
 
+@pytest.mark.parametrize("writer", ["python", "rust"])
+@pytest.mark.parametrize("ext", ["sr", "vcd"])
+def test_a_failed_capture_stays_one_in_another_format(tmp_path, writer, ext):
+    if writer == "rust" and RS is None:
+        pytest.skip("no wireskein-rs")
+    cap = wc.Capture(TICK, [wc.Part(None, [_part(0)[0]], {}, tick0=0)], "timeline",
+                     [{"after_part": 0, "reason": "the probe dropped a segment", "stopped": True}], {})
+    run = run_cli if writer == "python" else rs
+    f = wc.write(tmp_path / "a.wireskein", cap)
+    for src, dst in ((f, tmp_path / f"b.{ext}"), (tmp_path / f"b.{ext}", tmp_path / "c.wireskein")):
+        out, err, code = run("convert", src, dst)
+        assert code == 0, err
+    head = fileformat.read_header(tmp_path / "c.wireskein")
+    assert head["complete"] is False
+    assert [(x["reason"], x["stopped"]) for x in head["lost"]] == [("the probe dropped a segment", True)]
+    out, err, code = run("convert", f, tmp_path / "b.csv")
+    assert code == 0 and "note: a CSV has no place to say that the capture lost data" in out
+
+
+@pytest.mark.parametrize("writer", ["python", "rust"])
+def test_what_cannot_be_written_leaves_the_file_that_was_there(tmp_path, writer):
+    """A capture of two parts has no place in a .sr or a VCD: the older file of that name stays, nothing beside it."""
+    if writer == "rust" and RS is None:
+        pytest.skip("no wireskein-rs")
+    f = synthetic(tmp_path / "a.wireskein")
+    for name in ("b.sr", "b.vcd"):
+        (tmp_path / name).write_bytes(b"older")
+        _, _, code = (run_cli if writer == "python" else rs)("convert", f, tmp_path / name)
+        assert code != 0 and (tmp_path / name).read_bytes() == b"older"
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["a.wireskein", "b.sr", "b.vcd"]
+
+
+def test_an_entry_that_could_not_be_added_leaves_the_file_as_it_was(tmp_path):
+    f = synthetic(tmp_path / "a.wireskein")
+    was = f.read_bytes()
+    with pytest.raises(OSError, match="full"), fileformat.appending(f) as z:
+        z.writestr("attachments/big.txt", "x" * 100_000)
+        raise OSError("the disk is full")
+    assert f.read_bytes() == was
+    with pytest.raises(OSError, match="full"), fileformat.whole_or_not(f) as at:
+        at.write_bytes(b"half")
+        raise OSError("the disk is full")
+    assert f.read_bytes() == was and [x.name for x in tmp_path.iterdir()] == ["a.wireskein"]
+    fileformat.attach(f, "n.txt", "one")
+    fileformat.attach(f, "n.txt", "two", replace=True)
+    assert fileformat.read_header(f)["parts"] and [x.name for x in tmp_path.iterdir()] == ["a.wireskein"]
+
+
+@pytest.mark.parametrize("writer", ["python", "rust"])
+def test_a_vcd_starts_an_analog_channel_at_its_first_sample_kept(tmp_path, writer):
+    """Samples before the capture's start have no place in a VCD: the others stay where they were."""
+    if writer == "rust" and RS is None:
+        pytest.skip("no wireskein-rs")
+    values = [k / 8 for k in range(50)]
+    a = fileformat.analog_volts("F", values, Fraction(TICK) / 20, t0_ticks=Fraction(-50))
+    f = wc.write(tmp_path / "a.wireskein", wc.Capture(TICK, [wc.Part(None, [_part(0)[0], a], {}, tick0=0)], "timeline"))
+    out, err, code = (run_cli if writer == "python" else rs)("convert", f, tmp_path / "b.vcd")
+    assert code == 0, err
+    back = load(tmp_path / "b.vcd").analog[0]
+    assert (back.t0_ticks, [float(v) for v in list(back.volts())[:2]]) == (10, [values[3], values[4]])
+
+
 def test_a_parts_own_facts_given_with_the_capture_go_to_its_first_part(tmp_path):
     """start_ns and the like given in the capture's meta with parts go to the first part's meta (§3.3), as the Rust
     writer puts them; the other parts' meta, of any keys, is written as it is (the Rust writer's: in
@@ -721,15 +784,19 @@ def test_convert_pins_leaves_near_of_a_line_not_written(tmp_path, writer):
 
 @pytest.mark.parametrize("io_part", ["none", pytest.param(None, marks=core)])
 def test_a_part_the_file_does_not_have(tmp_path, io_part):
-    """--part K past the file's parts: said as wireskein-rs says it (exit 1), not a traceback; never another part."""
+    """--part K past the file's parts: said as wireskein-rs says it (exit 1), not a traceback; never another part. One
+    below 0 is no part of any file: the option is refused by both (exit 2)."""
     src = synthetic(tmp_path / "src.wireskein")
-    for k in ("2", "-1"):
-        with rust_parts(io_part):
-            out, err, code = run_cli("convert", src, tmp_path / "o.wireskein", "--part", k)
-        assert code == 1 and err == f"wireskein convert: {src}: no part {k} (its parts: 0 to 1)\n", err
-        if RS is not None and k == "2":
-            assert rs("convert", src, tmp_path / "r.wireskein", "--part", k)[1:] == (
-                f"wireskein-rs convert: {src}: no part {k} (its parts: 0 to 1)\n", 1)
+    with rust_parts(io_part):
+        past, below = (run_cli("convert", src, tmp_path / "o.wireskein", "--part", k) for k in ("2", "-1"))
+    said = [("wireskein", past, below)]
+    if RS is not None:
+        said.append(("wireskein-rs", *(rs("convert", src, tmp_path / "o.wireskein", "--part", k) for k in ("2", "-1"))))
+    for name, past, below in said:
+        assert past[1:] == (f"{name} convert: {src}: no part 2 (its parts: 0 to 1)\n", 1)
+        assert below[2] == 2 and below[1].endswith(
+            f"{name} convert: error: argument --part: the parts are numbered from 0\n"), below
+    assert not (tmp_path / "o.wireskein").exists()
 
 
 def test_a_viewers_mask_read_as_the_viewer_reads_it(tmp_path):

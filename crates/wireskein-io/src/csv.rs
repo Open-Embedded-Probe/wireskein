@@ -667,7 +667,9 @@ pub fn write_csv_view(
     math: &[MathLine],
 ) -> Result<(), String> {
     let text = capture_csv_view(cap, every, shown, thresholds, math)?;
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    crate::write::whole_or_not(path, |path| {
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    })
 }
 
 /// `capture_csv_shown` written to a file.
@@ -678,7 +680,9 @@ pub fn write_csv_shown(
     shown: &[(String, Shown)],
 ) -> Result<(), String> {
     let text = capture_csv_shown(cap, every, shown)?;
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    crate::write::whole_or_not(path, |path| {
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    })
 }
 
 /// `capture_csv` written to a file.
@@ -689,7 +693,9 @@ pub fn write_csv(path: &Path, cap: &Capture) -> Result<(), String> {
 /// `capture_csv_every` written to a file.
 pub fn write_csv_every(path: &Path, cap: &Capture, every: Option<f64>) -> Result<(), String> {
     let text = capture_csv_every(cap, every)?;
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    crate::write::whole_or_not(path, |path| {
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    })
 }
 
 /// Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark), or another tool's

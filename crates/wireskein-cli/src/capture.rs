@@ -563,6 +563,26 @@ fn args_request(a: &Args) -> Result<Request, String> {
         .get("--mode")
         .unwrap_or(if soft.is_some() { "stream" } else { "oneshot" });
     let stream = mode == "stream";
+    // an option that what else is given leaves without effect is not passed over: the capture would not be the one asked
+    // for
+    if stream && soft.is_none() {
+        for o in ["--samples", "--analog-samples"] {
+            if a.get(o).is_some() {
+                return Err(format!("{o}: a stream is as long as --duration says"));
+            }
+        }
+    }
+    if a.get("--post").is_some() && soft.is_none() {
+        return Err("--post: with --soft-trigger".into());
+    }
+    if a.get("--trigger").is_none() && soft.is_none() {
+        if a.get("--pretrigger").is_some() {
+            return Err("--pretrigger: with --trigger or --soft-trigger".into());
+        }
+        if a.get("--arm").is_some() {
+            return Err("--arm: with --trigger".into());
+        }
+    }
     // analog only: its own rate / samples do
     let rate = a.get("--rate").or(if logic { None } else { a.get("--analog-rate") });
     let samples = a

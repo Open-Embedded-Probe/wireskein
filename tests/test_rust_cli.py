@@ -652,6 +652,8 @@ def test_what_cannot_be_done_is_said_plainly(tmp_path):
                        (["analyze", f, "--hint", '{"buses": [{"protocol": "i2cc"}]}'], "no protocol i2cc, did you mean"),
                        (["analyze", f, "--select", "i2cc.final"], "--select: no protocol i2cc, did you mean i2c? ("),
                        (["decode", f, "--spec", '{"protocol": "i2c"}'], '--spec: names no bus: {"buses": [{'),
+                       (["decode", f, "--spec", '{"buses": {}}'], "--spec: buses: not a list of buses: "),
+                       (["survey", f, "--top", "-1"], "argument --top: 0 or more"),
                        (["decode", f, "--spec", '{"buses": [], "windw": 1}'], "--spec: no key windw (those there are: "),
                        (["decode", f, "--spec", '{"buses": [{"protocol": "i2c", "pin": {}}]}'],
                         "--spec: a bus: no key pin, did you mean pins? (")):

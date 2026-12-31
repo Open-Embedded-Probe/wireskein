@@ -27,6 +27,16 @@ def test_a_capture_belongs_to_the_section_it_was_taken_in(tmp_path):
     assert [r["status"] for r in verify(tmp_path)["results"]] == ["ok"]      # by time it would have missed
 
 
+def test_a_run_not_closed_is_not_judged_by_an_earlier_one_in_its_directory(tmp_path):
+    Recorder(tmp_path, n=1).close()
+    first = (tmp_path / "run.json").read_text()
+    rec = Recorder(tmp_path, n=2)
+    assert not (tmp_path / "run.json").exists()
+    assert (tmp_path / "run.json.old").read_text() == first
+    rec.close()
+    assert json.loads((tmp_path / "run.json").read_text())["meta"] == {"n": 2}
+
+
 def test_adding_a_repeat_keeps_the_earlier_keys(tmp_path):
     def run(d, repeats):
         rec = Recorder(d)

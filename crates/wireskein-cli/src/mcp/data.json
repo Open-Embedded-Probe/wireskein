@@ -479,6 +479,11 @@
      "save_to": {
       "type": "string"
      },
+     "overwrite": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace a file that is there."
+     },
      "max_chars": {
       "type": "integer",
       "default": 200000
@@ -549,6 +554,11 @@
      "save_to": {
       "type": "string"
      },
+     "overwrite": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace a file that is there."
+     },
      "tab": {
       "type": "integer",
       "minimum": 0,
@@ -558,7 +568,8 @@
     "additionalProperties": false
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
+    "destructiveHint": false,
     "openWorldHint": false
    }
   },
@@ -771,6 +782,11 @@
      "save_to": {
       "type": "string"
      },
+     "overwrite": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace a file that is there."
+     },
      "max_chars": {
       "type": "integer",
       "default": 200000
@@ -883,6 +899,11 @@
      "out": {
       "type": "string"
      },
+     "overwrite": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace a file that is there."
+     },
      "timeout": {
       "type": "number",
       "default": 600
@@ -894,7 +915,8 @@
     ]
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
+    "destructiveHint": false,
     "openWorldHint": false
    }
   },
@@ -1214,6 +1236,11 @@
      "out": {
       "type": "string"
      },
+     "overwrite": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace a file that is there."
+     },
      "timeout": {
       "type": "number",
       "default": 600
@@ -1226,7 +1253,8 @@
     ]
    },
    "annotations": {
-    "readOnlyHint": true,
+    "readOnlyHint": false,
+    "destructiveHint": false,
     "openWorldHint": false
    }
   },

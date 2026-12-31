@@ -63,7 +63,7 @@ from pathlib import Path
 from . import __version__, formats
 
 API = 4
-COOKIE = "wireskein_token"
+COOKIE = "wireskein_token"       # and the port: a browser gives one host's cookies to each of its ports
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 # the page cross-origin isolated, as web/vite.config.ts and web/tools/serve.mjs serve it (precise timers, memory
 # measuring; SharedArrayBuffer if the wasm ever runs threads)
@@ -267,6 +267,7 @@ class Gui:
             server_gui = gui
         self.httpd = ThreadingHTTPServer((host, port), Handler)
         self.host, self.port = self.httpd.server_address[:2]
+        self.cookie = f"{COOKIE}_{self.port}"
 
     def url(self, path: str = "/") -> str:
         """The first URL to open: it carries the token."""
@@ -312,8 +313,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _token_ok(self, query: dict) -> bool:
         cookie = SimpleCookie(self.headers.get("Cookie") or "")
-        got = cookie[COOKIE].value if COOKIE in cookie else query.get("token", [None])[0]
-        return got is not None and secrets.compare_digest(got, self.server_gui.token)
+        name = self.server_gui.cookie
+        got = [cookie[name].value if name in cookie else None, query.get("token", [None])[0]]
+        return any(x is not None and secrets.compare_digest(x.encode(), self.server_gui.token.encode()) for x in got)
 
     def _origin_ok(self) -> bool:
         """A write comes from this server's own page (a browser sends Origin with a PUT)."""
@@ -371,7 +373,7 @@ class _Handler(BaseHTTPRequestHandler):
             rest = urllib.parse.urlencode({k: v for k, v in query.items() if k != "token"}, doseq=True)
             return self._send(303, b"", extra={
                 "Location": url.path + ("?" + rest if rest else ""),
-                "Set-Cookie": f"{COOKIE}={self.server_gui.token}; Path=/; HttpOnly; SameSite=Strict"})
+                "Set-Cookie": f"{self.server_gui.cookie}={self.server_gui.token}; Path=/; HttpOnly; SameSite=Strict"})
         path = urllib.parse.unquote(url.path)
         try:
             if path.startswith("/files/"):

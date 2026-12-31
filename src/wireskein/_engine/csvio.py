@@ -304,7 +304,9 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
 
 def write_csv(path: str | Path, cap: Capture, every: float | None = None) -> Path:
     path = Path(path)
-    path.write_text(capture_csv(cap, every), encoding="utf-8", newline="\n")
+    text = capture_csv(cap, every)
+    with fileformat.whole_or_not(path) as at:
+        at.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 

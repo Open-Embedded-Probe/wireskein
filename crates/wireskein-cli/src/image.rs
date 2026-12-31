@@ -32,10 +32,9 @@ pub fn image(args: &[String]) -> ExitCode {
             &format!("argument -o/--output/--out: {out}: the picture is an SVG, not a {kind}"),
         );
     }
-    let part = match a.get("--part").map(|v| v.parse::<usize>()) {
-        None => 0,
-        Some(Ok(k)) => k,
-        Some(Err(_)) => return usage_error("image", "argument --part: invalid int value"),
+    let part = match crate::part_of(&a, "image") {
+        Ok(k) => k.unwrap_or(0),
+        Err(code) => return code,
     };
     let mut look = Look::default();
     for opt in ["--width", "--height"] {

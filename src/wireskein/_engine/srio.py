@@ -125,6 +125,8 @@ def _read_sr(path: Path) -> Capture:
         meta["tick_hz"] = Fraction(*extra["tick_hz"])
         rate = float(meta["tick_hz"])
     meta.update(extra.get("meta", {}))
+    if extra.get("lost"):                 # a failed capture still (wireskein-format §3.4)
+        meta.update(lost=extra["lost"], complete=False)
     if extra.get("id"):
         meta["capture_id"] = extra["id"]
     if carried:
@@ -234,8 +236,10 @@ def write_sr(path: Path, cap: Capture, **meta) -> Path:
         extra["analog"][a.name] = info
     if written != names:
         extra["names"] = names
+    if cap.meta.get("lost"):
+        extra["lost"] = cap.meta["lost"]
     n = cap.n_samples
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    with fileformat.whole_or_not(path) as at, zipfile.ZipFile(at, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.writestr("version", "2")
         z.writestr("metadata", "\n".join(lines))
         z.writestr(EXTRA, json.dumps(extra, indent=1, default=str))

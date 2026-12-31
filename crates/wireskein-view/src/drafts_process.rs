@@ -42,7 +42,7 @@ impl ProcessTables {
         let py = python
             .or_else(|| std::env::var("WIRESKEIN_PYTHON").ok().filter(|x| !x.is_empty()))
             .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
-        ProcessTables::new(vec![py, "-m".into(), "wireskein.tables".into()], "--serve")
+        ProcessTables::new(vec![py, "-P".into(), "-m".into(), "wireskein.tables".into()], "--serve")
     }
 
     /// The process id of the program serving, while it runs.

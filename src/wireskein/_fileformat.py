@@ -45,6 +45,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import sys
 import unicodedata
 import zipfile
@@ -584,7 +585,7 @@ def write(path: str | Path, tick_hz: int | float | Fraction | tuple[int, int],
             x["stopped"] = True
     head = {"id": capture_id or new_id(), "tick_hz": _terms(tick, "tick_hz"), "layout": layout,
             "complete": not lost, **({"lost": lost} if lost else {}), "parts": out_parts, "meta": meta}
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    with whole_or_not(path) as at, zipfile.ZipFile(at, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.writestr(zipfile.ZipInfo(IDENT, (1980, 1, 1, 0, 0, 0)), json.dumps({"format": FORMAT}), zipfile.ZIP_STORED)
         z.writestr(CAPTURE, json.dumps(head, indent=1, default=str))
         for name, data in files:
@@ -695,8 +696,8 @@ def attach(path: str | Path, name: str, data: str | bytes | dict | list, replace
     if exists and not replace:
         raise FileExistsError(f"{path}: {entry} exists (replace=True to overwrite)")
     if exists:
-        _rewrite(path, drop=entry)
-    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        return _rewrite(path, entry, _encode(data))
+    with appending(path) as z:
         z.writestr(entry, _encode(data))
 
 
@@ -710,7 +711,7 @@ def note(path: str | Path, content: str | dict | list, **fields) -> int:
         _check(z, path)
         n = sum(1 for x in z.namelist() if x.startswith(NOTES)) + 1
     entry = {"time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "content": content, **fields}
-    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+    with appending(path) as z:
         z.writestr(f"{NOTES}{n:04d}.json", json.dumps(entry, ensure_ascii=False, default=str))
     return n
 
@@ -728,8 +729,8 @@ def put(path: str | Path, entry: str, data: str | bytes | dict | list) -> None:
             raise ValueError(f"{entry} is part of the capture itself")
         exists = entry in z.namelist()
     if exists:
-        _rewrite(path, drop=entry)
-    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        return _rewrite(path, entry, _encode(data))
+    with appending(path) as z:
         z.writestr(entry, _encode(data))
 
 
@@ -973,14 +974,59 @@ def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
     return out
 
 
-def _rewrite(path: str | Path, drop: str) -> None:
-    path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    with zipfile.ZipFile(path) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as dst:
+def _rewrite(path: str | Path, entry: str, data: bytes) -> None:
+    """The file with one entry in place of the older one of its name."""
+    with whole_or_not(path) as tmp, zipfile.ZipFile(path) as src, \
+            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as dst:
         for info in src.infolist():
-            if info.filename != drop:
+            if info.filename != entry:
                 dst.writestr(info, src.read(info))
-    os.replace(tmp, path)
+        dst.writestr(entry, data)
+
+
+@contextlib.contextmanager
+def whole_or_not(path: str | Path):
+    """Where to write a file that is put at `path` once it is whole: a disk that fills up, or a capture that cannot be
+    written that way, leaves the file that was there."""
+    path = Path(path)
+    at = path.resolve() if path.is_symlink() else path          # (through a link: the file it leads to)
+    part = at.with_name(f".{at.name}.{os.getpid()}.part")
+    try:
+        old = at.stat().st_mode if at.exists() else None
+        if old is not None and (not at.is_file() or not os.access(at, os.W_OK)):
+            raise OSError                                       # a device, a pipe, one that may not be written
+        part.touch()
+        if old is not None:
+            os.chmod(part, stat.S_IMODE(old))
+    except OSError:                  # (a folder that takes no new file: over the old one, if that may be written)
+        yield path
+        return
+    try:
+        yield part
+        os.replace(part, at)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+@contextlib.contextmanager
+def appending(path: str | Path):
+    """The zip open to add entries at its end. They go over the zip's list of its entries, written again after them:
+    where that fails (a disk full), the list is put back where it was, or the file could not be opened any more."""
+    with zipfile.ZipFile(path) as z:
+        start = z.start_dir
+    with open(path, "rb") as f:
+        f.seek(start)
+        list_ = f.read()
+    try:
+        with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+            yield z
+    except BaseException:
+        with open(path, "r+b") as f:                            # (its room is the file's already)
+            f.seek(start)
+            f.write(list_)
+            f.truncate(start + len(list_))
+        raise
 
 
 def sniff(path: str | Path) -> str | None:

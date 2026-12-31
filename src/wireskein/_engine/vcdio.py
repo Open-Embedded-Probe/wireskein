@@ -113,6 +113,8 @@ def write_vcd(path: Path, cap: Capture, **meta) -> Path:
     written = fileformat.plain(names, _plain)
     if not all(re.fullmatch(r"[A-Za-z0-9_]+(\[[0-9]+\])?", n) for n in names):     # (else: read back as they are)
         extra["names"] = names
+    if cap.meta.get("lost"):
+        extra["lost"] = cap.meta["lost"]
     # every change as (time in timescale units, order, text)
     times, texts = [], []
     for vid, c in logic:
@@ -124,6 +126,10 @@ def write_vcd(path: Path, cap: Capture, **meta) -> Path:
         t_ticks = float(a.t0_ticks) + np.arange(len(vals)) * float(Fraction(tick) / a.rate_hz)
         t = np.round(t_ticks * float(per_tick)).astype(np.int64)
         keep = t >= 0
+        # (a VCD begins at 0: the samples before it have no place there, and the first one kept is where it starts)
+        if len(keep) and keep.any() and not keep[0]:
+            first = Fraction(a.t0_ticks) + int(np.argmax(keep)) * Fraction(tick) / a.rate_hz
+            extra["analog"][a.name]["t0_ticks"] = [first.numerator, first.denominator]
         times.append(t[keep])
         texts.append(np.array([f"r{x:.9g} {vid}" for x in vals[keep]], dtype=object))
     allt = np.concatenate(times) if times else np.zeros(0, np.int64)
@@ -131,7 +137,7 @@ def write_vcd(path: Path, cap: Capture, **meta) -> Path:
     order = np.argsort(allt, kind="stable")
     # (no `$end` inside it: a name or a note may have one)
     own = json.dumps(extra, default=str, ensure_ascii=False).replace("$", "\\u0024")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
+    with fileformat.whole_or_not(path) as at, open(at, "w", encoding="utf-8", newline="\n") as f:
         f.write("$version wireskein $end\n")
         f.write(f"$comment {MARK}{own} $end\n")
         f.write(f"$timescale {scale_name} $end\n$scope module capture $end\n")
@@ -368,6 +374,8 @@ def _read_vcd(path: Path) -> Capture:
                     bits.append((x, v[len(v) - 1 - k]))
                 logic(f"{name}[{last + k if first >= last else last - k}]", bits)
     meta = {"vcd_file": str(path), "tick_hz": tick, **extra.get("meta", {})}
+    if extra.get("lost"):                 # a failed capture still (wireskein-format §3.4)
+        meta.update(lost=extra["lost"], complete=False)
     if extra.get("id"):
         meta["capture_id"] = extra["id"]
     if xz:

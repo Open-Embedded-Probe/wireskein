@@ -410,8 +410,37 @@ pub fn no_place(path: &str) -> Option<String> {
         _ if path == "-" => None,
         _ if !folder.is_dir() => Some(format!("{path}: there is no folder {}", folder.display())),
         _ if p.is_dir() => Some(format!("{path}: a directory, not a file")),
+        _ if !writable(if p.exists() { p } else { folder }) => {
+            Some(format!("{path}: may not be written there (permission denied)"))
+        }
         _ => None,
     }
+}
+
+#[cfg(unix)]
+fn writable(p: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(at) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: `at` is a string ended by a NUL, alive over the call
+    unsafe { libc::access(at.as_ptr(), libc::W_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn writable(p: &std::path::Path) -> bool {
+    p.is_dir() || std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly())
+}
+
+/// The part an option names, from 0 (none given: None); else what is wrong is said.
+pub fn part_of(a: &Args, cmd: &str) -> Result<Option<usize>, ExitCode> {
+    let Some(v) = a.get("--part") else {
+        return Ok(None);
+    };
+    v.parse().map(Some).map_err(|_| match v.parse::<i64>() {
+        Ok(_) => usage_error(cmd, "argument --part: the parts are numbered from 0"),
+        Err(_) => usage_error(cmd, &format!("argument --part: invalid int value: '{v}'")),
+    })
 }
 
 /// `no_place` of a recording, which stdout is no place for.
@@ -709,8 +738,11 @@ fn verify_cmd(args: &[String]) -> ExitCode {
                 Ok(c) => c,
                 Err(e) => return fail("verify", &e),
             };
-            let dir = std::env::temp_dir().join(format!("wireskein-verify-{}", std::process::id()));
-            if let Err(e) = std::fs::create_dir_all(&dir)
+            // (a directory of its own: one that is there is another's)
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let mark = now.map_or(0, |d| d.as_nanos());
+            let dir = std::env::temp_dir().join(format!("wireskein-verify-{}-{mark:x}", std::process::id()));
+            if let Err(e) = std::fs::create_dir(&dir)
                 .map_err(|e| e.to_string())
                 .and_then(|_| wireskein_verify::checks_run(run, &checks, &dir))
             {
