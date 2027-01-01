@@ -715,7 +715,15 @@ table.mk-table td.mk-act button {
   scrollbar-width: none;
 }
 .phone .list .pick-buses {
-  flex: 0 0 min(100%, 250px);
+  flex: 0 0 min(100% - 40px, 330px);
+}
+/* (a long chip gives way to "N more" beside it, never the other way) */
+.phone .list .pick-buses > .pick-bus {
+  flex: 0 1 auto;
+  min-width: 4em;
+}
+.phone .list .pick-buses > .has-pop {
+  flex: none;
 }
 /* (one row: the choices give way first, then it scrolls) */
 .list .bar > * {
@@ -1746,6 +1754,10 @@ input.mixed {
   max-width: 14em;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* (a caption alone is whole) */
+.ribbon .rfold-val.alone {
+  max-width: none;
 }
 /* "More" at the band's end: the rest of the tab */
 .rmore {
@@ -2850,7 +2862,7 @@ a {
   flex: 1;
   min-height: 46px;
 }
-.ribbon.narrow .rfold-val {
+.ribbon.narrow .rfold-val:not(.alone) {
   max-width: 44vw;
 }
 .phone .rtab,

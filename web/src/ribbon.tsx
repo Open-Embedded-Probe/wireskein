@@ -345,8 +345,8 @@ function BandBody(p: { band: Band }) {
   );
 }
 
-/** A group folded: a button of its caption and its value now; pressed, the group opens below it (on a phone's screen:
- * as a sheet from below). */
+/** A group folded: a button of its caption and its value now (of its caption alone: nothing in it has
+ * one); pressed, the group opens below it (on a phone's screen: as a sheet from below). */
 function FoldedGroup(p: { g: Group; tab: RTab; ghost?: boolean }) {
   const id = () => `g:${p.g.id}`;
   const on = () => !p.ghost && (phone() ? shell().sheet === p.g.id : popIsOpen(id()));
@@ -362,9 +362,11 @@ function FoldedGroup(p: { g: Group; tab: RTab; ghost?: boolean }) {
         aria-expanded={on() ? 'true' : 'false'}
         onClick={() => (phone() ? change((s) => (s.sheet = s.sheet === p.g.id ? null : p.g.id)) : togglePop(id()))}
       >
-        <span class="rfold-cap">{p.g.caption}</span>
-        <span class="rfold-val">
-          {p.g.value || '…'} <span class="tri">▼</span>
+        <Show when={p.g.value}>
+          <span class="rfold-cap">{p.g.caption}</span>
+        </Show>
+        <span class={['rfold-val', { alone: !p.g.value }]}>
+          {p.g.value || p.g.caption} <span class="tri">▼</span>
         </span>
       </button>
       <Show when={on() && !phone()}>

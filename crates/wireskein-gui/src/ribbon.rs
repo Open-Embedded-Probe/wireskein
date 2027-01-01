@@ -290,19 +290,20 @@ fn band_ui(ui: &mut egui::Ui, cx: &mut Ctx, salt: u64) {
     ui.data_mut(|d| d.insert_temp(key, known));
 }
 
-/// A group folded: a button of its caption and its value now; pressed, the group opens below it.
+/// A group folded: a button of its caption and its value now (of its caption alone: nothing in it has one); pressed,
+/// the group opens below it.
 fn folded_group(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, g: &Group) {
     let pal = cx.u.pal;
     let mut job = egui::text::LayoutJob::default();
     let small = egui::TextStyle::Small.resolve(ui.style());
     let body = egui::TextStyle::Body.resolve(ui.style());
-    job.append(&g.caption, 0.0, egui::text::TextFormat::simple(small.clone(), pal.dim));
-    job.append("\n", 0.0, egui::text::TextFormat::simple(small.clone(), pal.dim));
-    job.append(
-        if g.value.is_empty() { "…" } else { &g.value },
-        0.0,
-        egui::text::TextFormat::simple(body, pal.text),
-    );
+    let mut said = &g.caption;
+    if !g.value.is_empty() {
+        let dim = egui::text::TextFormat::simple(small.clone(), pal.dim);
+        job.append(&format!("{}\n", g.caption), 0.0, dim);
+        said = &g.value;
+    }
+    job.append(said, 0.0, egui::text::TextFormat::simple(body, pal.text));
     job.append(" ▼", 0.0, egui::text::TextFormat::simple(small, pal.dim));
     let r = ui.add(
         egui::Button::new(job)
