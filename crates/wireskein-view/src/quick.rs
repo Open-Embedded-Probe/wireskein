@@ -85,8 +85,18 @@ fn edge_mark(kind: &str) -> Option<&'static str> {
 impl Session {
     /// What the next capture takes, as the top line says it in a few words: a part a setting (the device, the
     /// lines, how, the trigger), left out from the last when the line has no room; and the whole as it is read out.
+    /// What is not known yet (no device open) or is none of this device's is not said: with no device chosen, to
+    /// choose one is all.
     pub fn capture_summary(&self) -> (Vec<String>, String) {
-        let quick = self.quick();
+        let mut quick = self.quick();
+        if self.capture.settings.source.trim().is_empty() {
+            let choose = tr("start.choose_device", self.lang).to_string();
+            return (
+                vec![choose.clone()],
+                format!("{}: {choose}", tr("rb.summary", self.lang)),
+            );
+        }
+        quick.retain(|q| q.value != "—");
         let parts = quick
             .iter()
             .map(|q| match q.kind {

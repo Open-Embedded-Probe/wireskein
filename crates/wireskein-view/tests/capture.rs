@@ -1161,12 +1161,24 @@ fn capture_is_greyed_with_why_the_trigger_has_every_line_and_the_demo_is_one_pre
         ("Choose a device", &["Choose a device".to_string()][..])
     );
     assert_eq!(s.start_said(), "Choose a device");
+    // the top line says that too, and nothing of settings there are none of yet
+    assert_eq!(
+        s.capture_summary(),
+        (vec!["Choose a device".into()], "Capture: Choose a device".into())
+    );
     // a device chosen: said to be opening, then nothing in the way
     cap(&mut s, K::OpenDevice("demo:buses".into())).unwrap();
     let b = s.capture_blocked().unwrap();
     assert_eq!((b.step, b.text.as_str()), (QuickKind::Device, "Opening the device…"));
+    assert_eq!(
+        s.capture_summary().0.len(),
+        1,
+        "the device alone: {:?}",
+        s.capture_summary()
+    );
     s.step_capture_tasks();
     assert!(s.capture_blocked().is_none() && s.quick_ready());
+    assert_eq!(s.capture_summary().0.len(), 4, "{:?}", s.capture_summary());
     assert!(go(&s).enabled && go(&s).actions[0].enabled && go(&s).notes.is_empty());
     // what is wrong with the form, at its step
     cap(&mut s, K::AllLines(false)).unwrap();
@@ -1341,7 +1353,11 @@ fn another_device_at_the_same_time() {
     assert_eq!(cut.len(), 2);
     assert!((moved[1].2 - cut[1].2 - (n / 4) as f64).abs() < 1e-6);
     s.apply(Command::Undo).unwrap();
-    assert_eq!(shown(&s), moved);
+    // (to a rounding: the offsets are as the clocks happened to be, and the cut was taken from them and added back)
+    for (back, was) in shown(&s).iter().zip(&moved) {
+        assert_eq!((&back.0, &back.1), (&was.0, &was.1));
+        assert!((back.2 - was.2).abs() < 1e-6, "{back:?} {was:?}");
+    }
     s.apply(Command::SaveMarkers).unwrap();
     assert!(s.unsaved().is_none());
 
