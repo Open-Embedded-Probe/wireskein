@@ -2862,6 +2862,12 @@ a {
   flex: 1;
   min-height: 46px;
 }
+/* (the names alone are small and close together: more of them in a row, and the waveform keeps the height) */
+.ribbon.narrow .rfold:has(> .alone) {
+  min-height: 40px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
 .ribbon.narrow .rfold-val:not(.alone) {
   max-width: 44vw;
 }
