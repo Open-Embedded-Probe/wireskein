@@ -336,5 +336,7 @@ def parse_trigger(text: str) -> tuple:
             raise ValueError(f"trigger {text}: NAME:KIND:VOLTS (VDD:fall:2.9)") from None
     name, colon, kind = text.rpartition(":")
     if not colon:
-        raise ValueError(f"trigger {text}: write NAME:KIND, such as {text}:fall (the kinds: {', '.join(TRIGGERS)})")
+        line, _, kind = text.partition("=")
+        such = f"{line}:{kind if kind in TRIGGERS else 'fall'}"
+        raise ValueError(f"trigger {text}: write NAME:KIND, such as {such} (the kinds: {', '.join(TRIGGERS)})")
     return name, kind

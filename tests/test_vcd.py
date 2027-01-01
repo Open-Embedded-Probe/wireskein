@@ -3,6 +3,7 @@ read back, and read from other tools."""
 
 import subprocess
 import sys
+import zipfile
 from fractions import Fraction
 
 import numpy as np
@@ -36,6 +37,10 @@ def test_round_trip_keeps_rates_steps_and_meta(tmp_path):
     r = cli("convert", p, tmp_path / "a.vcd")
     assert r.returncode == 0, r.stderr
     assert "not carried" in r.stdout                                  # the note has no place in a VCD
+    with zipfile.ZipFile(p, "a") as z:
+        z.writestr("view/layout.json", "{}")                          # (a CSV's values follow it)
+    r = cli("convert", p, tmp_path / "a.csv")
+    assert "note: a CSV has no place for attachments and notes: 1 entries not carried" in r.stdout
     text = (tmp_path / "a.vcd").read_text()
     assert "$timescale 10 ps $end" in text                            # 18.75 ns = 1875 x 10 ps
     assert fileformat.sniff(tmp_path / "a.vcd") == "vcd"

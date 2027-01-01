@@ -242,11 +242,11 @@ options:
                           has one; with analog channels every track is cut on the one event (OEP
                           capture-group trigger source). Default: start at once
   --mode {oneshot,stream,repeat}
-                          oneshot (--samples, in the probe's memory), stream (--duration, sent as it
-                          is taken: longer than the probe's memory; logic channels started at once)
-                          or repeat (--segments acquisitions of --samples: with --trigger one per
-                          trigger, into one file as its parts); default oneshot, stream with
-                          --soft-trigger
+                          oneshot (--samples or --duration, in the probe's memory), stream
+                          (--duration, sent as it is taken: longer than the probe's memory; logic
+                          channels started at once) or repeat (--segments acquisitions of --samples
+                          or --duration: with --trigger one per trigger, into one file as its
+                          parts); default oneshot, stream with --soft-trigger
   --segments SEGMENTS     repeat: how many acquisitions; --soft-trigger: how many windows (default
                           1; 0: until --duration)
   --soft-trigger SPEC     a stream's trigger decided on the host, for a device that streams (the
@@ -255,7 +255,9 @@ options:
                           'uart(RX,115200)=0x55', 'i2c(SCL,SDA)=0x50/w', 'spi(CLK,MOSI,CS)=0xa5';
                           only the windows around it are kept (docs/capturing.md)
   --post POST             --soft-trigger: samples (or a time, 1ms) kept after each trigger
-  --duration DURATION     stream: how long, e.g. 2s, 500ms
+  --duration DURATION     how long, e.g. 500ms, 2s, 10m, 1h (instead of --samples, at the rate; with
+                          --mode stream as long as the disk has room; with --soft-trigger at most
+                          this long)
   --glitch-filter NS      oep: the probe drops pulses shorter than NS on every logic line (steadier
                           reading; spikes under it are not seen, so not judged: the width used goes
                           to meta.probe.glitch_filter_ns); a probe takes only the widths it has (a

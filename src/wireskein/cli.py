@@ -746,6 +746,16 @@ def _seconds(text: str) -> float:
     return float(m.group(1)) * {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, None: 1.0}[m.group(2)]
 
 
+def _length(text: str) -> float:
+    """--duration, in seconds: as `_seconds`, and "10m" (or "10min"), "1h"."""
+    import re
+    m = re.fullmatch(r"\s*(\d+\.?\d*|\.\d+)\s*(m|min|h)\s*", text)
+    s = float(m.group(1)) * (3600.0 if m.group(2) == "h" else 60.0) if m else _seconds(text)
+    if not s:
+        raise ValueError(f"--duration {text}: more than 0 is needed")
+    return s
+
+
 def _time(text: str) -> float:
     """A time of the command line, in seconds: a number, or one with its unit ("1.5ms", "300us")."""
     try:
@@ -1234,7 +1244,8 @@ def _captured(args) -> None:
         raise ValueError(why)
     kind, sep, _ = args.source.partition(":")
     if not sep:
-        raise ValueError(f"{args.source}: a source is KIND:ADDRESS (oep:oep://UNIT_ID, demo:counter)")
+        raise ValueError(f"{args.source}: a source is KIND:ADDRESS (oep:oep://UNIT_ID, demo:counter; "
+                         "capture --list names those found)")
     if kind not in sources.BUILTIN:
         raise ValueError(f"unknown source {kind!r} (known: {', '.join(sorted(sources.BUILTIN))})")
     for opt in ("rate", "samples", "analog_rate", "analog_samples"):
@@ -1251,6 +1262,13 @@ def _captured(args) -> None:
     soft = _soft_trigger(args)
     mode = args.mode or ("stream" if soft else "oneshot")     # a software trigger is a stream's
     stream = mode == "stream"
+    # how long, as a time: so many samples, where nothing streams
+    lasts = _length(args.duration) if args.duration else None
+    timed = lasts is not None and not stream and soft is None
+    if timed and samples:
+        raise ValueError("--duration: --samples says how long (one of the two)")
+    if timed and rate:
+        samples = str(max(round(lasts * sources.parse_count(rate)), 1))
     if not (logic or args.analog):
         raise ValueError("give the lines to take" + ("" if rate and samples or stream else ", --rate and --samples")
                          + ", such as --channels TX=D0,RX=D1" + ("" if stream else " --rate 1M --samples 100k"))
@@ -1260,14 +1278,14 @@ def _captured(args) -> None:
     if stream and soft is None and not (rate and (args.duration or along)):
         raise ValueError("--mode stream: give --rate and --duration")
     if not stream and (not rate or not samples):
-        need = "--rate and --samples" if logic else "--analog-rate (or --rate) and --analog-samples (or --samples)"
-        if logic and args.duration and not samples:
-            raise ValueError("--duration is of a stream: give --mode stream with it, or --samples")
+        need = "--rate" if logic else "--analog-rate (or --rate)"
+        if not timed:
+            need += " and --samples (or --duration)" if logic else " and --analog-samples (or --samples, --duration)"
         raise ValueError(f"give {need}")
     req = sources.Request(
         channels=logic, rate_hz=sources.parse_count(rate),
         samples=sources.parse_count(samples) if samples and soft is None else 0,
-        mode=mode, duration_s=_seconds(args.duration) if args.duration else UNTIL_STOPPED_S if along else None, on_loss=args.on_loss,
+        mode=mode, duration_s=UNTIL_STOPPED_S if along else None if timed else lasts, on_loss=args.on_loss,
         segments=args.segments if soft is None else None, soft_trigger=soft,
         trigger=sources.parse_trigger(args.trigger) if args.trigger else None,
         pretrigger=sources.parse_count(args.pretrigger) if args.pretrigger and soft is None else None,
@@ -1655,8 +1673,11 @@ def convert(args) -> None:
           + (f", decimated: {', '.join(slow)}" if slow else ""))
     for c in cap.meta.get("vcd_not_read", []):
         print(f"note: {c['name']} not read ({c['encoding']})")
-    if Path(out).suffix == ".vcd" and cap.meta.get("extras"):
-        print(f"note: a VCD has no place for attachments and notes: {len(cap.meta['extras'])} entries not carried")
+    # (how the lines are shown, a CSV's values follow)
+    left = len(set(cap.meta.get("extras") or ()) - ({"view/layout.json"} if Path(out).suffix == ".csv" else set()))
+    if Path(out).suffix in (".vcd", ".csv") and left:
+        print(f"note: a {Path(out).suffix[1:].upper()} has no place for attachments and notes: "
+              f"{left} entries not carried")
     if Path(out).suffix == ".csv" and not cap.meta.get("complete", True):
         print("note: a CSV has no place to say that the capture lost data")
 
@@ -1788,8 +1809,8 @@ def _with_command(argv: list[str], commands) -> list[str]:
 
 
 def _mistyped_option(argv: list[str], commands: dict) -> None:
-    """An option a letter or two from one of the command's: told with that one, exit 2 (argparse would say that it is
-    not recognized, or that the one meant is required)."""
+    """An option the command does not have, exit 2: told with the one a letter or two from it (argparse would say that
+    the one meant is required), and before what it came with is taken for something else."""
     at = next((k for k, a in enumerate(argv) if a in commands), None)
     if at is None:
         return
@@ -1797,9 +1818,9 @@ def _mistyped_option(argv: list[str], commands: dict) -> None:
     there = sorted(o for o in parser._option_string_actions if o.startswith("--"))
     for a in argv[at + 1:argv.index("--") if "--" in argv else None]:
         name = a.partition("=")[0]
-        if name.startswith("--") and not any(o.startswith(name) for o in there):
-            if near := given.meant(name, there):
-                parser.error(f"unrecognized arguments: {name}{near}")
+        if name.startswith("--") and name not in there:
+            near = given.meant(name, there)
+            parser.error(f"unrecognized arguments: {name if near else a}{near}")
 
 
 def main() -> None:
@@ -1820,10 +1841,21 @@ def main() -> None:
 def _parser():
     """The parser, and its commands' (tools/cli_help.py writes wireskein-rs's help from them)."""
     ap = argparse.ArgumentParser(prog="wireskein")
+
+    class Command(argparse.ArgumentParser):
+        """A command's parser: an error names it in a line, without the page of its options (`-h` has them); an option
+        is written whole."""
+
+        def __init__(self, *args, **kw):
+            super().__init__(*args, **{"allow_abbrev": False, **kw})
+
+        def error(self, message: str):
+            sys.exit(_usage_error(self.prog.partition(" ")[2], message))
+
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("--definitions", action="append", default=[], metavar="DIR", type=Path,
                     help="a definitions directory: protocols, devices/, markers/ (repeatable)")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=Command)
     a = sub.add_parser("analyze", help="find the buses by itself and decode them, as JSON (wireskein-analysis/1)")
     a.add_argument("capture", type=Path)
     a.add_argument("--json", action="store_true", help="as JSON: as it is anyway")
@@ -1967,9 +1999,9 @@ def _parser():
                     "EXT:rise|fall[:VOLTS] on the device's own trigger input, where it has one; with analog channels "
                     "every track is cut on the one event (OEP capture-group trigger source). Default: start at once")
     cp.add_argument("--mode", choices=("oneshot", "stream", "repeat"), default=None,
-                    help="oneshot (--samples, in the probe's memory), stream (--duration, sent as it is taken: "
+                    help="oneshot (--samples or --duration, in the probe's memory), stream (--duration, sent as it is taken: "
                          "longer than the probe's memory; logic channels started at once) or repeat (--segments "
-                         "acquisitions of --samples: with --trigger one per trigger, into one file as its parts); "
+                         "acquisitions of --samples or --duration: with --trigger one per trigger, into one file as its parts); "
                          "default oneshot, stream with --soft-trigger")
     cp.add_argument("--segments", type=int, default=None,
                     help="repeat: how many acquisitions; --soft-trigger: how many windows (default 1; 0: until "
@@ -1980,7 +2012,9 @@ def _parser():
                          "a decoded value 'uart(RX,115200)=0x55', 'i2c(SCL,SDA)=0x50/w', 'spi(CLK,MOSI,CS)=0xa5'; "
                          "only the windows around it are kept (docs/capturing.md)")
     cp.add_argument("--post", default=None, help="--soft-trigger: samples (or a time, 1ms) kept after each trigger")
-    cp.add_argument("--duration", default=None, help="stream: how long, e.g. 2s, 500ms")
+    cp.add_argument("--duration", default=None,
+                    help="how long, e.g. 500ms, 2s, 10m, 1h (instead of --samples, at the rate; with --mode stream as "
+                         "long as the disk has room; with --soft-trigger at most this long)")
     cp.add_argument("--glitch-filter", type=int, default=None, metavar="NS",
                     help="oep: the probe drops pulses shorter than NS on every logic line (steadier reading; spikes "
                          "under it are not seen, so not judged: the width used goes to meta.probe.glitch_filter_ns); "

@@ -14,7 +14,7 @@ pub fn split(source: &str) -> Result<(&str, &str)> {
             Ok((k, a))
         }
         _ => Err(Error::Value(format!(
-            "{source}: a source is KIND:ADDRESS (oep:oep://UNIT_ID, demo:counter)"
+            "{source}: a source is KIND:ADDRESS (oep:oep://UNIT_ID, demo:counter; capture --list names those found)"
         ))),
     }
 }

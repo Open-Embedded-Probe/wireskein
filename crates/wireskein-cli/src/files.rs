@@ -682,7 +682,8 @@ fn convert_file(
         ex
     };
     let all = extras(input)?;
-    let n_extras = all.len();
+    // (how the lines are shown, a CSV's values follow)
+    let n_extras = (all.iter().filter(|(n, _)| !is_csv || n != "view/layout.json")).count();
     if is_csv {
         // the analog lines as the recording's viewer layout shows them (probe, offset, unit), and the digital lines
         // it makes from them by a threshold, and the analog lines it makes by an expression
@@ -739,8 +740,11 @@ fn convert_file(
             c["encoding"].as_str().unwrap_or("")
         );
     }
-    if matches!(ext.as_deref(), Some("vcd")) && n_extras > 0 {
-        println!("note: a VCD has no place for attachments and notes: {n_extras} entries not carried");
+    if let Some(kind @ ("vcd" | "csv")) = ext.as_deref()
+        && n_extras > 0
+    {
+        let kind = kind.to_uppercase();
+        println!("note: a {kind} has no place for attachments and notes: {n_extras} entries not carried");
     }
     if matches!(ext.as_deref(), Some("csv")) && !cap.complete {
         println!("note: a CSV has no place to say that the capture lost data");

@@ -1052,7 +1052,7 @@ fn capture(a: &J) -> Result<J, String> {
     }
     for d in std::iter::once(a).chain(together) {
         if let d @ (J::Str(_) | J::Int(_) | J::Float(_)) = d.get("duration") {
-            taken = taken.max(seconds(d)?);
+            taken = taken.max(crate::capture::length(&py_str(d)).or_else(|_| seconds(d))?);
         }
     }
     // (the command line ends by itself, at its own timeout: this one is for a command that hangs)

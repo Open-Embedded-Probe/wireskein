@@ -155,6 +155,31 @@ def test_the_demo_device_needs_its_name_only(cli, tmp_path, source, told, held):
 
 
 @pytest.mark.parametrize("cli", CLIS)
+def test_how_long_is_a_time_or_samples(cli, tmp_path):
+    """--duration alone says how long a capture is, streamed or not; what is wrong is told with how it is written."""
+    def taken(*args):
+        out = tmp_path / "d.wireskein"
+        code, told, err = run(cli, "capture", "--source", "demo:buses", *args, "-o", out)
+        if code:
+            return code, err.strip().splitlines()[-1].partition("wireskein")[2].partition("capture: ")[2]
+        return re.search(r"channels, (.*? ticks)", told)[1]
+
+    assert taken("--duration", "2ms", "--rate", "5M") == "10000 ticks"
+    assert taken("--duration", "0.0001m", "--rate", "1M") == "6000 ticks"
+    assert taken("--duration", "1ms", "--mode", "repeat", "--segments", "2", "--rate", "1M") == "2 parts, 2000 ticks"
+    assert taken("--duration", "1ms", "--samples", "5") == (1, "--duration: --samples says how long (one of the two)")
+    assert taken("--duration", "0") == (1, "--duration 0: more than 0 is needed")
+    assert taken("--duration", "2d") == (1, "not a time: '2d'")
+    kinds = "(the kinds: rise, fall, both, high, low)"
+    assert taken("--trigger", "D0=rise") == (1, f"trigger D0=rise: write NAME:KIND, such as D0:rise {kinds}")
+    assert taken("--trigger", "D0") == (1, f"trigger D0: write NAME:KIND, such as D0:fall {kinds}")
+    # an option it does not have: in one line, the same for an option's beginning (they are written whole)
+    for args, told in ((["--seconds", "1"], "--seconds"), (["--time", "2"], "--time"),
+                       (["--sampels", "9"], "--sampels, did you mean --samples?")):
+        assert taken(*args) == (2, f"error: unrecognized arguments: {told}")
+
+
+@pytest.mark.parametrize("cli", CLIS)
 def test_voltages_are_repeated_where_the_device_does(cli, tmp_path):
     """--mode repeat with an analog channel: a part at each trigger."""
     out = tmp_path / "a.wireskein"

@@ -89,6 +89,23 @@ fn seconds(text: &str) -> Result<f64, String> {
         .map_err(|_| format!("not a time: {}", wireskein_io::j::py_str_repr(text)))
 }
 
+/// --duration, in seconds: as `seconds`, and "10m" (or "10min"), "1h".
+pub(crate) fn length(text: &str) -> Result<f64, String> {
+    let t = text.trim();
+    let long = [("min", 60.0), ("m", 60.0), ("h", 3600.0)]
+        .into_iter()
+        .find_map(|(u, x)| {
+            let n = t.strip_suffix(u)?.trim_end();
+            let plain = n.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+                && n.chars().all(|c| c.is_ascii_digit() || c == '.');
+            Some(n.parse::<f64>().ok().filter(|_| plain)? * x)
+        });
+    match long.map_or_else(|| seconds(text), Ok)? {
+        0.0 => Err(format!("--duration {text}: more than 0 is needed")),
+        s => Ok(s),
+    }
+}
+
 /// "SDA=47,SCL=48" or "D0,D1", a resolution after the id: "CS=5/any_low:8". -> (name, id), name -> (mode, D)
 #[allow(clippy::type_complexity)]
 fn parse_channels(text: &str) -> Result<(Vec<(String, String)>, Vec<(String, (String, u64))>), String> {
@@ -588,6 +605,16 @@ fn args_request(a: &Args) -> Result<Request, String> {
     let samples = a
         .get("--samples")
         .or(if logic { None } else { a.get("--analog-samples") });
+    // how long, as a time: so many samples, where nothing streams
+    let lasts = a.get("--duration").map(length).transpose()?;
+    let timed = lasts.filter(|_| !stream && soft.is_none());
+    if timed.is_some() && samples.is_some() {
+        return Err("--duration: --samples says how long (one of the two)".into());
+    }
+    let samples = match (timed, rate) {
+        (Some(s), Some(rate)) => Some((wireskein_io::pyfmt::round(s * parse_count(rate)? as f64) as u64).max(1)),
+        _ => samples.map(parse_count).transpose()?,
+    };
     if !logic && a.get("--analog").is_none() {
         return Err(format!(
             "give the lines to take{}, such as --channels TX=D0,RX=D1{}",
@@ -608,22 +635,18 @@ fn args_request(a: &Args) -> Result<Request, String> {
         return Err("--mode stream: give --rate and --duration".into());
     }
     if !stream && (rate.is_none() || samples.is_none()) {
-        return Err(if logic && samples.is_none() && a.get("--duration").is_some() {
-            "--duration is of a stream: give --mode stream with it, or --samples".into()
-        } else if logic {
-            "give --rate and --samples".into()
-        } else {
-            "give --analog-rate (or --rate) and --analog-samples (or --samples)".into()
-        });
+        let need = match (logic, timed.is_some()) {
+            (true, true) => "--rate",
+            (true, false) => "--rate and --samples (or --duration)",
+            (false, true) => "--analog-rate (or --rate)",
+            (false, false) => "--analog-rate (or --rate) and --analog-samples (or --samples, --duration)",
+        };
+        return Err(format!("give {need}"));
     }
-    let mut req = Request::new(
-        chans,
-        parse_count(rate.unwrap_or("0"))?,
-        samples.map(parse_count).transpose()?.unwrap_or(0),
-    );
+    let mut req = Request::new(chans, parse_count(rate.unwrap_or("0"))?, samples.unwrap_or(0));
     req.mode = Mode::parse(mode).map_err(|e| err_text(&e))?;
     req.fast = parse_fast(a.get("--fast"))?;
-    req.duration_s = a.get("--duration").map(seconds).transpose()?;
+    req.duration_s = lasts.filter(|_| timed.is_none());
     if along {
         req.duration_s = Some(wireskein_capture::soft::UNTIL_STOPPED_S);
     }
@@ -703,9 +726,12 @@ fn args_request(a: &Args) -> Result<Request, String> {
             req.trigger_volts = Some(v);
         } else {
             let Some((name, kind)) = t.rsplit_once(':') else {
+                let kinds = wireskein_capture::request::TRIGGERS;
+                let (line, kind) = t.split_once('=').unwrap_or((t, ""));
+                let kind = kinds.iter().find(|k| **k == kind).unwrap_or(&"fall");
                 return Err(format!(
-                    "trigger {t}: write NAME:KIND, such as {t}:fall (the kinds: {})",
-                    wireskein_capture::request::TRIGGERS.join(", ")
+                    "trigger {t}: write NAME:KIND, such as {line}:{kind} (the kinds: {})",
+                    kinds.join(", ")
                 ));
             };
             req.trigger = Some((name.to_string(), kind.to_string()));
@@ -855,6 +881,18 @@ mod tests {
         assert!(parse_count("20m").unwrap_err().contains("M for mega"));
         assert_eq!(seconds("500ms"), Ok(0.5));
         assert_eq!(seconds("2"), Ok(2.0));
+        for (t, s) in [
+            ("10m", 600.0),
+            ("1.5 h", 5400.0),
+            ("2min", 120.0),
+            ("20ms", 0.02),
+            ("3", 3.0),
+        ] {
+            assert_eq!(length(t), Ok(s), "{t}");
+        }
+        for t in ["m", "-1m", "1d", "0", "0h"] {
+            assert!(length(t).is_err(), "{t}");
+        }
         let (c, r) = parse_channels("A=GPIO30,B=GPIO31/any_low:64,C").unwrap();
         assert_eq!(c[2], ("C".into(), "C".into()));
         assert_eq!(r, vec![("B".to_string(), ("any_low".to_string(), 64))]);

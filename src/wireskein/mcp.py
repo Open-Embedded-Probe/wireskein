@@ -123,6 +123,12 @@ def parse_seconds(text: str) -> float:
     return float(m.group(1)) * _UNITS[m.group(2) or ""]
 
 
+def _lasts(text: str) -> float:
+    """A capture's duration in seconds: as `parse_seconds`, and "10m" (or "10min"), "1h"."""
+    m = re.fullmatch(r"\s*(\d+\.?\d*|\.\d+)\s*(m|min|h)\s*", str(text))
+    return float(m.group(1)) * (3600.0 if m.group(2) == "h" else 60.0) if m else parse_seconds(text)
+
+
 KINDS = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
 SAID = {"string": "a text", "integer": "a whole number", "number": "a number", "boolean": "true or false",
         "array": "a list", "object": "an object"}
@@ -947,7 +953,7 @@ class Server:
             beside.append(to)
             args += ["--and", *self._capture_args(d, to)]
         # (the command line ends by itself, at its own timeout: this one is for a command that hangs)
-        long = [parse_seconds(d["duration"]) for d in (a, *(a.get("together") or [])) if d.get("duration")]
+        long = [_lasts(d["duration"]) for d in (a, *(a.get("together") or [])) if d.get("duration")]
         wait = float(a.get("timeout") or 10) + max(long, default=0)
         p = self._cli(args, wait + 120)
         said = [ln for ln in (p.stdout + "\n" + p.stderr).splitlines() if ln.strip()]
@@ -1669,8 +1675,8 @@ TOOLS: dict[str, dict] = {
         "its path, complete, what was said and its summary (as summarize_file's). It drives the device: only one the "
         "user means to be used. Give the lines (channels; a wrong one's error names the device's lines), the rate (5 "
         "samples at least in the fastest clock's shortest high or low; summary's undersampled tells when it was too "
-        "slow) and how long: samples (into "
-        "the device's memory) or mode stream with duration. trigger waits for an edge or a level. complete false: "
+        "slow) and how long: samples, or a duration (into the device's memory; with mode stream sent as it is taken, so "
+        "longer than that memory). trigger waits for an edge or a level. complete false: "
         "data was lost, the capture failed (what was taken is kept): a lower rate or fewer lines.",
         _obj({"source": {"type": "string", "description": "As list_devices gives it, e.g. demo:buses (the demo device needs no "
                                                               "more: its lines, rate and length are chosen)."},
@@ -1685,9 +1691,10 @@ TOOLS: dict[str, dict] = {
               "analog_rate": {"type": ["string", "number"], "description": "The analog lines' (rate by default)."},
               "analog_samples": {"type": ["string", "number"]},
               "mode": {"type": "string", "enum": ["oneshot", "stream", "repeat"],
-                       "description": "oneshot (the default): samples, in the device's memory; stream: duration, "
-                                      "sent as it is taken; repeat: segments acquisitions of samples."},
-              "duration": {"type": "string", "description": "stream: how long, \"2s\", \"500ms\"."},
+                       "description": "oneshot (the default): samples or duration, in the device's memory; stream: "
+                                      "duration, sent as it is taken; repeat: segments acquisitions of samples or "
+                                      "duration."},
+              "duration": {"type": "string", "description": "How long, instead of samples: \"500ms\", \"2s\", \"10m\"."},
               "segments": {"type": "integer", "minimum": 0},
               "trigger": {"type": "string", "description": "NAME:rise|fall|both|high|low, or an analog line's "
                                                            "NAME:rise|fall|high|low:VOLTS, or EXT:rise|fall[:VOLTS] on "
