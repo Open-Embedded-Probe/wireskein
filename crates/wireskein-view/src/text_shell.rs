@@ -467,6 +467,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("menu.find", "Find", "探す"),
     ("menu.reading", "Reading the buses", "バスの解読"),
     ("menu.about", "About this app", "このアプリについて"),
+    (
+        "help.start",
+        "First steps with a logic analyzer",
+        "はじめてのロジックアナライザー",
+    ),
+    ("help.app", "How to use the app", "アプリの使い方"),
+    ("help.samples", "Samples of signals", "信号のサンプル集"),
+    ("help.docs", "All the documents", "すべての文書"),
+    ("help.report", "Report a problem", "問題を知らせる"),
+    ("help.tip", "Opens in the browser:", "ブラウザで開きます:"),
     ("arrange.fixed", "Fixed arrangement", "配置を固定"),
     (
         "arrange.fixed_tip",
@@ -554,7 +564,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     (
         "settings.api_tip",
         "Programs and AI agents on this computer can read and drive the app (docs/interface.md §2)",
-        "このコンピュータのプログラムや AI エージェントが、アプリを読み取り操作できるようにします（docs/interface.ja.md §2）",
+        "このコンピューターのプログラムや AI エージェントが、アプリを読み取り操作できるようにします（docs/interface.ja.md §2）",
     ),
     ("settings.api_at", "Serving at {url}", "{url} で公開中"),
     ("settings.api_off", "Off", "停止中"),
@@ -586,6 +596,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("settings.kind_sr", "sigrok's recordings", "sigrok の記録"),
     ("settings.kind_vcd", "Value change dumps", "波形ダンプ（VCD）"),
     ("settings.version", "Version", "バージョン"),
+    ("settings.license", "License", "ライセンス"),
     ("settings.gpu", "Graphics", "描画"),
     ("settings.kept_in", "Settings kept in", "設定の保存先"),
     (

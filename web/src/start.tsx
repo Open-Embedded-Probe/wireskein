@@ -9,7 +9,7 @@ import { chooseProbe, usbReach } from './capture';
 import { cmd, lastError, notOpened, runId, setNotice, st, t } from './core';
 import { openRecent } from './files';
 import { forgetRecent, recentFiles } from './recent';
-import { Folded, Hint, Item, Said, Title } from './look';
+import { Folded, Hint, Item, Said, Title, holds } from './look';
 import { captureNow } from './ribbon';
 import { keyNames, setUnfoldOptional, showPanel, unfoldOptional } from './screen';
 
@@ -548,7 +548,7 @@ function ByHand() {
       </label>
       <label class="field">
         <span>{t('quick.rate')}</span>
-        <select data-setup-rate value={String(s().rate_hz)} onChange={(e) => C({ SetRate: Number(e.currentTarget.value) })}>
+        <select ref={holds(() => String(s().rate_hz))} data-setup-rate value={String(s().rate_hz)} onChange={(e) => C({ SetRate: Number(e.currentTarget.value) })}>
           <Show when={!s().rates.includes(s().rate_hz)}>
             <option value={String(s().rate_hz)}>{fmtRate(s().rate_hz)}</option>
           </Show>
@@ -610,7 +610,7 @@ function Trigger() {
       <div class="field">
         <span>{t('cap.trigger')}</span>
         <span class="row">
-          <select
+          <select ref={holds(() => s().trigger?.line ?? '')}
             class="grow"
             data-setup-trigger
             aria-label={t('cap.trigger')}
@@ -642,7 +642,7 @@ function Trigger() {
             <span>V</span>
           </Show>
           <Show when={s().trigger}>
-            <select aria-label={t('cap.trigger')} value={s().trigger!.kind} onChange={(e) => C({ SetTrigger: { line: s().trigger!.line, kind: e.currentTarget.value } })}>
+            <select ref={holds(() => s().trigger!.kind)} aria-label={t('cap.trigger')} value={s().trigger!.kind} onChange={(e) => C({ SetTrigger: { line: s().trigger!.line, kind: e.currentTarget.value } })}>
               <For each={kindsOf(s().trigger!.line)}>{(k) => <option value={k}>{k}</option>}</For>
             </select>
           </Show>
@@ -696,11 +696,11 @@ function Optional() {
                 {(p) => (
                   <div class="field">
                     <Show when={p().names.length} fallback={<span>{p().name}</span>}>
-                      <select data-plan-name={p().role} title={t('plan.name_choice')} value={p().name} onChange={(e) => C({ SetBusName: { bus: i, role: p().role, name: e.currentTarget.value } })}>
+                      <select ref={holds(() => p().name)} data-plan-name={p().role} title={t('plan.name_choice')} value={p().name} onChange={(e) => C({ SetBusName: { bus: i, role: p().role, name: e.currentTarget.value } })}>
                         <For each={p().names}>{(n) => <option value={n}>{n}</option>}</For>
                       </select>
                     </Show>
-                    <select data-plan-pin={p().role} aria-label={p().name} value={p().line ?? ''} onChange={(e) => C({ SetBusPin: { bus: i, role: p().role, line: e.currentTarget.value || null } })}>
+                    <select ref={holds(() => p().line ?? '')} data-plan-pin={p().role} aria-label={p().name} value={p().line ?? ''} onChange={(e) => C({ SetBusPin: { bus: i, role: p().role, line: e.currentTarget.value || null } })}>
                       <Show when={p().optional || !p().line}>
                         <option value="">{t('plan.role_none')}</option>
                       </Show>

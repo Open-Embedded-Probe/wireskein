@@ -309,6 +309,14 @@ impl Ui {
     pub fn message(&mut self, text: impl Into<String>, error: bool) {
         self.status = Some((text.into(), error, Instant::now()));
     }
+
+    /// An address opened in the browser (never by a test: it would be that of whoever runs it); said with the
+    /// address when it could not be.
+    pub fn browse(&mut self, url: &str) {
+        if let Some(Err(e)) = self.dialogs.then(|| crate::browse::open(url)) {
+            self.message(format!("{url} ({e})"), true);
+        }
+    }
 }
 
 /// What a panel works with: a tab's session and what the frontend keeps for it, and what it keeps for every tab.

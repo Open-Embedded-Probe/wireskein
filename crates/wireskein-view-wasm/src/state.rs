@@ -587,6 +587,9 @@ pub fn state(s: &Session) -> Value {
     let mut out = json!({
         // the core this was built with
         "version": env!("CARGO_PKG_VERSION"),
+        "license": env!("CARGO_PKG_LICENSE"),
+        // where Help leads ({key, url})
+        "help": wireskein_view::links::help(s.lang),
         "summary": summary(s),
         // the screen's sides, as the desktop app draws them: "Results", the details of what is chosen, the capture
         // settings on the bar (and whether "Capture" there starts one now), the roles found beside the channels' names

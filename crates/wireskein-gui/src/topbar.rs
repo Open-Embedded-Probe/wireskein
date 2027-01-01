@@ -28,6 +28,8 @@ struct Chosen {
     arrange: Option<String>,
     keep: bool,
     settings: Option<crate::prefs::Page>,
+    /// an address of Help's
+    browse: Option<String>,
 }
 
 /// A menu being drawn: the session it reads, what was chosen in it.
@@ -311,6 +313,14 @@ impl App {
                 ui.menu_button(m.t("menu.help"), |ui| {
                     m.items(ui, &["app.palette", "app.keys", "app.settings"]);
                     ui.separator();
+                    for l in wireskein_view::links::help(m.s.lang) {
+                        let tip = format!("{} {}", m.t("help.tip"), l.url);
+                        if ui.button(m.t(l.key)).on_hover_text(tip).clicked() {
+                            m.out.browse = Some(l.url);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
                     if ui.button(m.t("menu.about")).clicked() {
                         m.out.settings = Some(crate::prefs::Page::About);
                         ui.close();
@@ -360,6 +370,9 @@ impl App {
         if let Some(p) = out.settings {
             self.t.shell.settings = Some(p);
             self.u.settings_page = p;
+        }
+        if let Some(url) = out.browse {
+            self.u.browse(&url);
         }
         self.u.asks.extend(out.asks);
     }

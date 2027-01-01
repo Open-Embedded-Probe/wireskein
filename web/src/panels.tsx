@@ -8,7 +8,7 @@ import { showMenu, type MenuItem } from './menu';
 import { pickReference } from './files';
 import { openRunCapture, pickRun, runProgress } from './runs';
 import { SetupPanel, fmtRate } from './start';
-import { Acts, Hint, Item, Said, Title, levelDot, type Level } from './look';
+import { Acts, Hint, Item, Said, Title, holds, levelDot, type Level } from './look';
 import { openTerminal, openTools, setUnfoldOptional, showPanel, type Kind } from './screen';
 import { gpuInfo } from './gpu';
 import { pickDefinitions, removeDefinitions } from './defs';
@@ -892,14 +892,14 @@ function MarkerSegments() {
         <div class="row wrap">
           <label>
             {t('ui.marker_line')}:{' '}
-            <select data-marker-line value={stream().pin ?? ''} onChange={(e) => choose('pin', e.currentTarget.value)}>
+            <select ref={holds(() => stream().pin ?? '')} data-marker-line value={stream().pin ?? ''} onChange={(e) => choose('pin', e.currentTarget.value)}>
               <option value="">{t('ui.marker_found')}</option>
               <For each={m()?.lines ?? []}>{(l: string) => <option value={l}>{l}</option>}</For>
             </select>
           </label>
           <label>
             {t('ui.marker_dialect')}:{' '}
-            <select data-marker-dialect value={stream().dialect ?? ''} onChange={(e) => choose('dialect', e.currentTarget.value)}>
+            <select ref={holds(() => stream().dialect ?? '')} data-marker-dialect value={stream().dialect ?? ''} onChange={(e) => choose('dialect', e.currentTarget.value)}>
               <option value="">{t('ui.marker_found')}</option>
               <For each={m()?.dialects ?? []}>{(d: string) => <option value={d}>{d}</option>}</For>
             </select>
@@ -1419,7 +1419,7 @@ export function DecodePanel() {
               <tr>
                 <td>{r.name.toUpperCase()} {r.optional ? t('ui.optional') : ''}</td>
                 <td>
-                  <select value={f().pins[r.name] ?? ''} onChange={(e) => setF({ ...f(), pins: { ...f().pins, [r.name]: e.currentTarget.value } })}>
+                  <select ref={holds(() => f().pins[r.name] ?? '')} value={f().pins[r.name] ?? ''} onChange={(e) => setF({ ...f(), pins: { ...f().pins, [r.name]: e.currentTarget.value } })}>
                     <option value="">–</option>
                     <For each={lines()}>{(l) => <option value={l}>{l}</option>}</For>
                   </select>
@@ -1498,7 +1498,7 @@ export function KeysPanel() {
               <tr>
                 <td title={r.id}>{r.label}</td>
                 <td class="mono">{r.keys.join(', ')}</td>
-                <td>
+                <td class="acts">
                   <button onClick={() => setBinding(r.id)}>{t('ui.bind')}</button>
                   <For each={r.keys}>{(k) => <button onClick={() => again(cmd({ UnbindKey: chord(k) }))}>× {k}</button>}</For>
                   <button title={t('ui.run')} onClick={() => runId(r.id)}>▶</button>

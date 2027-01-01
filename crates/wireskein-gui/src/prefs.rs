@@ -220,7 +220,18 @@ fn rows_of(p: Page) -> &'static [&'static str] {
             "settings.synth",
             "settings.synth_tip",
         ],
-        Page::About => &["settings.version", "settings.gpu", "settings.kept_in", "ui.font"],
+        Page::About => &[
+            "settings.version",
+            "settings.license",
+            "settings.gpu",
+            "settings.kept_in",
+            "ui.font",
+            "help.start",
+            "help.app",
+            "help.samples",
+            "help.docs",
+            "help.report",
+        ],
         _ => &[],
     }
 }
@@ -383,10 +394,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut Ctx, page: Page, q: &str) {
             };
             let gpu = cx.u.gpu.clone();
             for (k, v) in [
-                (
-                    "settings.version",
-                    format!("wireskein-gui {}", env!("CARGO_PKG_VERSION")),
-                ),
+                ("settings.version", format!("WireSkein {}", env!("CARGO_PKG_VERSION"))),
+                ("settings.license", env!("CARGO_PKG_LICENSE").to_string()),
                 ("settings.kept_in", config),
                 ("settings.gpu", gpu),
                 ("ui.font", font),
@@ -400,6 +409,14 @@ fn draw(ui: &mut egui::Ui, cx: &mut Ctx, page: Page, q: &str) {
                             .wrap()
                             .selectable(true),
                     );
+                });
+            }
+            for l in wireskein_view::links::help(lang) {
+                row(ui, cx, q, t(l.key), "", |ui, cx| {
+                    let tip = format!("{} {}", t("help.tip"), l.url);
+                    if ui.button(t("ui.open")).on_hover_text(tip).clicked() {
+                        cx.u.browse(&l.url);
+                    }
                 });
             }
         }

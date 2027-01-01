@@ -78,6 +78,7 @@ pub mod job;
 pub mod lane_info;
 pub mod layout;
 pub mod limits;
+pub mod links;
 pub mod list;
 pub mod listpick;
 pub mod live;

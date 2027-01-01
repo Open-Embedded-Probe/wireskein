@@ -1027,6 +1027,10 @@ table.brief {
 table.grid tr.sel td {
   background: color-mix(in srgb, var(--sel) 60%, transparent);
 }
+/* (the buttons of a row stay side by side) */
+table.grid td.acts {
+  white-space: nowrap;
+}
 table.grid td.err {
   color: var(--err);
 }

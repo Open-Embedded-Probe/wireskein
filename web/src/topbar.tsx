@@ -168,8 +168,13 @@ const MENUS: [string, () => Entry[]][] = [
       panel('auto'),
     ],
   ],
-  ['menu.help', () => [...cs('app.palette', 'app.keys', 'app.settings'), { sep: true }, { name: t('menu.about'), run: () => showSettings('about') }]],
+  ['menu.help', () => [...cs('app.palette', 'app.keys', 'app.settings'), { sep: true }, ...help(), { sep: true }, { name: t('menu.about'), run: () => showSettings('about') }]],
 ];
+
+/** Where Help leads (the core's `links`), each in a tab of its own. */
+function help(): Entry[] {
+  return ((st()?.help ?? []) as { key: string; url: string }[]).map((l) => ({ name: t(l.key), tip: `${t('help.tip')} ${l.url}`, run: () => void window.open(l.url, '_blank', 'noopener') }));
+}
 
 function Entries(p: { of: () => Entry[]; deep?: number }) {
   const [sub, setSub] = createSignal<string | null>(null);

@@ -4,6 +4,7 @@
 
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { cmd, delayRows, periodRows, st, t } from './core';
+import { holds } from './look';
 
 /** The panels of each tool shown now (a picture's for the automation API too, `panelshot.tsx`). */
 const showing: Record<string, number> = {};
@@ -275,7 +276,7 @@ export function StatsPanel() {
       <Show when={(st()?.doc?.analog ?? []).length}>
         <div class="row wrap">
           {t('stats.levels_of')}{' '}
-          <select
+          <select ref={holds(() => of())}
             data-levels-of
             value={of()}
             onChange={(e) => {
@@ -436,7 +437,7 @@ function CustomForm() {
       <div class="row wrap">
         {t('custom.name')} <input data-custom="name" style={{ width: '7em' }} value={form().name} onInput={(e) => set('name', e.currentTarget.value)} />
         {t('custom.unit')} <input data-custom="unit" style={{ width: '4em' }} value={form().unit} onInput={(e) => set('unit', e.currentTarget.value)} />
-        <select data-custom="each" value={form().each} onChange={(e) => set('each', e.currentTarget.value)}>
+        <select ref={holds(() => form().each)} data-custom="each" value={form().each} onChange={(e) => set('each', e.currentTarget.value)}>
           <option value="">{t('custom.once')}</option>
           <For each={[...(st()?.doc?.lines ?? []), ...(st()?.doc?.analog ?? [])] as string[]}>{(n) => <option value={n}>{`${t('custom.each')} ${n}`}</option>}</For>
         </select>
@@ -539,7 +540,7 @@ export function PeriodsPanel() {
       <div class="row wrap">
         <label>
           {t('periods.line')}{' '}
-          <select data-periods-line value={p()?.line ?? ''} onChange={(e) => cmd({ Periods: { Line: e.currentTarget.value || null } })}>
+          <select ref={holds(() => p()?.line ?? '')} data-periods-line value={p()?.line ?? ''} onChange={(e) => cmd({ Periods: { Line: e.currentTarget.value || null } })}>
             <option value="">–</option>
             <For each={st()?.doc?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
           </select>
@@ -616,7 +617,7 @@ export function DelaysPanel() {
     <tr>
       <td>{t(k === 'From' ? 'delay.from' : 'delay.to')}</td>
       <td>
-        <select data-delay-line={k} value={line ?? ''} onChange={(e) => cmd({ Delays: { [k]: { line: e.currentTarget.value || null, edge } } })}>
+        <select ref={holds(() => line ?? '')} data-delay-line={k} value={line ?? ''} onChange={(e) => cmd({ Delays: { [k]: { line: e.currentTarget.value || null, edge } } })}>
           <option value="">–</option>
           <For each={st()?.doc?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
         </select>
@@ -952,7 +953,7 @@ export function PatternPanel() {
       <AnalogRow stage={null} now={ps()?.pattern?.analog ?? null} />
       <div class="row wrap">
         {t('pattern.width')}{' '}
-        <select
+        <select ref={holds(() => ofValue())}
           data-width-of
           value={ofValue()}
           onChange={(e) => {
@@ -1066,7 +1067,7 @@ export function SpectrumPanel() {
       <div class="row wrap">
         <label>
           {t('spectrum.line')}{' '}
-          <select data-spectrum-line value={p()?.line ?? ''} onChange={(e) => cmd({ Spectrum: { Line: e.currentTarget.value || null } })}>
+          <select ref={holds(() => p()?.line ?? '')} data-spectrum-line value={p()?.line ?? ''} onChange={(e) => cmd({ Spectrum: { Line: e.currentTarget.value || null } })}>
             <For each={p()?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
           </select>
         </label>
@@ -1265,7 +1266,7 @@ export function XyPanel() {
           {([kind, key, label]) => (
             <label>
               {t(label)}{' '}
-              <select data-xy-line={key} value={p()?.[key] ?? ''} onChange={(e) => cmd({ Xy: { [kind]: e.currentTarget.value || null } })}>
+              <select ref={holds(() => p()?.[key] ?? '')} data-xy-line={key} value={p()?.[key] ?? ''} onChange={(e) => cmd({ Xy: { [kind]: e.currentTarget.value || null } })}>
                 <For each={p()?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
               </select>
             </label>
@@ -1594,7 +1595,7 @@ export function PersistPanel() {
       <div class="row wrap">
         <label>
           {t('persist.line')}{' '}
-          <select data-persist-line value={p()?.line ?? ''} onChange={(e) => cmd({ Persist: { Line: e.currentTarget.value || null } })}>
+          <select ref={holds(() => p()?.line ?? '')} data-persist-line value={p()?.line ?? ''} onChange={(e) => cmd({ Persist: { Line: e.currentTarget.value || null } })}>
             <For each={p()?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
           </select>
         </label>

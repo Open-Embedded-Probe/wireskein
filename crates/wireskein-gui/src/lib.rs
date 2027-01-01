@@ -20,6 +20,7 @@ pub mod args;
 pub mod assoc;
 pub mod auto;
 pub mod bench;
+pub mod browse;
 pub mod capture;
 pub mod chancard;
 pub mod chantab;

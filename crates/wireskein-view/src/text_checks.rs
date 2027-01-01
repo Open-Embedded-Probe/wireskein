@@ -143,6 +143,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "remote.hint",
         "Programs and AI agents on this computer read and drive the app through it (127.0.0.1 only, with the token \
          in the file, which only you can read). Provisional.",
-        "このコンピュータ上のプログラムや AI エージェントが、これを通してアプリの状態を読み取り、操作できます（127.0.0.1 のみ。ファイル内のトークンが必要で、そのファイルはあなただけが読めます）。暫定の機能です。",
+        "このコンピューター上のプログラムや AI エージェントが、これを通してアプリの状態を読み取り、操作できます（127.0.0.1 のみ。ファイル内のトークンが必要で、そのファイルはあなただけが読めます）。暫定の機能です。",
     ),
 ];

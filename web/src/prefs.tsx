@@ -6,7 +6,7 @@ import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
 import { browserNotices, openSynth, setBrowserNotices, st, t } from './core';
 import { setAutoReload } from './files';
 import { gpuUsed } from './gpu';
-import { Hint, Item } from './look';
+import { Hint, Item, holds } from './look';
 import { DefinitionsPanel, KeysPanel, PerfPanel, binding } from './panels';
 import { paletteOpen } from './menu';
 import { PAGES, change, dev, fixed, resetScreen, setDev, setFixed, setLang, setTheme, shell, theme, type Page, type Theme } from './screen';
@@ -24,12 +24,21 @@ interface Row {
 }
 const Check = (p: { name: string; on: boolean; set: (on: boolean) => void }) => <input type="checkbox" aria-label={p.name} checked={p.on} onChange={(e) => p.set(e.currentTarget.checked)} />;
 
+/** An address of Help's (the core's `links`), as a row of "About this app". */
+const link = (key: string): Row => ({
+  name: key,
+  control: () => {
+    const url = () => (st()?.help ?? []).find((l: { key: string; url: string }) => l.key === key)?.url;
+    return <a href={url()} title={`${t('help.tip')} ${url()}`} target="_blank" rel="noopener">{t('ui.open')}</a>;
+  },
+});
+
 const ROWS: Partial<Record<Page, Row[]>> = {
   general: [
     {
       name: 'settings.lang',
       control: () => (
-        <select data-lang aria-label={t('settings.lang')} value={st()?.lang} onChange={(e) => void setLang(e.currentTarget.value)}>
+        <select ref={holds(() => st()?.lang)} data-lang aria-label={t('settings.lang')} value={st()?.lang} onChange={(e) => void setLang(e.currentTarget.value)}>
           <For each={(st()?.langs ?? []) as { code: string; name: string }[]}>{(l) => <option value={l.code}>{l.name}</option>}</For>
         </select>
       ),
@@ -62,9 +71,11 @@ const ROWS: Partial<Record<Page, Row[]>> = {
     },
   ],
   about: [
-    { name: 'settings.version', control: () => <span class="dim">wireskein-web {st()?.version}</span> },
+    { name: 'settings.version', control: () => <span class="dim">WireSkein {st()?.version}</span> },
+    { name: 'settings.license', control: () => <span class="dim">{st()?.license}</span> },
     { name: 'settings.kept_in', control: () => <span class="dim">{t('web.kept_in')}</span> },
     { name: 'settings.gpu', control: () => <span class="dim">{gpuUsed || '–'}</span> },
+    ...['help.start', 'help.app', 'help.samples', 'help.docs', 'help.report'].map(link),
   ],
 };
 

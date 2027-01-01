@@ -1535,10 +1535,9 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ("ui.no_devices", "no devices/", "devices/ なし"),
     (
         "web.definitions",
-        "Choose a definitions directory, or device packs alone, from this computer: their device packs (devices/) are \
-         read, their protocol tables (protocols/*.toml) and marker dialects (markers/*.toml) run here, as the desktop \
-         app reads a directory, and kept in this browser for the next time.",
-        "このコンピュータの定義ディレクトリ、またはデバイス定義だけを選択します。デバイス定義（devices/）を読み込み、プロトコル表（protocols/*.toml）とマーカー書式（markers/*.toml）をここで実行し（デスクトップ版がディレクトリを読むのと同じです）、次回のためにこのブラウザに保存します。",
+        "Choose a folder of definitions, or device packs (.toml), from this computer. They are kept in this browser for \
+         the next time.",
+        "このコンピューターにある定義のフォルダか、デバイス定義のファイル（.toml）を選びます。次に開いたときも使えるよう、このブラウザに保存します。",
     ),
     (
         "web.definitions_files",

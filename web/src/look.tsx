@@ -8,6 +8,15 @@ export type Level = 'ok' | 'note' | 'warn' | 'fail' | 'dim';
 const DOT: Record<Level, string> = { ok: 'v-pass', note: 'v-likely', warn: 'v-doubt', fail: 'v-fail', dim: 'v-dim' };
 export const levelDot = (l: Level) => DOT[l] ?? 'v-dim';
 
+/** A list to choose from (`<select ref={holds(() => value)}>`) keeps showing what is chosen while its options are made
+ * anew, as they are at each state: the browser would show the first of the new ones. */
+export const holds = (chosen: () => unknown) => (el: HTMLSelectElement) => {
+  new MutationObserver(() => {
+    const v = String(chosen() ?? '');
+    if (el.value !== v) el.value = v;
+  }).observe(el, { childList: true, subtree: true });
+};
+
 /** A side's title. */
 export const Title = (p: { children: string }) => <h3 class="title">{p.children}</h3>;
 /** A line of help: dim, small. */
