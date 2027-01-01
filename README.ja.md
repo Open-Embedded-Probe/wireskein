@@ -1,6 +1,6 @@
 # WireSkein
 
-![WireSkein: オープンソースのロジックアナライザーライブラリ](https://raw.githubusercontent.com/Open-Embedded-Probe/wireskein/main/docs/images/wireskein-top.jpg)
+![WireSkein: オープンソースのロジックアナライザーライブラリー](https://raw.githubusercontent.com/Open-Embedded-Probe/wireskein/main/docs/images/wireskein-top.jpg)
 
 [English README](https://github.com/Open-Embedded-Probe/wireskein/blob/main/README.md)
 

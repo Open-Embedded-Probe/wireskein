@@ -76,7 +76,7 @@ wireskein align B.wireskein --to A.wireskein --reference SYNC --via SYNC --save
 
 ## 4. Python で読み書きする
 
-`wireskein.capture` は、標準ライブラリだけで記録を読み書きします（線を変化に直すときだけ numpy を使います）。
+`wireskein.capture` は、標準ライブラリーだけで記録を読み書きします（線を変化に直すときだけ numpy を使います）。
 
 ### 4.1 読む
 

@@ -53,6 +53,7 @@ Each thing on the screen has one place: a ribbon above, the waveform in the midd
 - **The ribbon**: the tabs *Capture*, *Analysis*, *Measure*, *View* and the band under them. A tab is named for what you want to do. A band is groups with a caption, left to right in the order of the work.
 - **Opening and folding the band**: it is folded at first. Press a tab to open it; left open, it is open the next time too. *Fold the band*, or another press on the name of the tab shown, folds it.
 - ***More ▾***: the band holds what is used often. The rest is under *More ▾* at its right end.
+- **How to use it, and where to tell of a problem**: *Help* in *Menu* opens this guide, the first steps with a logic analyzer and the samples in the browser. *Report a problem* opens the page a report is written on. The same links and the app's version are in *About this app*.
 - **In a narrow window** a group that does not fit becomes a button of its caption and its value now, and opens when pressed. Those that still find no room go into *More ▾*.
 
 ### 2.2 The line of results
