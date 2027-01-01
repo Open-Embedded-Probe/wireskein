@@ -17,8 +17,11 @@
 //!             "n", "min", "mean", "max", "sd", "windows", "nan",          the values (one, or one a cycle)
 //!             "error": WHY | null,
 //!             "limit": {"min", "max"} | null, "checked", "failed", "pass": true | false | null}, ...],
+//!  "lines": [{"name", "kind", "unit", "values": {...}}, ...],              no items: each line's own values, in SI
+//!                                                                         units (as the automation API's table)
 //!  "table": {...}}                                                        with `all`: the whole table as the core has it
-//! {"format": "wireskein-measures/1", "sections": [{"path", "status", "file", "part", "range", "items", "table"?}]}
+//! {"format": "wireskein-measures/1", "sections": [{"path", "status", "file", "part", "range", "items", "lines"?,
+//!                                                 "table"?}]}
 //!                                                                         a run's or the verdicts' sections
 //! ```
 
@@ -93,6 +96,10 @@ pub struct Report {
     pub range: (f64, f64),
     pub items: Vec<Value>,
     pub table: MeasureTable,
+    /// the lines at a glance, a row each, as the app's table begins (said where there are no items)
+    pub briefs: Vec<crate::brief::Brief>,
+    /// the recording's ticks a second
+    hz: f64,
     all: bool,
     /// asked by section (a run's directory, or the verdicts): `sections` holds each one's
     pub by_section: bool,
@@ -185,6 +192,8 @@ fn measure_inner(r: &Request) -> Result<Report, String> {
         range: (0.0, 0.0),
         items: vec![],
         table: MeasureTable::default(),
+        briefs: vec![],
+        hz: 1.0,
         all: r.all,
         by_section: true,
         sections: out,
@@ -276,6 +285,8 @@ fn over(r: &Request, mut doc: crate::document::Document, (a, b): (crate::Tick, c
         range: (a as f64 / hz, b as f64 / hz),
         items,
         table,
+        briefs: s.measure_view().briefs,
+        hz,
         all: r.all,
         by_section: false,
         sections: vec![],
@@ -307,6 +318,9 @@ impl Report {
             "range": [self.range.0, self.range.1],
             "items": self.items,
         });
+        if self.items.is_empty() {
+            v["lines"] = crate::remote::lines_json(&self.table, self.hz);
+        }
         if self.all {
             v["table"] = serde_json::to_value(&self.table).unwrap_or(Value::Null);
         }
@@ -314,8 +328,18 @@ impl Report {
     }
 
     /// As text: a line an item, its value (an item on each cycle: their mean, and n, min, max, σ), its limit and
-    /// whether it held, or why it was not worked out.
+    /// whether it held, or why it was not worked out; no items: each line's pulses and voltages, a row a line.
     pub fn text(&self) -> String {
+        let mut out = self.rows();
+        if self.items.is_empty() && !self.is_by_section() {
+            out.push_str(
+                "(no items of its own kept in the recording: add them in the app, or give --setup FILE.json or --measures FILE.py)\n",
+            );
+        }
+        out
+    }
+
+    fn rows(&self) -> String {
         if self.is_by_section() {
             if self.sections.is_empty() {
                 return "no sections\n".into();
@@ -323,16 +347,14 @@ impl Report {
             let mut out = String::new();
             for (s, r) in &self.sections {
                 out.push_str(&format!("section {} ({}): {}, ", s.path, status_name(s.status), s.file));
-                out.push_str(&r.text());
+                out.push_str(&r.rows());
             }
             return out;
         }
         let t = crate::time::fmt_time;
         let mut out = format!("part {}, {} .. {}\n", self.part, t(self.range.0), t(self.range.1));
         if self.items.is_empty() {
-            out.push_str(
-                "nothing to measure: the recording keeps no items (add them in the app, or give --setup FILE.json or --measures FILE.py)\n",
-            );
+            self.briefs.iter().for_each(|b| out.push_str(&columns(b)));
         }
         let w = self
             .items
@@ -407,6 +429,27 @@ impl Report {
         }
         (!said.is_empty()).then(|| format!("limits failed: {}", said.join(", ")))
     }
+}
+
+/// The lines of a kind as columns of text: their names, then the values to the right of each column.
+fn columns(b: &crate::brief::Brief) -> String {
+    let wide = |s: &str| s.chars().count();
+    let names: Vec<String> = (b.rows.iter())
+        .map(|r| format!("{}{}", r.name, if r.fail { " ×" } else { "" }))
+        .collect();
+    let first = names.iter().map(|n| wide(n)).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..b.heads.len())
+        .map(|c| (b.rows.iter().map(|r| wide(&r.cells[c]))).fold(wide(&b.heads[c]), usize::max))
+        .collect();
+    let row = |name: &str, cells: &[String]| {
+        let cells: String = cells.iter().zip(&widths).map(|(x, w)| format!("  {x:>w$}")).collect();
+        format!("{}\n", format!("{name:<first$}{cells}").trim_end())
+    };
+    let mut out = row("", &b.heads);
+    for (n, r) in names.iter().zip(&b.rows) {
+        out.push_str(&row(n, &r.cells));
+    }
+    out
 }
 
 fn status_name(s: crate::run::RunStatus) -> &'static str {

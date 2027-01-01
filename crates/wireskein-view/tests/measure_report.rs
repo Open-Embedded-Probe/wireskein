@@ -66,7 +66,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("a.wireskein");
     wireskein_io::write::write(&path, &capture(), &[]).unwrap();
-    // nothing kept: no items
+    // nothing kept: no items, the lines at a glance
     let r = measure(&Request {
         path: &path,
         part: 0,
@@ -79,7 +79,20 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         setup: None,
     })
     .unwrap();
+    let text = r.text();
+    let said: Vec<&str> = text.lines().collect();
+    // (the digital line made of it first, then it)
+    assert!(said[1].trim_start().starts_with("Edges "), "{text}");
+    assert!(said[2].starts_with("Q_d ") && said[2].contains("1.0000 kHz"), "{text}");
+    assert!(said[3].trim_start().starts_with("Min "), "{text}");
+    assert!(said[4].starts_with("Q ") && said[4].contains("1.0000 V"), "{text}");
+    assert!(said[5].contains("--setup FILE.json"), "{text}");
     assert!(r.items.is_empty() && r.text().contains("no items"));
+    // as JSON each line's own values, in SI units
+    let j = r.json();
+    let line = |n: &str| j["lines"].as_array().unwrap().iter().find(|l| l["name"] == n).unwrap()["values"].clone();
+    assert!((line("Q_d")["frequency"].as_f64().unwrap() - 1000.0).abs() < 1.0, "{j}");
+    assert_eq!(line("Q")["pp"], 1.0);
     // two items and a limit kept with the recording
     let mut s = Session::new();
     s.apply(Command::OpenPath {
@@ -117,6 +130,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
     assert_eq!(r.range, (0.0, 0.04096));
     let j = r.json();
     assert_eq!(j["format"], "wireskein-measures/1");
+    assert!(j.get("lines").is_none());
     let it = j["items"].as_array().unwrap();
     assert_eq!(it.len(), 2);
     assert_eq!(it[0]["name"], "swing");

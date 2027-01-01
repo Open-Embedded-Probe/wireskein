@@ -1154,7 +1154,7 @@
   {
    "name": "measure_file",
    "title": "Measurements and their limits (no app)",
-   "description": "The measurements a recording keeps (its view/measures.json, or setup: a file of the same wireskein-view-measures/1) worked out as the apps do, with their limits (`wireskein measure --json`: wireskein-measures/1): over the part or from / to; by section (sections: the recording's sections, section: those matching a glob; a run's directory too).",
+   "description": "The measurements a recording keeps (its view/measures.json, or setup: a file of the same wireskein-view-measures/1) worked out as the apps do, with their limits (`wireskein measure --json`: wireskein-measures/1): over the part or from / to; by section (sections: the recording's sections, section: those matching a glob; a run's directory too). Without any kept: each line's frequency, pulse widths and voltages (lines, in SI units).",
    "inputSchema": {
     "type": "object",
     "properties": {

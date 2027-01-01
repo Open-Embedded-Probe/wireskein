@@ -14,8 +14,9 @@
   mcp        an MCP server on stdio for AI agents: the desktop app's automation API (wireskein-gui
              --listen) and analyze / decode without it
   states     each logic line as its stretches (levels, waves) and the odd pulses between them
-  measure    the measurements set up in the app and kept in a recording (or given by --setup),
-             worked out and held to their limits; exit 1 on one outside
+  measure    each line's pulses and voltages; or the measurements set up in the app and kept in a
+             recording (or given by --setup), worked out and held to their limits; exit 1 on one
+             outside
   image      a recording's waveform alone as a picture (SVG): the ruler, the lanes, the buses read;
              in color on white or black, or black and greys for print
   summary    a recording's or a test run's summary (wireskein-summary/1): the recording, the buses
@@ -339,8 +340,8 @@ options:
 %% measure
 usage: {PROG} measure FILE [options]
 
-the measurements set up in the app and kept in a recording (or given by --setup), worked out and
-held to their limits; exit 1 on one outside
+each line's pulses and voltages; or the measurements set up in the app and kept in a recording (or
+given by --setup), worked out and held to their limits; exit 1 on one outside
 
   FILE                    a recording, or a run's directory (each of its sections)
 

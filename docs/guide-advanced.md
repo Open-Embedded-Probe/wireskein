@@ -441,7 +441,24 @@ A run directory is still the shape for several steps: it keeps which capture bel
 
 ### 6.4 measure: measurements and their limits
 
-The GUI's measurements table keeps the items of one's own and the limits set on them in the recording (`view/measures.json`). `measure` works them out as the apps do and checks the limits:
+`measure` with a recording gives each line's pulses in a row, and its voltages where it was captured as voltages: the quick look at whether a clock runs at the speed it should and how narrow its narrowest pulse is. `--from` and `--to` keep it to a stretch.
+
+```text
+$ wireskein measure first.wireskein
+part 0, 0 s .. 100.0000 ms
+      Edges    Frequency  Period mean  Duty mean  High width min  High width max  Low width min  Low width max
+TX     2480  12.8253 kHz   77.9709 µs    50.50 %       8.6000 µs       3.3594 ms      8.6000 µs     52.1000 µs
+SCL    1880   9.8366 kHz  101.6613 µs    51.01 %       5.0000 µs       4.5350 ms      5.0000 µs      5.0000 µs
+SDA     480   2.5035 kHz  399.4351 µs    42.77 %       5.0000 µs       4.5275 ms      5.0000 µs    150.0000 µs
+SCLK   1280   6.6827 kHz  149.6401 µs    48.52 %      10.0000 µs      10.0000 µs     10.0000 µs      4.3700 ms
+MOSI     80   410.267 Hz    2.4374 ms    18.08 %      20.0000 µs     100.0000 µs     40.0000 µs      4.8400 ms
+MISO    160   826.879 Hz    1.2094 ms    46.21 %      20.0000 µs     220.0000 µs     20.0000 µs      4.4200 ms
+CS       40   200.000 Hz    5.0000 ms    86.80 %       4.3400 ms       4.3400 ms    660.0000 µs    660.0000 µs
+RX      840   4.3564 kHz  229.5477 µs    47.75 %      17.3000 µs       3.8021 ms     17.3000 µs    104.2000 µs
+(no items of its own kept in the recording: add them in the app, or give --setup FILE.json or --measures FILE.py)
+```
+
+The GUI's measurements table can also keep items of your own, such as the frequency of one line, with limits set on them. They are kept in the recording (`view/measures.json`). With such a recording `measure` gives those items in place of the rows, worked out as the apps do, and checks the limits. In this recording `cs_rate` is the frequency of CS, which has to be between 190 and 210 Hz:
 
 ```text
 $ wireskein measure m.wireskein
@@ -461,7 +478,11 @@ unzip -p good.wireskein view/measures.json > measures.json      # once, from the
 wireskein measure new.wireskein --setup measures.json --json    # each new capture; --save also writes it in
 ```
 
-On a run, `measure RUN_DIR` works out each section's capture (`--section GLOB` for some). JSON: `wireskein-measures/1` (`--json`).
+On a run, `measure RUN_DIR` works out each section's capture (`--section GLOB` for some). JSON: `wireskein-measures/1` (`--json`); `items` holds the items, and a recording without any has each line's values in `lines`, in seconds and hertz:
+
+```sh
+wireskein measure first.wireskein --json | jq '.lines[] | select(.name == "SCL") | .values.low.min'   # 5e-06
+```
 
 ### 6.5 Gates on the analysis
 

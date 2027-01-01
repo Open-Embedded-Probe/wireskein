@@ -520,6 +520,21 @@ pub fn quantities(st: &LineStats, tick_hz: f64) -> Value {
     Value::Object(m)
 }
 
+/// A measurements table's lines, each with its values.
+pub fn lines_json(t: &crate::stats::MeasureTable, tick_hz: f64) -> Value {
+    (t.lines.iter())
+        .map(|(name, unit, st)| {
+            let kind = match st {
+                LineStats::Analog(_) => "analog",
+                LineStats::Bus(_) => "bus",
+                LineStats::Digital(_) => "digital",
+                LineStats::Custom(_) => "custom",
+            };
+            json!({"name": name, "kind": kind, "unit": unit, "values": quantities(st, tick_hz)})
+        })
+        .collect()
+}
+
 /// A measurements table as the API gives it.
 pub fn table_json(s: &Session, t: &crate::stats::MeasureTable) -> Value {
     let hz = tick_hz(s).unwrap_or(1.0);
@@ -527,12 +542,7 @@ pub fn table_json(s: &Session, t: &crate::stats::MeasureTable) -> Value {
         "from": at(s, t.range.0),
         "to": at(s, t.range.1),
         "tick_hz": hz,
-        "lines": t.lines.iter().map(|(name, unit, st)| json!({
-            "name": name,
-            "kind": match st { LineStats::Analog(_) => "analog", LineStats::Bus(_) => "bus", LineStats::Digital(_) => "digital", LineStats::Custom(_) => "custom" },
-            "unit": unit,
-            "values": quantities(st, hz),
-        })).collect::<Vec<_>>(),
+        "lines": lines_json(t, hz),
         "checks": t.checks.iter().map(|c| json!({
             "line": c.line, "quantity": c.quantity, "limit": c.limit,
             "checked": c.checked, "failed": c.failed, "pass": c.pass(),

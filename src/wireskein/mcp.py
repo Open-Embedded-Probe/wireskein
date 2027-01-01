@@ -1638,7 +1638,8 @@ TOOLS: dict[str, dict] = {
         "The measurements a recording keeps (its view/measures.json, or setup: a file of the same "
         "wireskein-view-measures/1) worked out as the apps do, with their limits (`wireskein measure --json`: "
         "wireskein-measures/1): over the part or from / to; by section (sections: the recording's sections, "
-        "section: those matching a glob; a run's directory too).",
+        "section: those matching a glob; a run's directory too). Without any kept: each line's frequency, pulse widths "
+        "and voltages (lines, in SI units).",
         _obj({"path": {"type": "string"}, "part": {"type": "integer", "minimum": 0}, "from": TIME, "to": TIME,
               "sections": {"type": "boolean", "default": False}, "section": {"type": "string"},
               "setup": {"type": "string", "description": "A wireskein-view-measures/1 file used instead of the "

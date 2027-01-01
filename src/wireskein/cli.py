@@ -2075,8 +2075,9 @@ def _parser():
                     help="read this analog channel of a capture as logic at V (repeatable; those that are digital "
                          "signals are read at a threshold found from their samples unless off)")
     st.add_argument("--json", action="store_true", help="the stretches as JSON")
-    ms = sub.add_parser("measure", help="the measurements set up in the app and kept in a recording (or given by "
-                                        "--setup), worked out and held to their limits; exit 1 on one outside")
+    ms = sub.add_parser("measure", help="each line's pulses and voltages; or the measurements set up in the app and kept "
+                                        "in a recording (or given by --setup), worked out and held to their limits; "
+                                        "exit 1 on one outside")
     ms.add_argument("file", type=Path, help="a recording, or a run's directory (each of its sections)")
     ms.add_argument("--part", type=_part, default=0, help="the part (from 0)")
     ms.add_argument("--sections", action="store_true",
