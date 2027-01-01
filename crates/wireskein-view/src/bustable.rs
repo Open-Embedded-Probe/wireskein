@@ -9,7 +9,7 @@ use crate::detail::Subject;
 use crate::hints::Hint;
 use crate::lane_info::{protocol_name, roles_in_order, speed_of};
 use crate::summary::Level;
-use crate::text::tr;
+use crate::text::{Lang, tr};
 use serde::Serialize;
 
 /// A column of the table.
@@ -142,14 +142,69 @@ pub struct BusTable {
     pub tool_names: Vec<(BusTool, String)>,
 }
 
-/// A claim's settings in a line: its params that are plain values, its rates left out (they are the speed).
-fn settings_text(params: &serde_json::Value) -> String {
+/// Params that are the speed's, and those of how the reading came about: not settings of the bus.
+const NOT_SETTINGS: [&str; 19] = [
+    "baud",
+    "bauds",
+    "bitrate",
+    "data_bitrate",
+    "freq_hz",
+    "clock_hz",
+    "bit_s",
+    "L",
+    "pulses",
+    "clean",
+    "direction",
+    "external",
+    "rate_given",
+    "split_ns",
+    "cpol",
+    "cpha",
+    "e",
+    "score",
+    "blocks",
+];
+
+/// A claim's settings in a line, in words: how its characters and words are made and what they are read at; what is as
+/// usual (a line that idles high, a chip select that is active low) is not told.
+fn settings_text(params: &serde_json::Value, lang: Lang) -> String {
     let Some(m) = params.as_object() else {
         return String::new();
     };
+    let t = |k: &'static str| tr(k, lang).to_string();
+    let n = |k: &str| m.get(k).and_then(|x| x.as_f64());
     let mut v = vec![];
+    if m.contains_key("L") {
+        v.push(crate::lane_info::uart_format(params).unwrap_or_else(|| "8N1".into()));
+    }
+    let mode = n("mode").or_else(|| Some(n("cpol")? * 2.0 + n("cpha")?));
+    if let Some(x) = mode {
+        v.push(t("set.mode").replace("{}", &x.to_string()));
+    }
     for (k, x) in m {
-        if matches!(k.as_str(), "baud" | "bitrate" | "data_bitrate") {
+        if NOT_SETTINGS.contains(&k.as_str()) || k == "mode" {
+            continue;
+        }
+        let word = match (k.as_str(), x.as_str(), x.as_f64()) {
+            // (the mode says the edge)
+            ("sample_edge", ..) if mode.is_some() => continue,
+            // (a character's frame has it: 8E1)
+            ("parity", p, _) if p == Some("none") || m.contains_key("L") => continue,
+            ("idle" | "en_active", _, Some(1.0)) | ("cs_active" | "deglitch", _, Some(0.0)) => continue,
+            ("sample_edge", Some("rise"), _) => Some(t("set.rise")),
+            ("sample_edge", Some("fall"), _) => Some(t("set.fall")),
+            ("bit_order", Some("msb"), _) => Some(t("set.msb")),
+            ("bit_order", Some("lsb"), _) => Some(t("set.lsb")),
+            ("idle", _, Some(0.0)) => Some(t("set.inverted")),
+            ("cs_active", _, Some(1.0)) => Some(t("set.cs_high")),
+            ("en_active", _, Some(0.0)) => Some(t("set.en_low")),
+            ("word_bits" | "data_bits" | "bits", _, Some(b)) => Some(t("set.bits").replace("{}", &b.to_string())),
+            ("slot_bits", _, Some(b)) => Some(t("set.slot").replace("{}", &b.to_string())),
+            ("addr_bits", _, Some(b)) => Some(t("set.addr").replace("{}", &b.to_string())),
+            _ => None,
+        };
+        if let Some(w) = word {
+            v.push(w);
             continue;
         }
         let text = match x {
@@ -158,7 +213,10 @@ fn settings_text(params: &serde_json::Value) -> String {
             serde_json::Value::String(s) if s.chars().count() <= 24 => s.clone(),
             _ => continue,
         };
-        v.push(format!("{k} {text}"));
+        v.push(match crate::text::field_title(k, lang) {
+            Some(title) => format!("{title} {text}"),
+            None => format!("{k} {text}"),
+        });
     }
     v.join(" · ")
 }
@@ -194,7 +252,7 @@ impl Session {
                 count: if sure { r.value.clone() } else { String::new() },
                 verdict: t(c.verdict.text_key()).to_string(),
                 warn: r.warn,
-                settings: settings_text(&c.params),
+                settings: settings_text(&c.params, lang),
                 shown: Some(!self.layout.hidden_claims.contains(&i)),
                 tools: vec![
                     BusTool::InList,
@@ -212,7 +270,7 @@ impl Session {
                 Hint::Is(b) => (
                     protocol_name(&b.protocol),
                     b.pins.iter().map(|(r, l)| (r.to_uppercase(), l.clone())).collect(),
-                    settings_text(&serde_json::Value::Object(b.params.clone())),
+                    settings_text(&serde_json::Value::Object(b.params.clone()), lang),
                 ),
                 Hint::Not { protocol, lines } => (
                     format!("{} {}", t("bt.not"), protocol_name(protocol)),
@@ -268,6 +326,20 @@ mod tests {
     use super::*;
     use crate::capture::{CaptureCmd, Length};
     use crate::command::Command;
+
+    #[test]
+    fn the_settings_are_said_in_words() {
+        let say = |v: serde_json::Value, lang| settings_text(&v, lang);
+        let spi = serde_json::json!({"bit_order": "msb", "clean": "pulses", "direction": "unknown", "cs_active": 0,
+            "sample_edge": "fall"});
+        assert_eq!(say(spi.clone(), Lang::En), "MSB first · read at falling edges");
+        assert_eq!(say(spi, Lang::Ja), "MSB ファースト · 立ち下がりで読む");
+        assert_eq!(say(serde_json::json!({"deglitch": 0, "idle": 1}), Lang::En), "");
+        let uart = serde_json::json!({"baud": 9600.0, "L": 10, "parity": "even", "idle": 0, "blocks": 2});
+        assert_eq!(say(uart, Lang::En), "7E1 · inverted");
+        let hint = serde_json::json!({"mode": 3, "sample_edge": "rise", "word_bits": 16});
+        assert_eq!(say(hint, Lang::En), "mode 3 · 16 bits");
+    }
 
     #[test]
     fn the_buses_found_and_what_was_said_by_hand() {

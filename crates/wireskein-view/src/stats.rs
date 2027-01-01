@@ -2603,6 +2603,7 @@ impl Session {
             scope: m.scope,
             busy: m.job.is_some(),
             range: None,
+            briefs: vec![],
             lines: vec![],
             fails: 0,
             fails_total: 0,
@@ -2816,6 +2817,7 @@ impl Session {
             }
             v.lines.push(l);
         }
+        v.briefs = crate::brief::briefs(&v.lines, lang);
         v.fail = m.cur_fail.and_then(|k| t.fails.get(k)).map(|f| {
             let unit = t
                 .lines
@@ -2987,6 +2989,8 @@ pub struct MeasureView {
     pub busy: bool,
     /// the range measured: its start, its end, its length
     pub range: Option<(String, String, String)>,
+    /// the lines at a glance, a row each
+    pub briefs: Vec<crate::brief::Brief>,
     pub lines: Vec<MeasureLineView>,
     /// the failures of the limits kept, and all counted
     pub fails: usize,

@@ -1016,6 +1016,14 @@ label:has(> [data-scope]) {
 details.lines button {
   flex: none;
 }
+table.brief td:not(:first-child),
+table.brief th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+table.brief {
+  white-space: nowrap;
+}
 table.grid tr.sel td {
   background: color-mix(in srgb, var(--sel) 60%, transparent);
 }
@@ -2592,6 +2600,10 @@ p {
   background: none;
   color: var(--text);
   text-align: left;
+}
+/* (a list under a button is as wide as it is: its text goes on below) */
+.field-pop .item {
+  white-space: normal;
 }
 .item:hover {
   background: var(--raise);

@@ -442,8 +442,8 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         </Show>
         <SpanField view={id} />
         <span class="grow" />
-        <Show when={view()?.focus}>
-          <span class="dim small">●</span>
+        <Show when={view()?.focus && (st()?.views?.length ?? 1) > 1}>
+          <span class="dim small" title={t('ui.focus_tip')}>●</span>
         </Show>
         <Show when={(st()?.views?.length ?? 1) > 1 && props.onClose}>
           <button title={t('ui.close_view')} onClick={() => props.onClose?.()}>×</button>

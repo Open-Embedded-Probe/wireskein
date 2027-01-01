@@ -268,6 +268,9 @@ export function StatsPanel() {
           </details>
         </Show>
         <ExportButtons table="Measures" name="measures" />
+        <Show when={v()?.range}>
+          <span class="dim small">{`${v().range[0]} – ${v().range[1]} (${v().range[2]})`}</span>
+        </Show>
       </div>
       <Show when={(st()?.doc?.analog ?? []).length}>
         <div class="row wrap">
@@ -297,9 +300,8 @@ export function StatsPanel() {
           </Show>
         </div>
       </Show>
-      <CustomForm />
-      <Show when={v()?.range} fallback={<Dim>{t('stats.no_range')}</Dim>}>
-        <Dim>{`${v().range[0]} – ${v().range[1]} (${v().range[2]})`}</Dim>
+      <Show when={!v()?.range}>
+        <Dim>{t('stats.no_range')}</Dim>
       </Show>
       <Show when={v()?.busy}>
         <Dim>{t('stats.busy')}</Dim>
@@ -325,6 +327,27 @@ export function StatsPanel() {
           <Dim>{t('limits.whole_hint')}</Dim>
         </Show>
       </Show>
+      {/* a row a line, then each line's own values: a name here goes to them */}
+      <For each={(v()?.briefs ?? []) as Brief[]}>
+        {(b) => (
+          <table class="grid brief" data-brief>
+            <thead>
+              <tr><th /><For each={b.heads}>{(h) => <th>{h}</th>}</For></tr>
+            </thead>
+            <tbody>
+              <For each={b.rows}>
+                {(r) => (
+                  <tr class="link" data-brief-line={r.name} onClick={(e) => e.currentTarget.closest('table')?.parentElement?.querySelector(`[data-stat-line="${CSS.escape(r.name)}"]`)?.scrollIntoView({ block: 'start' })}>
+                    <td class={{ err: r.fail }}>{r.fail ? `${r.name} ×` : r.name}</td>
+                    <For each={r.cells}>{(c) => <td>{c}</td>}</For>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        )}
+      </For>
+      <CustomForm />
       <For each={v()?.lines ?? []}>
         {(l: MeasureLine) => (
           <div class="stat-line" data-stat-line={l.name}>
@@ -434,6 +457,11 @@ interface RowCheck {
   fail: boolean | null;
   failed: number;
   checked: number;
+}
+/** The lines of a kind at a glance (the core's `brief::Brief`). */
+interface Brief {
+  heads: string[];
+  rows: { line: number; name: string; cells: string[]; fail: boolean }[];
 }
 interface MeasureLine {
   name: string;

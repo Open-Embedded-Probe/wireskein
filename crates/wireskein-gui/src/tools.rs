@@ -504,6 +504,7 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let go = brief_tables(ui, cx, &v.briefs);
         for (k, l) in v.lines.iter().enumerate() {
             let title = if l.analog {
                 format!("{} ~", l.name)
@@ -519,7 +520,7 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
             let title = if failed { format!("{title}  ×") } else { title };
             let head = RichText::new(title).strong();
             let head = if failed { head.color(pal.fail) } else { head };
-            egui::CollapsingHeader::new(head)
+            let own = egui::CollapsingHeader::new(head)
                 .id_salt(("stats-line", k, &l.name))
                 .default_open(true)
                 .show(ui, |ui| {
@@ -574,6 +575,9 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
                             });
                     }
                 });
+            if go == Some(k) {
+                own.header_response.scroll_to_me(Some(egui::Align::TOP));
+            }
         }
         if v.lines.iter().any(|l| l.analog) {
             ui.label(RichText::new(tr(cx, "stats.analog_hint")).color(pal.dim).small());
@@ -582,6 +586,39 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
     for c in cmds {
         cx.run(c);
     }
+}
+
+/// The lines measured at a glance, a row each (`brief::Brief`); the line whose own values are asked for.
+fn brief_tables(ui: &mut egui::Ui, cx: &Ctx, briefs: &[wireskein_view::brief::Brief]) -> Option<usize> {
+    let mut go = None;
+    for (k, b) in briefs.iter().enumerate() {
+        egui::ScrollArea::horizontal().id_salt(("brief", k)).show(ui, |ui| {
+            egui::Grid::new(("brief-table", k)).striped(true).show(ui, |ui| {
+                ui.label("");
+                for h in &b.heads {
+                    ui.label(RichText::new(h).color(cx.u.pal.dim));
+                }
+                ui.end_row();
+                for r in &b.rows {
+                    let name = match r.fail {
+                        true => RichText::new(format!("{}  ×", r.name)).color(cx.u.pal.fail),
+                        false => RichText::new(&r.name),
+                    };
+                    if ui.link(name).clicked() {
+                        go = Some(r.line);
+                    }
+                    for c in &r.cells {
+                        ui.label(c);
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    }
+    if !briefs.is_empty() {
+        ui.separator();
+    }
+    go
 }
 
 /// An item of one's own to add (or to put in place of the one of its name): its name, unit, expression and whether

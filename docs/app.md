@@ -325,7 +325,7 @@ These are on the ribbon's *Measure* tab. Their tables and pictures open among th
 
 | Button | What it does |
 | --- | --- |
-| *Pulse width and period* | A table with a row a line. A digital line has its edges, frequency, period, duty, high width and low width, as min, mean, max and σ. An analog line has its min, max, mean, RMS and peak-to-peak, and its rise and fall times (10-90 % of its amplitude to begin with). *Over* chooses the view, the selection or the whole part |
+| *Pulse width and period* | A table with a row a line. A digital line has its edges, frequency, period, duty, high width and low width. An analog line has its min, max, mean, RMS and peak-to-peak, and its rise and fall times (10-90 % of its amplitude to begin with). Press a line's name there to go to its values in full (min, mean, max and σ). *Over* chooses the view, the selection or the whole part |
 | *Every period* | The cycles of one line, a row each. Press a row to see that cycle with the cursors at its ends. The jitter (σ and peak-to-peak) and a histogram of the periods or widths are there too, and the outliers can be gone through |
 | *Delay between lines* | The time from an edge of one line to the next edge of another, as a table with statistics and a histogram |
 | *Find a value…* | Finds values and words that were read, errors, edges and short pulses |

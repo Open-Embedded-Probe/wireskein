@@ -533,6 +533,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Follow the other linked views' time",
         "連動している他のビューと同じ時間範囲を表示します",
     ),
+    (
+        "ui.focus_tip",
+        "The view that the keys and the ribbon act on",
+        "キーとリボンが効くビュー",
+    ),
     ("ui.close_view", "Close this view", "このビューを閉じる"),
     (
         "ui.span_marker",

@@ -45,6 +45,7 @@ pub mod automation;
 pub mod automation_run;
 pub mod bands;
 pub mod beside;
+pub mod brief;
 pub mod bustable;
 pub mod busval;
 pub mod callouts;

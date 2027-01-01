@@ -116,6 +116,25 @@ fn measurements_follow_their_range() {
     );
     assert_eq!(clk.stats[0].what, "Period");
     assert_eq!(clk.stats[0].mean, "20.0000 µs");
+    // and the lines at a glance, a row each
+    let b = &v.briefs[0];
+    assert_eq!(
+        b.heads,
+        [
+            "Edges",
+            "Frequency",
+            "Period mean",
+            "Duty mean",
+            "High width min",
+            "High width max",
+            "Low width min",
+            "Low width max"
+        ]
+    );
+    let row = b.rows.iter().find(|r| r.name == "clk").unwrap();
+    assert_eq!(v.lines[row.line].name, "clk");
+    assert_eq!(row.cells[1..4], ["50.0000 kHz", "20.0000 µs", "50.00 %"]);
+    assert!(row.cells[0].chars().all(|c| c.is_ascii_digit()) && !row.fail, "{row:?}");
 
     // the view: moved, measured again
     s.apply(Command::Measure(MeasureCmd::Scope(Scope::View))).unwrap();
