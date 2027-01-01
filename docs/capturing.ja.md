@@ -188,3 +188,37 @@ sources.capture_together([("oep:oep://30eda0123456", buses, "run.wireskein"),
 ```
 
 デスクトップアプリで 1 台目のファイルを開くと、隣にある 2 台目以降の記録も、全部その下に同じ時間軸で並びます。名前が出ている帯を左右にドラッグすれば位置を直せ、Ctrl+S でファイルに残ります。並ぶのは、ファイル名が 1 台目の名前で始まるもの（`run.wireskein` に対する `run.ppk2.wireskein`）です。`-o` で別の名前にしたときや Web 版では、全部のファイルをまとめて開くかドロップすれば、同じように並びます。
+
+## 7. それでも正しく読めないとき: 記録を送る
+
+レートが足りていて、線もきれいなのに、バスが見つからない、別のものに読まれる、中身が違う。そのときは WireSkein の側の誤りです。直すには、その記録が役に立ちます。
+
+1. **必要な所だけ切り出す。** 長くても 1 秒ほど、そのバスの線だけにします。
+
+   ```sh
+   wireskein convert whole.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,SDA
+   wireskein summary part.wireskein        # 切り出しても、読みはおかしいままか
+   ```
+
+   アプリでは、範囲を選んで必要な所だけに絞り、別の名前で保存します（[長い記録を片付ける](app.ja.md#7-長い記録を片付ける)）。
+2. **一緒に入るものを確かめる。** ファイルには、線の名前とメモも入っています（`wireskein info part.wireskein` で見られます）。線の上で送られた内容も、そのまま入っています。人に見せられないものなら、別の内容で取り直してください。
+3. **送る。** [Issue の「読み取りがおかしい」](https://github.com/Open-Embedded-Probe/wireskein/issues/new?template=reading.yml)を開きます。GitHub は `.wireskein` を受け付けないので、名前の後ろに `.zip` を足してください（中身は zip です）。本当は何が流れているかを、分かる範囲で書いてください。
+
+直るまでの間は、バスと線を自分で指定すれば読めることがあります。アプリでは「バスを足す」、コマンドラインでは `--hint 'i2c(SCL,SDA)'` です。
+
+## 7. それでも正しく読めないとき: 記録を送る
+
+レートが足りていて、線もきれいなのに、バスが見つからない、別のものに読まれる、中身が違う。そのときは WireSkein の側の誤りです。直すには、その記録が役に立ちます。
+
+1. **必要な所だけ切り出す。** 長くても 1 秒ほど、そのバスの線だけにします。
+
+   ```sh
+   wireskein convert whole.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,SDA
+   wireskein summary part.wireskein        # 切り出しても、読みはおかしいままか
+   ```
+
+   アプリでは、範囲を選んで、その範囲だけを別のファイルに保存します（[長い記録を片付ける](app.ja.md#7-長い記録を片付ける)の D）。
+2. **一緒に入るものを確かめる。** ファイルには、線の名前とメモも入っています（`wireskein info part.wireskein` で見られます）。線の上で送られた内容も、そのまま入っています。人に見せられないものなら、別の内容で取り直してください。
+3. **送る。** [Issue の「読み取りがおかしい」](https://github.com/Open-Embedded-Probe/wireskein/issues/new?template=reading.yml)を開きます。GitHub は `.wireskein` を受け付けないので、名前の後ろに `.zip` を足してください（中身は zip です）。本当は何が流れているかを、分かる範囲で書いてください。
+
+直るまでの間は、バスと線を自分で指定すれば読めることがあります。アプリでは「バスを足す」、コマンドラインでは `--hint 'i2c(SCL,SDA)'` です。

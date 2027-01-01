@@ -1,0 +1,38 @@
+name: A recording is read wrongly / 読み取りがおかしい
+description: A bus not found, taken for another, or read with wrong contents. バスが見つからない、別のものに読まれる、中身が違う
+title: "[reading] "
+labels: ["reading"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        How to cut out the part that matters: [English](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/capturing.md#7-still-read-wrongly-send-the-recording) / [日本語](https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/capturing.ja.md#7-それでも正しく読めないとき-記録を送る).
+        This page is public, and so is what is on the lines in the recording you attach.
+        この Issue は誰でも読めます。添付した記録の、線の上の中身も同じです。
+  - type: textarea
+    id: lines
+    attributes:
+      label: What is on the lines / 線の上に何が流れているか
+      description: The bus, its speed, the parts' names, which line is which, as far as you know. 分かる範囲で、バスの種類、速度、部品の型番、どの線が何か
+      placeholder: "I2C at 400 kHz, SCL = D1, SDA = D2, an SHT31 at 0x44"
+    validations:
+      required: true
+  - type: textarea
+    id: read
+    attributes:
+      label: What WireSkein says / WireSkein の読み
+      description: What `wireskein summary FILE` prints, or what the app shows. `wireskein summary ファイル名` の出力か、アプリの表示
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The recording / 記録
+      description: "GitHub does not take `.wireskein`: add `.zip` to its name and drop it here (its inside is a zip). GitHub は `.wireskein` を受け付けません。名前の後ろに `.zip` を足してドロップしてください（中身は zip です）"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / バージョン
+      placeholder: 0.1.5

@@ -8,7 +8,9 @@ build-backend = "maturin"
 [project]
 name = "wireskein"
 version = "0.1.5"
-description = "Logic-analyzer captures to protocol decodes, and waveform checks of recorded hardware test runs"
+description = "Reads logic analyzer recordings: finds the buses by itself, decodes them, and checks waveforms in hardware tests"
+keywords = ["logic-analyzer", "protocol-decoder", "uart", "i2c", "spi", "can", "sigrok", "oscilloscope", "hardware-testing",
+            "embedded"]
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -21,7 +23,11 @@ dependencies = [
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
   "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
   "Topic :: Software Development :: Testing",
 ]
@@ -34,7 +40,11 @@ wireskein = "wireskein.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Open-Embedded-Probe/wireskein"
+Documentation = "https://github.com/Open-Embedded-Probe/wireskein/blob/main/docs/README.md"
 Repository = "https://github.com/Open-Embedded-Probe/wireskein"
+Changelog = "https://github.com/Open-Embedded-Probe/wireskein/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Open-Embedded-Probe/wireskein/issues"
+"Try it in a browser" = "https://open-embedded-probe.github.io/wireskein/"
 
 [dependency-groups]
 # oep-client-python 0.0.66 (0.0.63: acquire.Request's new names, format 1's reductions on the virtual probe, tests/test_oep_virtual_bench.py); pyyaml:

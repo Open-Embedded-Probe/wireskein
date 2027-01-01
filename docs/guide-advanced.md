@@ -212,6 +212,22 @@ wireskein analyze long.wireskein --split workers=2 --items items.ndjson --out an
 
 `--items` writes each decoded item as a line of JSON as it is read (`{"part", "bus", "layer", ...}`), so a script follows a long read without waiting for the whole document. A part short enough to be read whole writes its items too, once it is read (each bus's final layer, then what was left uninterpreted), and the document's `result` then says where they went (`{"items": {"file", "counts"}}`).
 
+### 3.5 What an OEP probe does besides
+
+- **Fewer samples of a slow line.** A line that needs less than every sample is reduced in the probe, so the fast lines have the link to themselves. Write `MODE:D` after its id:
+
+  | Written | What is kept |
+  | --- | --- |
+  | `CLK=6/sample:4` | Every 4th sample |
+  | `CS=5/any_low:8` | 0 for each 8 samples that held a 0 (`any_high`: 1 for each that held a 1) |
+  | `EN=7/change_latch:64` | For each 64 samples the last level, and whether it changed |
+
+  The checks answer only what is still sure: a count of pulses is then a lower bound.
+- **Short pulses left out.** `--glitch-filter NS` has the probe drop pulses shorter than NS nanoseconds on every logic line. The width is kept in the file, and spikes under it are not judged ([Testing with captures](capture-test-guide.md) §4.11).
+- **Voltages with the logic.** `--analog VDD=GPIO20` starts both at once (`--analog-rate`, `--analog-samples`). A voltage can be the trigger: `--trigger VDD:fall:2.9` as it goes down through 2.9 V, `VDD:low:2.9` while it is below.
+- **More than its memory holds.** `--mode repeat --segments 20` takes `--samples` twenty times into one file, read out after each. With `--trigger` each waits for its own, and is a part of its own in the file.
+- **The link.** A probe with USB (an ESP32-P4) is best opened as `oep:oep://UNIT_ID`: its USB interface reads at megabytes a second, its serial port is slower and may drop answers under load. A probe on a serial port is read at the fastest speed that holds, found by trying and remembered; `--fast 0` stays at the speed it starts with, `--fast 921600` tries only that.
+
 ## 4. Analysing
 
 ### 4.1 analyze: what is on the lines
@@ -696,6 +712,7 @@ Capturing drives your hardware. The MCP server's `capture` uses only the device 
 ### 11.1 What it is for
 
 - **A signal for the first time.** Which lines move, at what speed, what the analysis takes them for; hints given by clicking ("not this", "these are one bus").
+- **A recording on another machine.** `wireskein gui runs/` shows a folder's recordings and runs in a browser. It listens on that machine alone and prints an address with a token of its own; from elsewhere, forward the port (`ssh -L PORT:127.0.0.1:PORT bench`) and open the address printed.
 - **An NG.** Open the run (`wireskein gui RUN_DIR`), go to the NG, see the edges the check measured, compare it with a good capture opened beside it.
 - **Setting up.** Measurements and their limits, protocol tables and device packs written and tried in *Written here*, a trigger tried on the stream.
 

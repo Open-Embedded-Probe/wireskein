@@ -13,6 +13,8 @@ New here? Begin with *Your first logic analyzer*. The repository's [README](../R
 | [Capturing well](capturing.md) | When a bus does not read well: a rate too low for its clock or noise on the lines, telling which from what the analysis says, and what to do about each |
 | [Long captures](long-captures.md) | Captures of gigabytes: looking at one first (`survey`), keeping a stretch or some lines (`convert`), analysing it in pieces with bounded memory |
 | [When a device cannot be used](device-report.md) | A capture device that is not found, fails or gives wrong values: what to check first, how to make a report of what was said to it, what is in the report, how to send it |
+| [What WireSkein reads](supported.md) | The list: buses, the modules on a UART, the parts on I2C and SPI by name, lines that are no bus, files |
+| [Recordings as files](files.md) | Outside the app: notes and attached files, converting, lining two recordings up, reading and writing them in Python |
 | [Terms](glossary.md) | The words the documents use for WireSkein's things and the Japanese word for each |
 
 ## From tests, CI and AI agents

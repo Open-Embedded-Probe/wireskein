@@ -220,6 +220,8 @@ WireSkein does not fill in with a guess: it says what it could not read, and why
 
 To find the cause of an odd waveform by its shape, see [Which noise is it?](https://open-embedded-probe.github.io/wireskein-samples/noise/) in the sample collection. How to tell too low a rate from noise in the command line's output is in [Capturing well](capturing.md).
 
+Still read wrongly, though the rate is enough and the lines are clean? Then it is WireSkein's fault, and your recording is what mends it: [how to send it](capturing.md#7-still-read-wrongly-send-the-recording).
+
 ## 8. Saving and opening
 
 - **Save** (Ctrl+S) as `.wireskein`. Your marks, notes and line names go into the file, so whoever opens it sees it the same way.

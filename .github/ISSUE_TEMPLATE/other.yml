@@ -1,0 +1,15 @@
+name: Anything else / そのほか
+description: A fault of the app or a command, something missing, a question. アプリやコマンドの不具合、ほしいもの、質問
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is it about / 内容
+      description: For a fault, what you did, what happened, and what you expected. 不具合なら、したこと、起きたこと、期待したこと
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Version and system / バージョンと OS
+      placeholder: 0.1.5, the app on Windows 11

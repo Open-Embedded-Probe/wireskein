@@ -19,7 +19,8 @@ from wireskein import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 PARSER = cli._parser()[0]
-PAGES = [ROOT / "README.md", ROOT / "README.ja.md", *sorted((ROOT / "docs").glob("*.md"))]
+PAGES = [*(ROOT / f for f in ("README.md", "README.ja.md", "CONTRIBUTING.md", "CONTRIBUTING.ja.md")),
+         *sorted((ROOT / "docs").glob("*.md"))]
 PAGES = [p for p in PAGES if p.exists()]
 
 

@@ -101,7 +101,8 @@ def test_the_test_guide_s_first_run(shell):
     assert shell(cmd.removeprefix("$ ")).splitlines() == want
 
 
-PAIRS = [p for p in [*sorted((ROOT / "docs").glob("*.md")), ROOT / "README.md"] if p.with_suffix(".ja.md").exists()]
+PAIRS = [p for p in [*sorted((ROOT / "docs").glob("*.md")), ROOT / "README.md", ROOT / "CONTRIBUTING.md"]
+         if p.with_suffix(".ja.md").exists()]
 
 
 @pytest.mark.parametrize("page", PAIRS, ids=lambda p: p.stem)

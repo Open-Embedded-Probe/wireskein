@@ -274,3 +274,37 @@ sources.capture_together([("oep:oep://30eda0123456", buses, "run.wireskein"),
 ```
 
 Open the first file in the desktop app, and the recordings of the other devices beside it come with it, all of them under the first on the same time axis. The band with a recording's name can be dragged to line it up, and Ctrl+S keeps that in its file. Those shown are the files whose name begins with the first one's (`run.ppk2.wireskein` for `run.wireskein`). Where one was given another name with `-o`, and in the web app, open or drop all the files together, and they are shown the same way.
+
+## 7. Still read wrongly: send the recording
+
+Where the rate is enough and the lines are clean, and a bus is still not found, taken for another or read with wrong contents, the fault is WireSkein's. The recording is what mends it.
+
+1. **Cut out the part that matters.** A second or less, and only the lines of the bus:
+
+   ```sh
+   wireskein convert whole.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,SDA
+   wireskein summary part.wireskein        # is it still read wrongly?
+   ```
+
+   In the app: select the range, then *More ▾* → *Keep the range only*, and save under another name.
+2. **Look at what goes along.** The lines' names and the notes are in the file (`wireskein info part.wireskein`), and so is everything that was sent on the lines. Record something else where that is not for others to see.
+3. **Send it.** Open the issue form [*A recording is read wrongly*](https://github.com/Open-Embedded-Probe/wireskein/issues/new?template=reading.yml). GitHub does not take a `.wireskein`: add `.zip` to its name, as it is a zip inside. Say what is really on the lines, as far as you know.
+
+Until it is mended, name the bus and its lines yourself: *Add a bus* in the app, `--hint 'i2c(SCL,SDA)'` on the command line.
+
+## 7. Still read wrongly: send the recording
+
+Where the rate is enough and the lines are clean, and a bus is still not found, taken for another or read with wrong contents, the fault is WireSkein's. The recording is what mends it.
+
+1. **Cut out the part that matters.** A second or less, and only the lines of the bus:
+
+   ```sh
+   wireskein convert whole.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,SDA
+   wireskein summary part.wireskein        # is it still read wrongly?
+   ```
+
+   In the app: select the range, then *Range* → *More ▾* → *Save as…* under the *View* tab ([Using the app](app.md#7-tidying-a-long-recording), D).
+2. **Look at what goes along.** The lines' names and the notes are in the file (`wireskein info part.wireskein`), and so is everything that was sent on the lines. Record something else where that is not for others to see.
+3. **Send it.** Open the issue form [*A recording is read wrongly*](https://github.com/Open-Embedded-Probe/wireskein/issues/new?template=reading.yml). GitHub does not take a `.wireskein`: add `.zip` to its name, as it is a zip inside. Say what is really on the lines, as far as you know.
+
+Until it is mended, name the bus and its lines yourself: *Add a bus* in the app, `--hint 'i2c(SCL,SDA)'` on the command line.
