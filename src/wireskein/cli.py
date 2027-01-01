@@ -1718,8 +1718,12 @@ def _checks(text: str) -> list:
         text = "@" + text
     try:
         doc = json.loads(_text_of(text))
-    except json.JSONDecodeError:
-        raise ValueError("argument --checks: not JSON, nor a file") from None
+    except json.JSONDecodeError as e:
+        if text.startswith("@"):
+            raise ValueError(f"argument --checks: {text[1:]}: not JSON: {e}") from None
+        if text.strip()[:1] not in ("[", "{"):
+            raise ValueError(f"argument --checks: neither JSON nor a file: {text}") from None
+        raise ValueError(f"argument --checks: not JSON: {e}") from None
     if isinstance(doc, dict) and isinstance(doc.get("checks"), list):
         doc = doc["checks"]
     if not isinstance(doc, list) or not all(isinstance(c, dict) and isinstance(c.get("kind"), str) for c in doc):
@@ -1747,7 +1751,8 @@ def verify_cmd(args) -> None:
             rep = verify.as_capture(verify.verify(verify.checks_run(args.run, checks, d), mark=args.mark), args.run)
     else:
         if args.run.is_file() and args.run.name != "run.json":
-            sys.exit(f"wireskein verify: {args.run} is a capture, not a run: say what to check with --checks")
+            sys.exit(f"wireskein verify: {args.run} is a capture, not a run: say what to check with --checks, such as "
+                     """--checks '[{"kind": "uart", "pin": "TX", "text": "ok"}]' (or a file of it)""")
         rep = verify.verify(args.run, mark=args.mark)
     if not args.log:
         rep.pop("log")

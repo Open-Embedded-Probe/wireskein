@@ -180,6 +180,22 @@ def test_how_long_is_a_time_or_samples(cli, tmp_path):
 
 
 @pytest.mark.parametrize("cli", CLIS)
+def test_checks_written_wrongly_are_told_where(cli, tmp_path):
+    f = ROOT / "tests/data/examples/mixed-1.wireskein"
+    (tmp_path / "c.json").write_text('[{"kind": "uart"]', encoding="utf-8")
+
+    def told(*args):
+        code, _, err = run(cli, "verify", f, *args)
+        assert code == 1, err
+        return err.strip()
+
+    assert f"--checks: {tmp_path / 'c.json'}: not JSON: " in told("--checks", tmp_path / "c.json")
+    assert "--checks: not JSON: " in told("--checks", "[1,")
+    assert told("--checks", "none.json").endswith("--checks: neither JSON nor a file: none.json")
+    assert """such as --checks '[{"kind": "uart", "pin": "TX", "text": "ok"}]'""" in told()
+
+
+@pytest.mark.parametrize("cli", CLIS)
 def test_voltages_are_repeated_where_the_device_does(cli, tmp_path):
     """--mode repeat with an analog channel: a part at each trigger."""
     out = tmp_path / "a.wireskein"

@@ -668,11 +668,23 @@ impl Drop for TempDir {
 fn checks_of(text: &str) -> Result<wireskein_verify::J, String> {
     use wireskein_verify::J;
     let bare = !text.trim_start().starts_with(['[', '{']) && std::path::Path::new(text).is_file();
-    let text = match text.strip_prefix('@').or(bare.then_some(text)) {
+    let file = text.strip_prefix('@').or(bare.then_some(text));
+    let body = match file {
         Some(f) => text_of_file(f)?,
         None => text.to_string(),
     };
-    let doc = J::parse(&text).map_err(|_| "argument --checks: not JSON, nor a file".to_string())?;
+    let doc = J::parse(&body).map_err(|_| {
+        // (why, as the other options of JSON say it)
+        let e = match serde_json::from_str::<serde_json::Value>(&body) {
+            Err(e) => format!("not JSON: {e}"),
+            Ok(_) => "not JSON".into(),
+        };
+        match file {
+            Some(f) => format!("argument --checks: {f}: {e}"),
+            None if text.trim_start().starts_with(['[', '{']) => format!("argument --checks: {e}"),
+            None => format!("argument --checks: neither JSON nor a file: {text}"),
+        }
+    })?;
     let doc = match doc.get("checks") {
         J::List(_) if matches!(doc, J::Dict(_)) => doc.get("checks").clone(),
         _ => doc,
@@ -717,7 +729,8 @@ fn verify_cmd(args: &[String]) -> ExitCode {
     let mut tmp = None;
     let at = match a.get("--checks") {
         None if run.is_file() && run.file_name().is_some_and(|n| n != "run.json") => {
-            let why = "is a capture, not a run: say what to check with --checks";
+            let why = "is a capture, not a run: say what to check with --checks, such as --checks \
+                '[{\"kind\": \"uart\", \"pin\": \"TX\", \"text\": \"ok\"}]' (or a file of it)";
             return fail("verify", &format!("{} {why}", run.display()));
         }
         None => run.to_path_buf(),
